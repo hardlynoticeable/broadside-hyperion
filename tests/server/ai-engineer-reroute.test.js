@@ -145,7 +145,8 @@ describe('AIEngineer improve-only rerouting', () => {
     while ((mv = findBestRerouteMove(grid)) && guard++ < 50) applyMove(grid, mv);
     ship.powerMap = grid.solvePowerFlow();
 
-    AIEngineer.update(ship, enemy, room, DT);
+    // Human-paced: boost changes use the shared action budget first (1 s each), so give it time to settle
+    for (let i = 0; i < 60 * 6; i++) AIEngineer.update(ship, enemy, room, DT);
     const sig = ship.aiEngineerState.settledSignature;
     expect(typeof sig).toBe('string');
     for (let i = 0; i < 60; i++) {
@@ -201,8 +202,14 @@ describe('AIEngineer improve-only rerouting', () => {
     expect(ship.powerMap.reactorCooled).toBe(true);
     const before = orientations(grid);
 
-    AIEngineer.update(ship, enemy, room, DT);
-    const afterFirst = orientations(grid);
+    // The first action slot goes to the boost set (one change per slot); the first reroute follows within a few slots
+    let afterFirst = before;
+    let ticks = 0;
+    while (ticks++ < 60 * 6) {
+      AIEngineer.update(ship, enemy, room, DT);
+      afterFirst = orientations(grid);
+      if (JSON.stringify(afterFirst) !== JSON.stringify(before)) break;
+    }
     expect(afterFirst).not.toEqual(before);
 
     // Within the next ~0.4 s no further change

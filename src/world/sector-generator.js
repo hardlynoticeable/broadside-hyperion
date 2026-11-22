@@ -15,6 +15,7 @@ import {
 import { applyGravity } from '../physics/gravity.js';
 import { G as GRAVITY_G } from '../physics/constants.js';
 import { ASTEROID_DENSITY } from '../physics/rock-collisions.js';
+import { distanceToShipAxis, isCapsuleHull } from '../physics/hull-shape.js';
 import {
   hashStr,
   createPrng,
@@ -33,6 +34,14 @@ export const SHIP_SPAWN_POINTS = [
 export const SHIP_SPAWN_ANGLES = [Math.PI / 2, -Math.PI / 2];
 export const SPAWN_SAFE_RADIUS = 750; // Minimum edge-to-spawn clearance (m)
 export const DERELICT_MAX_HP = 300;
+// Weapons depot resupply: surface gap (ship hull edge to depot hull edge) at or below this is in range
+export const DERELICT_RESUPPLY_RANGE_M = 100;
+// Mirrors DERELICT_HIT_RADIUS (weapons.js); not imported because weapons.js imports this module
+const DERELICT_SURFACE_RADIUS = 50;
+// Mirrors CONTACT_SPHERE_FACTOR (hull-shape.js) for sphere hulls
+const SPHERE_CONTACT_FACTOR = 0.4;
+// Mirrors the +6 overfill cap in WeaponSystem.resupplyTorpedoes
+const RESUPPLY_MAGAZINE_OVERFILL = 6;
 // Asteroid breakup (PLAN.md WI-6a)
 export const DYNAMIC_DEBRIS_MAX = 120;
 export const ASTEROID_DEBRIS_TTL_SEC = [40, 60];
@@ -430,7 +439,7 @@ export function generateSector(seed = 12345, options = {}) {
       z: Math.abs(velZ) < 0.1 ? 0.5 : velZ,
     },
     radius: 35,
-    resupplyRange: 80,
+    resupplyRange: DERELICT_RESUPPLY_RANGE_M,
     maxRelativeSpeed: 15,
     requiredTractorTime: 5.0,
     progressByShip: {},
@@ -604,9 +613,42 @@ export function updateIonNebulae(nebulae = [], ships = [], dt = 1 / 60, rng = Ma
 }
 
 /**
+ * Surface gap between a ship's hull and the munitions derelict's hull, in metres.
+ * Distance from the depot centre to the ship's hull axis (capsule axis for the
+ * dreadnought, the centre for sphere hulls), minus the ship hull radius (capsule
+ * radius, or length * 0.4 for sphere hulls, 0 for plain objects without hull info),
+ * minus the depot's surface radius (DERELICT_HIT_RADIUS, 50), floored at 0.
+ *
+ * @param {object} ship - GameRoom ship (uses ship.body) or a plain { pos } object
+ * @param {object} derelict - munitions derelict ({ pos })
+ * @returns {number} gap in metres (Infinity when positions are missing)
+ */
+export function derelictResupplyGap(ship, derelict) {
+  const body = ship?.body ?? ship;
+  if (!body?.pos || !derelict?.pos) return Infinity;
+  const dPos = { x: derelict.pos.x, y: derelict.pos.y, z: derelict.pos.z ?? 0 };
+  const centreDist = distanceToShipAxis(body, dPos);
+  let hullRadius = 0;
+  if (isCapsuleHull(body)) {
+    hullRadius = body.hull.shieldCapsule.radius;
+  } else if (body.length > 0) {
+    hullRadius = body.length * SPHERE_CONTACT_FACTOR;
+  }
+  return Math.max(0, centreDist - hullRadius - DERELICT_SURFACE_RADIUS);
+}
+
+/** True when the ship's magazine is at the resupply cap (maxMagazine + 6). */
+function isMagazineFull(weapons) {
+  if (typeof weapons?.magazine !== 'number' || typeof weapons?.maxMagazine !== 'number') return false;
+  return weapons.magazine >= weapons.maxMagazine + RESUPPLY_MAGAZINE_OVERFILL;
+}
+
+/**
  * Updates Orbital Munitions Derelict:
- * Resupplies +3 Torpedoes to a ship that stays within 80m with relative speed < 15 m/s
- * and has cargo_tractor powered continuously for 5.0 seconds.
+ * Resupplies +3 Torpedoes to a ship whose hull is within DERELICT_RESUPPLY_RANGE_M (100 m
+ * surface gap) with relative speed < 15 m/s, powered reactor, and held for 5.0 seconds.
+ * The magazine must be below the cap (maxMagazine + 6); a full magazine does not dock.
+ * Sets ship.resupplyStatus each call (null when out of range, destroyed, or depot destroyed).
  *
  * @param {object} derelict - munitions derelict
  * @param {Array<object>} ships - array of ships
@@ -617,7 +659,12 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
   const events = [];
   if (!derelict) return events;
   // A destroyed derelict neither drifts nor resupplies
-  if (derelict.destroyed) return events;
+  if (derelict.destroyed) {
+    for (const ship of ships) {
+      if (ship) ship.resupplyStatus = null;
+    }
+    return events;
+  }
 
   // Move derelict drifting in 3D
   if (derelict.vel) {
@@ -626,47 +673,69 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
     derelict.pos.z = (derelict.pos.z || 0) + (derelict.vel.z || 0) * dt;
   }
 
+  const range = derelict.resupplyRange ?? DERELICT_RESUPPLY_RANGE_M;
+  const maxRelSpeed = derelict.maxRelativeSpeed || 15;
+  const requiredTime = derelict.requiredTractorTime || 5.0;
+
   for (const ship of ships) {
     const shipId = ship.id || 'alpha';
+    ship.resupplyStatus = null;
     const sPos = ship.body?.pos || ship.pos;
     const sVel = ship.body?.vel || ship.vel;
     if (!sPos) continue;
-    const dx = sPos.x - derelict.pos.x;
-    const dy = sPos.y - derelict.pos.y;
-    const dz = (sPos.z ?? 0) - (derelict.pos.z ?? 0);
-    const dist = Math.hypot(dx, dy, dz);
+
+    const gap = derelictResupplyGap(ship, derelict);
+    if (ship.destroyed || gap > range) {
+      derelict.progressByShip[shipId] = 0;
+      continue;
+    }
+
     const dvx = (sVel?.x || 0) - (derelict.vel?.x || 0);
     const dvy = (sVel?.y || 0) - (derelict.vel?.y || 0);
     const dvz = (sVel?.z || 0) - (derelict.vel?.z || 0);
     const relSpeed = Math.hypot(dvx, dvy, dvz);
 
-    const tractorOnline = !ship.destroyed && (
+    const powered = (
       ship.powerMap?.reactorOnline
         ?? ship.grid?.lastPowerMap?.reactorOnline
         ?? (ship.powerMap?.cargo_tractor !== undefined ? ship.powerMap.cargo_tractor > 0 : true)
     );
+    const slowEnough = relSpeed < maxRelSpeed;
 
-    const inRange = dist <= (derelict.resupplyRange || 80);
-    const slowEnough = relSpeed < (derelict.maxRelativeSpeed || 15);
-    const powered = tractorOnline;
+    let state;
+    if (isMagazineFull(ship.weapons)) state = 'full';
+    else if (!powered) state = 'unpowered';
+    else if (!slowEnough) state = 'too_fast';
+    else state = 'docking';
 
-    if (inRange && slowEnough && powered) {
-      derelict.progressByShip[shipId] = (derelict.progressByShip[shipId] || 0) + dt;
-
-      if (derelict.progressByShip[shipId] >= (derelict.requiredTractorTime || 5.0)) {
+    let progress = derelict.progressByShip[shipId] || 0;
+    if (state === 'docking') {
+      progress += dt;
+      if (progress >= requiredTime) {
         if (ship.weapons && typeof ship.weapons.resupplyTorpedoes === 'function') {
           ship.weapons.resupplyTorpedoes(3);
         }
-        derelict.progressByShip[shipId] = 0;
+        progress = 0;
         events.push({
           type: 'resupply_complete',
           shipId,
           amount: 3,
+          magazine: ship.weapons?.magazine ?? null,
         });
       }
     } else {
-      derelict.progressByShip[shipId] = 0;
+      progress = 0;
     }
+    derelict.progressByShip[shipId] = progress;
+
+    ship.resupplyStatus = {
+      state,
+      progress: Math.min(1, progress / requiredTime),
+      timeRemaining: Math.max(0, requiredTime - progress),
+      relSpeed,
+      maxRelSpeed,
+      gap,
+    };
   }
 
   return events;

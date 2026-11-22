@@ -31,6 +31,7 @@ const APP_SHELL_ASSETS = [
   '/js/replay-sector.js',
   '/js/snapshot-delta.js',
   '/js/snapshot-interpolator.js',
+  '/js/quality-manager.js',
   '/js/dreadnought-spec.js',
   '/js/yamato-model-data.js',
   '/js/yamato-mesh.js',

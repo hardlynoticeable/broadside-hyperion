@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
-import { createSnapshotDeltaEncoder, DEFAULT_TRACKED_PATHS } from '../../src/server/snapshot-delta.js';
+import { createSnapshotDeltaEncoder, DEFAULT_TRACKED_PATHS, markWireImmutable } from '../../src/server/snapshot-delta.js';
 import { SnapshotDeltaDecoder } from '../../public/js/snapshot-delta.js';
 
 const DT = 1 / 60;
@@ -201,5 +201,63 @@ describe('snapshot delta encoder/decoder', () => {
     const dyn = new Set(snap.sector.dynamicDebrisChunks.map((c) => c.id));
     expect(snap.sector.debrisChunks.length).toBeGreaterThan(0);
     for (const c of snap.sector.debrisChunks) expect(dyn.has(c.id)).toBe(false);
+  });
+});
+
+describe('encoder identity short-circuit (markWireImmutable)', () => {
+  const makeCounted = () => {
+    const o = { calls: 0, data: { a: 1 } };
+    Object.defineProperty(o, 'toJSON', {
+      enumerable: false,
+      value() {
+        o.calls += 1;
+        return { data: o.data };
+      },
+    });
+    return o;
+  };
+
+  it('does not re-stringify a marked object seen by reference again, and reports it unchanged', () => {
+    const enc = createSnapshotDeltaEncoder({ trackedPaths: ['obj'] });
+    const marked = markWireImmutable(makeCounted());
+    const first = enc.encode({ tick: 1, obj: marked });
+    expect(first.baseSeq).toBeNull();
+    const afterFirst = marked.calls; // loop stringify + full-message stringify
+    expect(afterFirst).toBe(2);
+    const second = enc.encode({ tick: 2, obj: marked });
+    expect(marked.calls).toBe(afterFirst);
+    const msg = JSON.parse(second.deltaJson);
+    expect(msg.unchanged).toEqual(['obj']);
+    expect(msg.snapshot.obj).toBeUndefined();
+    expect(msg.snapshot.tick).toBe(2);
+  });
+
+  it('still detects a change when a new marked object replaces the old one', () => {
+    const enc = createSnapshotDeltaEncoder({ trackedPaths: ['obj'] });
+    enc.encode({ obj: markWireImmutable({ a: 1 }) });
+    const msg = JSON.parse(enc.encode({ obj: markWireImmutable({ a: 2 }) }).deltaJson);
+    expect(msg.unchanged).toEqual([]);
+    expect(msg.snapshot.obj).toEqual({ a: 2 });
+  });
+
+  it('unmarked object mutated in place is not reported unchanged', () => {
+    const enc = createSnapshotDeltaEncoder({ trackedPaths: ['obj'] });
+    const obj = { a: 1 };
+    enc.encode({ obj });
+    obj.a = 2;
+    const msg = JSON.parse(enc.encode({ obj }).deltaJson);
+    expect(msg.unchanged).toEqual([]);
+    expect(msg.snapshot.obj).toEqual({ a: 2 });
+  });
+
+  it('reset() clears identity state so the next encode is full', () => {
+    const enc = createSnapshotDeltaEncoder({ trackedPaths: ['obj'] });
+    const marked = markWireImmutable({ a: 1 });
+    enc.encode({ obj: marked });
+    expect(enc.encode({ obj: marked }).baseSeq).toBe(1);
+    enc.reset();
+    const after = enc.encode({ obj: marked });
+    expect(after.baseSeq).toBeNull();
+    expect(JSON.parse(after.deltaJson).snapshot.obj).toEqual({ a: 1 });
   });
 });

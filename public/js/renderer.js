@@ -92,6 +92,11 @@ export function getPovEyeOffsets(hullClass) {
   return { helm: { x: -1.6, z: 10.3 }, weapons: { x: -2.4, z: 11.2 } };
 }
 
+/** Cap on the WebGL backing-store pixel ratio (fill-rate saver on high-DPI tablets). */
+export const MAX_RENDER_PIXEL_RATIO = 1.5;
+/** Floor for the quality-driven WebGL pixel ratio (the canvas is CSS-stretched below 1). */
+export const MIN_RENDER_PIXEL_RATIO = 0.5;
+
 export const BSG_HULL_RADII ={ corvette: 40, frigate: 60, dreadnought: 90 };
 
 export const RCS_JET_SPECS = {
@@ -537,6 +542,10 @@ const DUST_FLASH_COLOR = 0xffd9a0;
 // Fixed pool of reusable glare sprites for debris_wormhole_enter / debris_wormhole_exit flashes.
 export const DEBRIS_WORMHOLE_FLASH_POOL = 8;
 const DEBRIS_WORMHOLE_FLASH_KEY_CAP = 512;
+const DWF_DIR = new THREE.Vector3();
+const DWF_U = new THREE.Vector3();
+const DWF_V = new THREE.Vector3();
+const DWF_Z = new THREE.Vector3(0, 0, 1);
 // Dreadnought muzzle flashes (laser_fired.turrets at the barrel tip, flak_burst at the side mounts).
 // One shared pool of glare sprites; when full, the oldest active flash is reused. Real dt, never disposed.
 export const MUZZLE_FLASH_POOL = 16;
@@ -732,7 +741,11 @@ export class SpaceRenderer {
     this.canvas = canvas;
     this.width = canvas ? (canvas.width || 1280) : 1280;
     this.height = canvas ? (canvas.height || 720) : 720;
-    this.dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    // Quality hooks (adaptive quality): optional pixel-ratio cap, FX budget scale, backdrop switch.
+    this.qualityPixelRatioCap = null;
+    this.dpr = this._computeRenderPixelRatio();
+    this.fxScale = 1;
+    this.qualityBackdropEnabled = true;
 
     // Simulation & Animation Timers
     this.animTime = 0;
@@ -809,6 +822,12 @@ export class SpaceRenderer {
         this.webglRenderer.toneMappingExposure = 1.2;
         this.webglRenderer.setPixelRatio(this.dpr);
         this.webglRenderer.setSize(this.width, this.height, false);
+        // The baked sky cube lives in GPU memory; rebuild it after a lost context is restored.
+        if (typeof canvas.addEventListener === 'function') {
+          canvas.addEventListener('webglcontextrestored', () => {
+            this.cosmicBackdrop?.invalidateSkyBake?.();
+          });
+        }
       } catch (e) {
         this.webglRenderer = null;
       }
@@ -859,9 +878,7 @@ export class SpaceRenderer {
     if (this.waveMotionFx) this.waveMotionFx.clear();
 
     for (const p of this.particles3D) {
-      if (p && p.mesh) {
-        this.scene.remove(p.mesh);
-      }
+      this._disposeParticle(p);
     }
     this.particles3D = [];
 
@@ -885,11 +902,13 @@ export class SpaceRenderer {
     if (Array.isArray(this.debrisWormholeFlashes)) {
       for (const slot of this.debrisWormholeFlashes) {
         slot.active = false;
+        slot.group.visible = false;
         slot.mesh.visible = false;
         slot.mesh.material.uniforms.uI.value = 0;
       }
     }
     if (this._debrisWormholeFlashKeys) this._debrisWormholeFlashKeys.clear();
+    this._debrisWormholeTransitFx = [];
     // Pooled dreadnought muzzle flashes are hidden and kept for reuse (never disposed here).
     if (Array.isArray(this.muzzleFlashes)) {
       for (const slot of this.muzzleFlashes) {
@@ -959,8 +978,9 @@ export class SpaceRenderer {
     const cz = posPhysics?.z ?? 0;
     const rng = createPrng(hashStr(String(key)));
     const lerp = (range, t) => range[0] + (range[1] - range[0]) * t;
+    const puffCount = this._fxCount(spec.count, Math.max(2, spec.core));
 
-    for (let i = 0; i < spec.count; i++) {
+    for (let i = 0; i < puffCount; i++) {
       const isCore = i < spec.core;
       const theta = rng() * Math.PI * 2;
       const cosPhi = 2 * rng() - 1;
@@ -1023,7 +1043,7 @@ export class SpaceRenderer {
       });
     }
 
-    while (this.dustPuffs.length > DUST_PUFF_CAP) {
+    while (this.dustPuffs.length > this._fxCount(DUST_PUFF_CAP, 50)) {
       this._removeDustPuff(this.dustPuffs.shift());
     }
     return true;
@@ -1129,7 +1149,7 @@ export class SpaceRenderer {
     if (!r || !cam) return;
     const backdrop = this.cosmicBackdrop;
     const canTwoPass = typeof r.clear === 'function' && typeof r.clearDepth === 'function';
-    if (!backdrop || !backdrop.visible || !canTwoPass) {
+    if (!backdrop || !backdrop.visible || !canTwoPass || this.qualityBackdropEnabled === false) {
       r.render(this.scene, cam);
       return;
     }
@@ -1139,6 +1159,8 @@ export class SpaceRenderer {
     r.autoClear = false;
     try {
       r.clear(true, true, true);
+      // One-time bake of the procedural sky into a cube map (idempotent, no-op on fakes).
+      if (typeof backdrop.ensureSkyBaked === 'function') backdrop.ensureSkyBaked(r);
       r.render(backdrop.scene, backdrop.camera);
       r.clearDepth();
       if (this.starfield3d) this.starfield3d.visible = false;
@@ -1661,8 +1683,9 @@ export class SpaceRenderer {
   }
 
   /**
-   * Lazily creates the fixed pool of debris wormhole glare sprites (DEBRIS_WORMHOLE_FLASH_POOL slots).
-   * Slots are added to the scene once and reused; they are never created per event.
+   * Lazily creates the fixed pool of debris wormhole FX slots (DEBRIS_WORMHOLE_FLASH_POOL). Each slot is a
+   * miniature of the ship wormhole effect: glare, infall swirl (entry), ring, and streaks (exit), all in one
+   * group added to the scene once. Nothing is created per event or per frame; nothing is ever disposed.
    *
    * @returns {Array<object>|null} Pool slots, or null when there is no scene.
    */
@@ -1670,19 +1693,84 @@ export class SpaceRenderer {
     if (!this.scene) return null;
     if (!Array.isArray(this.debrisWormholeFlashes)) {
       this.debrisWormholeFlashes = [];
+      if (!this._debrisWormholeRingGeo) this._debrisWormholeRingGeo = new THREE.TorusGeometry(1, 0.04, 6, 40);
       for (let i = 0; i < DEBRIS_WORMHOLE_FLASH_POOL; i++) {
+        let seed = (i + 1) * 2654435761 % 4294967296;
+        const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+        const group = new THREE.Group();
+        group.name = 'debrisWormholeFx';
+        group.visible = false;
+
         const mesh = this._makeWormholeGlare(0xbfd8ff);
-        this.scene.add(mesh);
-        this.debrisWormholeFlashes.push({ mesh, age: 0, life: 0, size: 0, active: false, startedAt: 0 });
+        group.add(mesh);
+
+        const SW = 24;
+        const swirlPos = new Float32Array(SW * 3);
+        const swirlGeo = new THREE.BufferGeometry();
+        swirlGeo.setAttribute('position', new THREE.BufferAttribute(swirlPos, 3));
+        const swirlMat = new THREE.PointsMaterial({
+          color: 0xc4b5fd, size: 5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        const swirl = new THREE.Points(swirlGeo, swirlMat);
+        swirl.frustumCulled = false;
+        const swirlGroup = new THREE.Group();
+        swirlGroup.rotation.x = Math.PI / 3;
+        swirlGroup.add(swirl);
+        group.add(swirlGroup);
+        const r0 = new Float32Array(SW), a0 = new Float32Array(SW), spd = new Float32Array(SW), hh = new Float32Array(SW);
+        for (let k = 0; k < SW; k++) {
+          r0[k] = 30 + rnd() * 60;
+          a0[k] = rnd() * Math.PI * 2;
+          spd[k] = 0.6 + rnd() * 0.6;
+          hh[k] = (rnd() * 2 - 1) * 8;
+        }
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xe9d5ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(this._debrisWormholeRingGeo, ringMat);
+        ring.frustumCulled = false;
+        ring.visible = false;
+        group.add(ring);
+
+        const NS = 12;
+        const streakPos = new Float32Array(NS * 6);
+        const streakGeo = new THREE.BufferGeometry();
+        streakGeo.setAttribute('position', new THREE.BufferAttribute(streakPos, 3));
+        const streakMat = new THREE.LineBasicMaterial({
+          color: 0xdbeafe, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        const streaks = new THREE.LineSegments(streakGeo, streakMat);
+        streaks.frustumCulled = false;
+        streaks.visible = false;
+        group.add(streaks);
+        const sSpread = new Float32Array(NS), sAz = new Float32Array(NS), sSpeed = new Float32Array(NS), sLen = new Float32Array(NS);
+        for (let k = 0; k < NS; k++) {
+          sSpread[k] = rnd() * 0.4;
+          sAz[k] = rnd() * Math.PI * 2;
+          sSpeed[k] = 300 + rnd() * 600;
+          sLen[k] = 60 + rnd() * 140;
+        }
+
+        this.scene.add(group);
+        this.debrisWormholeFlashes.push({
+          group, mesh, swirl, swirlGroup, ring, streaks,
+          swirlPos, streakPos, r0, a0, spd, hh, sSpread, sAz, sSpeed, sLen,
+          sDir: new Float32Array(NS * 3),
+          active: false, kind: 'enter', age: 0, life: 0, size: 0, ringMax: 0, transitId: null,
+        });
       }
     }
     if (!this._debrisWormholeFlashKeys) this._debrisWormholeFlashKeys = new Set();
+    if (!Array.isArray(this._debrisWormholeTransitFx)) this._debrisWormholeTransitFx = [];
+    if (!Array.isArray(this._wormholeExitGlows)) this._wormholeExitGlows = [];
     return this.debrisWormholeFlashes;
   }
 
   /**
-   * Spawns a glare flash for a debris wormhole enter (at the entry well) or exit (at the chunk's exit position).
-   * Deduplicated by `${type}:${transitId}`. Uses an idle pool slot, or steals the oldest active one.
+   * Spawns the miniature wormhole effect for a debris wormhole enter (glare at the chunk's vanish point,
+   * infall swirl + ring at the well) or exit (glare, ring and streaks at the exit point). Deduplicated by
+   * `${type}:${transitId}`. Uses an idle pool slot, or steals the oldest active one.
    *
    * @param {object} ev - debris_wormhole_enter or debris_wormhole_exit event.
    * @returns {object|null} The pool slot used, or null when skipped.
@@ -1691,8 +1779,8 @@ export class SpaceRenderer {
     const pool = this._ensureDebrisWormholeFlashPool();
     if (!pool || !ev) return null;
     const isEnter = ev.type === 'debris_wormhole_enter';
-    const p = isEnter ? (ev.wellPos ?? ev.pos) : ev.pos;
-    if (!p) return null;
+    const base = isEnter ? (ev.wellPos ?? ev.pos) : ev.pos;
+    if (!base) return null;
 
     const key = `${ev.type}:${ev.transitId}`;
     if (this._debrisWormholeFlashKeys.has(key)) return null;
@@ -1705,44 +1793,153 @@ export class SpaceRenderer {
       for (const s of pool) if (s.age > slot.age) slot = s;
     }
 
-    const tint = isEnter ? 0xbfd8ff : 0xffe2b0;
-    slot.life = isEnter ? 0.55 : 0.7;
-    slot.size = Math.min(260, Math.max(40, (ev.radius || 12) * 6));
-    slot.mesh.material.uniforms.uTint.value.setHex(tint);
-    slot.mesh.position.set(p.x, -p.y, p.z);
-    slot.mesh.visible = true;
-    slot.mesh.material.uniforms.uI.value = 0;
+    const radius = ev.radius || 12;
+    slot.kind = isEnter ? 'enter' : 'exit';
+    slot.transitId = ev.transitId;
     slot.age = 0;
-    slot.startedAt = 0;
+    slot.size = Math.min(600, Math.max(50, radius * 8));
+    slot.mesh.material.uniforms.uTint.value.setHex(isEnter ? 0xbfd8ff : 0xffe2b0);
+    slot.mesh.material.uniforms.uI.value = 0;
+    slot.mesh.visible = false;
+    slot.group.position.set(base.x || 0, -(base.y || 0), base.z || 0);
+    slot.group.visible = true;
+
+    if (isEnter) {
+      slot.life = 1.0;
+      slot.ringMax = 120 + radius * 3;
+      if (ev.wellPos && ev.pos) {
+        slot.mesh.position.set((ev.pos.x || 0) - (ev.wellPos.x || 0), -((ev.pos.y || 0) - (ev.wellPos.y || 0)), (ev.pos.z || 0) - (ev.wellPos.z || 0));
+      } else {
+        slot.mesh.position.set(0, 0, 0);
+      }
+      slot.swirlGroup.visible = true;
+      slot.streaks.visible = false;
+      slot.ring.quaternion.identity();
+      slot.ring.visible = false;
+    } else {
+      slot.life = 0.9;
+      slot.ringMax = 150 + radius * 4;
+      slot.mesh.position.set(0, 0, 0);
+      slot.swirlGroup.visible = false;
+      const d = ev.exitDir;
+      DWF_DIR.set(d?.x || 0, -(d?.y || 0), d?.z || 0);
+      if (DWF_DIR.lengthSq() < 1e-9) DWF_DIR.set(1, 0, 0);
+      DWF_DIR.normalize();
+      slot.ring.quaternion.setFromUnitVectors(DWF_Z, DWF_DIR);
+      slot.ring.visible = false;
+      // Orthonormal basis perpendicular to the exit direction, then a fixed cone of streak directions.
+      if (Math.abs(DWF_DIR.y) < 0.9) DWF_U.set(0, 1, 0); else DWF_U.set(1, 0, 0);
+      DWF_V.crossVectors(DWF_DIR, DWF_U).normalize();
+      DWF_U.crossVectors(DWF_V, DWF_DIR).normalize();
+      for (let k = 0; k < 12; k++) {
+        const cs = Math.cos(slot.sSpread[k]);
+        const sn = Math.sin(slot.sSpread[k]);
+        const ca = Math.cos(slot.sAz[k]) * sn;
+        const sa = Math.sin(slot.sAz[k]) * sn;
+        slot.sDir[k * 3] = DWF_DIR.x * cs + DWF_U.x * ca + DWF_V.x * sa;
+        slot.sDir[k * 3 + 1] = DWF_DIR.y * cs + DWF_U.y * ca + DWF_V.y * sa;
+        slot.sDir[k * 3 + 2] = DWF_DIR.z * cs + DWF_U.z * ca + DWF_V.z * sa;
+      }
+      slot.streaks.visible = true;
+      slot.streakPos.fill(0);
+      slot.streaks.geometry.attributes.position.needsUpdate = true;
+      slot.streaks.material.opacity = 1;
+    }
     slot.active = true;
+
+    // Well vortex bookkeeping (faint glow while a chunk is in transit, after-glow once it leaves).
+    const tr = this._debrisWormholeTransitFx;
+    if (isEnter) {
+      tr.push({ transitId: ev.transitId, entryWellId: ev.wellId, exitWellId: ev.exitWellId, age: 0 });
+      if (tr.length > 16) tr.shift();
+    } else {
+      for (let i = tr.length - 1; i >= 0; i--) if (tr[i].transitId === ev.transitId) tr.splice(i, 1);
+      if (ev.wellId !== undefined && ev.wellId !== null) {
+        this._wormholeExitGlows.push({ wellId: ev.wellId, age: 0, peak: 0.35 });
+        if (this._wormholeExitGlows.length > 8) this._wormholeExitGlows.shift();
+      }
+    }
     return slot;
   }
 
   /**
-   * Advances the pooled debris wormhole flashes: attack/decay envelope, camera-facing scale,
-   * and hides slots whose life has elapsed. Allocation-free per frame.
+   * Advances the pooled debris wormhole FX: glare envelope (holds at peak through the interpolation delay),
+   * entry swirl, ring, exit streaks. Allocation-free per frame.
    *
    * @param {number} dt - Real frame time in seconds (not slow-mo scaled).
    */
   _updateDebrisWormholeFlashes(dt) {
+    const tr = this._debrisWormholeTransitFx;
+    if (Array.isArray(tr)) {
+      for (let i = tr.length - 1; i >= 0; i--) {
+        tr[i].age += dt;
+        if (tr[i].age > 5.5) tr.splice(i, 1);
+      }
+    }
     const pool = this.debrisWormholeFlashes;
     if (!Array.isArray(pool)) return;
+    const GL = 0.7;
     for (const slot of pool) {
       if (!slot.active) continue;
       slot.age += dt;
-      const t = slot.age / slot.life;
+      const age = slot.age;
       const u = slot.mesh.material.uniforms;
-      if (t >= 1) {
+      if (age >= slot.life) {
         slot.active = false;
+        slot.group.visible = false;
         slot.mesh.visible = false;
         u.uI.value = 0;
         continue;
       }
-      const envelope = Math.min(1, slot.age / 0.06) * Math.pow(1 - t, 2);
-      u.uI.value = envelope * 1.4;
-      const s = slot.size * (0.7 + 0.5 * t);
+      // Glare
+      let env;
+      if (age >= GL) env = 0;
+      else if (age < 0.25) env = Math.min(1, age / 0.05);
+      else { const f = 1 - (age - 0.25) / (GL - 0.25); env = f > 0 ? f * f : 0; }
+      u.uI.value = env * 1.4;
+      slot.mesh.visible = u.uI.value > 0.01;
+      const s = slot.size * (0.8 + 0.3 * age / GL);
       slot.mesh.scale.set(s, s, 1);
       if (this.camera3d) slot.mesh.quaternion.copy(this.camera3d.quaternion);
+
+      // Ring
+      const ur = age / 0.7;
+      if (ur > 0 && ur < 1) {
+        const e = 1 - (1 - ur) * (1 - ur);
+        slot.ring.visible = true;
+        slot.ring.scale.setScalar(Math.max(0.001, 20 + (slot.ringMax - 20) * e));
+        slot.ring.material.opacity = 0.6 * (1 - ur);
+        if (slot.kind === 'enter' && this.camera3d) slot.ring.quaternion.copy(this.camera3d.quaternion);
+      } else {
+        slot.ring.visible = false;
+      }
+
+      if (slot.kind === 'enter') {
+        const pos = slot.swirlPos;
+        for (let i = 0; i < 24; i++) {
+          const q = Math.min(1, age * slot.spd[i]);
+          const rem = 1 - q;
+          const rr = slot.r0[i] * rem * Math.sqrt(rem) + 2;
+          const ang = slot.a0[i] + age * (2 + 40 / (rr + 10));
+          pos[i * 3] = Math.cos(ang) * rr;
+          pos[i * 3 + 1] = Math.sin(ang) * rr;
+          pos[i * 3 + 2] = slot.hh[i] * rr / slot.r0[i];
+        }
+        slot.swirl.geometry.attributes.position.needsUpdate = true;
+        const t = age / slot.life;
+        slot.swirl.material.opacity = Math.max(0, 1 - t * t * t);
+      } else {
+        const sp = slot.streakPos;
+        for (let k = 0; k < 12; k++) {
+          const head = slot.sSpeed[k] * age;
+          const tail = Math.max(0, head - slot.sLen[k]);
+          const dx = slot.sDir[k * 3], dy = slot.sDir[k * 3 + 1], dz = slot.sDir[k * 3 + 2];
+          sp[k * 6] = dx * tail; sp[k * 6 + 1] = dy * tail; sp[k * 6 + 2] = dz * tail;
+          sp[k * 6 + 3] = dx * head; sp[k * 6 + 4] = dy * head; sp[k * 6 + 5] = dz * head;
+        }
+        slot.streaks.geometry.attributes.position.needsUpdate = true;
+        slot.streaks.material.opacity = Math.max(0, 1 - age / slot.life);
+      }
     }
   }
 
@@ -1920,7 +2117,8 @@ export class SpaceRenderer {
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
-        const pMesh = new THREE.Mesh(new THREE.OctahedronGeometry(size), mat);
+        const pMesh = new THREE.Mesh(this._getSparkGeometries().octa, mat);
+        pMesh.scale.setScalar(size);
         pMesh.position.set(o.x, o.y, o.z);
         const spd = 60 + Math.random() * 120;
         const theta = Math.random() * Math.PI * 2;
@@ -2264,7 +2462,15 @@ export class SpaceRenderer {
       bump(wh.exitWellId, ramp * (0.4 + 0.6 * prog * prog));
     }
     for (const g of this._wormholeExitGlows) {
-      bump(g.wellId, Math.pow(Math.max(0, 1 - g.age / 2.2), 1.5));
+      bump(g.wellId, (g.peak ?? 1) * Math.pow(Math.max(0, 1 - g.age / 2.2), 1.5));
+    }
+    if (Array.isArray(this._debrisWormholeTransitFx)) {
+      for (const d of this._debrisWormholeTransitFx) {
+        const ramp = Math.min(1, d.age / 0.35);
+        const p = Math.min(1, d.age / 4.5);
+        bump(d.entryWellId, ramp * (0.22 + 0.13 * Math.exp(-d.age * 1.2)));
+        bump(d.exitWellId, ramp * (0.10 + 0.22 * p * p));
+      }
     }
     for (const mesh of this.wellMeshes.values()) {
       const vortex = mesh.userData?.vortex;
@@ -2521,6 +2727,77 @@ export class SpaceRenderer {
   }
 
   /**
+   * Render pixel ratio: min(MAX_RENDER_PIXEL_RATIO, devicePixelRatio), further capped by the quality
+   * manager when set, and never below MIN_RENDER_PIXEL_RATIO.
+   * @returns {number}
+   */
+  _computeRenderPixelRatio() {
+    const deviceRatio = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
+    let ratio = Math.min(MAX_RENDER_PIXEL_RATIO, deviceRatio || 1);
+    const cap = this.qualityPixelRatioCap;
+    if (Number.isFinite(cap) && cap > 0) ratio = Math.min(ratio, cap);
+    return Math.max(MIN_RENDER_PIXEL_RATIO, ratio);
+  }
+
+  /**
+   * Applies a quality pixel-ratio cap (null or invalid = no cap) to the WebGL buffer live.
+   * @param {number|null} cap
+   * @returns {boolean} true when the applied ratio changed
+   */
+  setQualityPixelRatio(cap) {
+    this.qualityPixelRatioCap = Number.isFinite(cap) && cap > 0 ? cap : null;
+    const next = this._computeRenderPixelRatio();
+    if (next === this.dpr) return false;
+    this.dpr = next;
+    if (this.webglRenderer) {
+      this.webglRenderer.setPixelRatio(this.dpr);
+      this.webglRenderer.setSize(this.width, this.height, false);
+    }
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setPixelRatio(this.dpr);
+    }
+    return true;
+  }
+
+  /**
+   * Scales the optional FX budgets (sparks, dust, explosions, nebula puffs). 1 = full, unchanged counts.
+   * @param {number} scale
+   */
+  setFxScale(scale) {
+    const s = Number.isFinite(scale) ? scale : 1;
+    this.fxScale = Math.min(1, Math.max(0.1, s));
+  }
+
+  /**
+   * Scaled count for an FX budget: max(min, round(base * fxScale)). At fxScale 1 this returns base
+   * (or min when base is below it).
+   * @param {number} base
+   * @param {number} [min=1]
+   * @returns {number}
+   */
+  _fxCount(base, min = 1) {
+    return Math.max(min, Math.round(base * (this.fxScale ?? 1)));
+  }
+
+  /**
+   * Shows or hides the cosmic backdrop at render time (the quality setting wins over setVisible).
+   * @param {boolean} enabled
+   */
+  setBackdropEnabled(enabled) {
+    this.qualityBackdropEnabled = enabled !== false;
+  }
+
+  /**
+   * Applies all quality settings in one call.
+   * @param {{ pixelRatio?: number|null, fxScale?: number, backdropEnabled?: boolean }} settings
+   */
+  applyQualitySettings({ pixelRatio, fxScale, backdropEnabled } = {}) {
+    this.setQualityPixelRatio(pixelRatio);
+    this.setFxScale(fxScale);
+    this.setBackdropEnabled(backdropEnabled);
+  }
+
+  /**
    * Resizes canvas buffer and updates perspective camera aspect.
    */
   resize() {
@@ -2528,7 +2805,7 @@ export class SpaceRenderer {
     const rect = this.canvas.parentElement?.getBoundingClientRect() || (this.canvas.getBoundingClientRect ? this.canvas.getBoundingClientRect() : {});
     this.width = Math.max(1, Math.floor(rect.width || (typeof window !== 'undefined' ? window.innerWidth : 800)));
     this.height = Math.max(1, Math.floor(rect.height || (typeof window !== 'undefined' ? window.innerHeight - 54 : 600)));
-    this.dpr = (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1;
+    this.dpr = this._computeRenderPixelRatio();
 
     if (this.camera3d) {
       this.camera3d.aspect = this.width / this.height;
@@ -2544,8 +2821,10 @@ export class SpaceRenderer {
         this.canvas.height = this.height;
       }
       if (this.ctx && this.ctx.setTransform && this.ctx.scale) {
+        // 2D fallback keeps its original scale (not affected by the quality cap)
+        const fallbackDpr = Math.min(MAX_RENDER_PIXEL_RATIO, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
         this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-        this.ctx.scale(this.dpr, this.dpr);
+        this.ctx.scale(fallbackDpr, fallbackDpr);
       }
     }
     if (this.cosmicBackdrop) {
@@ -4971,7 +5250,7 @@ export class SpaceRenderer {
     group.userData.forceFlash = 0.25;
     group.userData.flare = 1;
     group.userData.sinceSurge = 0;
-    for (let i = 0; i < 20; i++) this._spawnNebulaBolt(group, 'long');
+    for (let i = 0; i < this._fxCount(20, 6); i++) this._spawnNebulaBolt(group, 'long');
   }
 
   /**
@@ -5015,7 +5294,7 @@ export class SpaceRenderer {
       ud.flare = Math.max(0, ud.flare - dt / 0.6);
       const boost = 1 + 0.6 * warn + 1.2 * ud.flare;
       ud.sinceSurge += dt;
-      ud.boltAcc += getNebulaBoltRate(warn, ud.sinceSurge) * dt;
+      ud.boltAcc += getNebulaBoltRate(warn, ud.sinceSurge) * dt * Math.max(0.35, this.fxScale ?? 1);
       while (ud.boltAcc >= 1) {
         ud.boltAcc -= 1;
         if (!this._spawnNebulaBolt(group, ud.sinceSurge < 1.8 || ud.boltRng() < 0.15 ? 'long' : 'short')) { ud.boltAcc = 0; break; }
@@ -5030,9 +5309,14 @@ export class SpaceRenderer {
         c.kick = Math.max(0, c.kick - dt / 0.15);
         return forced ? 1 : Math.max(computeNebulaCellFlash(i, t, warn), c.kick);
       });
-      for (const p of ud.puffs) {
+      // FX budget: the core puff (index 0) always shows; distributed puffs past the budget are hidden.
+      const keepPuffs = this._fxCount(24, 6);
+      for (let j = 0; j < ud.puffs.length; j++) {
+        const p = ud.puffs[j];
         p.sprite.material.rotation = p.baseRotation + swirlOffset + Math.sin(ud.swirlAge * p.wobbleSpeed) * p.wobbleAmp * p.wobbleDir;
         p.lit = Math.max(0, p.lit - dt / 0.18);
+        p.sprite.visible = p.isCore || j <= keepPuffs;
+        if (!p.sprite.visible) continue;
         const f = Math.min(1, Math.max(cellFlash[p.cell], p.lit));
         p.sprite.material.opacity = Math.min(0.7, p.baseOpacity * boost * (1 + f) + (p.isCore ? 0.08 * lit : 0));
         p.sprite.material.color.copy(p.baseColor)
@@ -5097,31 +5381,13 @@ export class SpaceRenderer {
         const dRng = createPrng(dSeed);
 
         // 1. Twisted structural girder/hull plate
-        const debrisSkin = getDebrisSkinBitmaps();
-        const armorSkin = getArmorPlateSkinBitmaps();
-        const girderMat = new THREE.MeshStandardMaterial({
-          color: 0xd8e2ee,
-          map: debrisSkin.map,
-          bumpMap: debrisSkin.bumpMap,
-          bumpScale: 0.85,
-          roughnessMap: debrisSkin.roughnessMap,
-          roughness: 0.82,
-          metalness: 0.55,
-        });
+        // Girder and armor materials are shared by every field chunk (never disposed per chunk).
+        const { girderMat, armorMat } = this._getDebrisChunkMaterials();
         const girder = new THREE.Mesh(new THREE.BoxGeometry(cr * 1.6, cr * 0.45, cr * 0.25), girderMat);
         girder.rotation.set((dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6);
         group.add(girder);
 
         // 2. Angled armor fragment
-        const armorMat = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          map: armorSkin.map,
-          bumpMap: armorSkin.bumpMap,
-          bumpScale: 0.8,
-          roughnessMap: armorSkin.roughnessMap,
-          roughness: 0.65,
-          metalness: 0.7,
-        });
         const fragment = new THREE.Mesh(new THREE.BoxGeometry(cr * 1.0, cr * 0.8, cr * 0.35), armorMat);
         fragment.position.set((dRng() - 0.5) * cr * 0.4, (dRng() - 0.5) * cr * 0.4, cr * 0.2);
         fragment.rotation.set(dRng() * 0.8, dRng() * 0.8, dRng() * 0.8);
@@ -5152,9 +5418,41 @@ export class SpaceRenderer {
         if (mesh.userData?.rock) {
           mesh.geometry?.dispose();
           mesh.material?.dispose();
+        } else {
+          // Field chunks own their geometries (sized per chunk); their materials are shared.
+          mesh.traverse((child) => {
+            if (child.isMesh) child.geometry?.dispose?.();
+          });
         }
       }
     }
+  }
+
+  /** Lazily builds the girder and armor materials shared by every debris-field chunk. */
+  _getDebrisChunkMaterials() {
+    if (!this._debrisGirderMat) {
+      const debrisSkin = getDebrisSkinBitmaps();
+      const armorSkin = getArmorPlateSkinBitmaps();
+      this._debrisGirderMat = new THREE.MeshStandardMaterial({
+        color: 0xd8e2ee,
+        map: debrisSkin.map,
+        bumpMap: debrisSkin.bumpMap,
+        bumpScale: 0.85,
+        roughnessMap: debrisSkin.roughnessMap,
+        roughness: 0.82,
+        metalness: 0.55,
+      });
+      this._debrisArmorMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        map: armorSkin.map,
+        bumpMap: armorSkin.bumpMap,
+        bumpScale: 0.8,
+        roughnessMap: armorSkin.roughnessMap,
+        roughness: 0.65,
+        metalness: 0.7,
+      });
+    }
+    return { girderMat: this._debrisGirderMat, armorMat: this._debrisArmorMat };
   }
 
   /**
@@ -5816,24 +6114,11 @@ export class SpaceRenderer {
           // extending FORWARD along +X (velocity) so it never covers the turret.
           const group = new THREE.Group();
           const offsets = turretBarrelOffsets(proj.turretId);
-          const coreGeo = new THREE.CylinderGeometry(TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_LEN, 6);
-          coreGeo.rotateZ(Math.PI / 2);
-          coreGeo.translate(TURRET_STREAK_CORE_LEN / 2, 0, 0);
-          const glowGeo = new THREE.CylinderGeometry(TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_LEN, 8);
-          glowGeo.rotateZ(Math.PI / 2);
-          glowGeo.translate(TURRET_STREAK_GLOW_LEN / 2, 0, 0);
-          const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-          const glowMat = new THREE.MeshBasicMaterial({
-            color: 0x38bdf8,
-            transparent: true,
-            opacity: 0.55,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
+          const streak = this._getProjectileAssets().turretStreak();
           for (const off of offsets) {
-            const core = new THREE.Mesh(coreGeo, coreMat);
+            const core = new THREE.Mesh(streak.coreGeo, streak.coreMat);
             core.position.y = off;
-            const glow = new THREE.Mesh(glowGeo, glowMat);
+            const glow = new THREE.Mesh(streak.glowGeo, streak.glowMat);
             glow.position.y = off;
             group.add(core, glow);
           }
@@ -5841,57 +6126,21 @@ export class SpaceRenderer {
           mesh = group;
         } else if (proj.type === 'laser') {
           const group = new THREE.Group();
-          const coreGeo = new THREE.CylinderGeometry(1.0, 1.0, 28, 8);
-          coreGeo.rotateZ(Math.PI / 2);
-          const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-          const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-          group.add(coreMesh);
-
-          const glowGeo = new THREE.CylinderGeometry(2.5, 2.5, 32, 8);
-          glowGeo.rotateZ(Math.PI / 2);
-          const glowMat = new THREE.MeshBasicMaterial({
-            color: 0x38bdf8,
-            transparent: true,
-            opacity: 0.65,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          const glowMesh = new THREE.Mesh(glowGeo, glowMat);
-          group.add(glowMesh);
+          const laser = this._getProjectileAssets().laser();
+          group.add(new THREE.Mesh(laser.coreGeo, laser.coreMat));
+          group.add(new THREE.Mesh(laser.glowGeo, laser.glowMat));
           mesh = group;
         } else if (proj.type === 'railgun') {
           const group = new THREE.Group();
           const isMainGun = proj.mainGun === true;
           const radius = isMainGun ? 9 : (proj.radius || 6);
+          const slug = this._getProjectileAssets().railgun(isMainGun, radius);
 
           // High-density spherical core (Wave Motion Gun slug: blue-white)
-          const coreGeo = new THREE.SphereGeometry(radius, 16, 16);
-          const coreMat = new THREE.MeshBasicMaterial({ color: isMainGun ? 0xeaf6ff : 0xc084fc });
-          const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-          group.add(coreMesh);
-
+          group.add(new THREE.Mesh(slug.coreGeo, slug.coreMat));
           // Outer plasma halo sphere
-          const haloGeo = new THREE.SphereGeometry(radius * (isMainGun ? 2.0 : 1.45), 16, 16);
-          const haloMat = new THREE.MeshBasicMaterial({
-            color: isMainGun ? 0x38bdf8 : 0x818cf8,
-            transparent: true,
-            opacity: isMainGun ? 0.6 : 0.5,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-          group.add(haloMesh);
-
-          if (isMainGun) {
-            const outerMat = new THREE.MeshBasicMaterial({
-              color: 0x0ea5e9,
-              transparent: true,
-              opacity: 0.25,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            });
-            group.add(new THREE.Mesh(new THREE.SphereGeometry(radius * 3.4, 16, 16), outerMat));
-          }
+          group.add(new THREE.Mesh(slug.haloGeo, slug.haloMat));
+          if (slug.outerGeo) group.add(new THREE.Mesh(slug.outerGeo, slug.outerMat));
 
           mesh = group;
         } else if (proj.type === 'torpedo') {
@@ -5963,6 +6212,97 @@ export class SpaceRenderer {
 
     // One uTime step per call for every shared flare material (never per torpedo).
     if (this._photonTorpedoAssets) this._photonTorpedoAssets.advance(dt);
+  }
+
+  /**
+   * Shared geometries and materials for laser, turret-streak and railgun projectiles. Built lazily, keyed
+   * by the projectile's variant (railgun by `${isMainGun}:${radius}`), and never disposed on prune or in
+   * clearEffects3D, so every projectile of one kind reuses the same GPU resources.
+   */
+  _getProjectileAssets() {
+    if (this._projectileAssets) return this._projectileAssets;
+    let turret = null;
+    let laser = null;
+    const railgunCache = new Map();
+    this._projectileAssets = {
+      turretStreak() {
+        if (!turret) {
+          const coreGeo = new THREE.CylinderGeometry(TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_LEN, 6);
+          coreGeo.rotateZ(Math.PI / 2);
+          coreGeo.translate(TURRET_STREAK_CORE_LEN / 2, 0, 0);
+          const glowGeo = new THREE.CylinderGeometry(TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_LEN, 8);
+          glowGeo.rotateZ(Math.PI / 2);
+          glowGeo.translate(TURRET_STREAK_GLOW_LEN / 2, 0, 0);
+          turret = {
+            coreGeo,
+            glowGeo,
+            coreMat: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+            glowMat: new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.55,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          };
+        }
+        return turret;
+      },
+      laser() {
+        if (!laser) {
+          const coreGeo = new THREE.CylinderGeometry(1.0, 1.0, 28, 8);
+          coreGeo.rotateZ(Math.PI / 2);
+          const glowGeo = new THREE.CylinderGeometry(2.5, 2.5, 32, 8);
+          glowGeo.rotateZ(Math.PI / 2);
+          laser = {
+            coreGeo,
+            glowGeo,
+            coreMat: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+            glowMat: new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.65,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          };
+        }
+        return laser;
+      },
+      railgun(isMainGun, radius) {
+        const key = `${isMainGun}:${radius}`;
+        let set = railgunCache.get(key);
+        if (!set) {
+          set = {
+            coreGeo: new THREE.SphereGeometry(radius, 16, 16),
+            coreMat: new THREE.MeshBasicMaterial({ color: isMainGun ? 0xeaf6ff : 0xc084fc }),
+            haloGeo: new THREE.SphereGeometry(radius * (isMainGun ? 2.0 : 1.45), 16, 16),
+            haloMat: new THREE.MeshBasicMaterial({
+              color: isMainGun ? 0x38bdf8 : 0x818cf8,
+              transparent: true,
+              opacity: isMainGun ? 0.6 : 0.5,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+            outerGeo: null,
+            outerMat: null,
+          };
+          if (isMainGun) {
+            set.outerGeo = new THREE.SphereGeometry(radius * 3.4, 16, 16);
+            set.outerMat = new THREE.MeshBasicMaterial({
+              color: 0x0ea5e9,
+              transparent: true,
+              opacity: 0.25,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+          }
+          railgunCache.set(key, set);
+        }
+        return set;
+      },
+    };
+    return this._projectileAssets;
   }
 
   /**
@@ -6068,7 +6408,7 @@ export class SpaceRenderer {
     const CLIMAX_T = 1.6;
 
     // Cap concurrent explosions
-    while (this.explosions3D.length >= 4) {
+    while (this.explosions3D.length >= this._fxCount(4, 1)) {
       this.disposeExplosion3D(this.explosions3D.shift());
     }
 
@@ -6108,7 +6448,7 @@ export class SpaceRenderer {
 
     // 1b. Turbulent fireball puffs
     const puffs = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < this._fxCount(10, 3); i++) {
       const mesh = addSphere(0xffe9a8, 0.55);
       const off = randInSphere(30 * scale);
       mesh.position.set(off.x, off.y, off.z);
@@ -6184,7 +6524,7 @@ export class SpaceRenderer {
 
     // 8. 48 tumbling wreckage shards, hull chunks and embers (half launch at the climax)
     const debrisSkin = getDebrisSkinBitmaps();
-    const FRAG_COUNT = 48;
+    const FRAG_COUNT = 2 * this._fxCount(24, 6);
     const fragments = [];
     for (let i = 0; i < FRAG_COUNT; i++) {
       const secondWave = i >= FRAG_COUNT / 2;
@@ -6512,6 +6852,12 @@ export class SpaceRenderer {
         const flakMountOrigins = ev.type === 'flak_burst' ? this.spawnFlakMountMuzzleFlashes(ev) : [];
 
         if (hitEventTypes.includes(ev.type)) {
+          // The same events array is re-processed on every animation frame until the next snapshot;
+          // each event object spawns its sparks exactly once.
+          if (!this._sparkEventSeen) this._sparkEventSeen = new WeakSet();
+          if (this._sparkEventSeen.has(ev)) continue;
+          this._sparkEventSeen.add(ev);
+
           let count = 8;
           let colors = [0xfbbf24, 0xf97316];
           let minSpd = 60;
@@ -6581,6 +6927,7 @@ export class SpaceRenderer {
             maxLife = 0.8;
           }
 
+          count = this._fxCount(count, 2);
           const px = ev.pos?.x ?? 0;
           const py = -(ev.pos?.y ?? 0);
           const pz = ev.pos?.z ?? 0;
@@ -6588,13 +6935,16 @@ export class SpaceRenderer {
           for (let p = 0; p < count; p++) {
             const color = colors[p % colors.length];
             const size = 1.0 + Math.random() * 2.0;
+            // Shared unit geometry scaled to size (the same visual size as a per-particle geometry).
+            // Only the material is per particle, because its opacity fades.
+            const sparkGeos = this._getSparkGeometries();
             let geo;
             let mat;
             if (particleType === 'chunk') {
-              geo = new THREE.BoxGeometry(size, size, size);
+              geo = sparkGeos.box;
               mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
             } else {
-              geo = new THREE.OctahedronGeometry(size);
+              geo = sparkGeos.octa;
               mat = new THREE.MeshBasicMaterial({
                 color,
                 transparent: true,
@@ -6604,6 +6954,7 @@ export class SpaceRenderer {
               });
             }
             const pMesh = new THREE.Mesh(geo, mat);
+            pMesh.scale.setScalar(size);
             pMesh.position.set(px, py, pz);
 
             const spd = minSpd + Math.random() * (maxSpd - minSpd);
@@ -6629,11 +6980,9 @@ export class SpaceRenderer {
           }
 
           // Cap active 3D particles at 150
-          while (this.particles3D.length > 150) {
+          while (this.particles3D.length > this._fxCount(150, 30)) {
             const oldest = this.particles3D.shift();
-            if (oldest && oldest.mesh) {
-              this.scene.remove(oldest.mesh);
-            }
+            this._disposeParticle(oldest);
           }
 
           // 2D fallback particles
@@ -6679,7 +7028,7 @@ export class SpaceRenderer {
     for (const p of this.particles3D) {
       p.life += effDt;
       if (p.life >= p.maxLife) {
-        if (p.mesh) this.scene.remove(p.mesh);
+        this._disposeParticle(p);
         continue;
       }
       p.mesh.position.x += p.vx * effDt;
@@ -6695,6 +7044,25 @@ export class SpaceRenderer {
       activeParticles.push(p);
     }
     this.particles3D = activeParticles;
+  }
+
+  /**
+   * Lazily builds the shared unit spark geometries (scaled per particle). Never disposed:
+   * particles dispose only their own material.
+   */
+  _getSparkGeometries() {
+    if (!this._sparkGeoOcta) {
+      this._sparkGeoOcta = new THREE.OctahedronGeometry(1);
+      this._sparkGeoBox = new THREE.BoxGeometry(1, 1, 1);
+    }
+    return { octa: this._sparkGeoOcta, box: this._sparkGeoBox };
+  }
+
+  /** Removes a 3D particle from the scene and disposes its own material (shared geometry is kept). */
+  _disposeParticle(p) {
+    if (!p || !p.mesh) return;
+    this.scene.remove(p.mesh);
+    p.mesh.material?.dispose?.();
   }
 
   /**
@@ -6791,7 +7159,9 @@ export class SpaceRenderer {
     this.updateWarpStreaks3D(myShip, cameraMode, dt);
     if (this.cosmicBackdrop) {
       this.cosmicBackdrop.setViewMode(cameraMode === 'spectator' ? 'spectator' : 'horizon');
-      this.cosmicBackdrop.update(snapshot.slowMoActive ? dt * 0.25 : dt);
+      if (this.qualityBackdropEnabled !== false) {
+        this.cosmicBackdrop.update(snapshot.slowMoActive ? dt * 0.25 : dt);
+      }
     }
     this.updateWormholeOverlay(myShip, cameraMode, dt);
     this.syncWormholeFx3D(dt, Boolean(snapshot.slowMoActive));
@@ -7604,7 +7974,9 @@ export class SpaceRenderer {
   drawMunitionsDerelict(ctx, derelict, ships) {
     const dx = derelict.pos?.x ?? derelict.x ?? 0;
     const dy = derelict.pos?.y ?? derelict.y ?? 0;
-    const resupplyRange = derelict.resupplyRange || 80;
+    // Ring sits at the hull surface gap plus the depot's hit radius (approximate surface range).
+    const DERELICT_HIT_RADIUS_2D = 50;
+    const resupplyRange = DERELICT_HIT_RADIUS_2D + (derelict.resupplyRange ?? 100);
 
     ctx.save();
     ctx.translate(dx, dy);
@@ -8522,12 +8894,13 @@ export class SpaceRenderer {
           if (rect.width <= 4 || rect.height <= 4) continue;
           const x = rect.left - canvasRect.left;
           const y = canvasRect.height - (rect.bottom - canvasRect.top);
-          const vx = Math.floor(x * dpr);
-          const vy = Math.floor(y * dpr);
-          const vw = Math.floor(rect.width * dpr);
-          const vh = Math.floor(rect.height * dpr);
-          this.webglRenderer.setViewport(vx, vy, vw, vh);
-          this.webglRenderer.setScissor(vx, vy, vw, vh);
+          const vx = Math.round(x * dpr);
+          const vy = Math.round(y * dpr);
+          const vw = Math.round(rect.width * dpr);
+          const vh = Math.round(rect.height * dpr);
+          // three.js multiplies viewport/scissor by the pixel ratio itself: pass CSS px.
+          this.webglRenderer.setViewport(x, y, rect.width, rect.height);
+          this.webglRenderer.setScissor(x, y, rect.width, rect.height);
           this.webglRenderer.setClearColor(0x02040a, 1.0);
           this.webglRenderer.clear();
           SpaceRenderer.copyPipToMirror(this.canvas, slot.el, vx, vy, vw, vh, { blackout: true });
@@ -8541,7 +8914,7 @@ export class SpaceRenderer {
         }
       } finally {
         this.webglRenderer.setScissorTest(false);
-        this.webglRenderer.setViewport(0, 0, Math.floor(this.width * dpr), Math.floor(this.height * dpr));
+        this.webglRenderer.setViewport(0, 0, this.width, this.height);
       }
       return;
     }
@@ -8635,13 +9008,13 @@ export class SpaceRenderer {
 
         this.pipCamera.updateMatrixWorld();
 
-        const vx = Math.floor(x * dpr);
-        const vy = Math.floor(y * dpr);
-        const vw = Math.floor(rect.width * dpr);
-        const vh = Math.floor(rect.height * dpr);
+        const vx = Math.round(x * dpr);
+        const vy = Math.round(y * dpr);
+        const vw = Math.round(rect.width * dpr);
+        const vh = Math.round(rect.height * dpr);
 
-        this.webglRenderer.setViewport(vx, vy, vw, vh);
-        this.webglRenderer.setScissor(vx, vy, vw, vh);
+        this.webglRenderer.setViewport(x, y, rect.width, rect.height);
+        this.webglRenderer.setScissor(x, y, rect.width, rect.height);
         if (typeof this.renderSceneWithBackdrop3D === 'function') {
           this.renderSceneWithBackdrop3D(this.pipCamera);
         } else {
@@ -8654,7 +9027,7 @@ export class SpaceRenderer {
         this.cosmicBackdrop.setViewMode(prevBackdropMode);
       }
       this.webglRenderer.setScissorTest(false);
-      this.webglRenderer.setViewport(0, 0, Math.floor(this.width * dpr), Math.floor(this.height * dpr));
+      this.webglRenderer.setViewport(0, 0, this.width, this.height);
       if (savedVisibility) {
         for (const entry of savedVisibility) {
           entry.child.visible = entry.visible;

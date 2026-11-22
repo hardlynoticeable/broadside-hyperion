@@ -42,6 +42,34 @@
     .replay-hud-banner.hidden {
       display: none !important;
     }
+    .spectate-quality-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      opacity: 0.55;
+      transition: opacity 0.2s ease;
+      font-family: var(--font-mono, monospace);
+      font-size: 10px;
+      letter-spacing: 0.04em;
+      color: #94a3b8;
+    }
+    .spectate-quality-controls:hover,
+    .spectate-quality-controls:focus-within {
+      opacity: 1;
+    }
+    .spectate-quality-controls label {
+      white-space: nowrap;
+    }
+    .spectate-quality-controls select {
+      font: inherit;
+      font-size: 10px;
+      color: #e2e8f0;
+      background: rgba(11, 15, 25, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      border-radius: 3px;
+      padding: 2px 4px;
+    }
   </style>
   <script type="importmap">
   {
@@ -69,6 +97,22 @@
         <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">
           INSTALL APP
         </button>
+        <div id="spectate-quality-controls" class="spectate-quality-controls">
+          <label for="spectate-quality-graphics-select">GRAPHICS</label>
+          <select id="spectate-quality-graphics-select">
+            <option value="auto">AUTO</option>
+            <option value="high">HIGH</option>
+            <option value="medium">MEDIUM</option>
+            <option value="low">LOW</option>
+            <option value="minimal">MINIMAL</option>
+          </select>
+          <label for="spectate-quality-fps-select">FPS</label>
+          <select id="spectate-quality-fps-select">
+            <option value="auto">AUTO</option>
+            <option value="unlimited">UNLIMITED</option>
+            <option value="30">30 FPS</option>
+          </select>
+        </div>
       </div>
       <div id="ios-install-hint" class="ios-install-hint ios-install-hint-spectate hidden" role="note">
         <span class="ios-hint-text">INSTALL APP ON IPAD / IPHONE: TAP SAFARI SHARE, THEN ADD TO HOME SCREEN</span>

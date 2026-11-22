@@ -27,6 +27,11 @@ export const HUD_PX_PER_DEG = 4;
 /** RCS jet health at or above this value is shown green; below it yellow. */
 export const RCS_JET_HEALTHY_THRESHOLD = 75;
 
+/** Writes textContent only when the text changed (avoids layout work at 30 Hz). */
+function _setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
 /** Minimum time between RCS fault alert sounds. */
 const RCS_FAULT_ALERT_COOLDOWN_MS = 1200;
 
@@ -1732,18 +1737,18 @@ export class HelmController {
     const speedEl = document.getElementById('helm-speed');
     const speed = ship.vel ? Math.hypot(ship.vel.x, ship.vel.y, ship.vel.z || 0) : 0;
     if (speedEl && ship.vel) {
-      speedEl.textContent = `${speed.toFixed(1)} m/s`;
+      _setText(speedEl, `${speed.toFixed(1)} m/s`);
     }
 
     const headingEl = document.getElementById('helm-heading');
     if (headingEl && ship.angle !== undefined) {
       const deg = ((((ship.angle * 180 / Math.PI) % 360) + 360) % 360).toFixed(1);
-      headingEl.textContent = `${deg.padStart(5, '0')}°`;
+      _setText(headingEl, `${deg.padStart(5, '0')}°`);
     }
 
     const omegaEl = document.getElementById('helm-omega');
     if (omegaEl && ship.omega !== undefined) {
-      omegaEl.textContent = `${ship.omega.toFixed(3)} rad/s`;
+      _setText(omegaEl, `${ship.omega.toFixed(3)} rad/s`);
     }
 
     // Roll Telemetry (φ / ωx)
@@ -1755,7 +1760,7 @@ export class HelmController {
       const rollDeg = ((((rollAngle * 180 / Math.PI) % 360) + 360) % 360).toFixed(1);
       const rollOmega = (ship.rollOmega !== undefined ? ship.rollOmega : (ship.omegaX || 0)).toFixed(2);
       const invertedSuffix = Math.cos(rollAngle) < 0 ? ' [INVERTED]' : '';
-      rollEl.textContent = `${rollDeg}° (${rollOmega} rad/s)${invertedSuffix}`;
+      _setText(rollEl, `${rollDeg}° (${rollOmega} rad/s)${invertedSuffix}`);
     }
 
     // Pitch Telemetry
@@ -1764,7 +1769,7 @@ export class HelmController {
       const p = ship.pitch || 0;
       const deg = (p * 180 / Math.PI).toFixed(1);
       const sign = p >= 0 ? '+' : '';
-      pitchEl.textContent = `${sign}${deg}°`;
+      _setText(pitchEl, `${sign}${deg}°`);
     }
 
     // Altitude / Elevation Z Telemetry
@@ -1772,7 +1777,7 @@ export class HelmController {
     if (altEl) {
       const z = Math.round(ship.pos?.z || 0);
       const sign = z >= 0 ? '+' : '';
-      altEl.textContent = `${sign}${z}m`;
+      _setText(altEl, `${sign}${z}m`);
     }
 
     const throttleEl = document.getElementById('helm-throttle');
@@ -1781,7 +1786,7 @@ export class HelmController {
         ? 0
         : (ship.mainDrive.throttle || 0);
       const pct = Math.round(effectiveThrottle * 100);
-      throttleEl.textContent = `${pct}%`;
+      _setText(throttleEl, `${pct}%`);
     }
 
     // 2. Main Drive Offline & Overheat Flashing Alerts
@@ -1828,6 +1833,8 @@ export class HelmController {
       'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral'
     ];
     const rcsSystemPower = ship.powerMap?.rcs_thrusters ?? 1;
+    // Per-element signatures of the last DOM write; unchanged lights skip classList/setAttribute.
+    if (!this._rcsLightSig) this._rcsLightSig = new Map();
     for (const nozzleKey of nozzleKeys) {
       let light = document.getElementById(`rcs-${nozzleKey}`);
       if (!light) {
@@ -1838,10 +1845,14 @@ export class HelmController {
 
       const thruster = ship.thrusters?.[nozzleKey];
       const status = getRcsJetStatus(thruster, rcsSystemPower);
+      const firing = status !== 'offline' && Boolean(thruster && (thruster.isFiring || (thruster.throttle || 0) > 0));
+      const sig = firing ? `${status}|f` : status;
+      if (this._rcsLightSig.get(light) === sig) continue;
+      this._rcsLightSig.set(light, sig);
 
       light.classList.remove('nominal', 'firing', 'damaged', 'offline', 'destroyed');
       light.classList.add(status);
-      if (status !== 'offline' && thruster && (thruster.isFiring || (thruster.throttle || 0) > 0)) {
+      if (firing) {
         light.classList.add('firing');
       }
       if (typeof light.setAttribute === 'function') {
@@ -1850,21 +1861,27 @@ export class HelmController {
     }
 
     // 3b. Shield outline (green -> yellow -> red per quadrant, dashed red when unpowered)
+    if (!this._shieldArcSig) this._shieldArcSig = new Map();
     for (const quad of ['fore', 'aft', 'port', 'starboard']) {
       const arc = document.getElementById(`helm-shield-${quad}`);
       if (!arc) continue;
       const hp = ship.shields?.hp?.[quad];
       const maxHp = ship.shields?.maxHp?.[quad];
       const online = ship.shields?.online?.[quad];
-      if (arc.style) arc.style.stroke = getShieldLineColor(hp, maxHp, online);
+      const stroke = getShieldLineColor(hp, maxHp, online);
+      const pct = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0
+        ? Math.round(Math.min(1, Math.max(0, hp / maxHp)) * 100)
+        : 0;
+      const sig = `${stroke}|${online === false ? 1 : 0}|${pct}`;
+      if (this._shieldArcSig.get(arc) === sig) continue;
+      this._shieldArcSig.set(arc, sig);
+
+      if (arc.style) arc.style.stroke = stroke;
       if (arc.classList) {
         if (online === false) arc.classList.add('offline');
         else arc.classList.remove('offline');
       }
       if (typeof arc.setAttribute === 'function') {
-        const pct = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0
-          ? Math.round(Math.min(1, Math.max(0, hp / maxHp)) * 100)
-          : 0;
         arc.setAttribute('data-pct', String(pct));
       }
     }
@@ -1911,11 +1928,11 @@ export class HelmController {
         if (gimbalSteeringAvail) {
           stickRightZone.classList.add('alert-flash-yellow');
           stickRightZone.classList.remove('alert-flash-red');
-          if (stickRightLabel) stickRightLabel.textContent = 'ROTATION (GIMBAL ONLY)';
+          _setText(stickRightLabel, 'ROTATION (GIMBAL ONLY)');
         } else {
           stickRightZone.classList.add('alert-flash-red');
           stickRightZone.classList.remove('alert-flash-yellow');
-          if (stickRightLabel) stickRightLabel.textContent = 'ROTATION OFFLINE';
+          _setText(stickRightLabel, 'ROTATION OFFLINE');
         }
       }
     } else {
@@ -1933,7 +1950,7 @@ export class HelmController {
         } else {
           stickRightZone.classList.remove('alert-flash-yellow');
         }
-        if (stickRightLabel) stickRightLabel.textContent = 'ROTATION (ARROWS)';
+        _setText(stickRightLabel, 'ROTATION (ARROWS)');
       }
     }
 

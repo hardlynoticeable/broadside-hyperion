@@ -14,6 +14,26 @@ export const BACKDROP_PLANET_RADIUS = 19;
 export const BACKDROP_STAR_COUNT = 2400;
 export const BACKDROP_STREAM_PARTICLES = 1400;
 export const BACKDROP_CRUST_CHUNKS = 48;
+/** Per-face resolution of the baked sky cube map (RGBA8). */
+export const SKY_CUBE_FACE_SIZE = 512;
+// Uniform scale of phenomenonGroup (black hole, disk, stream, planet) about its origin.
+// At 10x the system spans ~175 degrees of sky geometrically (~180 with the glow halo);
+// at 1x it spanned ~37 degrees. All geometry is authored at 1x in group-local units.
+export const BACKDROP_PHENOMENON_SCALE = 10;
+const BACKDROP_CAMERA_FAR = 6000;
+const BACKDROP_PARALLAX_MAX_OFFSET = 140;
+// Tidal particle point sizes were authored for the 1x group seen from ~BACKDROP_DISTANCE;
+// sizing them by refDist / viewDepth keeps them proportional to the scaled stream.
+const BACKDROP_POINT_REF_DIST = BACKDROP_DISTANCE * BACKDROP_PHENOMENON_SCALE;
+
+/**
+ * Black hole centre in backdrop-root space (camera at the origin), i.e. bhPos scaled
+ * by BACKDROP_PHENOMENON_SCALE and pushed out to -BACKDROP_DISTANCE.
+ */
+function bhRootPosition(spec, out) {
+  const k = BACKDROP_PHENOMENON_SCALE;
+  return out.set(spec.bhPos.x * k, spec.bhPos.y * k, spec.bhPos.z * k - BACKDROP_DISTANCE);
+}
 
 const GLSL_NOISE_3D = `
 float hash31(vec3 p) {
@@ -492,6 +512,39 @@ function buildOuterTidalTailGeometry() {
   return geo;
 }
 
+/**
+ * Sky dome pieces shared by the procedural dome and the one-time cube bake.
+ * skyBase(dir, drift): void, galactic band, nebulae and dust lanes (everything except the black-hole glow).
+ * warmGlow(dir, bhDir): live black-hole glow, always evaluated per pixel (the hole moves with the camera).
+ */
+const GLSL_SKY_BASE = `
+vec3 skyBase(vec3 dir, float drift) {
+  vec3 galPole = normalize(vec3(0.28, 0.88, -0.38));
+  float galLat = dot(dir, galPole);
+  float bandWide = exp(-galLat * galLat * 6.5);
+  float bandCore = exp(-galLat * galLat * 22.0);
+  float n1 = fbm3(dir * 3.2 + vec3(0.0, drift, 0.0));
+  float n2 = fbm3(dir * 7.8 + vec3(4.2, 1.9, -2.1));
+  float n3 = fbm3(dir * 14.5 + vec3(-3.1, 2.7, 5.4));
+  float dustRidge = 1.0 - abs(n2 * 2.0 - 1.0);
+  float dustLane = smoothstep(0.35, 0.82, dustRidge) * exp(-galLat * galLat * 28.0);
+
+  vec3 voidCol = mix(vec3(0.010, 0.016, 0.040), vec3(0.024, 0.038, 0.086), 0.5 + 0.5 * dir.y);
+  vec3 bandIndigo = vec3(0.032, 0.058, 0.145) * bandWide * (0.45 + 0.55 * n1);
+  vec3 bandSapphire = vec3(0.052, 0.095, 0.185) * bandCore * (0.35 + 0.65 * n3) * (1.0 - 0.68 * dustLane);
+  vec3 nebulaRose = vec3(0.095, 0.034, 0.078) * bandWide * smoothstep(0.42, 0.82, n1) * (1.0 - 0.55 * dustLane);
+  vec3 nebulaAmber = vec3(0.092, 0.052, 0.024) * bandCore * smoothstep(0.52, 0.88, n3) * (1.0 - 0.60 * dustLane);
+  return voidCol + bandIndigo + bandSapphire + nebulaRose + nebulaAmber;
+}
+`;
+
+const GLSL_SKY_WARM_GLOW = `
+vec3 warmGlow(vec3 dir, vec3 bhDir) {
+  float bhGlow = pow(max(1e-4, dot(dir, normalize(bhDir))), 2.5);
+  return vec3(0.115, 0.048, 0.018) * bhGlow;
+}
+`;
+
 export class CosmicBackdrop {
   /**
    * @param {{ pixelRatio?: number }} [options={}]
@@ -502,11 +555,11 @@ export class CosmicBackdrop {
     this.intensity = 1.0;
     this.visible = true;
     this._disposed = false;
-    this.pixelRatio = Math.max(1, Math.min(3, Number.isFinite(pixelRatio) ? pixelRatio : 1));
+    this.pixelRatio = Math.max(0.5, Math.min(3, Number.isFinite(pixelRatio) ? pixelRatio : 1));
 
     this.spec = createTidalStreamSpec();
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 1, 3000);
+    this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 1, BACKDROP_CAMERA_FAR);
     this.camera.position.set(0, 0, 0);
 
     this.root = new THREE.Group();
@@ -558,11 +611,9 @@ export class CosmicBackdrop {
       new THREE.Vector3(0, 0.866, 0.5),
     );
 
-    const bhDir = new THREE.Vector3(
-      this.spec.bhPos.x,
-      this.spec.bhPos.y,
-      -BACKDROP_DISTANCE + this.spec.bhPos.z,
-    ).normalize();
+    const bhRoot = bhRootPosition(this.spec, new THREE.Vector3());
+    this._bhAngR = Math.asin(Math.min(0.99, (BACKDROP_BH_RADIUS * BACKDROP_PHENOMENON_SCALE) / bhRoot.length()));
+    const bhDir = bhRoot.normalize();
     this._bhDir = bhDir;
 
     this._buildSkyDome(bhDir);
@@ -610,39 +661,182 @@ export class CosmicBackdrop {
         uniform vec3 uBhDir;
         varying vec3 vDir;
         ${GLSL_NOISE_3D}
+        ${GLSL_SKY_BASE}
+        ${GLSL_SKY_WARM_GLOW}
         void main() {
           vec3 dir = normalize(vDir);
-          vec3 galPole = normalize(vec3(0.28, 0.88, -0.38));
-          float galLat = dot(dir, galPole);
-          float bandWide = exp(-galLat * galLat * 6.5);
-          float bandCore = exp(-galLat * galLat * 22.0);
-          float n1 = fbm3(dir * 3.2 + vec3(0.0, uTime * 0.002, 0.0));
-          float n2 = fbm3(dir * 7.8 + vec3(4.2, 1.9, -2.1));
-          float n3 = fbm3(dir * 14.5 + vec3(-3.1, 2.7, 5.4));
-          float dustRidge = 1.0 - abs(n2 * 2.0 - 1.0);
-          float dustLane = smoothstep(0.35, 0.82, dustRidge) * exp(-galLat * galLat * 28.0);
-
-          vec3 voidCol = mix(vec3(0.010, 0.016, 0.040), vec3(0.024, 0.038, 0.086), 0.5 + 0.5 * dir.y);
-          vec3 bandIndigo = vec3(0.032, 0.058, 0.145) * bandWide * (0.45 + 0.55 * n1);
-          vec3 bandSapphire = vec3(0.052, 0.095, 0.185) * bandCore * (0.35 + 0.65 * n3) * (1.0 - 0.68 * dustLane);
-          vec3 nebulaRose = vec3(0.095, 0.034, 0.078) * bandWide * smoothstep(0.42, 0.82, n1) * (1.0 - 0.55 * dustLane);
-          vec3 nebulaAmber = vec3(0.092, 0.052, 0.024) * bandCore * smoothstep(0.52, 0.88, n3) * (1.0 - 0.60 * dustLane);
-
-          float bhGlow = pow(max(1e-4, dot(dir, normalize(uBhDir))), 10.0);
-          vec3 warmGlow = vec3(0.115, 0.048, 0.018) * bhGlow;
-
-          vec3 col = voidCol + bandIndigo + bandSapphire + nebulaRose + nebulaAmber + warmGlow;
+          vec3 col = skyBase(dir, uTime * 0.002) + warmGlow(dir, uBhDir);
           col = min(col, vec3(0.21));
           gl_FragColor = vec4(col * uIntensity, 1.0);
         }
       `,
     }));
 
+    this._skyProceduralMaterial = mat;
     this.skyDome = new THREE.Mesh(geo, mat);
     this.skyDome.name = 'cosmicSkyDome';
     this.skyDome.renderOrder = -100;
     this.skyDome.frustumCulled = false;
     this.skyAnchor.add(this.skyDome);
+  }
+
+  /** True once the sky dome samples the baked cube map instead of evaluating noise per pixel. */
+  get isSkyBaked() {
+    return Boolean(this._skyCubeRT);
+  }
+
+  _untrackShader(mat) {
+    let i = this._shaderMaterials.indexOf(mat);
+    if (i >= 0) this._shaderMaterials.splice(i, 1);
+    i = this._disposables.indexOf(mat);
+    if (i >= 0) this._disposables.splice(i, 1);
+  }
+
+  /**
+   * Bakes the procedural sky (everything except the live black-hole glow) once into a cube render target
+   * and swaps the dome to a cheap cube-sampling material. Idempotent. Returns true when baked.
+   * The only visual difference from the per-pixel version is that the imperceptible uTime * 0.002 drift of
+   * the first noise layer is frozen at time 0, plus RGBA8 quantization (hidden by a sub-LSB dither).
+   * Fake / headless renderers lacking what CubeCamera needs keep the procedural material.
+   * @param {object} renderer WebGLRenderer
+   * @returns {boolean}
+   */
+  ensureSkyBaked(renderer) {
+    if (this._disposed || !this.skyDome) return false;
+    if (this._skyCubeRT) return true;
+    if (this._skyBakeFailed) return false;
+    if (
+      !renderer
+      || typeof renderer.render !== 'function'
+      || typeof renderer.setRenderTarget !== 'function'
+      || typeof renderer.getRenderTarget !== 'function'
+      || !renderer.xr
+      || typeof THREE.WebGLCubeRenderTarget !== 'function'
+      || typeof THREE.CubeCamera !== 'function'
+    ) {
+      return false;
+    }
+
+    let cubeRT = null;
+    let bakeGeo = null;
+    let bakeMat = null;
+    const prevAutoClear = renderer.autoClear;
+    try {
+      cubeRT = new THREE.WebGLCubeRenderTarget(SKY_CUBE_FACE_SIZE, {
+        type: THREE.UnsignedByteType,
+        format: THREE.RGBAFormat,
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+      cubeRT.texture.colorSpace = THREE.NoColorSpace;
+
+      bakeGeo = new THREE.SphereGeometry(1400, 32, 20);
+      bakeMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        depthTest: false,
+        transparent: false,
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          precision highp float;
+          varying vec3 vDir;
+          ${GLSL_NOISE_3D}
+          ${GLSL_SKY_BASE}
+          void main() {
+            vec3 dir = normalize(vDir);
+            vec3 base = min(skyBase(dir, 0.0), vec3(0.21));
+            gl_FragColor = vec4(base / 0.21, 1.0);
+          }
+        `,
+      });
+      const bakeScene = new THREE.Scene();
+      const bakeMesh = new THREE.Mesh(bakeGeo, bakeMat);
+      bakeMesh.frustumCulled = false;
+      bakeScene.add(bakeMesh);
+
+      const cubeCamera = new THREE.CubeCamera(1, BACKDROP_CAMERA_FAR, cubeRT);
+      renderer.autoClear = true;
+      cubeCamera.update(renderer, bakeScene); // restores the previous render target itself
+      renderer.autoClear = prevAutoClear;
+      bakeScene.remove(bakeMesh);
+      bakeGeo.dispose();
+      bakeMat.dispose();
+      bakeGeo = null;
+      bakeMat = null;
+
+      const old = this.skyDome.material;
+      const readMat = this._trackShader(new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: this.intensity },
+          uBhDir: { value: (old.uniforms.uBhDir?.value ?? this._bhDir).clone() },
+          uSky: { value: cubeRT.texture },
+        },
+        side: THREE.BackSide,
+        depthWrite: false,
+        depthTest: false,
+        transparent: false,
+        vertexShader: old.vertexShader,
+        fragmentShader: `
+          precision highp float;
+          uniform float uTime;
+          uniform float uIntensity;
+          uniform vec3 uBhDir;
+          uniform samplerCube uSky;
+          varying vec3 vDir;
+          ${GLSL_SKY_WARM_GLOW}
+          void main() {
+            vec3 dir = normalize(vDir);
+            float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+            vec3 col = textureCube(uSky, dir).rgb * 0.21 + vec3(dither * 0.21 / 255.0);
+            col = min(col + warmGlow(dir, uBhDir), vec3(0.21));
+            gl_FragColor = vec4(col * uIntensity, 1.0);
+          }
+        `,
+      }));
+      this._skyCubeRT = cubeRT;
+      this._skyReadMaterial = readMat;
+      this.skyDome.material = readMat;
+      return true;
+    } catch (err) {
+      renderer.autoClear = prevAutoClear;
+      bakeGeo?.dispose?.();
+      bakeMat?.dispose?.();
+      cubeRT?.dispose?.();
+      this._skyCubeRT = null;
+      this._skyBakeFailed = true;
+      return false;
+    }
+  }
+
+  /**
+   * Drops the baked cube (e.g. after a WebGL context restore) and returns to the procedural dome;
+   * the next ensureSkyBaked() re-bakes.
+   */
+  invalidateSkyBake() {
+    if (this._disposed) return;
+    if (this._skyProceduralMaterial && this.skyDome) {
+      const bhDir = this.skyDome.material?.uniforms?.uBhDir?.value;
+      if (bhDir) this._skyProceduralMaterial.uniforms.uBhDir.value.copy(bhDir);
+      this.skyDome.material = this._skyProceduralMaterial;
+    }
+    if (this._skyReadMaterial) {
+      this._untrackShader(this._skyReadMaterial);
+      this._skyReadMaterial.dispose();
+      this._skyReadMaterial = null;
+    }
+    if (this._skyCubeRT) {
+      this._skyCubeRT.dispose();
+      this._skyCubeRT = null;
+    }
+    this._skyBakeFailed = false;
   }
 
   _buildDeepStars(bhDir) {
@@ -710,6 +904,7 @@ export class CosmicBackdrop {
         uIntensity: { value: this.intensity },
         uPixelRatio: { value: this.pixelRatio },
         uBhDir: { value: bhDir.clone() },
+        uBhAngR: { value: this._bhAngR },
       },
       transparent: true,
       depthWrite: false,
@@ -721,6 +916,7 @@ export class CosmicBackdrop {
         attribute float aPhase;
         uniform float uPixelRatio;
         uniform vec3 uBhDir;
+        uniform float uBhAngR;
         varying vec3 vColor;
         varying float vAlpha;
         varying float vPhase;
@@ -729,17 +925,19 @@ export class CosmicBackdrop {
           vec3 bhD = normalize(uBhDir);
           float cosAng = clamp(dot(dir, bhD), -1.0, 1.0);
           float ang = acos(cosAng);
-          float einsteinR = 0.064;
+          // Lensing radii are proportional to the black hole's apparent angular radius uBhAngR.
+          float einsteinR = uBhAngR * 1.09;
 
           vec3 away = dir - bhD * cosAng;
           float awayLen = length(away);
           vec3 tang = awayLen > 1e-5 ? away / awayLen : vec3(0.0, 1.0, 0.0);
 
-          float defl = (einsteinR * einsteinR) / max(ang, 0.020) * 0.62 * smoothstep(0.42, 0.045, ang);
+          float lensFade = 1.0 - smoothstep(uBhAngR * 0.77, min(2.8, uBhAngR * 7.17), ang);
+          float defl = (einsteinR * einsteinR) / max(ang, uBhAngR * 0.34) * 0.62 * lensFade;
           vec3 lensedDir = normalize(dir + tang * defl);
 
-          float shadow = smoothstep(0.053, 0.063, ang);
-          float ringDist = (ang - einsteinR) / 0.016;
+          float shadow = smoothstep(uBhAngR * 0.905, uBhAngR * 1.075, ang);
+          float ringDist = (ang - einsteinR) / (uBhAngR * 0.273);
           float ringBoost = 1.0 + 1.35 * exp(-ringDist * ringDist);
 
           vColor = color;
@@ -780,6 +978,7 @@ export class CosmicBackdrop {
     this.phenomenonGroup = new THREE.Group();
     this.phenomenonGroup.name = 'cosmicPhenomenon';
     this.phenomenonGroup.position.set(0, 0, -BACKDROP_DISTANCE);
+    this.phenomenonGroup.scale.setScalar(BACKDROP_PHENOMENON_SCALE);
     this.root.add(this.phenomenonGroup);
 
     this._buildBlackHole();
@@ -1179,7 +1378,10 @@ export class CosmicBackdrop {
     this.photonHalo.position.copy(this.spec.bhPos);
     this.photonHalo.renderOrder = 12;
 
-    const zAxis = new THREE.Vector3(0, 0, BACKDROP_DISTANCE).sub(this.spec.bhPos).normalize();
+    // Camera (root origin) expressed in phenomenonGroup-local units.
+    const zAxis = new THREE.Vector3(0, 0, BACKDROP_DISTANCE / BACKDROP_PHENOMENON_SCALE)
+      .sub(this.spec.bhPos)
+      .normalize();
     const xAxis = new THREE.Vector3().crossVectors(this.spec.diskNormal, zAxis);
     if (xAxis.lengthSq() < 1e-8) {
       xAxis.set(1, 0, 0);
@@ -1511,6 +1713,7 @@ export class CosmicBackdrop {
         uTime: { value: 0 },
         uIntensity: { value: this.intensity },
         uPixelRatio: { value: this.pixelRatio },
+        uPointRefDist: { value: BACKDROP_POINT_REF_DIST },
         uP0: { value: this.spec.p0.clone() },
         uP1: { value: this.spec.p1.clone() },
         uP2: { value: this.spec.p2.clone() },
@@ -1534,6 +1737,7 @@ export class CosmicBackdrop {
         attribute float aSize;
         uniform float uTime;
         uniform float uPixelRatio;
+        uniform float uPointRefDist;
         uniform vec3 uP0;
         uniform vec3 uP1;
         uniform vec3 uP2;
@@ -1586,8 +1790,11 @@ export class CosmicBackdrop {
           vAlpha = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.38, 0.62, s));
           vTempVar = 0.5 + 0.5 * sin(aSeed.z * 2.0);
 
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-          gl_PointSize = clamp(aSize * uPixelRatio * (0.75 + 0.45 * vHeat), 1.0, 7.0);
+          vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+          // Perspective point size: authored pixel size at uPointRefDist world units (scaled group).
+          float persp = uPointRefDist / max(1.0, -mvPos.z);
+          gl_PointSize = clamp(aSize * uPixelRatio * (0.75 + 0.45 * vHeat) * persp, 1.0, 48.0);
         }
       `,
       fragmentShader: `
@@ -1756,7 +1963,7 @@ export class CosmicBackdrop {
    * @param {number} dpr
    */
   setPixelRatio(dpr) {
-    const clamped = Math.max(1, Math.min(3, Number.isFinite(dpr) ? dpr : 1));
+    const clamped = Math.max(0.5, Math.min(3, Number.isFinite(dpr) ? dpr : 1));
     this.pixelRatio = clamped;
     for (let i = 0; i < this._shaderMaterials.length; i++) {
       const uniforms = this._shaderMaterials[i].uniforms;
@@ -1784,7 +1991,8 @@ export class CosmicBackdrop {
       );
       const len = this._tmpVecA.length();
       if (len > 1e-6) {
-        const maxOffset = 280;
+        // Kept well inside the scaled disk's nearest approach (~237 units) so the camera never enters it.
+        const maxOffset = BACKDROP_PARALLAX_MAX_OFFSET;
         const scaledLen = maxOffset * Math.tanh(len / maxOffset);
         this.camera.position.copy(this._tmpVecA).multiplyScalar(scaledLen / len);
       } else {
@@ -1812,7 +2020,9 @@ export class CosmicBackdrop {
 
     this._tmpQuatB.copy(this.root.quaternion).invert();
     this._tmpCamLocal.copy(this.camera.position).applyQuaternion(this._tmpQuatB);
+    // Root space -> phenomenonGroup-local space (undo position, then uniform scale).
     this._tmpCamLocal.z += BACKDROP_DISTANCE;
+    this._tmpCamLocal.multiplyScalar(1 / BACKDROP_PHENOMENON_SCALE);
     this._tmpAxisZ.copy(this._tmpCamLocal).sub(this.spec.bhPos).normalize();
 
     if (this.photonHalo) {
@@ -1835,19 +2045,25 @@ export class CosmicBackdrop {
       this.accretionDisk.material.uniforms.uCamDirLocal.value.copy(this._tmpCamBhLocal);
     }
 
-    this._tmpBhWorld.copy(this.spec.bhPos);
-    this._tmpBhWorld.z -= BACKDROP_DISTANCE;
+    bhRootPosition(this.spec, this._tmpBhWorld);
     this._tmpBhWorld
       .applyQuaternion(this.root.quaternion)
       .sub(this.camera.position)
-      .applyQuaternion(this._tmpQuatB)
-      .normalize();
+      .applyQuaternion(this._tmpQuatB);
+    const bhDist = this._tmpBhWorld.length();
+    if (bhDist > 1e-6) {
+      this._bhAngR = Math.asin(Math.min(0.99, (BACKDROP_BH_RADIUS * BACKDROP_PHENOMENON_SCALE) / bhDist));
+    }
+    this._tmpBhWorld.normalize();
 
     if (this.skyDome?.material?.uniforms?.uBhDir) {
       this.skyDome.material.uniforms.uBhDir.value.copy(this._tmpBhWorld);
     }
     if (this.deepStars?.material?.uniforms?.uBhDir) {
       this.deepStars.material.uniforms.uBhDir.value.copy(this._tmpBhWorld);
+    }
+    if (this.deepStars?.material?.uniforms?.uBhAngR) {
+      this.deepStars.material.uniforms.uBhAngR.value = this._bhAngR;
     }
   }
 
@@ -1927,6 +2143,9 @@ export class CosmicBackdrop {
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
+    this._skyCubeRT?.dispose?.();
+    this._skyCubeRT = null;
+    this._skyReadMaterial = null;
     for (let i = 0; i < this._disposables.length; i++) {
       this._disposables[i]?.dispose?.();
     }

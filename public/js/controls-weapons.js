@@ -354,15 +354,33 @@ export class WeaponsController {
    * or when weapons controls deactivate.
    */
   _cancelPointerFireWithoutFiring() {
-    if (this.isPointerFiring || this.isFiringLaser) {
+    // Tracked fire orders (target box buttons) are server-side and are not held by a pointer:
+    // a pinch-zoom or deactivation must not cancel them (only CEASE FIRE / the box button does).
+    const laserOrder = this._hasActiveOrder('laser');
+    const railgunOrder = this._hasActiveOrder('railgun');
+    if (this.isPointerFiring || (this.isFiringLaser && !laserOrder)) {
       this.isPointerFiring = false;
       this.isFiringLaser = false;
       this.setLaserFiring(false);
     }
+    this.isPointerFiring = false;
     this.railgunPointerCharging = false;
     this.pendingRailgunAutoFire = false;
-    this.isChargingRailgun = false;
-    this.sound?.stopRailgunCharge?.(true);
+    if (!railgunOrder) {
+      this.isChargingRailgun = false;
+      this.sound?.stopRailgunCharge?.(true);
+    }
+  }
+
+  /**
+   * True when a tracked fire order for `weapon` is active (local cache or latest server snapshot).
+   *
+   * @param {'laser'|'railgun'} weapon
+   * @returns {boolean}
+   */
+  _hasActiveOrder(weapon) {
+    const field = weapon === 'laser' ? 'laserTarget' : 'railgunTarget';
+    return Boolean(this._activeOrdersCache?.[field] || this._lastShip?.weapons?.activeOrders?.[field]);
   }
 
   /**
@@ -1049,8 +1067,12 @@ export class WeaponsController {
    * Releases pointer firing trigger.
    */
   handlePointerFireEnd() {
-    const wasFiring = this.isPointerFiring || this.isFiringLaser;
-    const wasCharging = this.railgunPointerCharging || this.isChargingRailgun;
+    // A mouseup anywhere on the page lands here (window listener), e.g. after clicking a target
+    // box's TORPEDO button. isFiringLaser / isChargingRailgun are also true while a tracked fire
+    // order runs, so only treat them as a held trigger when no order is active; otherwise this
+    // sent fireLaser: false and the server cancelled the laser order.
+    const wasFiring = this.isPointerFiring || (this.isFiringLaser && !this._hasActiveOrder('laser'));
+    const wasCharging = this.railgunPointerCharging || (this.isChargingRailgun && !this._hasActiveOrder('railgun'));
     this.isPointerFiring = false;
     this.railgunPointerCharging = false;
     this.pendingRailgunAutoFire = false;
@@ -3152,9 +3174,15 @@ export class WeaponsController {
         this.trackedTargets.delete(key);
         continue;
       }
-      if (this._isBoxOpen(key)) {
-        // Off-screen but still detected: keep the target (and its pinned box) alive with fresh data.
-        const cand = candidateByKey.get(key);
+      // Off-screen but still detected: keep the target (and its pinned box) alive with fresh data.
+      // Acquired targets (lock memory) are kept the same way so they come back already locked instead
+      // of re-acquiring from zero; rocks only while within detect range, with a box, or in active orders.
+      const cand = candidateByKey.get(key);
+      const isRock = cand.type === 'asteroid' || cand.type === 'fragment';
+      const keepAcquired = tracked.acquired === true && (
+        !isRock || cand.distance <= rockDetectRange || this._isTargetInActiveOrders(key, myShip)
+      );
+      if (this._isBoxOpen(key) || keepAcquired) {
         tracked.pos = cand.pos;
         tracked.vel = cand.vel;
         tracked.distance = cand.distance;
@@ -3164,6 +3192,7 @@ export class WeaponsController {
         tracked.offscreenGrace = Math.max(0.001, (tracked.offscreenGrace || 0) + safeDt);
         continue;
       }
+      // Not acquired (or a rock out of range): dropped after 0.25 s off-screen, as before.
       tracked.offscreenGrace = (tracked.offscreenGrace || 0) + safeDt;
       if (tracked.offscreenGrace >= 0.25) {
         this.trackedTargets.delete(key);

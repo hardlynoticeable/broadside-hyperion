@@ -14,6 +14,10 @@ import { initPwa } from './pwa.js';
 import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
 import { SnapshotDeltaDecoder } from './snapshot-delta.js';
 import { SnapshotInterpolator } from './snapshot-interpolator.js';
+import {
+  QualityController, detectTabletDevice, getDefaultQualityStorage, loadQualityPrefs, saveQualityPrefs,
+  parseQualityUrlOverride, frameCapMinIntervalMs, shouldRenderFrame, FrameCapGate,
+} from './quality-manager.js';
 
 /**
  * Procedural Web Audio API Sound Synthesizer.
@@ -169,6 +173,37 @@ export class SoundSynth {
 
       osc.start(now);
       osc.stop(now + 0.24);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Quiet rising two-tone blip when the weapons depot restocks own torpedoes.
+   */
+  playResupplyComplete() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.setValueAtTime(990, now + 0.07);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.06, now + 0.01);
+      gain.gain.setValueAtTime(0.06, now + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+      osc.connect(gain);
+      gain.connect(this.dest(ctx));
+
+      osc.start(now);
+      osc.stop(now + 0.22);
       return true;
     } catch (e) {
       return false;
@@ -2842,6 +2877,31 @@ export class BroadsideClient {
     this._interpReplayMode = false;
     this._lastReplayInterpFrame = undefined;
 
+    // Adaptive render quality (never allowed to break construction)
+    this._qualitySettings = null;
+    this._frameMinIntervalMs = 0;
+    this._qualityReplayStartAt = -Infinity;
+    this._carryRenderEvents = [];
+    this._lastRenderedSnapshot = null;
+    this._qualityStorage = null;
+    this.quality = null;
+    try {
+      this._qualityStorage = options.qualityStorage ?? getDefaultQualityStorage();
+      this.quality = new QualityController({
+        isTablet: options.isTablet ?? detectTabletDevice(),
+        prefs: loadQualityPrefs(this._qualityStorage),
+        urlOverride: parseQualityUrlOverride(globalThis.window?.location?.search),
+        log: (reason, settings) => {
+          try { console.info(`[quality] ${reason}`, settings); } catch (e) { /* ignore */ }
+        },
+      });
+      this._qualitySettings = this.quality.getSettings();
+      this._frameMinIntervalMs = frameCapMinIntervalMs(this._qualitySettings.frameCap);
+      try { console.info('[quality] start', this._qualitySettings); } catch (e) { /* ignore */ }
+    } catch (e) {
+      this.quality = null;
+    }
+
     // Controllers
     this.helm = null;
     this.weapons = null;
@@ -2946,6 +3006,7 @@ export class BroadsideClient {
 
     // Initial resize and deferred layout stabilization
     this.renderer?.resize();
+    if (this._qualitySettings) this.applyQuality(this._qualitySettings);
     if (typeof requestAnimationFrame !== 'undefined') {
       requestAnimationFrame(() => this.renderer?.resize());
     }
@@ -2953,6 +3014,7 @@ export class BroadsideClient {
     // Window resize & orientationchange listeners with 100ms deferred re-measure for tablets
     const handleResize = () => {
       this.renderer?.resize();
+      this._minimapDirty = true;
       setTimeout(() => this.renderer?.resize(), 100);
     };
     window.addEventListener('resize', handleResize);
@@ -2967,6 +3029,7 @@ export class BroadsideClient {
     if (typeof ResizeObserver !== 'undefined' && viewportEl) {
       this.resizeObserver = new ResizeObserver(() => {
         this.renderer?.resize();
+        this._minimapDirty = true;
       });
       this.resizeObserver.observe(viewportEl);
     }
@@ -4279,6 +4342,91 @@ export class BroadsideClient {
   }
 
   /**
+   * Handles a live resupply_complete event. Only this team's own restock raises
+   * the notice and chirp; other ships' restocks are silent for this client.
+   *
+   * @param {object} ev - Event from the authoritative snapshot
+   * @param {number} [now] - Clock in ms
+   */
+  handleResupplyLiveEvent(ev, now = Date.now()) {
+    if (ev?.type !== 'resupply_complete' || ev.shipId !== this.team) return;
+    const amount = Number(ev.amount);
+    this._resupplyRestockedUntil = now + 2500;
+    this._resupplyRestockedAmount = Number.isFinite(amount) && amount > 0 ? amount : 3;
+    this._resupplyRestockedMagazine = Number.isFinite(Number(ev.magazine)) ? Number(ev.magazine) : null;
+    this.sound?.playResupplyComplete?.();
+  }
+
+  /**
+   * Updates the weapons depot resupply banner (#resupply-banner).
+   * Shows the depot docking status while the own ship is in range, a 2.5 s
+   * restocked notice after a live resupply_complete, and is hidden otherwise.
+   * DOM writes are skipped when the rendered state is unchanged.
+   *
+   * @param {object} [myShip] - Own ship snapshot
+   * @param {string} [gamePhase='playing'] - Current game phase ('playing'|'lobby'|'gameover'|'replay')
+   * @param {number} [now] - Clock in ms
+   */
+  updateResupplyUI(myShip, gamePhase = 'playing', now = Date.now()) {
+    if (typeof document === 'undefined') return;
+
+    const bannerEl = document.getElementById('resupply-banner');
+    const bannerTextEl = document.getElementById('resupply-banner-text');
+    if (!bannerEl) return;
+
+    const alive = Boolean(myShip) && !myShip.destroyed && !(myShip.hullHp !== undefined && myShip.hullHp <= 0);
+    const live = gamePhase === 'playing' && alive;
+    if (!live) {
+      this._resupplyRestockedUntil = 0;
+    }
+
+    let visible = false;
+    let text = '';
+    let restocked = false;
+    const rs = live ? myShip.resupply : null;
+
+    if (live && this._resupplyRestockedUntil && now < this._resupplyRestockedUntil) {
+      visible = true;
+      restocked = true;
+      const magazine = this._resupplyRestockedMagazine;
+      text = `TORPEDOES RESTOCKED +${this._resupplyRestockedAmount || 3}`
+        + (magazine !== null && magazine !== undefined ? ` (MAGAZINE ${magazine})` : '');
+    } else if (rs && typeof rs === 'object') {
+      visible = true;
+      if (rs.state === 'docking') {
+        text = `WEAPONS DEPOT — LOADING TORPEDOES ${Math.max(0, Number(rs.timeRemaining) || 0).toFixed(1)}s`;
+      } else if (rs.state === 'too_fast') {
+        text = `WEAPONS DEPOT IN RANGE — MATCH SPEED (${(Number(rs.relSpeed) || 0).toFixed(1)} / ${Number(rs.maxRelSpeed) || 0} M/S)`;
+      } else if (rs.state === 'unpowered') {
+        text = 'WEAPONS DEPOT IN RANGE — REACTOR OFFLINE';
+      } else if (rs.state === 'full') {
+        text = 'WEAPONS DEPOT — MAGAZINE FULL';
+      } else {
+        visible = false;
+      }
+    }
+
+    const key = `${visible}|${restocked}|${text}`;
+    if (key === this._resupplyRenderKey) return;
+    this._resupplyRenderKey = key;
+
+    if (!visible) {
+      bannerEl.classList.add('hidden');
+      bannerEl.classList.remove('resupply-banner-restocked');
+      return;
+    }
+    bannerEl.classList.remove('hidden');
+    if (restocked) {
+      bannerEl.classList.add('resupply-banner-restocked');
+    } else {
+      bannerEl.classList.remove('resupply-banner-restocked');
+    }
+    if (bannerTextEl) {
+      bannerTextEl.textContent = text;
+    }
+  }
+
+  /**
    * Determines whether this client instance is the designated crew member
    * to play the reactor meltdown claxxon horn audio.
    * Priority: helm > weapons > engineer.
@@ -4558,8 +4706,35 @@ export class BroadsideClient {
     return sector === snapshot.sector ? snapshot : { ...snapshot, sector };
   }
 
+  /** While frame-capped, keep one-shot events of snapshots that were never rendered (renderer dedupes by identity). */
+  _carryUnrenderedEvents(prev) {
+    if (!prev || prev === this._lastRenderedSnapshot) return;
+    let evs = null;
+    if (prev.replayActive && prev.replayFrame) {
+      if (prev.replayFrame.frameIndex !== this._lastReplayFrameIndex) evs = prev.replayFrame.events;
+    } else {
+      evs = prev.events;
+    }
+    if (!Array.isArray(evs) || evs.length === 0) return;
+    const carry = this._carryRenderEvents || (this._carryRenderEvents = []);
+    for (const ev of evs) {
+      if (!carry.includes(ev)) carry.push(ev);
+    }
+    if (carry.length > 256) carry.splice(0, carry.length - 256);
+  }
+
+  _withCarriedEvents(renderSnap) {
+    this._lastRenderedSnapshot = this.currentSnapshot;
+    const carry = this._carryRenderEvents;
+    if (!carry || carry.length === 0) return renderSnap;
+    const merged = { ...renderSnap, events: carry.concat(renderSnap.events || []) };
+    this._carryRenderEvents = [];
+    return merged;
+  }
+
   handleSnapshot(snapshot) {
     snapshot = this.withLiveAsteroidMotion(snapshot);
+    if (this._frameMinIntervalMs > 0) this._carryUnrenderedEvents(this.currentSnapshot);
     this.lastSnapshot = this.currentSnapshot;
     this.currentSnapshot = snapshot;
     this.lastSnapshotTime = performance.now();
@@ -4581,6 +4756,7 @@ export class BroadsideClient {
       for (const ev of snapshot.events) {
         this.playWeaponEventSound(ev);
         this.handleIonLiveEvent(ev);
+        this.handleResupplyLiveEvent(ev);
       }
     }
 
@@ -4665,6 +4841,7 @@ export class BroadsideClient {
     this.updateHyperspaceUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateWormholeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateDampeningFieldUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
+    this.updateResupplyUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateIonSurgeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateIonAudio(myShip, snapshot);
     this.updateBattleOutcomeOverlay(snapshot);
@@ -4722,7 +4899,62 @@ export class BroadsideClient {
   /**
    * Binds station tabs, lobby overlay, drydock selects, and match buttons.
    */
+  /**
+   * Applies resolved quality settings to the renderer, PiP visibility and the drydock readout.
+   */
+  applyQuality(settings) {
+    if (!settings) return;
+    const prevPips = this._qualitySettings?.pipsEnabled;
+    this._qualitySettings = settings;
+    this._frameMinIntervalMs = frameCapMinIntervalMs(settings.frameCap);
+    try {
+      this.renderer?.applyQualitySettings?.({
+        pixelRatio: settings.pixelRatio,
+        fxScale: settings.fxScale,
+        backdropEnabled: settings.backdropEnabled,
+      });
+    } catch (e) { /* renderer hooks must never break the client */ }
+    if (typeof document === 'undefined') return;
+    const pipsOff = settings.pipsEnabled === false;
+    try {
+      document.body?.classList?.toggle?.('quality-pips-off', pipsOff);
+    } catch (e) { /* ignore */ }
+    if (pipsOff && prevPips !== false) {
+      try { this.helm?.setExpandedPip?.(null); } catch (e) { /* ignore */ }
+    }
+    const readout = document.getElementById?.('quality-active-readout');
+    if (readout) {
+      let text = `ACTIVE: ${String(settings.tier || '').toUpperCase()}`;
+      if (settings.mode === 'auto') text += ' (AUTO)';
+      if (settings.displayCap30) text += ' (30 HZ DISPLAY)';
+      readout.textContent = text;
+    }
+  }
+
+  bindQualityControls() {
+    if (typeof document === 'undefined' || !this.quality) return;
+    const fields = [
+      ['quality-graphics-select', 'graphics'],
+      ['quality-fps-select', 'frameRate'],
+      ['quality-pips-select', 'pips'],
+    ];
+    for (const [id, key] of fields) {
+      const el = document.getElementById?.(id);
+      if (!el) continue;
+      if (this.quality.prefs && this.quality.prefs[key] !== undefined) el.value = this.quality.prefs[key];
+      if (typeof el.addEventListener !== 'function') continue;
+      el.addEventListener('change', () => {
+        const res = this.quality.setPrefs({ [key]: el.value });
+        saveQualityPrefs(this._qualityStorage, this.quality.prefs);
+        this.applyQuality(res?.settings || this.quality.getSettings());
+        if (typeof el.blur === 'function') el.blur();
+      });
+    }
+    this.applyQuality(this.quality.getSettings());
+  }
+
   bindUI() {
+    this.bindQualityControls();
     // 1. Station switching buttons
     const stations = ['helm', 'weapons', 'engineer'];
     for (const st of stations) {
@@ -4949,22 +5181,64 @@ export class BroadsideClient {
     }
 
     this.renderer?.resize();
+    this._minimapDirty = true;
     if (!this._isBattleEndedOrReplay(this.currentSnapshot) && !this._isOwnShipDestroyed(this.currentSnapshot)) {
       this.sound?.playConduitClick?.();
     }
+  }
+
+  /** Feeds the adaptive quality controller from a rendered frame, or pauses it when the sample would be unrepresentative. */
+  sampleQuality(now, interval, workStart, rendered) {
+    const q = this.quality;
+    if (!q) return;
+    try {
+      const snap = this.currentSnapshot;
+      const replay = Boolean(snap?.replayActive && snap?.replayFrame);
+      const station = this.activeStation || this.station;
+      const ok = rendered
+        && Boolean(this.renderer?.webglRenderer)
+        && !(typeof document !== 'undefined' && document.hidden === true)
+        && !this._isLobbyOpen()
+        && Boolean(snap)
+        && !(station === 'engineer' && !replay)
+        && !(replay && now - this._qualityReplayStartAt < 1000)
+        && snap.ships?.[this.team]?.externalViewsOnline !== false;
+      if (!ok) {
+        q.pause();
+        return;
+      }
+      q.setVsyncMs?.(this._frameCapGate?.vsyncMs ?? null);
+      const r = q.sample(interval, performance.now() - workStart);
+      if (r?.changed || (r?.settings && r.settings.displayCap30 !== this._qualitySettings?.displayCap30)) {
+        this.applyQuality(r.settings);
+      }
+    } catch (e) { /* quality sampling must never break rendering */ }
   }
 
   /**
    * Starts client-side 60 FPS dead-reckoning and rendering loop.
    */
   startLoop() {
-    let lastFrameTime = performance.now();
+    let lastRenderTime = performance.now();
+    const gate = new FrameCapGate();
+    this._frameCapGate = gate;
 
     const loop = (now) => {
       if (!this.running) return;
 
-      const dt = Math.min(0.1, (now - lastFrameTime) / 1000);
-      lastFrameTime = now;
+      gate.noteFrame(now);
+      const capFps = this._qualitySettings?.frameCap || 0;
+      const capActive = (this._frameMinIntervalMs || 0) > 0 && capFps > 0;
+      if (capActive ? !gate.shouldRender(now, lastRenderTime, capFps) : !shouldRenderFrame(now, lastRenderTime, this._frameMinIntervalMs || 0)) {
+        this.updateReactorMeltdownPulse(now);
+        requestAnimationFrame(loop);
+        return;
+      }
+      const interval = now - lastRenderTime;
+      const dt = Math.min(0.1, interval / 1000);
+      lastRenderTime = now;
+      const workStart = performance.now();
+      let sampleOk = false;
 
       // Render interpolated space canvas
       if (this.renderer && this.currentSnapshot) {
@@ -4975,6 +5249,7 @@ export class BroadsideClient {
           this._wasReplayActive = true;
           if (!this._interpReplayMode) {
             this._interpReplayMode = true;
+            this._qualityReplayStartAt = now;
             this.interpolator.reset();
             this.replayInterpolator.reset();
             this._lastReplayInterpFrame = undefined;
@@ -4987,8 +5262,9 @@ export class BroadsideClient {
             const replayTick = rfNow.frameIndex !== undefined ? rfNow.frameIndex * 2 : rfNow.tick;
             this.replayInterpolator.push(builtSnap, replayTick, now);
           }
-          const renderSnap = this.replayInterpolator.apply(builtSnap, now);
+          const renderSnap = this._withCarriedEvents(this.replayInterpolator.apply(builtSnap, now));
           this.updateReplayCamera(renderSnap, dt);
+          sampleOk = true;
 
           if (typeof document !== 'undefined' && !this._enemyEdgeHidden) {
             const indEl = document.getElementById('enemy-edge-indicator');
@@ -5017,7 +5293,8 @@ export class BroadsideClient {
           }
           const currentStation = this.activeStation || this.station;
           if (currentStation !== 'engineer') {
-            const renderSnap = this.interpolator.apply(this.currentSnapshot, now);
+            const renderSnap = this._withCarriedEvents(this.interpolator.apply(this.currentSnapshot, now));
+            sampleOk = true;
             const myShip = renderSnap.ships?.[this.team];
             const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
             const enemyShip = renderSnap.ships?.[enemyTeam];
@@ -5046,8 +5323,11 @@ export class BroadsideClient {
             // Render Helm Sector Radar mini-map
             if (this.station === 'helm' && typeof document !== 'undefined') {
               const miniCanvas = document.getElementById('helm-minimap-canvas');
-              if (miniCanvas) {
+              // Only redraw when the input changed: a new raw snapshot, or a forced redraw (station switch / resize).
+              if (miniCanvas && (this.currentSnapshot !== this._lastMinimapSnapshot || this._minimapDirty)) {
                 SpaceRenderer.renderArenaMiniMap(miniCanvas, this.currentSnapshot, this.team);
+                this._lastMinimapSnapshot = this.currentSnapshot;
+                this._minimapDirty = false;
               }
             }
 
@@ -5096,7 +5376,7 @@ export class BroadsideClient {
                   ? 'weapons_pov'
                   : 'spectator');
             let pipSlots = undefined;
-            if (this.station === 'helm' && typeof document !== 'undefined') {
+            if (this.station === 'helm' && this._qualitySettings?.pipsEnabled !== false && typeof document !== 'undefined') {
               pipSlots = [
                 { el: document.querySelector('.pip-slot[data-pip="dorsal"]'), view: 'dorsal' },
                 { el: document.querySelector('.pip-slot[data-pip="side"]'), view: 'side' },
@@ -5128,6 +5408,8 @@ export class BroadsideClient {
             }
             this.driveIonCrackles(this.currentSnapshot);
           } else if (typeof document !== 'undefined') {
+            this._carryRenderEvents = [];
+            this._lastRenderedSnapshot = this.currentSnapshot;
             this.weapons?.clearTargetingOverlay?.();
             if (!this._enemyEdgeHidden) {
               const indEl = document.getElementById('enemy-edge-indicator');
@@ -5141,6 +5423,7 @@ export class BroadsideClient {
         }
       }
 
+      this.sampleQuality(now, interval, workStart, sampleOk);
       this.updateReactorMeltdownPulse(now);
       requestAnimationFrame(loop);
     };

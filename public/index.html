@@ -73,6 +73,10 @@
         <span class="alert-pulse"></span>
         <span id="dampening-banner-text" class="alert-text">DAMPENING FIELD — THRUST &amp; SPIN DAMPENED</span>
       </div>
+      <div id="resupply-banner" class="alert-banner resupply-banner hidden" role="status">
+        <span class="alert-pulse"></span>
+        <span id="resupply-banner-text" class="alert-text"></span>
+      </div>
       <div id="ion-surge-banner" class="alert-banner ion-surge-banner hidden" role="status">
         <span class="alert-pulse"></span>
         <span id="ion-surge-banner-text" class="alert-text"></span>
@@ -594,6 +598,15 @@
       <div class="callsign-bar">
         <label for="player-name-input" class="callsign-label">PLAYER CALLSIGN:</label>
         <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander">
+        <div id="graphics-settings" class="graphics-settings">
+          <label for="quality-graphics-select" class="callsign-label">GRAPHICS:</label>
+          <select id="quality-graphics-select" class="select-box"><option value="auto" selected>AUTO</option><option value="high">HIGH</option><option value="medium">MEDIUM</option><option value="low">LOW</option><option value="minimal">MINIMAL</option></select>
+          <label for="quality-fps-select" class="callsign-label">FRAME RATE:</label>
+          <select id="quality-fps-select" class="select-box"><option value="auto" selected>AUTO</option><option value="unlimited">UNLIMITED</option><option value="30">30 FPS</option></select>
+          <label for="quality-pips-select" class="callsign-label">HELM PIPS:</label>
+          <select id="quality-pips-select" class="select-box"><option value="auto" selected>AUTO</option><option value="on">ON</option><option value="off">OFF</option></select>
+          <span id="quality-active-readout" class="graphics-active-readout">ACTIVE: HIGH</span>
+        </div>
       </div>
 
       <div id="ios-install-hint" class="ios-install-hint hidden" role="note">

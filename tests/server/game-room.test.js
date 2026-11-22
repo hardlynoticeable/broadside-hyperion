@@ -3971,8 +3971,8 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       ship.powerMap = ship.grid.solvePowerFlow();
       expect(ship.powerMap.reactorCooled).toBe(false);
 
-      // Run AIEngineer update
-      AIEngineer.update(ship, enemyShip, room, 1 / 60);
+      // Run AIEngineer updates (human-paced: one action per 0.5 s while the reactor is uncooled)
+      for (let i = 0; i < 60 * 3; i++) AIEngineer.update(ship, enemyShip, room, 1 / 60);
 
       // Drones must ONLY be assigned to damaged subsystems, NEVER to broken grid tiles
       for (const d of ship.drones.drones) {

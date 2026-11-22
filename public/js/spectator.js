@@ -13,6 +13,10 @@ import { initPwa } from './pwa.js';
 import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
 import { SnapshotDeltaDecoder } from './snapshot-delta.js';
 import { SnapshotInterpolator } from './snapshot-interpolator.js';
+import {
+  QualityController, detectTabletDevice, loadQualityPrefs, saveQualityPrefs, parseQualityUrlOverride,
+  getDefaultQualityStorage, frameCapMinIntervalMs, SPECTATE_QUALITY_PREFS_KEY, FrameCapGate,
+} from './quality-manager.js';
 
 // Fallback playlist (alphabetical, matching GET /api/music). The live list comes from /api/music,
 // which reads public/music/ at request time, so new files are picked up without editing this.
@@ -91,11 +95,18 @@ class SpectatorApp {
     this._lastRenderReplayFrameIndex = -1;
     this._lastFrameTime = 0;
 
+    // Adaptive quality: 30 FPS cap (0 = uncapped), carried render events, replay warm-up clock
+    this._frameMinIntervalMs = 0;
+    this._lastRenderedSnapshot = null;
+    this._carryRenderEvents = [];
+    this._qualityReplayStartAt = -Infinity;
+
     // Music System Initialization
     this.initMusic(options);
 
     // Bind UI & Network
     this.initElements();
+    this.bindQualityControls();
     this.bindEvents();
     if (options.connectWebSocket !== false && typeof window !== 'undefined' && window.location) {
       this.connectWebSocket();
@@ -105,6 +116,7 @@ class SpectatorApp {
     if (this.renderer?.resize) {
       this.renderer.resize();
     }
+    this.applyQuality(this.quality.getSettings());
     if (typeof requestAnimationFrame === 'function') {
       this._rafId = requestAnimationFrame(this.renderLoop.bind(this));
     }
@@ -330,6 +342,7 @@ class SpectatorApp {
 
   handleKeyDown(event) {
     if (!event) return;
+    if (event.target?.tagName === 'SELECT') return;
     if (event.key === 'ArrowUp') {
       event.preventDefault?.();
       this.adjustMusicVolume(MUSIC_VOLUME_STEP);
@@ -539,6 +552,62 @@ class SpectatorApp {
     return this._replayInterpolator;
   }
 
+  /** Per-device storage for spectator quality prefs (null when unavailable). */
+  get qualityStorage() {
+    if (this._qualityStorage === undefined) this._qualityStorage = getDefaultQualityStorage();
+    return this._qualityStorage;
+  }
+
+  /** Adaptive quality controller (lazily created so prototype-only test instances work). PiPs do not apply on /spectate. */
+  get quality() {
+    if (!this._quality) {
+      const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
+      this._quality = new QualityController({
+        isTablet: detectTabletDevice(),
+        prefs: loadQualityPrefs(this.qualityStorage, SPECTATE_QUALITY_PREFS_KEY),
+        urlOverride: parseQualityUrlOverride(search),
+      });
+    }
+    return this._quality;
+  }
+
+  /** Lazy so prototype-only test instances work. */
+  get frameCapGate() {
+    if (!this._frameCapGate) this._frameCapGate = new FrameCapGate();
+    return this._frameCapGate;
+  }
+
+  /** Push resolved tier settings into the renderer and the frame gate. */
+  applyQuality(settings) {
+    if (!settings) return;
+    this._frameMinIntervalMs = frameCapMinIntervalMs(settings.frameCap);
+    this._frameCapFps = settings.frameCap || 0;
+    this.renderer?.applyQualitySettings?.({
+      pixelRatio: settings.pixelRatio,
+      fxScale: settings.fxScale,
+      backdropEnabled: settings.backdropEnabled,
+    });
+  }
+
+  /** Graphics and frame-rate selects in #spectate-hud-corner (dimmed unless hovered or focused). */
+  bindQualityControls() {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    const gfx = document.getElementById('spectate-quality-graphics-select');
+    const fps = document.getElementById('spectate-quality-fps-select');
+    const prefs = this.quality.prefs;
+    if (gfx) gfx.value = prefs.graphics;
+    if (fps) fps.value = prefs.frameRate;
+    const makeChange = (key, el) => (e) => {
+      const partial = { [key]: el.value };
+      const res = this.quality.setPrefs(partial);
+      saveQualityPrefs(this.qualityStorage, this.quality.prefs, SPECTATE_QUALITY_PREFS_KEY);
+      this.applyQuality(res.settings);
+      e?.target?.blur?.();
+    };
+    if (gfx) gfx.addEventListener?.('change', makeChange('graphics', gfx));
+    if (fps) fps.addEventListener?.('change', makeChange('frameRate', fps));
+  }
+
   /**
    * Retrieves active snapshot for rendering, non-destructively merging replayFrame
    * when an instant replay is active.
@@ -590,6 +659,7 @@ class SpectatorApp {
   handleSnapshot(snapshot) {
     if (!snapshot) return;
     snapshot = this.withLiveAsteroidMotion(snapshot);
+    if (this._frameMinIntervalMs > 0) this._collectCarryEvents(this.lastSnapshot);
     this.lastSnapshot = snapshot;
     this.interpolator.push(snapshot, undefined, typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -599,6 +669,7 @@ class SpectatorApp {
 
     const isReplay = Boolean(snapshot.replayActive);
     if (isReplay && !this._wasReplayActive) {
+      this._qualityReplayStartAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.renderer?.clearEffects3D?.();
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
@@ -874,10 +945,57 @@ class SpectatorApp {
   // 60FPS ANIMATION LOOP
   // ==========================================================================
 
+  /** Keep events from snapshots that were replaced before any render (only while a frame cap is active). */
+  _collectCarryEvents(prev) {
+    if (!prev || prev === this._lastRenderedSnapshot) return;
+    let events = null;
+    if (prev.replayActive && prev.replayFrame) {
+      const rf = prev.replayFrame;
+      const fi = rf.frameIndex !== undefined ? rf.frameIndex : (rf.tick !== undefined ? rf.tick : 0);
+      if (fi !== this._lastRenderReplayFrameIndex) events = rf.events;
+    } else {
+      events = prev.events;
+    }
+    if (!Array.isArray(events) || events.length === 0) return;
+    const carry = this._carryRenderEvents || [];
+    carry.push(...events);
+    if (carry.length > 256) carry.splice(0, carry.length - 256);
+    this._carryRenderEvents = carry;
+  }
+
+  /** Feeds rendered-frame timing to the quality controller; pauses it while the sample would be unreliable. */
+  _sampleQuality(now, intervalMs, workMs, rendered) {
+    if (!this.renderer?.webglRenderer) return;
+    const hidden = typeof document !== 'undefined' && document.hidden === true;
+    const inReplayWarmup = now - this._qualityReplayStartAt < 1000;
+    if (!rendered || hidden || inReplayWarmup) {
+      this.quality.pause();
+      return;
+    }
+    this.quality.setVsyncMs(this.frameCapGate.vsyncMs);
+    const result = this.quality.sample(intervalMs, workMs);
+    if (result.changed || result.settings.displayCap30 !== this._lastDisplayCap30) {
+      this._lastDisplayCap30 = result.settings.displayCap30;
+      this.applyQuality(result.settings);
+    }
+  }
+
   renderLoop() {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const gate = this.frameCapGate;
+    gate.noteFrame(now);
+    const capFps = (this._frameMinIntervalMs || 0) > 0 ? (this._frameCapFps || 30) : 0;
+    if (capFps > 0 && this._lastFrameTime && !gate.shouldRender(now, this._lastFrameTime, capFps)) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(this.renderLoop.bind(this));
+      }
+      return;
+    }
+    const prevFrameTime = this._lastFrameTime;
     const dt = this._lastFrameTime ? Math.max(0.001, Math.min(0.1, (now - this._lastFrameTime) / 1000)) : (1 / 60);
+    const intervalMs = prevFrameTime ? now - prevFrameTime : 0;
     this._lastFrameTime = now;
+    const workStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     const activeSnapshot = this.getActiveRenderSnapshot(now);
     this.updateCamera(activeSnapshot);
@@ -895,6 +1013,11 @@ class SpectatorApp {
           renderSnapshot = { ...activeSnapshot, events: rf.events || [] };
         }
       }
+      if (this._carryRenderEvents && this._carryRenderEvents.length > 0) {
+        renderSnapshot = { ...renderSnapshot, events: this._carryRenderEvents.concat(renderSnapshot.events || []) };
+        this._carryRenderEvents = [];
+      }
+      this._lastRenderedSnapshot = this.lastSnapshot;
 
       const isReplay = Boolean(this.lastSnapshot?.replayActive);
 
@@ -905,6 +1028,11 @@ class SpectatorApp {
         dt,
         showLeadReticle: false,
       });
+    }
+
+    if (this.renderer?.webglRenderer) {
+      const workMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - workStart;
+      this._sampleQuality(now, intervalMs, workMs, Boolean(activeSnapshot));
     }
 
     if (typeof requestAnimationFrame === 'function') {

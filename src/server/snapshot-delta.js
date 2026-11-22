@@ -29,6 +29,25 @@ export const DEFAULT_TRACKED_PATHS = Object.freeze([
   ...TEAMS.flatMap((t) => SHIP_TRACKED_KEYS.map((k) => `ships.${t}.${k}`)),
 ]);
 
+const wireImmutable = new WeakSet();
+
+/**
+ * Mark an object as wire-immutable. When the encoder sees the SAME reference at
+ * a tracked path as in the previous encode, it reuses the stored JSON string
+ * instead of calling JSON.stringify again.
+ *
+ * CONTRACT: a marked object (and everything reachable from it) must NEVER be
+ * mutated after marking; produce a new object instead. Mutating it would make
+ * the encoder report the path as unchanged and corrupt the client's state.
+ * @template T
+ * @param {T} obj
+ * @returns {T}
+ */
+export function markWireImmutable(obj) {
+  if (obj !== null && typeof obj === 'object') wireImmutable.add(obj);
+  return obj;
+}
+
 /**
  * Expand wildcard entries (`<parent>.*`) against the given snapshot.
  * @param {readonly string[]} trackedPaths
@@ -72,10 +91,13 @@ export function createSnapshotDeltaEncoder({ trackedPaths = DEFAULT_TRACKED_PATH
   let seq = 0;
   /** @type {Map<string, string>} path -> JSON string from the previous encode */
   let stored = new Map();
+  /** @type {Map<string, object>} path -> marked-immutable value reference from the previous encode */
+  let storedRef = new Map();
 
   function reset() {
     seq = 0;
     stored = new Map();
+    storedRef = new Map();
     lastSeq = null;
   }
   let lastSeq = null;
@@ -90,6 +112,7 @@ export function createSnapshotDeltaEncoder({ trackedPaths = DEFAULT_TRACKED_PATH
     const thisSeq = seq;
     const paths = expandPaths(trackedPaths, snapshot);
     const nextStored = new Map();
+    const nextRef = new Map();
     const unchanged = [];
     const omitted = [];
 
@@ -99,14 +122,22 @@ export function createSnapshotDeltaEncoder({ trackedPaths = DEFAULT_TRACKED_PATH
       if (parent === null || typeof parent !== 'object') continue;
       const value = parent[parts[parts.length - 1]];
       if (value === undefined) continue;
-      const str = JSON.stringify(value);
+      const immutable = typeof value === 'object' && value !== null && wireImmutable.has(value);
+      let str;
+      if (immutable && storedRef.get(path) === value && stored.has(path)) {
+        str = stored.get(path);
+      } else {
+        str = JSON.stringify(value);
+      }
       if (baseSeq !== null && stored.get(path) === str) {
         unchanged.push(path);
         omitted.push(parts);
       }
       nextStored.set(path, str);
+      if (immutable) nextRef.set(path, value);
     }
     stored = nextStored;
+    storedRef = nextRef;
     lastSeq = thisSeq;
 
     let fullJson = null;

@@ -262,6 +262,24 @@ html, body {
   50% { box-shadow: 0 0 22px rgba(167, 139, 250, 0.75), 0 0 14px rgba(34, 211, 238, 0.55); }
 }
 
+.resupply-banner {
+  background: rgba(6, 30, 34, 0.85);
+  border: 1px solid rgba(45, 212, 191, 0.75);
+  color: #5eead4;
+  box-shadow: 0 0 12px rgba(20, 184, 166, 0.35);
+}
+
+.resupply-banner .alert-pulse {
+  background: #2dd4bf;
+  box-shadow: 0 0 8px rgba(45, 212, 191, 0.9);
+}
+
+.resupply-banner.resupply-banner-restocked {
+  border-color: rgba(103, 232, 249, 0.95);
+  color: #a5f3fc;
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.6);
+}
+
 .ion-surge-banner {
   background: rgba(20, 12, 48, 0.88);
   border: 1px solid rgba(129, 140, 248, 0.85);
@@ -2855,6 +2873,7 @@ body.engineer-mode:not(.replay-mode) .pregame-station-banner {
 
 .callsign-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 12px 18px;
@@ -4424,3 +4443,21 @@ body.replay-mode #pregame-station-banner {
 #btn-outcome-rematch.btn-pending::after {
   font-size: 13px;
 }
+
+/* Adaptive graphics quality settings (drydock) */
+.graphics-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.graphics-active-readout {
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  color: #94a3b8;
+  letter-spacing: 0.06em;
+}
+
+body.quality-pips-off #helm-pip-panel { display: none !important; }

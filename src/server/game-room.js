@@ -95,6 +95,31 @@ import {
   WORMHOLE_REENTRY_COOLDOWN_SEC,
 } from '../systems/wormhole.js';
 
+import { markWireImmutable } from './snapshot-delta.js';
+
+const gridR1 = (v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v);
+const gridR3 = (v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);
+
+/**
+ * Cache key for the wire form of a conduit grid, derived from LIVE state on every
+ * call (tests and systems mutate tiles directly). Covers every variable field that
+ * ConduitGrid10x10.serialize() emits: hullClass, boostedSystems and per-tile fields.
+ * rows/cols/reactorPos/coolantPos/externalSystems are constant; lastPowerMap is not sent.
+ * Rounded fields use the same rounding as the wire copy.
+ */
+export function gridWireKey(grid) {
+  let key = `${grid.hullClass}|${Array.from(grid.boostedSystems).join(',')}`;
+  const tiles = grid.tiles;
+  for (let r = 0; r < tiles.length; r++) {
+    const row = tiles[r];
+    for (let c = 0; c < row.length; c++) {
+      const t = row[c];
+      key += `;${t.type}|${t.orientation}|${t.status}|${gridR1(t.empTimer)}|${gridR3(t.allocatedPower)}|${t.powerFlow ? 1 : 0}|${t.coolantFlow ? 1 : 0}|${gridR1(t.charge)}|${t.maxCharge}|${t.discharging ? 1 : 0}|${gridR1(t.dischargeTimer)}`;
+    }
+  }
+  return key;
+}
+
 export const REPLAY_MAX_FRAMES = 180; // (~6.0s at 30Hz)
 export const REPLAY_FPS = 30;
 export const STATION_REQUEST_TIMEOUT_MS = 15000; // occupant has 15s to answer a takeover request
@@ -140,6 +165,40 @@ const roundN = (n, d) => {
 };
 const roundQuat = (q) => (Array.isArray(q) ? q.map((n) => roundN(n, 4)) : { x: roundN(q.x, 4), y: roundN(q.y, 4), z: roundN(q.z, 4), w: roundN(q.w, 4) });
 const roundPos = (v, d = 1) => ({ x: roundN(v?.x, d), y: roundN(v?.y, d), z: roundN(v?.z, d) });
+/** roundN that leaves undefined/null untouched (wire keys that may be absent stay absent). */
+const roundOpt = (n, d) => (n === undefined || n === null ? n : roundN(n, d));
+/** Rounds obj[key] in place when it is a number. Only for fresh copies, never live state. */
+const roundField = (obj, key, d) => {
+  if (obj && typeof obj[key] === 'number') obj[key] = roundN(obj[key], d);
+  return obj;
+};
+
+/**
+ * Railgun charge fraction to 3 dp, floored so a value just below 1 never serializes as 1
+ * (the client treats chargeProgress >= 1.0 as "charged").
+ */
+const floorProgress = (n) => (typeof n === 'number' ? Math.floor(n * 1000) / 1000 : n);
+
+/**
+ * Wire form of a projectile (live snapshot and replay frame share this so they match).
+ * Precision: positions/velocities 1 dp, aim angles 4 dp, lifetime 2 dp.
+ */
+function serializeProjectile(p) {
+  return {
+    id: p.id,
+    type: p.type,
+    torpedoType: p.torpedoType,
+    shooterId: p.shooterId,
+    pos: roundPos(p.pos, 1),
+    vel: roundPos(p.vel, 1),
+    aimAngle: roundOpt(p.aimAngle, 4),
+    aimPitch: roundN(p.aimPitch || 0, 4),
+    radius: p.radius,
+    lifetime: roundOpt(p.lifetime, 2),
+    ...(p.mainGun ? { mainGun: true } : {}),
+    ...(p.turretId ? { turretId: p.turretId } : {}),
+  };
+}
 
 /**
  * Compact wire form of a medium asteroid fragment. Only fields the client reads
@@ -168,7 +227,17 @@ function serializeAsteroidFragment(f) {
  * builds its own displaced mesh); other chunks are passed through unchanged.
  */
 function serializeDebrisChunk(c) {
-  if (c?.kind !== 'rock') return c;
+  if (c?.kind !== 'rock') {
+    // Debris-field and other non-rock chunks: clients read only id, pos, radius and angle.
+    const out = {
+      id: c.id,
+      pos: roundPos(c.pos, 1),
+      radius: roundN(c.radius, 1),
+      angle: roundN(c.angle, 2),
+    };
+    if (c.kind) out.kind = c.kind;
+    return out;
+  }
   return {
     id: c.id,
     kind: c.kind,
@@ -338,6 +407,7 @@ export class GameRoom {
     this.projectiles = [];
     this.events = [];
     this.recentEventsBuffer = [];
+    this._gridWireCache = new WeakMap();
 
     // Replay ring buffer & 30Hz playback state (Phase 14)
     this.replayBuffer = [];
@@ -2352,6 +2422,9 @@ export class GameRoom {
       }
       this.events = [];
       this.recentEventsBuffer = [];
+      for (const s of Object.values(this.ships || {})) {
+        if (s) s.resupplyStatus = null;
+      }
       return;
     }
 
@@ -3699,7 +3772,8 @@ export class GameRoom {
       }
     }
 
-    // Munitions Derelict
+    // Munitions Derelict (resupply status is rebuilt for every ship in range; others are cleared)
+    for (const s of shipList) s.resupplyStatus = null;
     const derelictEvents = updateMunitionsDerelict(this.sector.munitionsDerelict, activeHazardShips, simDt);
     for (const ev of derelictEvents) {
       this.emitEvent(ev);
@@ -3762,6 +3836,30 @@ export class GameRoom {
     ship.targetAvailable = targetAvailable;
     ship.weaponsOnline = Boolean(r.weaponsOnline && !ship.destroyed && ship.hullHp > 0 && !this.isTerminalMatchState());
     return r;
+  }
+
+  /**
+   * Wire form of a conduit grid, memoized per grid while its live state is unchanged.
+   * Returns the SAME marked-immutable object on a cache hit so the delta encoder can
+   * skip stringifying it. Drops lastPowerMap (duplicate of ship.powerMap).
+   */
+  serializeGridWire(grid) {
+    if (!this._gridWireCache) this._gridWireCache = new WeakMap();
+    const key = gridWireKey(grid);
+    const hit = this._gridWireCache.get(grid);
+    if (hit && hit.key === key) return hit.wire;
+    const g = grid.serialize();
+    delete g.lastPowerMap;
+    g.tiles = g.tiles.map(row => row.map(t => ({
+      ...t,
+      empTimer: gridR1(t.empTimer),
+      charge: gridR1(t.charge),
+      dischargeTimer: gridR1(t.dischargeTimer),
+      allocatedPower: gridR3(t.allocatedPower),
+    })));
+    markWireImmutable(g);
+    this._gridWireCache.set(grid, { key, wire: g });
+    return g;
   }
 
   /**
@@ -3828,15 +3926,17 @@ export class GameRoom {
       externalViewsOnline: r.externalViewsOnline,
       weaponsOnline: Boolean(r.weaponsOnline && !ship.destroyed && ship.hullHp > 0 && !this.isTerminalMatchState()),
       sasActive: ship.body.sasActive,
-      thrusters: ship.body.thrusters,
-      mainDrive: {
+      thrusters: ship.body.thrusters
+        ? Object.fromEntries(Object.entries(ship.body.thrusters).map(([k, t]) => [k, t ? { ...t, throttle: roundN(t.throttle ?? 0, 3) } : t]))
+        : ship.body.thrusters,
+      mainDrive: roundField(roundField(roundField(roundField({
         ...ship.body.mainDrive,
         gimbalYaw: ship.body.mainDrive?.gimbalYaw ?? 0,
         gimbalPitch: ship.body.mainDrive?.gimbalPitch ?? 0,
         heat: ship.body.mainDrive?.heat ?? 0,
         overheated: Boolean(ship.body.mainDrive?.overheated),
-      },
-      mainThrottle: ship.body.mainDrive?.throttle ?? 0,
+      }, 'throttle', 4), 'gimbalYaw', 4), 'gimbalPitch', 4), 'heat', 2),
+      mainThrottle: roundN(ship.body.mainDrive?.throttle ?? 0, 4),
       hullHp: ship.hullHp,
       maxHullHp: ship.maxHullHp,
       armor: ship.armor,
@@ -3861,31 +3961,31 @@ export class GameRoom {
         warpHeadingPitch: hs.warpHeadingPitch || 0,
       },
       thermal: {
-        rcs: ship.body.rcsThermal,
+        rcs: roundField(ship.body.rcsThermal ? { ...ship.body.rcsThermal } : ship.body.rcsThermal, 'heat', 2),
         mainDrive: {
-          heat: ship.body.mainDrive.heat,
+          heat: roundOpt(ship.body.mainDrive.heat, 2),
           overheated: ship.body.mainDrive.overheated,
         },
-        sas: ship.body.sasThermal,
+        sas: roundField(ship.body.sasThermal ? { ...ship.body.sasThermal } : ship.body.sasThermal, 'heat', 2),
         laser: {
-          heat: ship.weapons.heat,
+          heat: roundOpt(ship.weapons.heat, 2),
           overheated: ship.weapons.overheated,
         },
         railgun: {
-          heat: ship.weapons.railgunHeat,
+          heat: roundOpt(ship.weapons.railgunHeat, 2),
           overheated: ship.weapons.railgunOverheated,
         },
         torpedo: {
-          heat: ship.weapons.torpedoHeat,
+          heat: roundOpt(ship.weapons.torpedoHeat, 2),
           overheated: ship.weapons.torpedoOverheated,
         },
         shields: {
-          heat: ship.shields.heat,
+          heat: roundOpt(ship.shields.heat, 2),
           overheated: ship.shields.overheated,
         },
       },
       shields: {
-        hp: { ...ship.shields.hp },
+        hp: Object.fromEntries(Object.entries(ship.shields.hp || {}).map(([q, v]) => [q, roundOpt(v, 2)])),
         maxHp: { ...ship.shields.maxHp },
         power: { ...(ship.shields.power || {}) },
         coolant: { ...(ship.shields.coolant || {}) },
@@ -3911,33 +4011,33 @@ export class GameRoom {
         },
       },
       weapons: {
-        heat: ship.weapons.heat,
+        heat: roundOpt(ship.weapons.heat, 3),
         maxHeat: ship.weapons.maxHeat,
         overheated: ship.weapons.overheated,
-        railgunHeat: ship.weapons.railgunHeat,
+        railgunHeat: roundOpt(ship.weapons.railgunHeat, 3),
         railgunOverheated: ship.weapons.railgunOverheated,
-        torpedoHeat: ship.weapons.torpedoHeat,
+        torpedoHeat: roundOpt(ship.weapons.torpedoHeat, 3),
         torpedoOverheated: ship.weapons.torpedoOverheated,
         charging: ship.weapons.charging,
-        chargeProgress: ship.weapons.chargeProgress,
+        chargeProgress: floorProgress(ship.weapons.chargeProgress),
         magazine: ship.weapons.magazine,
         maxMagazine: ship.weapons.maxMagazine,
         torpedoType: ship.weapons.torpedoType,
-        cooldown: ship.weapons.cooldown,
-        railgunCooldown: ship.weapons.railgunCooldown,
-        torpedoCooldown: ship.weapons.torpedoCooldown,
-        flakCooldown: ship.weapons.flakCooldown,
+        cooldown: roundOpt(ship.weapons.cooldown, 3),
+        railgunCooldown: roundOpt(ship.weapons.railgunCooldown, 3),
+        torpedoCooldown: roundOpt(ship.weapons.torpedoCooldown, 3),
+        flakCooldown: roundOpt(ship.weapons.flakCooldown, 3),
         targetedSubsystem: ship.weapons.targetedSubsystem,
-        railgunAngle: ship.weapons.railgunAngle,
-        railgunLocalAngle: ship.weapons.railgunLocalAngle,
-        railgunTargetAngle: ship.weapons.railgunTargetAngle,
-        railgunPitch: ship.weapons.railgunPitch || 0,
-        railgunLocalPitch: ship.weapons.railgunLocalPitch || 0,
-        railgunTargetPitch: ship.weapons.railgunTargetPitch || 0,
-        railgunSlewRate: ship.weapons.railgunSlewRate,
+        railgunAngle: roundOpt(ship.weapons.railgunAngle, 4),
+        railgunLocalAngle: roundOpt(ship.weapons.railgunLocalAngle, 4),
+        railgunTargetAngle: roundOpt(ship.weapons.railgunTargetAngle, 4),
+        railgunPitch: roundN(ship.weapons.railgunPitch || 0, 4),
+        railgunLocalPitch: roundN(ship.weapons.railgunLocalPitch || 0, 4),
+        railgunTargetPitch: roundN(ship.weapons.railgunTargetPitch || 0, 4),
+        railgunSlewRate: roundOpt(ship.weapons.railgunSlewRate, 4),
         railgunJammed: ship.weapons.railgunJammed,
-        turretPitch: ship.weapons.turretPitch || 0,
-        aimPitch: ship.weaponsInput?.aimPitch || 0,
+        turretPitch: roundN(ship.weapons.turretPitch || 0, 4),
+        aimPitch: roundN(ship.weaponsInput?.aimPitch || 0, 4),
         laserHealth: ship.weapons.laserHardware?.health ?? 100,
         railgunHealth: ship.weapons.railgunHardware?.health ?? 100,
         stabilizerHealth: ship.weapons.stabilizerHardware?.health ?? 100,
@@ -3959,7 +4059,7 @@ export class GameRoom {
       },
       ...(ship.weapons.mainGun ? { mainGunAlignRequest: roundN(ship.mainGunAlignRequest || 0, 2) } : {}),
       leadTarget: ship.leadTarget || null,
-      grid: ship.grid.serialize(),
+      grid: this.serializeGridWire(ship.grid),
       drones: ship.drones.drones,
       powerMap: ship.powerMap,
       reactorCooled: Boolean(ship.powerMap?.reactorCooled ?? true),
@@ -3978,6 +4078,16 @@ export class GameRoom {
         : null,
       dampeningFactor: ship.dampeningFactor || 0,
       inDampeningField: Boolean(ship.inDampeningField),
+      resupply: ship.resupplyStatus
+        ? {
+          state: ship.resupplyStatus.state,
+          progress: roundN(ship.resupplyStatus.progress, 2),
+          timeRemaining: roundN(ship.resupplyStatus.timeRemaining, 1),
+          relSpeed: roundN(ship.resupplyStatus.relSpeed, 1),
+          maxRelSpeed: ship.resupplyStatus.maxRelSpeed,
+          gap: roundN(ship.resupplyStatus.gap, 0),
+        }
+        : null,
       turretAngle: ship.turretAngle,
       turretPitch: ship.weapons.turretPitch || 0,
     };
@@ -4212,20 +4322,7 @@ export class GameRoom {
         alpha: this.serializeReplayShip(this.ships?.alpha),
         omega: this.serializeReplayShip(this.ships?.omega),
       },
-      projectiles: (this.projectiles || []).map(p => ({
-        id: p.id,
-        type: p.type,
-        torpedoType: p.torpedoType,
-        shooterId: p.shooterId,
-        pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 },
-        vel: { x: p.vel.x, y: p.vel.y, z: p.vel.z || 0 },
-        aimAngle: p.aimAngle,
-        aimPitch: p.aimPitch || 0,
-        radius: p.radius,
-        lifetime: p.lifetime,
-        ...(p.mainGun ? { mainGun: true } : {}),
-        ...(p.turretId ? { turretId: p.turretId } : {}),
-      })),
+      projectiles: (this.projectiles || []).map(serializeProjectile),
       destroyedAsteroidIds: (this.sector?.asteroids || []).filter(a => a.destroyed).map(a => a.id),
       sectorTime: roundN(this.sector?.time, 3),
       asteroidMotion: (this.sector?.asteroids || []).filter(a => a.awake && !a.destroyed).map(serializeAsteroidMotion),
@@ -4333,20 +4430,7 @@ export class GameRoom {
         alpha: this.serializeShip(this.ships.alpha),
         omega: this.serializeShip(this.ships.omega),
       },
-      projectiles: this.projectiles.map(p => ({
-        id: p.id,
-        type: p.type,
-        torpedoType: p.torpedoType,
-        shooterId: p.shooterId,
-        pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 },
-        vel: { x: p.vel.x, y: p.vel.y, z: p.vel.z || 0 },
-        aimAngle: p.aimAngle,
-        aimPitch: p.aimPitch || 0,
-        radius: p.radius,
-        lifetime: p.lifetime,
-        ...(p.mainGun ? { mainGun: true } : {}),
-        ...(p.turretId ? { turretId: p.turretId } : {}),
-      })),
+      projectiles: this.projectiles.map(serializeProjectile),
       sector: {
         arenaRadius: this.sector.arenaRadius,
         time: this.sector.time || 0,

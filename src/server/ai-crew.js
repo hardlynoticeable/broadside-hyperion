@@ -48,9 +48,14 @@ export function computeDeckRollTarget(dirWorld, body) {
   return clamped * Math.min(1, Math.abs(eb.y) / 0.1);
 }
 
-/** Minimum seconds between AI engineer reroute moves (0.2 s while the reactor is uncooled). */
-export const AI_ENGINEER_REROUTE_INTERVAL_SEC = 0.5;
-export const AI_ENGINEER_REROUTE_URGENT_SEC = 0.2;
+/** Seconds between AI gunner decisions (flak, target choice, charge start, release, torpedo). */
+export const AI_GUNNER_DECISION_INTERVAL_SEC = 0.6;
+/** One shared AI engineer action budget: seconds between discrete actions (0.5 s while the reactor is uncooled). */
+export const AI_ENGINEER_ACTION_INTERVAL_SEC = 1.0;
+export const AI_ENGINEER_ACTION_URGENT_SEC = 0.5;
+/** Kept for existing imports: reroute moves share the engineer action budget. */
+export const AI_ENGINEER_REROUTE_INTERVAL_SEC = AI_ENGINEER_ACTION_INTERVAL_SEC;
+export const AI_ENGINEER_REROUTE_URGENT_SEC = AI_ENGINEER_ACTION_URGENT_SEC;
 
 export const COOLANT_REACTOR_CORRIDOR = new Set([
   '2,3', '2,4', '2,5', '2,6', '2,7', '2,8', '2,9', '2,10'
@@ -1441,6 +1446,7 @@ export class AIWeapons {
       isShipIntangible(ship) ||
       (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < 7.0)
     ) {
+      if (ship?.aiWeaponsState) ship.aiWeaponsState.plan = null;
       if (ship?.weapons?.charging) {
         ship.weapons.stopRailgunCharge();
       }
@@ -1456,7 +1462,13 @@ export class AIWeapons {
     if (body && !body.id && ship.id) body.id = ship.id;
     const powerMap = ship.powerMap || {};
 
-    // 1. Point-Defense Flak Trigger (Immediate Threat Reaction)
+    // Human-paced decisions: discrete actions only on decision ticks, aim and laser sustain in between
+    const aiState = (ship.aiWeaponsState ??= { decisionTimer: 0, plan: null });
+    aiState.decisionTimer = (aiState.decisionTimer || 0) - dt;
+    const decide = aiState.decisionTimer <= 0;
+    if (decide) aiState.decisionTimer = AI_GUNNER_DECISION_INTERVAL_SEC;
+
+    // 1. Point-Defense Flak Trigger (decision ticks only)
     // Detonates flak if online and any enemy torpedo comes within effective flak radius
     const flakStatus = typeof weapons.getFlakStatus === 'function'
       ? weapons.getFlakStatus(powerMap)
@@ -1467,7 +1479,7 @@ export class AIWeapons {
     const flakTriggerDist = Math.min(flakStatus.effectiveRadius, Math.max(10, flakStatus.effectiveRadius - 10));
     let threatDetected = false;
 
-    if (flakStatus.online && weapons.flakCooldown <= 0 && roomState?.projectiles && roomState.projectiles.length > 0) {
+    if (decide && flakStatus.online && weapons.flakCooldown <= 0 && roomState?.projectiles && roomState.projectiles.length > 0) {
       for (const p of roomState.projectiles) {
         if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType)) {
           const dist = Math.hypot(p.pos.x - body.pos.x, p.pos.y - body.pos.y, (p.pos.z ?? 0) - (body.pos.z ?? 0));
@@ -1479,7 +1491,7 @@ export class AIWeapons {
       }
     }
 
-    if (threatDetected && flakStatus.online && weapons.flakCooldown <= 0) {
+    if (decide && threatDetected && flakStatus.online && weapons.flakCooldown <= 0) {
       const flakResult = weapons.fireFlak(
         body,
         roomState.projectiles,
@@ -1525,12 +1537,22 @@ export class AIWeapons {
       ship.targetAvailable === false ||
       ship.sensorsOnline === false
     ) {
+      aiState.plan = null;
       if (ship.weapons?.charging) {
         ship.weapons.stopRailgunCharge();
       }
       if (ship.weaponsInput) {
         ship.weaponsInput.firingLaser = false;
         ship.weaponsInput.chargingRailgun = false;
+      }
+      return { fireLaser: false, chargeRailgun: false, fireRailgun: false };
+    }
+
+    // No plan yet (target just (re)acquired between looks): wait for the next decision tick
+    const sustainPlan = decide ? null : aiState.plan;
+    if (!decide && !sustainPlan) {
+      if (ship.weaponsInput) {
+        ship.weaponsInput.firingLaser = false;
       }
       return { fireLaser: false, chargeRailgun: false, fireRailgun: false };
     }
@@ -1601,10 +1623,12 @@ export class AIWeapons {
     const laserPower = powerMap.weapons_laser || 0;
 
     // Check for a derelict shot (enemy inside the munitions blast, friendly ship safely outside)
-    const derelictShot = findTacticalDerelictShot(ship, enemyShip, roomState?.sector?.munitionsDerelict || null, losBlockers);
+    const derelictShot = decide
+      ? findTacticalDerelictShot(ship, enemyShip, roomState?.sector?.munitionsDerelict || null, losBlockers)
+      : null;
 
     // Check for proximity shatter asteroid opportunity
-    const shatterAsteroid = findTacticalShatterAsteroid(ship, enemyShip, asteroids);
+    const shatterAsteroid = decide ? findTacticalShatterAsteroid(ship, enemyShip, asteroids) : null;
 
     let targetAimAngle = lead.aimAngle;
     let targetAimPitch = lead.aimPitch || 0;
@@ -1659,6 +1683,36 @@ export class AIWeapons {
       targetDist = distEnemy;
     }
 
+    const derelictWeapon = decide
+      ? (derelictShot ? (derelictShot.weapon ?? 'none') : null)
+      : sustainPlan.derelictWeapon;
+
+    if (decide) {
+      aiState.plan = {
+        special: specialAim,
+        aimAngle: targetAimAngle,
+        aimPitch: targetAimPitch,
+        targetDist,
+        allowLaserRailgun,
+        laser: Boolean(allowLaserRailgun && targetDist <= 1200 && laserPower > 0 && (!derelictWeapon || derelictWeapon === 'laser')),
+        derelictWeapon,
+      };
+    } else {
+      // Sustain: keep tracking. Special targets are near-static, so reuse the stored aim; the enemy lead is recomputed.
+      allowLaserRailgun = sustainPlan.allowLaserRailgun;
+      specialAim = sustainPlan.special;
+      if (specialAim) {
+        targetAimAngle = sustainPlan.aimAngle;
+        targetAimPitch = sustainPlan.aimPitch;
+        targetDist = sustainPlan.targetDist;
+      } else {
+        const useRailLead = distEnemy > 1200 || (weapons.chargeProgress >= 1.0 && weapons.railgunCooldown <= 0);
+        targetAimAngle = useRailLead ? railgunLead.aimAngle : lead.aimAngle;
+        targetAimPitch = (useRailLead ? railgunLead.aimPitch : lead.aimPitch) || 0;
+        targetDist = distEnemy;
+      }
+    }
+
     ship.turretAngle = targetAimAngle;
     ship.turretPitch = targetAimPitch;
     if (ship.weaponsInput) {
@@ -1686,9 +1740,10 @@ export class AIWeapons {
     const canFireOverheated = weapons.overheated && (targetDist <= 700 || laserCoolant <= 0);
     const laserHeatOk = !weapons.overheated ? (weapons.heat < 90 || targetDist <= 700) : canFireOverheated;
 
-    const derelictWeaponOk = (weapon) => !derelictShot || derelictShot.weapon === weapon;
+    const derelictWeaponOk = (weapon) => !derelictWeapon || derelictWeapon === weapon;
+    const laserEngaged = decide || sustainPlan.laser;
 
-    if (allowLaserRailgun && targetDist <= 1200 && laserPower > 0 && laserHeatOk && weapons.cooldown <= 0 && derelictWeaponOk('laser')) {
+    if (laserEngaged && allowLaserRailgun && targetDist <= 1200 && laserPower > 0 && laserHeatOk && weapons.cooldown <= 0 && derelictWeaponOk('laser')) {
       if (weapons.turrets) {
         // Dreadnought turret volley: one laser_fired per volley carrying the turret list
         if (typeof roomState.fireLaserAndEmit === 'function' && ship.weaponsInput) {
@@ -1736,13 +1791,13 @@ export class AIWeapons {
     // 5. Heavy Railgun (Long-Range Kinetic Piercing)
     const canFireRailgun = allowLaserRailgun && targetDist <= 2200 && derelictWeaponOk('railgun');
 
-    if (canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
+    if (decide && canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
       if (!weapons.charging && weapons.railgunCooldown <= 0) {
         weapons.startRailgunCharge();
       }
     }
 
-    if (weapons.chargeProgress >= 1.0 && !weapons.railgunJammed && canFireRailgun) {
+    if (decide && weapons.chargeProgress >= 1.0 && !weapons.railgunJammed && canFireRailgun) {
       let angleDiff = normalizeAngle(weapons.railgunAngle - targetAimAngle);
       let pitchDiff = (weapons.railgunPitch || 0) - targetAimPitch;
 
@@ -1794,6 +1849,7 @@ export class AIWeapons {
     const neitherInNebula = !ship.inNebula && !enemyShip.inNebula;
 
     if (
+      decide &&
       !derelictShot &&
       hasLOS &&
       distEnemy <= 1500 &&
@@ -1886,9 +1942,72 @@ export class AIEngineer {
 
     const needsRepair = damagedSubsystems.length > 0;
 
-    // 2. Dynamic Phase 13 System Boost Coordination (<= 3 systems)
+    // Human-paced engineer: ONE shared action budget. At most one discrete action per slot
+    // (meltdown reroute, one drone assignment, one boost change, normal reroute, capacitor discharge).
+    // When nothing needs doing the budget is not consumed.
+    const aiState = (ship.aiEngineerState ??= { actionCooldown: 0, settledSignature: null });
+    aiState.actionCooldown = Math.max(0, (aiState.actionCooldown ?? aiState.rerouteCooldown ?? 0) - dt);
+    if (aiState.actionCooldown > 0) return;
+    const commitAction = () => {
+      aiState.actionCooldown = reactorCooled ? AI_ENGINEER_ACTION_INTERVAL_SEC : AI_ENGINEER_ACTION_URGENT_SEC;
+    };
+    const resolvePower = () => {
+      ship.powerMap = grid.solvePowerFlow(ship.hull?.maxReactorPower || grid.defaultReactorCap, 0);
+      ship.shields?.updatePower?.(ship.powerMap);
+    };
+
+    // Improve-only conduit rerouting (Ion Storm surges, rotated tiles, battle damage).
+    // Never reverts tiles to DEFAULT_GRID_LAYOUT: only applies a rotation (or adjacent pair) that
+    // strictly raises the routing score, and only while routing is worse than the default layout would be
+    // with the same damage, or while any tile is broken / EMP'd. Locally optimal layouts are left untouched.
+    const tryReroute = () => {
+      const sig = computeGridSignature(grid);
+      if (sig === aiState.settledSignature) return false;
+      const gridDamaged = grid.tiles.some(row => row.some(t => t.status === 'broken' || t.empTimer > 0));
+      const needsReroute = gridDamaged || evaluateGridRouting(grid).score < computeDefaultLayoutScore(grid);
+      const move = needsReroute ? findBestRerouteMove(grid) : null;
+      if (!move) {
+        aiState.settledSignature = sig;
+        return false;
+      }
+      for (const m of move.moves) {
+        grid.tiles[m.row][m.col].orientation = m.orientation;
+      }
+      resolvePower();
+      aiState.settledSignature = null;
+      return true;
+    };
+
+    // 1. Meltdown first: reactor not cooled -> reroute
+    if (!reactorCooled && tryReroute()) {
+      commitAction();
+      return;
+    }
+
+    // 2. One drone assignment (first unassigned damaged subsystem in priority order)
+    if (drones && needsRepair) {
+      const taskedSubsystems = new Set();
+      for (const d of drones.drones) {
+        if (d.state !== 'idle' && d.targetType === 'subsystem' && d.target) {
+          taskedSubsystems.add(d.target);
+        }
+      }
+      for (const sub of damagedSubsystems) {
+        if (!taskedSubsystems.has(sub.key)) {
+          const idleDrone = drones.findFirstIdleDrone();
+          if (idleDrone) {
+            drones.assignToSubsystem(idleDrone.id, sub.key, grid);
+            commitAction();
+            return;
+          }
+          break;
+        }
+      }
+    }
+
+    // 3. One boost change toward the desired set (un-boost an unwanted system first)
     const tactical = ship.aiTactical || evaluateTacticalSituation(ship, enemyShip, roomState);
-    if (typeof grid.setSystemBoost === 'function' && typeof grid.clearBoosts === 'function') {
+    if (typeof grid.setSystemBoost === 'function') {
       let desiredBoosts = [];
       if (ship.hyperspace?.state === 'charging') {
         desiredBoosts = ['hyperspace', 'shields_fore'];
@@ -1907,84 +2026,39 @@ export class AIEngineer {
 
       const validBoosts = desiredBoosts.filter(k => SUBSYSTEM_NODES.includes(k)).slice(0, 3);
       const currentBoosts = grid.boostedSystems || new Set();
-      const isMatch = currentBoosts.size === validBoosts.length && validBoosts.every(k => currentBoosts.has(k));
-
-      if (!isMatch) {
-        grid.clearBoosts();
-        for (const key of validBoosts) {
-          grid.setSystemBoost(key, true);
-        }
-        ship.powerMap = grid.solvePowerFlow(ship.hull?.maxReactorPower || grid.defaultReactorCap, 0);
-        ship.shields?.updatePower?.(ship.powerMap);
+      const unwanted = [...currentBoosts].find(k => !validBoosts.includes(k));
+      const missing = validBoosts.find(k => !currentBoosts.has(k));
+      if (unwanted !== undefined) {
+        grid.setSystemBoost(unwanted, false);
+        resolvePower();
+        commitAction();
+        return;
+      }
+      if (missing !== undefined) {
+        grid.setSystemBoost(missing, true);
+        resolvePower();
+        commitAction();
+        return;
       }
     }
 
-    // 3. Drone Management & Tasking (Damaged Subsystems Only)
-    if (drones && needsRepair) {
-      // Collect currently tasked targets
-      const taskedSubsystems = new Set();
-      for (const d of drones.drones) {
-        if (d.state !== 'idle' && d.targetType === 'subsystem' && d.target) {
-          taskedSubsystems.add(d.target);
-        }
-      }
-
-      // Assign remaining idle drones to damaged subsystems
-      for (const sub of damagedSubsystems) {
-        if (!taskedSubsystems.has(sub.key)) {
-          const idleDrone = drones.findFirstIdleDrone();
-          if (idleDrone) {
-            drones.assignToSubsystem(idleDrone.id, sub.key, grid);
-            taskedSubsystems.add(sub.key);
-          }
-        }
-      }
+    // 4. Normal-case reroute
+    if (reactorCooled && tryReroute()) {
+      commitAction();
+      return;
     }
 
-    // 5. Improve-only conduit rerouting (Ion Storm surges, rotated tiles, battle damage)
-    // Never reverts tiles to DEFAULT_GRID_LAYOUT: only applies a rotation (or adjacent pair) that
-    // strictly raises the routing score, at a human-like cadence, and only while routing is worse than
-    // the default layout would be with the same damage, or while any tile is broken / EMP'd (so the AI
-    // actively routes around battle damage). Player reroutes are never made worse; locally optimal
-    // layouts are left untouched.
-    const aiState = (ship.aiEngineerState ??= { rerouteCooldown: 0, settledSignature: null });
-    aiState.rerouteCooldown = Math.max(0, (aiState.rerouteCooldown || 0) - dt);
-    if (aiState.rerouteCooldown <= 0) {
-      const sig = computeGridSignature(grid);
-      if (sig !== aiState.settledSignature) {
-        // Intervene when routing is worse than the default layout would be with the same damage, or when
-        // the grid has broken / EMP'd tiles to route around. A healthy grid at (or above) the default
-        // layout's score is never touched. The search itself only accepts strictly-improving moves.
-        const gridDamaged = grid.tiles.some(row => row.some(t => t.status === 'broken' || t.empTimer > 0));
-        const needsReroute = gridDamaged || evaluateGridRouting(grid).score < computeDefaultLayoutScore(grid);
-        const move = needsReroute ? findBestRerouteMove(grid) : null;
-        if (move) {
-          for (const m of move.moves) {
-            grid.tiles[m.row][m.col].orientation = m.orientation;
-          }
-          ship.powerMap = grid.solvePowerFlow(ship.hull?.maxReactorPower || grid.defaultReactorCap, 0);
-          ship.shields?.updatePower?.(ship.powerMap);
-          aiState.rerouteCooldown = reactorCooled
-            ? AI_ENGINEER_REROUTE_INTERVAL_SEC
-            : AI_ENGINEER_REROUTE_URGENT_SEC;
-          aiState.settledSignature = null;
-        } else {
-          aiState.settledSignature = sig;
-        }
-      }
-    }
-
-    // 6. Capacitor Batteries Surge (if drydock module equipped and under combat pressure)
+    // 5. Capacitor Batteries Surge (if drydock module equipped and under combat pressure)
     if (grid.drydockModules?.engineer === 'capacitor_batteries') {
       const shieldFore = getEffectiveShieldHp(ship.shields, 'fore');
       if (shieldFore < 40) {
-        // Find charged non-discharging capacitor
         for (let r = 0; r < GRID_ROWS; r++) {
           for (let c = 0; c < GRID_COLS; c++) {
             const t = grid.tiles[r][c];
             if (t.type === 'capacitor' && t.charge > 5 && !t.discharging) {
               grid.dischargeCapacitor(r, c);
-              break;
+              commitAction();
+              return;
             }
           }
         }

@@ -511,7 +511,9 @@ describe('CosmicBackdrop Scene & Shaders', () => {
     expect(camDir1.length()).toBeCloseTo(1, 5);
     expect(camDir2.length()).toBeCloseTo(1, 5);
     expect(camDir1.distanceTo(camDir2)).toBeGreaterThan(1e-2);
-    expect(Math.abs(viewElev1 - viewElev2)).toBeGreaterThan(1e-2);
+    // The 10x-scaled phenomenon (BACKDROP_PHENOMENON_SCALE) sits ~1.5x farther away, so the same
+    // parallax swings the halo view elevation less (~0.0067 here, was > 0.01 at 1x).
+    expect(Math.abs(viewElev1 - viewElev2)).toBeGreaterThan(3e-3);
 
     backdrop.dispose();
   });
