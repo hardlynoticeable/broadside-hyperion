@@ -3,6 +3,12 @@
  * Defines hull classes, drydock modules, thruster geometry, and global physical constants.
  */
 
+import {
+  DREADNOUGHT_SHIELD_CAPSULE,
+  DREADNOUGHT_TURRETS,
+  DREADNOUGHT_MAIN_GUN,
+} from '../../public/js/dreadnought-spec.js';
+
 export const MAX_PITCH_RAD = (80 * Math.PI) / 180;
 export const MAX_GIMBAL_RAD = (20 * Math.PI) / 180;
 export const SECTOR_Z_HALF_EXTENT = 1500;
@@ -25,7 +31,7 @@ export const HULL_CLASSES = {
     maxHullHp: 600,
     rcsThrust: 24000,
     mainThrust: 120000,
-    maxReactorPower: 8.0,
+    maxReactorPower: 8.8,
     maxTorpedoes: 6,
     rollMomentOfInertia: (1 / 6) * 1000 * (20 * 20), // 66,666.67 kg*m^2
     maxManualYawRate: 0.96,
@@ -43,7 +49,7 @@ export const HULL_CLASSES = {
     maxHullHp: 1000,
     rcsThrust: 39000,
     mainThrust: 192000,
-    maxReactorPower: 8.0,
+    maxReactorPower: 8.8,
     maxTorpedoes: 8,
     rollMomentOfInertia: (1 / 6) * 1800 * (28 * 28), // 235,200 kg*m^2
     maxManualYawRate: 0.72,
@@ -51,23 +57,36 @@ export const HULL_CLASSES = {
     maxManualRollRate: 1.08,
   },
   dreadnought: {
-    mass: 3200,
-    length: 90,
-    width: 40,
-    height: 26,
-    momentOfInertia: (1 / 12) * 3200 * (90 * 90 + 40 * 40), // 2,586,666.67 kg*m^2
-    pitchInertia: (1 / 12) * 3200 * (90 * 90 + 26 * 26), // 2,339,733.33 kg*m^2
+    mass: 5120,
+    length: 140,
+    width: 20,
+    height: 22,
+    momentOfInertia: (1 / 12) * 5120 * (140 * 140 + 20 * 20), // 8,533,333.33 kg*m^2
+    pitchInertia: (1 / 12) * 5120 * (140 * 140 + 22 * 22), // 8,569,173.33 kg*m^2
     armor: 120,
-    maxHullHp: 1800,
-    rcsThrust: 60000,
-    mainThrust: 300000,
-    maxReactorPower: 8.0,
+    maxHullHp: 2400,
+    rcsThrust: 72000,
+    mainThrust: 288000,
+    maxReactorPower: 8.8,
     maxTorpedoes: 12,
-    rollMomentOfInertia: (1 / 6) * 3200 * (40 * 40), // 853,333.33 kg*m^2
-    maxManualYawRate: 0.51,
-    maxManualPitchRate: 0.45,
-    maxManualRollRate: 0.84,
+    rollMomentOfInertia: 860000, // explicit override (Yamato roll inertia), read by RigidBody
+    maxManualYawRate: 0.18,
+    maxManualPitchRate: 0.16,
+    maxManualRollRate: 0.295,
+    maxAutoOrientYawRate: 0.18,
+    maxAutoOrientPitchRate: 0.16,
+    stackGimbalTorque: true,
+    hitShape: 'capsule',
+    shieldCapsule: DREADNOUGHT_SHIELD_CAPSULE,
+    turrets: DREADNOUGHT_TURRETS,
+    mainGun: DREADNOUGHT_MAIN_GUN,
   },
+};
+
+export const SHIP_EXPLOSION_SPECS = {
+  corvette: { radius: 450, maxDamage: 450, impulse: 120000 },
+  frigate: { radius: 600, maxDamage: 700, impulse: 200000 },
+  dreadnought: { radius: 800, maxDamage: 1100, impulse: 320000 },
 };
 
 export const DRYDOCK_MODULES = {

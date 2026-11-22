@@ -6,6 +6,8 @@
  * (dorsal/ventral thrusters, roll damper), and automatic orientation flight computer.
  */
 
+import { formatMainGunError } from './controls-weapons.js';
+
 function isTextEntryElement(el) {
   if (!el) return false;
   const tag = (el.tagName || '').toUpperCase();
@@ -19,6 +21,267 @@ function isTextEntryElement(el) {
   return false;
 }
 
+/** Pitch ladder scale: canvas pixels per degree of pitch. */
+export const HUD_PX_PER_DEG = 4;
+
+/** RCS jet health at or above this value is shown green; below it yellow. */
+export const RCS_JET_HEALTHY_THRESHOLD = 75;
+
+/** Minimum time between RCS fault alert sounds. */
+const RCS_FAULT_ALERT_COOLDOWN_MS = 1200;
+
+const HUD_COLOR = '#4ade80';
+
+/**
+ * Pure transform for the HUD pitch ladder.
+ *
+ * Canvas y points down. Positive pitch = nose up, so the horizon (and the whole
+ * ladder) shifts DOWN the screen: offsetY > 0. Positive rollAngle rolls the ship
+ * to starboard (clockwise as seen by the pilot), so the world horizon appears to
+ * turn counter-clockwise: ctx.rotate(-rollAngle). See AGENTS.md Gotcha #19
+ * (camera banking uses the same -roll sign convention).
+ *
+ * @param {number} pitchRad
+ * @param {number} rollAngleRad
+ * @returns {{ rotation: number, offsetY: number }}
+ */
+export function computeHudLadderTransform(pitchRad, rollAngleRad) {
+  const pitchDeg = ((Number(pitchRad) || 0) * 180) / Math.PI;
+  return {
+    rotation: -(Number(rollAngleRad) || 0),
+    offsetY: pitchDeg * HUD_PX_PER_DEG,
+  };
+}
+
+/**
+ * Draws the fighter-style flight HUD (heading tape, roll scale, pitch ladder,
+ * fixed waterline) onto a 2D context. Uses only basic context calls so that
+ * mock contexts work; every save() is balanced by a restore().
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {object} ship
+ */
+export function drawFlightHud(ctx, width, height, ship) {
+  if (!ctx) return;
+  const s = ship || {};
+  const W = width || 440;
+  const H = height || 220;
+  const cx = W / 2;
+  // Boresight row (128px on the 220px canvas). style.css positions
+  // .helm-flight-hud at top: calc(50% - 128px) so this dot is the view centre.
+  const cy = Math.round(H * 0.58);
+  const heading = ((((Number(s.angle) || 0) * 180 / Math.PI) % 360) + 360) % 360;
+  const pitch = Number(s.pitch) || 0;
+  const roll = s.rollAngle !== undefined ? Number(s.rollAngle) || 0 : (Number(s.rollState) || 0) * Math.PI;
+
+  const dash = (pattern) => {
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash(pattern);
+  };
+  const line = (x1, y1, x2, y2) => {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  };
+
+  if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.strokeStyle = HUD_COLOR;
+  ctx.fillStyle = HUD_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = 'rgba(74, 222, 128, 0.7)';
+  ctx.shadowBlur = 5;
+  ctx.font = '10px monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // 1. Heading tape (+/-40 deg visible)
+  const tapeY = 30;
+  const pxPerHdgDeg = 4;
+  const tapeHalf = 40;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cx - tapeHalf * pxPerHdgDeg, tapeY - 4, tapeHalf * 2 * pxPerHdgDeg, 30);
+  ctx.clip();
+  const startDeg = Math.floor((heading - tapeHalf) / 5) * 5;
+  for (let d = startDeg; d <= heading + tapeHalf; d += 5) {
+    const x = cx + (d - heading) * pxPerHdgDeg;
+    const norm = ((d % 360) + 360) % 360;
+    const major = norm % 10 === 0;
+    line(x, tapeY, x, tapeY + (major ? 9 : 5));
+    if (norm % 30 === 0) {
+      ctx.fillText(String(Math.round(norm)).padStart(3, '0'), x, tapeY + 17);
+    }
+  }
+  ctx.restore();
+  // Centre caret
+  ctx.beginPath();
+  ctx.moveTo(cx, tapeY - 1);
+  ctx.lineTo(cx - 4, tapeY - 7);
+  ctx.lineTo(cx + 4, tapeY - 7);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Roll scale arc with pointer
+  const rollR = 88;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rollR, -Math.PI / 2 - (60 * Math.PI) / 180, -Math.PI / 2 + (60 * Math.PI) / 180);
+  ctx.stroke();
+  for (const tickDeg of [0, 10, 20, 30, 45, 60]) {
+    for (const sign of tickDeg === 0 ? [1] : [-1, 1]) {
+      const a = (sign * tickDeg * Math.PI) / 180;
+      const len = tickDeg % 30 === 0 || tickDeg === 45 ? 9 : 5;
+      line(
+        cx + rollR * Math.sin(a), cy - rollR * Math.cos(a),
+        cx + (rollR - len) * Math.sin(a), cy - (rollR - len) * Math.cos(a)
+      );
+    }
+  }
+  // Sky pointer (wrapped to -PI..PI, clamped visually to +/-60 deg). It turns
+  // with the horizon (same -roll sign as the ladder), so a starboard roll moves
+  // it counter-clockwise, to the left of the fixed zero tick.
+  let bank = ((-roll + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  const maxBank = (60 * Math.PI) / 180;
+  bank = Math.max(-maxBank, Math.min(maxBank, bank));
+  const px = cx + (rollR - 11) * Math.sin(bank);
+  const py = cy - (rollR - 11) * Math.cos(bank);
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(px - 4 * Math.cos(bank) - 6 * Math.sin(bank), py - 4 * Math.sin(bank) + 6 * Math.cos(bank));
+  ctx.lineTo(px + 4 * Math.cos(bank) - 6 * Math.sin(bank), py + 4 * Math.sin(bank) + 6 * Math.cos(bank));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Pitch ladder (clipped, rotated with roll, shifted by pitch)
+  const ladder = computeHudLadderTransform(pitch, roll);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(cx - 100, cy - 62, 200, 124);
+  ctx.clip();
+  ctx.translate(cx, cy);
+  ctx.rotate(ladder.rotation);
+  ctx.translate(0, ladder.offsetY);
+  for (let deg = -80; deg <= 80; deg += 10) {
+    const y = -deg * HUD_PX_PER_DEG;
+    if (deg === 0) {
+      line(-100, 0, -22, 0);
+      line(22, 0, 100, 0);
+      continue;
+    }
+    if (deg < 0) dash([4, 3]);
+    line(-40, y, -14, y);
+    line(14, y, 40, y);
+    dash([]);
+    ctx.fillText(String(Math.abs(deg)), -50, y);
+    ctx.fillText(String(Math.abs(deg)), 50, y);
+  }
+  ctx.restore();
+
+  // 4. Fixed waterline / boresight symbol
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 28, cy);
+  ctx.lineTo(cx - 10, cy);
+  ctx.lineTo(cx, cy + 8);
+  ctx.lineTo(cx + 10, cy);
+  ctx.lineTo(cx + 28, cy);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/**
+ * Light status for one RCS jet: 'nominal' (green), 'damaged' (yellow) or
+ * 'offline' (red: destroyed, unpowered or the RCS system has no power).
+ *
+ * @param {object} thruster
+ * @param {number} [rcsSystemPower=1]
+ * @returns {'nominal'|'damaged'|'offline'}
+ */
+export function getRcsJetStatus(thruster, rcsSystemPower = 1) {
+  if (!thruster || !(thruster.health > 0) || thruster.powered === false || rcsSystemPower <= 0) {
+    return 'offline';
+  }
+  if (thruster.health < RCS_JET_HEALTHY_THRESHOLD) return 'damaged';
+  return 'nominal';
+}
+
+/**
+ * Line colour for one shield quadrant outline: green (full) -> yellow (half) -> red (empty).
+ * Unpowered quadrants are red; missing data is neutral grey.
+ *
+ * @param {number} hp
+ * @param {number} maxHp
+ * @param {boolean} [online=true]
+ * @returns {string}
+ */
+export function getShieldLineColor(hp, maxHp, online = true) {
+  if (!Number.isFinite(hp) || !Number.isFinite(maxHp) || maxHp <= 0) return '#64748b';
+  if (online === false) return '#ef4444';
+  const frac = Math.min(1, Math.max(0, hp / maxHp));
+  return `hsl(${Math.round(120 * frac)}, 85%, 55%)`;
+}
+
+export const PIP_KEYS = ['dorsal', 'side', 'stern'];
+
+/**
+ * Next enlarged PiP after a tap: tapping the enlarged one shrinks it (null),
+ * tapping another switches to it, invalid keys leave the state unchanged.
+ *
+ * @param {string|null} current
+ * @param {string} tapped
+ * @returns {string|null}
+ */
+export function nextExpandedPip(current, tapped) {
+  if (!PIP_KEYS.includes(tapped)) return current ?? null;
+  return tapped === current ? null : tapped;
+}
+
+/**
+ * Nozzle keys used by a manual manoeuvre, matching RigidBody.commandPilot.
+ *
+ * @param {object} input - { turn, strafe, pitch, roll, rcsForward, stopRoll }
+ * @param {object} [ship]
+ * @returns {string[]}
+ */
+export function getManeuverJets(input, ship) {
+  const i = input || {};
+  const eps = 0.001;
+  const jets = new Set();
+  const turn = Number(i.turn) || 0;
+  const strafe = Number(i.strafe) || 0;
+  const pitch = Number(i.pitch) || 0;
+  const roll = Number(i.roll) || 0;
+  const rcsForward = Number(i.rcsForward) || 0;
+  if (turn > eps) { jets.add('bowPort'); jets.add('sternStarboard'); }
+  if (turn < -eps) { jets.add('bowStarboard'); jets.add('sternPort'); }
+  if (strafe > eps) { jets.add('bowPort'); jets.add('sternPort'); }
+  if (strafe < -eps) { jets.add('bowStarboard'); jets.add('sternStarboard'); }
+  if (pitch > eps) { jets.add('bowVentral'); jets.add('sternDorsal'); }
+  if (pitch < -eps) { jets.add('bowDorsal'); jets.add('sternVentral'); }
+  if (roll > eps) jets.add('dorsalRoll');
+  if (roll < -eps) jets.add('ventralRoll');
+  if (Math.abs(rcsForward) > eps) {
+    jets.add('bowPort'); jets.add('bowStarboard'); jets.add('sternPort'); jets.add('sternStarboard');
+  }
+  if (i.stopRoll === true) {
+    const ro = Number(ship?.rollOmega) || 0;
+    if (ro > eps) jets.add('ventralRoll');
+    else if (ro < -eps) jets.add('dorsalRoll');
+  }
+  return [...jets];
+}
+
 export class HelmController {
   /**
    * @param {object} [options={}]
@@ -29,6 +292,7 @@ export class HelmController {
     this.send = typeof options === 'function' ? options : (options.send || options.sendInput || (() => {}));
     this.sound = options.sound || options.soundSynth || null;
     this.isActive = options.isActive !== undefined ? Boolean(options.isActive) : true;
+    this.expandedPip = null;
 
     // Pilot state
     this.state = {
@@ -95,6 +359,8 @@ export class HelmController {
 
     this.latestSnapshot = null;
     this._lastShip = null;
+    this._rcsFaultActive = new Set();
+    this._lastRcsFaultAlertAt = -Infinity;
     this.isManualTurn = false;
 
     this.bound = false;
@@ -214,6 +480,68 @@ export class HelmController {
   }
 
   /**
+   * Returns true while propulsion & RCS controls are locked out (hyperspace jump, Stage-0 reboot, or wormhole transit).
+   */
+  isDriveRestricted(ship = this._lastShip) {
+    if (!ship) return false;
+    const hs = ship.hyperspace || {};
+    const stage1Sec = hs.stage1Sec || 4.0;
+    const isStage0 = hs.state === 'rebooting' && (hs.rebootTimer || 0) < stage1Sec;
+    return hs.state === 'jumping' || isStage0 || ship.wormhole?.state === 'transit';
+  }
+
+  /**
+   * Returns true while tactical flight systems (SAS, Auto-Orient, Turn & Burn) are offline for jump/reboot/wormhole.
+   */
+  isSystemsRestricted(ship = this._lastShip) {
+    if (!ship) return false;
+    if (this.isDriveRestricted(ship)) return true;
+    const hs = ship.hyperspace || {};
+    const rebootDuration = hs.rebootDuration || 7.0;
+    return hs.state === 'rebooting' && (hs.rebootTimer || 0) < rebootDuration;
+  }
+
+  /**
+   * Returns true when Main Drive cannot accept throttle (unpowered, 0 health, or restricted).
+   */
+  isMainDriveOffline(ship = this._lastShip) {
+    if (!ship) return false;
+    if (this.isDriveRestricted(ship)) return true;
+    const mainPower = ship.powerMap?.main_drive ?? 1;
+    if (mainPower <= 0) return true;
+    if (ship.mainDrive === null) return true;
+    if (!ship.mainDrive) return false;
+    return (
+      (ship.mainDrive.health !== undefined && ship.mainDrive.health <= 0) ||
+      ship.mainDrive.powered === false
+    );
+  }
+
+  /**
+   * Returns true when RCS thrusters have no rotational authority (unpowered, all 4 main banks offline, or restricted).
+   */
+  isRcsOffline(ship = this._lastShip) {
+    if (!ship) return false;
+    if (this.isDriveRestricted(ship)) return true;
+    const rcsPower = ship.powerMap?.rcs_thrusters ?? 1;
+    if (rcsPower <= 0) return true;
+    const rotNozzleKeys = ['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'];
+    const hasAnyRotNozzle = rotNozzleKeys.some((k) => ship.thrusters?.[k] !== undefined);
+    return hasAnyRotNozzle && rotNozzleKeys.every((k) => {
+      const t = ship.thrusters?.[k];
+      return !t || (t.health !== undefined && t.health <= 0) || t.powered === false;
+    });
+  }
+
+  /**
+   * Returns true when SAS flight computer is restricted (hyperspace jump/reboot or wormhole transit).
+   */
+  isSasOffline(ship = this._lastShip) {
+    if (!ship) return false;
+    return this.isSystemsRestricted(ship);
+  }
+
+  /**
    * Binds keyboard, multi-touch joystick, and helm action button listeners.
    */
   bind() {
@@ -260,7 +588,14 @@ export class HelmController {
     if (slider) {
       const onSliderInput = () => {
         if (!this.canHandleInput()) return;
-        this.throttleSetting = Math.max(0, Math.min(1, Number(slider.value) / 100));
+        const requested = Math.max(0, Math.min(1, Number(slider.value) / 100));
+        if (this.isMainDriveOffline() && requested > 0) {
+          this.throttleSetting = 0;
+          this.syncThrottleUI(true);
+          this.recomputeState();
+          return;
+        }
+        this.throttleSetting = requested;
         this.syncThrottleUI(false);
         this.recomputeState();
         this.emitHelmInput();
@@ -311,7 +646,7 @@ export class HelmController {
     if (btnMax) {
       const onMaxClick = (e) => {
         e.preventDefault();
-        if (!this.canHandleInput()) return;
+        if (!this.canHandleInput() || this.isMainDriveOffline()) return;
         this.throttleSetting = 1.0;
         this.syncThrottleUI(true);
         this.recomputeState();
@@ -544,6 +879,31 @@ export class HelmController {
       }
     }
 
+    // Tap-to-enlarge PiP insets (Dorsal, Port, Stern)
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      for (const slot of Array.from(document.querySelectorAll('#helm-pip-panel .pip-slot') || [])) {
+        if (!slot || typeof slot.addEventListener !== 'function') continue;
+        const onPipClick = (e) => {
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          this.togglePip(slot.dataset ? slot.dataset.pip : undefined);
+          // Pointer taps (detail > 0) should not leave a lingering focus ring.
+          if (e && e.detail > 0 && typeof slot.blur === 'function') slot.blur();
+        };
+        const onPipKey = (e) => {
+          if (!e || (e.code !== 'Enter' && e.code !== 'Space' && e.key !== 'Enter' && e.key !== ' ')) return;
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof e.stopPropagation === 'function') e.stopPropagation();
+          this.togglePip(slot.dataset ? slot.dataset.pip : undefined);
+        };
+        slot.addEventListener('click', onPipClick);
+        slot.addEventListener('keydown', onPipKey);
+        this._listeners.push(() => {
+          slot.removeEventListener('click', onPipClick);
+          slot.removeEventListener('keydown', onPipKey);
+        });
+      }
+    }
+
     // Action buttons: Hyperspace Jump Button [H]
     const btnHyperspace = document.getElementById('btn-hyperspace');
     if (btnHyperspace) {
@@ -562,6 +922,52 @@ export class HelmController {
         btnHyperspace.removeEventListener('pointerup', onPointerUp);
       });
     }
+  }
+
+  /**
+   * Enlarges one Helm PiP inset (or none with null) and updates the DOM.
+   *
+   * @param {string|null} key - 'dorsal' | 'side' | 'stern' | null
+   * @returns {string|null} the new expanded key
+   */
+  setExpandedPip(key) {
+    const next = PIP_KEYS.includes(key) ? key : null;
+    this.expandedPip = next;
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      const slots = document.querySelectorAll('#helm-pip-panel .pip-slot');
+      for (const slot of Array.from(slots || [])) {
+        const on = next !== null && slot.dataset && slot.dataset.pip === next;
+        if (slot.classList) {
+          if (on) slot.classList.add('pip-expanded');
+          else slot.classList.remove('pip-expanded');
+        }
+        if (typeof slot.setAttribute === 'function') {
+          slot.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+      }
+      const panel = typeof document.getElementById === 'function' ? document.getElementById('helm-pip-panel') : null;
+      if (panel && panel.classList) {
+        if (next !== null) panel.classList.add('has-expanded');
+        else panel.classList.remove('has-expanded');
+      }
+    }
+    return next;
+  }
+
+  /**
+   * Tap handler for a PiP inset: enlarge, switch or shrink (one at a time).
+   * Viewing is allowed in lobby and after battle, so only `isActive` gates it.
+   *
+   * @param {string} key
+   * @returns {string|null}
+   */
+  togglePip(key) {
+    if (!this.isActive) return this.expandedPip;
+    const next = this.setExpandedPip(nextExpandedPip(this.expandedPip, key));
+    if (this.sound && typeof this.sound.playConduitClick === 'function') {
+      this.sound.playConduitClick();
+    }
+    return next;
   }
 
   /**
@@ -815,6 +1221,12 @@ export class HelmController {
     let changed = false;
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Equal') {
+      if (this.isMainDriveOffline()) {
+        this.throttleSetting = 0;
+        this.syncThrottleUI(true);
+        this.recomputeState();
+        return;
+      }
       if (!this.keys[e.code]) {
         this.keys[e.code] = true;
         this.throttleSetting = Math.min(1.0, this.throttleSetting + 0.05);
@@ -924,9 +1336,17 @@ export class HelmController {
     const rampRate = 0.55;
 
     if (this.keys.ShiftLeft || this.keys.ShiftRight || this.keys.Equal) {
-      const prev = this.throttleSetting;
-      this.throttleSetting = Math.min(1.0, this.throttleSetting + rampRate * dt);
-      if (Math.abs(this.throttleSetting - prev) > 1e-4) changed = true;
+      if (this.isMainDriveOffline()) {
+        if (this.throttleSetting !== 0) {
+          this.throttleSetting = 0;
+          this.syncThrottleUI(true);
+          this.recomputeState();
+        }
+      } else {
+        const prev = this.throttleSetting;
+        this.throttleSetting = Math.min(1.0, this.throttleSetting + rampRate * dt);
+        if (Math.abs(this.throttleSetting - prev) > 1e-4) changed = true;
+      }
     }
 
     if (this.keys.ControlLeft || this.keys.ControlRight || this.keys.Minus) {
@@ -948,7 +1368,16 @@ export class HelmController {
    * @param {number} val
    */
   setThrottleSetting(val) {
-    this.throttleSetting = Math.max(0.0, Math.min(1.0, Number(val) || 0));
+    const clamped = Math.max(0.0, Math.min(1.0, Number(val) || 0));
+    if (this.isMainDriveOffline() && clamped > 0) {
+      const hadThrottle = this.throttleSetting !== 0;
+      this.throttleSetting = 0;
+      this.syncThrottleUI(true);
+      this.recomputeState();
+      if (hadThrottle) this.emitHelmInput();
+      return;
+    }
+    this.throttleSetting = clamped;
     this.syncThrottleUI(true);
     this.recomputeState();
     this.emitHelmInput();
@@ -983,6 +1412,13 @@ export class HelmController {
    * Dispatches helm_input over network socket.
    */
   emitHelmInput(extra = {}) {
+    if (this.canHandleInput()) {
+      try {
+        this.checkRcsFaultAlert(extra);
+      } catch (_err) {
+        // Alert is best-effort and must never block helm input.
+      }
+    }
     this.send({
       type: 'helm_input',
       forward: this.state.forward,
@@ -998,6 +1434,45 @@ export class HelmController {
   }
 
   /**
+   * Plays a slight alert when a manual manoeuvre newly engages a damaged or
+   * offline RCS jet. Rising-edge only, with a cooldown between alerts.
+   *
+   * @param {object} [extra={}] - Extra helm input fields (e.g. { stopRoll: true })
+   * @returns {boolean} True when the alert sound was triggered
+   */
+  checkRcsFaultAlert(extra = {}) {
+    const ship = this._lastShip;
+    if (!this._rcsFaultActive) this._rcsFaultActive = new Set();
+    if (!ship) {
+      this._rcsFaultActive = new Set();
+      return false;
+    }
+    if (this.isDriveRestricted(ship)) {
+      this._rcsFaultActive = new Set();
+      return false;
+    }
+
+    const rcsPower = ship.powerMap?.rcs_thrusters ?? 1;
+    const jets = getManeuverJets({ ...this.state, stopRoll: extra.stopRoll === true }, ship);
+    const faulty = jets.filter((k) => getRcsJetStatus(ship.thrusters?.[k], rcsPower) !== 'nominal');
+    const isNew = faulty.some((k) => !this._rcsFaultActive.has(k));
+    this._rcsFaultActive = new Set(faulty);
+    if (!isNew) return false;
+
+    const now = this._now
+      ? this._now()
+      : ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
+    const last = this._lastRcsFaultAlertAt ?? -Infinity;
+    if (now - last < RCS_FAULT_ALERT_COOLDOWN_MS) return false;
+
+    this._lastRcsFaultAlertAt = now;
+    if (this.sound && typeof this.sound.playRcsFaultAlert === 'function') {
+      this.sound.playRcsFaultAlert();
+    }
+    return true;
+  }
+
+  /**
    * Dispatches control input over network socket (alias for emitHelmInput).
    */
   emitControl(extra = {}) {
@@ -1008,7 +1483,7 @@ export class HelmController {
    * Toggles SAS mode.
    */
   toggleSas() {
-    if (!this.canHandleInput()) return;
+    if (!this.canHandleInput() || this.isSasOffline()) return;
     this.emitHelmInput({ toggleSas: true });
     if (this.sound && typeof this.sound.playConduitClick === 'function') {
       this.sound.playConduitClick();
@@ -1022,9 +1497,7 @@ export class HelmController {
     if (!this.canHandleInput()) return;
 
     if (this._lastShip) {
-      const hs = this._lastShip.hyperspace;
-      const isStage0 = hs?.state === 'jumping' || (hs?.state === 'rebooting' && (hs.rebootTimer ?? 0) < (hs.stage1Sec ?? 4.0));
-      if (isStage0) return;
+      if (this.isDriveRestricted(this._lastShip)) return;
       if (this._lastShip.powerMap && (this._lastShip.powerMap.rcs_thrusters ?? 0) <= 0) return;
     }
 
@@ -1042,6 +1515,7 @@ export class HelmController {
    */
   toggleTurnAndBurn() {
     if (!this.canHandleInput()) return;
+    if (!this.latestTurnAndBurn && (this.isMainDriveOffline() || this.isSasOffline() || this.isRcsOffline())) return;
     if (this.latestTurnAndBurn) {
       this.emitHelmInput({ toggleTurnAndBurn: true, turn: 0, pitch: 0 });
     } else {
@@ -1065,7 +1539,7 @@ export class HelmController {
    * @param {'prograde'|'retrograde'|'target'|'anti_target'} mode
    */
   setAutoOrient(mode) {
-    if (!this.canHandleInput()) return;
+    if (!this.canHandleInput() || this.isSasOffline()) return;
     this.state.turn = 0;
     this.state.pitch = 0;
     this.emitHelmInput({ toggleAutoOrient: mode, turn: 0, pitch: 0 });
@@ -1079,6 +1553,18 @@ export class HelmController {
    */
   triggerHyperspace() {
     if (!this.canHandleInput()) return;
+    const ship = this._lastShip;
+    if (ship) {
+      const hs = ship.hyperspace || {};
+      const hsState = hs.state || 'ready';
+      const inWormhole = ship.wormhole?.state === 'transit';
+      if (inWormhole || hsState === 'jumping' || hsState === 'rebooting') return;
+      if (hsState === 'ready') {
+        const hsPower = ship.powerMap?.hyperspace ?? 1;
+        const hsHealth = hs.health ?? 100;
+        if (hsPower <= 0 || hsHealth <= 0 || ship.destroyed) return;
+      }
+    }
     this.send({ type: 'helm_input', toggleHyperspace: true });
     if (this.sound && typeof this.sound.playConduitClick === 'function') {
       this.sound.playConduitClick();
@@ -1213,7 +1699,7 @@ export class HelmController {
     }
     const currentEnemyShip = enemyShip || this._lastEnemyShip || null;
 
-    // Hyperspace transition tracking: reset stale throttleSetting when entering jumping or Stage-0 reboot (<4.0s)
+    // Hyperspace / wormhole / offline main drive transition tracking
     const hs = ship.hyperspace || {};
     const hsState = hs.state || 'ready';
     const hsCharge = hs.charge || 0;
@@ -1222,23 +1708,23 @@ export class HelmController {
     const rebootDuration = hs.rebootDuration || 7.0;
     const hsPower = ship.powerMap?.hyperspace ?? 1;
     const hsHealth = hs.health ?? 100;
+    const inWormhole = ship.wormhole?.state === 'transit';
 
-    const isJumping = hsState === 'jumping';
-    const isStage0 = hsState === 'rebooting' && rebootTimer < stage1Sec;
-    const isStage1 = hsState === 'rebooting' && rebootTimer >= stage1Sec && rebootTimer < rebootDuration;
-    const driveRestricted = isJumping || isStage0;
-    const systemsRestricted = isJumping || isStage0 || isStage1;
+    const driveRestricted = this.isDriveRestricted(ship);
+    const systemsRestricted = this.isSystemsRestricted(ship);
+    const mainOffline = this.isMainDriveOffline(ship);
+    const sasOffline = this.isSasOffline(ship);
 
-    const isHyperspaceOffline = driveRestricted;
-    const wasOffline = Boolean(this._wasHyperspaceStage0Offline);
-    if (isHyperspaceOffline) {
+    const wasOffline = Boolean(this._wasMainDriveUnavailable ?? this._wasHyperspaceStage0Offline);
+    if (mainOffline) {
       if (!wasOffline || this.throttleSetting !== 0) {
         this.throttleSetting = 0;
         this.syncThrottleUI(true);
         this.recomputeState();
       }
     }
-    this._wasHyperspaceStage0Offline = isHyperspaceOffline;
+    this._wasMainDriveUnavailable = mainOffline;
+    this._wasHyperspaceStage0Offline = driveRestricted;
 
     if (typeof document === 'undefined') return;
 
@@ -1291,18 +1777,19 @@ export class HelmController {
 
     const throttleEl = document.getElementById('helm-throttle');
     if (throttleEl && ship.mainDrive) {
-      const pct = Math.round((ship.mainDrive.throttle || 0) * 100);
+      const effectiveThrottle = (mainOffline || ship.mainDrive.isFiring === false)
+        ? 0
+        : (ship.mainDrive.throttle || 0);
+      const pct = Math.round(effectiveThrottle * 100);
       throttleEl.textContent = `${pct}%`;
     }
 
     // 2. Main Drive Offline & Overheat Flashing Alerts
-    const mainPower = ship.powerMap?.main_drive ?? 1;
-    const mainOffline = !ship.mainDrive || ship.mainDrive.health <= 0 || ship.mainDrive.powered === false || mainPower <= 0;
     const mainOverheated = Boolean(ship.mainDrive?.overheated || ship.thermal?.mainDrive?.overheated);
 
     const throttlePanel = document.getElementById('helm-throttle-panel');
     if (throttlePanel) {
-      if (mainOffline || driveRestricted) {
+      if (mainOffline) {
         throttlePanel.classList.add('alert-flash-red');
         throttlePanel.classList.remove('alert-flash-yellow');
       } else if (mainOverheated) {
@@ -1313,11 +1800,25 @@ export class HelmController {
       }
     }
     const throttleSlider = document.getElementById('helm-throttle-slider');
-    if (throttleSlider && throttleSlider.classList) {
-      if (mainOffline || driveRestricted) {
-        throttleSlider.classList.add('offline');
-      } else {
-        throttleSlider.classList.remove('offline');
+    if (throttleSlider) {
+      throttleSlider.disabled = mainOffline;
+      if (throttleSlider.classList) {
+        if (mainOffline) {
+          throttleSlider.classList.add('offline');
+        } else {
+          throttleSlider.classList.remove('offline');
+        }
+      }
+    }
+    const btnThrottleMax = document.getElementById('btn-throttle-max');
+    if (btnThrottleMax) {
+      btnThrottleMax.disabled = mainOffline;
+      if (btnThrottleMax.classList) {
+        if (mainOffline) {
+          btnThrottleMax.classList.add('disabled');
+        } else {
+          btnThrottleMax.classList.remove('disabled');
+        }
       }
     }
 
@@ -1326,57 +1827,79 @@ export class HelmController {
       'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard', 'dorsalRoll', 'ventralRoll',
       'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral'
     ];
+    const rcsSystemPower = ship.powerMap?.rcs_thrusters ?? 1;
     for (const nozzleKey of nozzleKeys) {
-      let pill = document.getElementById(`rcs-${nozzleKey}`);
-      if (!pill) {
+      let light = document.getElementById(`rcs-${nozzleKey}`);
+      if (!light) {
         const kebab = nozzleKey.replace(/([A-Z])/g, '-$1').toLowerCase();
-        pill = document.getElementById(`rcs-${kebab}`);
+        light = document.getElementById(`rcs-${kebab}`);
       }
-      if (!pill) continue;
+      if (!light) continue;
 
       const thruster = ship.thrusters?.[nozzleKey];
-      const stateSpan = (pill.querySelector && pill.querySelector('.rcs-state')) || pill;
+      const status = getRcsJetStatus(thruster, rcsSystemPower);
 
-      pill.classList.remove('nominal', 'firing', 'damaged', 'offline');
-
-      if (!thruster || thruster.health <= 0) {
-        pill.classList.add('offline');
-        if (stateSpan) stateSpan.textContent = 'OFFLINE';
-      } else if (!thruster.powered) {
-        pill.classList.add('offline');
-        if (stateSpan) stateSpan.textContent = 'NO PWR';
-      } else if (thruster.isFiring || (thruster.throttle || 0) > 0) {
-        pill.classList.add('firing');
-        if (stateSpan) stateSpan.textContent = `${Math.round((thruster.throttle || 1) * 100)}%`;
-      } else if (thruster.health < 100) {
-        pill.classList.add('damaged');
-        if (stateSpan) stateSpan.textContent = `${Math.round(thruster.health)}%`;
-      } else {
-        pill.classList.add('nominal');
-        if (stateSpan) stateSpan.textContent = '100%';
+      light.classList.remove('nominal', 'firing', 'damaged', 'offline', 'destroyed');
+      light.classList.add(status);
+      if (status !== 'offline' && thruster && (thruster.isFiring || (thruster.throttle || 0) > 0)) {
+        light.classList.add('firing');
+      }
+      if (typeof light.setAttribute === 'function') {
+        light.setAttribute('data-status', status);
       }
     }
 
+    // 3b. Shield outline (green -> yellow -> red per quadrant, dashed red when unpowered)
+    for (const quad of ['fore', 'aft', 'port', 'starboard']) {
+      const arc = document.getElementById(`helm-shield-${quad}`);
+      if (!arc) continue;
+      const hp = ship.shields?.hp?.[quad];
+      const maxHp = ship.shields?.maxHp?.[quad];
+      const online = ship.shields?.online?.[quad];
+      if (arc.style) arc.style.stroke = getShieldLineColor(hp, maxHp, online);
+      if (arc.classList) {
+        if (online === false) arc.classList.add('offline');
+        else arc.classList.remove('offline');
+      }
+      if (typeof arc.setAttribute === 'function') {
+        const pct = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0
+          ? Math.round(Math.min(1, Math.max(0, hp / maxHp)) * 100)
+          : 0;
+        arc.setAttribute('data-pct', String(pct));
+      }
+    }
+
+    // Flight HUD canvas (fighter-style heading tape, pitch ladder, roll scale)
+    try {
+      const hudCanvas = document.getElementById('helm-hud-canvas');
+      if (hudCanvas && typeof hudCanvas.getContext === 'function') {
+        const hudCtx = hudCanvas.getContext('2d');
+        if (hudCtx) {
+          drawFlightHud(hudCtx, hudCanvas.width || 440, hudCanvas.height || 220, ship);
+        }
+      }
+    } catch (_err) {
+      // Headless / mocked canvas: HUD drawing is best-effort.
+    }
+
     // 4. RCS Availability, Orientation Presets, Roll & Gimbal Fallback Alerts
-    const rcsPower = ship.powerMap?.rcs_thrusters ?? 1;
-    const rotNozzleKeys = ['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'];
-    const rcsRotationalOffline = rotNozzleKeys.every((k) => {
-      const t = ship.thrusters?.[k];
-      return !t || t.health <= 0 || t.powered === false;
-    });
-    const rcsOffline = rcsPower <= 0 || rcsRotationalOffline;
+    const rcsOffline = this.isRcsOffline(ship);
     const rcsOverheated = Boolean(ship.thermal?.rcs?.overheated);
-    const gimbalSteeringAvail = !mainOffline && (ship.mainDrive?.throttle || 0) > 0.01;
+    const gimbalSteeringAvail = !mainOffline && ship.mainDrive?.isFiring !== false && (ship.mainDrive?.throttle || 0) > 0.01;
 
     const orientPresetIds = [
       'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target'
     ];
     const rollButtonIds = ['btn-roll-port', 'btn-stop-roll', 'btn-roll-starboard'];
 
+    for (const id of orientPresetIds) {
+      const el = document.getElementById(id);
+      if (!el?.classList) continue;
+      if (rcsOffline || sasOffline) el.classList.add('alert-flash-red');
+      else el.classList.remove('alert-flash-red');
+    }
+
     if (rcsOffline) {
-      for (const id of orientPresetIds) {
-        document.getElementById(id)?.classList.add('alert-flash-red');
-      }
       for (const id of rollButtonIds) {
         document.getElementById(id)?.classList.add('alert-flash-red');
       }
@@ -1396,9 +1919,6 @@ export class HelmController {
         }
       }
     } else {
-      for (const id of orientPresetIds) {
-        document.getElementById(id)?.classList.remove('alert-flash-red');
-      }
       for (const id of rollButtonIds) {
         document.getElementById(id)?.classList.remove('alert-flash-red');
       }
@@ -1421,36 +1941,55 @@ export class HelmController {
     const btnSas = document.getElementById('btn-toggle-sas');
     if (btnSas) {
       const btnMain = btnSas.querySelector('.btn-main');
-      if (systemsRestricted) {
+      if (sasOffline) {
         btnSas.classList.add('disabled');
+        btnSas.classList.add('alert-flash-red');
+        btnSas.classList.remove('alert-flash-yellow');
+        btnSas.classList.remove('active');
         btnSas.disabled = true;
         if (btnMain) btnMain.textContent = 'SAS OFFLINE';
-      } else if (ship.sasActive) {
-        btnSas.classList.remove('disabled');
-        btnSas.disabled = false;
-        btnSas.classList.add('active');
-        if (btnMain) btnMain.textContent = 'SAS ACTIVE';
       } else {
         btnSas.classList.remove('disabled');
+        btnSas.classList.remove('alert-flash-red');
+        if (ship.thermal?.sas?.overheated) {
+          btnSas.classList.add('alert-flash-yellow');
+        } else {
+          btnSas.classList.remove('alert-flash-yellow');
+        }
         btnSas.disabled = false;
-        btnSas.classList.remove('active');
-        if (btnMain) btnMain.textContent = 'SAS DECOUPLED';
+        if (ship.sasActive) {
+          btnSas.classList.add('active');
+          if (btnMain) btnMain.textContent = 'SAS ACTIVE';
+        } else {
+          btnSas.classList.remove('active');
+          if (btnMain) btnMain.textContent = 'SAS DECOUPLED';
+        }
       }
     }
 
     // 6. Physical Roll Buttons Active States
     const btnStopRoll = document.getElementById('btn-stop-roll');
     if (btnStopRoll) {
-      if (ship.stopRollActive) {
+      if (!driveRestricted && rcsSystemPower > 0 && ship.stopRollActive) {
         btnStopRoll.classList.add('active');
       } else {
         btnStopRoll.classList.remove('active');
       }
     }
 
+    const rollJetActive = (th) => Boolean(
+      !driveRestricted &&
+      rcsSystemPower > 0 &&
+      th &&
+      th.powered !== false &&
+      (th.health === undefined || th.health > 0) &&
+      th.isFiring !== false &&
+      (th.isFiring || (th.throttle || 0) > 0)
+    );
+
     const btnRollPort = document.getElementById('btn-roll-port');
     if (btnRollPort) {
-      if (ship.thrusters?.ventralRoll?.isFiring || (ship.thrusters?.ventralRoll?.throttle || 0) > 0) {
+      if (rollJetActive(ship.thrusters?.ventralRoll)) {
         btnRollPort.classList.add('active');
       } else {
         btnRollPort.classList.remove('active');
@@ -1459,7 +1998,7 @@ export class HelmController {
 
     const btnRollStbd = document.getElementById('btn-roll-starboard');
     if (btnRollStbd) {
-      if (ship.thrusters?.dorsalRoll?.isFiring || (ship.thrusters?.dorsalRoll?.throttle || 0) > 0) {
+      if (rollJetActive(ship.thrusters?.dorsalRoll)) {
         btnRollStbd.classList.add('active');
       } else {
         btnRollStbd.classList.remove('active');
@@ -1479,8 +2018,9 @@ export class HelmController {
       } else {
         btnTurnBurn.classList.remove('active');
         if (tbMain) tbMain.textContent = 'TURN AND BURN';
-        const tbDisabled = speed < 2.0 || driveRestricted || systemsRestricted;
-        btnTurnBurn.classList.toggle('disabled', tbDisabled);
+        const tbDisabled = speed < 2.0 || driveRestricted || systemsRestricted || mainOffline || sasOffline || rcsOffline;
+        if (tbDisabled) btnTurnBurn.classList.add('disabled');
+        else btnTurnBurn.classList.remove('disabled');
         btnTurnBurn.disabled = tbDisabled;
       }
     }
@@ -1500,7 +2040,7 @@ export class HelmController {
 
       // Check disabled availability
       let disabled = false;
-      if (systemsRestricted) {
+      if (systemsRestricted || sasOffline) {
         disabled = true;
       } else if (mode === 'prograde' || mode === 'retrograde') {
         if (speed < 2.0) disabled = true;
@@ -1534,7 +2074,11 @@ export class HelmController {
 
       btnHyperspace.classList.remove('charging', 'jumping', 'reboot-stage1', 'reboot-stage2', 'disabled');
 
-      if (hsState === 'charging') {
+      if (inWormhole) {
+        btnHyperspace.textContent = 'WORMHOLE TRANSIT';
+        btnHyperspace.classList.add('disabled');
+        btnHyperspace.disabled = true;
+      } else if (hsState === 'charging') {
         btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
         btnHyperspace.classList.add('charging');
         btnHyperspace.disabled = false;
@@ -1579,8 +2123,55 @@ export class HelmController {
       });
     }
 
-    // 8. Enemy Vector Overlay
+    // 8. Dreadnought main-gun alignment cue
+    this.updateMainGunAlignBanner(ship);
+
+    // 9. Enemy Vector Overlay
     this.updateEnemyVector(ship, currentEnemyShip);
+  }
+
+  /**
+   * Shows the dreadnought main-gun alignment cue. Visible while a bow-align request is active
+   * (mainGunAlignRequest > 0) or while the main gun is fully charged and off the bow cone.
+   * Once the bore is inside the cone, a request shows "MAIN GUN ON BORESIGHT" until it expires.
+   * Hidden for other hulls, outside playing/lobby, and when the battle has ended or the ship is destroyed.
+   *
+   * @param {object} ship - Player's ship snapshot
+   */
+  updateMainGunAlignBanner(ship) {
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('main-gun-align-banner');
+    if (!banner) return;
+
+    const gun = ship?.weapons?.mainGun;
+    const state = this.latestSnapshot?.state;
+    const stateAllowed = !state || state === 'playing' || state === 'lobby';
+    const eligible = ship?.hullClass === 'dreadnought' && Boolean(gun) && stateAllowed &&
+      ship.destroyed !== true && !this._isBlockedByState();
+
+    let text = null;
+    let onBoresight = false;
+    if (eligible) {
+      const requested = (ship.mainGunAlignRequest ?? 0) > 0;
+      const charged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
+      if (gun.inCone) {
+        onBoresight = true;
+        if (requested) text = 'MAIN GUN ON BORESIGHT';
+      } else if (requested || charged) {
+        text = `GUNNERY: ALIGN BOW FOR MAIN GUN — ${formatMainGunError(gun.alignErr)}`;
+      }
+    }
+
+    const textEl = document.getElementById('main-gun-align-text');
+    if (text === null) {
+      banner.classList.add('hidden');
+      banner.classList.remove('on-boresight');
+      return;
+    }
+    banner.classList.remove('hidden');
+    if (onBoresight) banner.classList.add('on-boresight');
+    else banner.classList.remove('on-boresight');
+    if (textEl) textEl.textContent = text;
   }
 
   /**

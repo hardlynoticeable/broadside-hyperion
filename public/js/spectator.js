@@ -10,8 +10,15 @@
 
 import { SpaceRenderer } from './renderer.js';
 import { initPwa } from './pwa.js';
+import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
+import { SnapshotDeltaDecoder } from './snapshot-delta.js';
+import { SnapshotInterpolator } from './snapshot-interpolator.js';
 
+// Fallback playlist (alphabetical, matching GET /api/music). The live list comes from /api/music,
+// which reads public/music/ at request time, so new files are picked up without editing this.
 export const SPECTATOR_MUSIC_TRACKS = [
+  '/music/Ceremonial%20March%201.mp3',
+  '/music/Ceremonial%20March%202.mp3',
   '/music/Deep%20Space%20Fanfare%202.mp3',
   '/music/Deep%20Space%20Fanfare.mp3',
   '/music/Deep%20Space%20Ostinato.mp3',
@@ -19,6 +26,31 @@ export const SPECTATOR_MUSIC_TRACKS = [
 ];
 export const DEFAULT_MUSIC_VOLUME = 0.5;
 export const MUSIC_VOLUME_STEP = 0.05;
+
+/**
+ * How many of the most recently played tracks are excluded from the next random pick:
+ * half the playlist (6 tracks -> the last 3 are blocked), never the whole list.
+ */
+export function getMusicRepeatWindow(trackCount) {
+  const n = Math.max(0, Math.floor(Number(trackCount) || 0));
+  if (n <= 1) return 0;
+  return Math.min(n - 1, Math.floor(n / 2));
+}
+
+/**
+ * Picks the next track at random, skipping any track among the last
+ * getMusicRepeatWindow(tracks.length) entries of `recent` (oldest first).
+ */
+export function pickNextMusicTrack(tracks, recent = [], random = Math.random) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return null;
+  const window = getMusicRepeatWindow(tracks.length);
+  const blocked = new Set(window > 0 && Array.isArray(recent) ? recent.slice(-window) : []);
+  let candidates = tracks.filter((t) => !blocked.has(t));
+  if (candidates.length === 0) candidates = tracks;
+  const r = Number(random());
+  const idx = Math.min(candidates.length - 1, Math.max(0, Math.floor((Number.isFinite(r) ? r : 0) * candidates.length)));
+  return candidates[idx];
+}
 
 class SpectatorApp {
   static _activeMusicOwner = null;
@@ -48,6 +80,8 @@ class SpectatorApp {
     // Snapshot Store & Player Identity
     this.playerId = null;
     this.lastSnapshot = null;
+    // Server-tick timeline interpolation (live play) and a second instance for 30Hz replay frames
+    this._lastReplayInterpFrame = undefined;
     this.ws = null;
     this.reconnectTimer = null;
 
@@ -125,7 +159,11 @@ class SpectatorApp {
     this.musicTracks = Array.isArray(options.musicTracks) && options.musicTracks.length > 0
       ? [...options.musicTracks]
       : [...SPECTATOR_MUSIC_TRACKS];
-    this.currentTrackIndex = 0;
+    this._musicRandom = typeof options.random === 'function' ? options.random : Math.random;
+    this._recentTracks = [];
+    this.currentTrackUrl = pickNextMusicTrack(this.musicTracks, this._recentTracks, this._musicRandom);
+    this.currentTrackIndex = Math.max(0, this.musicTracks.indexOf(this.currentTrackUrl));
+    if (this.currentTrackUrl) this._recentTracks.push(this.currentTrackUrl);
     this.musicVolume = typeof options.volume === 'number'
       ? Math.max(0, Math.min(1, Math.round(options.volume * 100) / 100))
       : DEFAULT_MUSIC_VOLUME;
@@ -138,8 +176,8 @@ class SpectatorApp {
       this.audio.preload = 'auto';
       this.audio.loop = false;
       this.audio.volume = this.musicVolume;
-      if (this.musicTracks.length > 0) {
-        this.audio.src = this.musicTracks[this.currentTrackIndex];
+      if (this.currentTrackUrl) {
+        this.audio.src = this.currentTrackUrl;
       }
 
       this._onAudioEnded = () => {
@@ -172,8 +210,11 @@ class SpectatorApp {
         .then((data) => {
           if (data && Array.isArray(data.tracks) && data.tracks.length > 0) {
             this.musicTracks = [...data.tracks];
+            // Keep the song that is already playing; later picks draw from the full server list.
+            const idx = this.musicTracks.indexOf(this.currentTrackUrl);
+            this.currentTrackIndex = idx >= 0 ? idx : 0;
             if (this.audio && !this.audio.src && this.musicTracks.length > 0) {
-              this.audio.src = this.musicTracks[this.currentTrackIndex % this.musicTracks.length];
+              this.nextTrack();
             }
           }
         })
@@ -195,8 +236,8 @@ class SpectatorApp {
     }
     try {
       this.audio.volume = this.musicVolume;
-      if (!this.audio.src && this.musicTracks[this.currentTrackIndex]) {
-        this.audio.src = this.musicTracks[this.currentTrackIndex];
+      if (!this.audio.src && (this.currentTrackUrl || this.musicTracks[this.currentTrackIndex])) {
+        this.audio.src = this.currentTrackUrl || this.musicTracks[this.currentTrackIndex];
       }
       const res = this.audio.play();
       if (res && typeof res.then === 'function') {
@@ -225,9 +266,16 @@ class SpectatorApp {
 
   nextTrack() {
     if (!this.musicTracks || this.musicTracks.length === 0) return;
-    this.currentTrackIndex = (this.currentTrackIndex + 1) % this.musicTracks.length;
+    if (!Array.isArray(this._recentTracks)) this._recentTracks = [];
+    const next = pickNextMusicTrack(this.musicTracks, this._recentTracks, this._musicRandom || Math.random);
+    this.currentTrackUrl = next;
+    this.currentTrackIndex = Math.max(0, this.musicTracks.indexOf(next));
+    this._recentTracks.push(next);
+    if (this._recentTracks.length > this.musicTracks.length) {
+      this._recentTracks.splice(0, this._recentTracks.length - this.musicTracks.length);
+    }
     if (this.audio) {
-      this.audio.src = this.musicTracks[this.currentTrackIndex];
+      this.audio.src = next;
     }
     if (this.isMusicOwner) {
       this.tryPlayMusic();
@@ -398,10 +446,32 @@ class SpectatorApp {
     }
   }
 
+  getSnapshotDecoder() {
+    if (!this.snapshotDecoder) this.snapshotDecoder = new SnapshotDeltaDecoder();
+    return this.snapshotDecoder;
+  }
+
+  /** Ask the server for a full snapshot (rate-limited to once per 500 ms). */
+  requestSnapshotResync() {
+    const now = Date.now();
+    if (now - (this._lastResyncAt || 0) < 500) return;
+    this._lastResyncAt = now;
+    try {
+      if (this.ws && this.ws.readyState === 1) {
+        this.ws.send(JSON.stringify({ type: 'snapshot_resync' }));
+      }
+    } catch (e) {}
+  }
+
   connectWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/?role=spectator`;
 
+    if (!this.snapshotDecoder) this.snapshotDecoder = new SnapshotDeltaDecoder();
+    this.snapshotDecoder.reset();
+    this.interpolator.reset();
+    this.replayInterpolator.reset();
+    this._lastReplayInterpFrame = undefined;
     this.ws = new WebSocket(wsUrl);
 
     this.ws.onopen = () => {
@@ -423,13 +493,20 @@ class SpectatorApp {
             this.setMusicOwnership(msg.musicOwnerId === this.playerId);
           }
           if (msg.snapshot) {
+            this.getSnapshotDecoder().acceptWelcome(msg.snapshot);
             this.handleSnapshot(msg.snapshot);
           }
         } else if (msg.type === 'music_status') {
           const isOwner = Boolean(msg.isMusicOwner ?? (this.playerId && msg.musicOwnerId === this.playerId));
           this.setMusicOwnership(isOwner);
         } else if (msg.type === 'snapshot') {
-          this.handleSnapshot(msg.snapshot || msg.data);
+          const payload = msg.snapshot || msg.data;
+          const full = this.getSnapshotDecoder().apply(msg.snapshot ? msg : { ...msg, snapshot: payload });
+          if (full) {
+            this.handleSnapshot(full);
+          } else {
+            this.requestSnapshotResync();
+          }
         }
       } catch (err) {
         // Ignore unparseable socket messages
@@ -450,34 +527,39 @@ class SpectatorApp {
     };
   }
 
+  /** Live-play interpolator (lazily created so prototype-only test instances work). */
+  get interpolator() {
+    if (!this._interpolator) this._interpolator = new SnapshotInterpolator();
+    return this._interpolator;
+  }
+
+  /** Replay-frame interpolator (interpolates even though state is not 'playing'). */
+  get replayInterpolator() {
+    if (!this._replayInterpolator) this._replayInterpolator = new SnapshotInterpolator({ requirePlaying: false });
+    return this._replayInterpolator;
+  }
+
   /**
    * Retrieves active snapshot for rendering, non-destructively merging replayFrame
    * when an instant replay is active.
    *
    * @returns {object|null}
    */
-  getActiveRenderSnapshot() {
+  getActiveRenderSnapshot(nowMs) {
     if (!this.lastSnapshot) return null;
+    const now = nowMs !== undefined
+      ? nowMs
+      : (typeof performance !== 'undefined' ? performance.now() : Date.now());
     if (!this.lastSnapshot.replayActive || !this.lastSnapshot.replayFrame) {
-      return this.lastSnapshot;
+      return this.interpolator.apply(this.lastSnapshot, now);
     }
 
     const base = this.lastSnapshot;
     const rf = base.replayFrame;
 
-    let sector = base.sector;
-    if (base.sector && Array.isArray(base.sector.asteroids) && rf.destroyedAsteroidIds) {
-      const destroyedSet = new Set(rf.destroyedAsteroidIds);
-      sector = {
-        ...base.sector,
-        asteroids: base.sector.asteroids.map((ast) => ({
-          ...ast,
-          destroyed: Boolean(ast.destroyed || destroyedSet.has(ast.id)),
-        })),
-      };
-    }
+    const sector = applyReplayFrameToSector(base.sector, rf, { stickyDestroyed: true });
 
-    return {
+    const merged = {
       ...base,
       ships: rf.ships !== undefined ? rf.ships : base.ships,
       projectiles: rf.projectiles !== undefined ? rf.projectiles : base.projectiles,
@@ -486,11 +568,30 @@ class SpectatorApp {
       events: rf.events !== undefined ? rf.events : (base.events || []),
       sector,
     };
+    // Interpolate between 30Hz replay frames (timeline: 2 server ticks per frame); push once per frame.
+    const frameKey = rf.frameIndex !== undefined ? rf.frameIndex : rf.tick;
+    if (frameKey !== this._lastReplayInterpFrame) {
+      this._lastReplayInterpFrame = frameKey;
+      const replayTick = rf.frameIndex !== undefined ? rf.frameIndex * 2 : rf.tick;
+      this.replayInterpolator.push(merged, replayTick, now);
+    }
+    return this.replayInterpolator.apply(merged, now);
+  }
+
+  /** Merge sector.asteroidMotion into a copy of the snapshot (snapshots are read-only); same object when none. */
+  withLiveAsteroidMotion(snapshot) {
+    if (!snapshot?.sector) return snapshot;
+    // During replay the replay frame supplies asteroid motion; the live overlay would be wrong for past frames.
+    if (snapshot.replayActive && snapshot.replayFrame) return snapshot;
+    const sector = applyAsteroidMotion(snapshot.sector);
+    return sector === snapshot.sector ? snapshot : { ...snapshot, sector };
   }
 
   handleSnapshot(snapshot) {
     if (!snapshot) return;
+    snapshot = this.withLiveAsteroidMotion(snapshot);
     this.lastSnapshot = snapshot;
+    this.interpolator.push(snapshot, undefined, typeof performance !== 'undefined' ? performance.now() : Date.now());
 
     if (snapshot.musicOwnerId !== undefined && this.playerId) {
       this.setMusicOwnership(snapshot.musicOwnerId === this.playerId);
@@ -501,10 +602,16 @@ class SpectatorApp {
       this.renderer?.clearEffects3D?.();
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
+      this.interpolator.reset();
+      this.replayInterpolator.reset();
+      this._lastReplayInterpFrame = undefined;
     } else if (!isReplay && this._wasReplayActive) {
       this.renderer?.resetBsgReplayCamera?.();
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
+      this.interpolator.reset();
+      this.replayInterpolator.reset();
+      this._lastReplayInterpFrame = undefined;
     }
     if (isReplay && snapshot.replayFrame && snapshot.replayFrame.frameIndex !== undefined) {
       this._lastReplayFrameIndex = snapshot.replayFrame.frameIndex;
@@ -544,9 +651,9 @@ class SpectatorApp {
         }
       }
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
-      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : (snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'DRAW');
+      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : (snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'TIE');
       if (label) {
-        label.textContent = winnerName === 'DRAW' ? 'MATCH CONCLUDED — DRAW' : `VICTORY — ${winnerName}`;
+        label.textContent = winnerName === 'TIE' ? 'MATCH CONCLUDED — TIE' : `VICTORY — ${winnerName}`;
       }
       if (this.btnStartDemo) {
         this.btnStartDemo.textContent = 'START NEW MATCH';
@@ -570,14 +677,15 @@ class SpectatorApp {
 
     if (showOverlay) {
       this.elVictorOverlay.classList.remove('hidden');
-      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : (snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'COMBAT DRAW');
+      const isTeamWin = snapshot.winner === 'alpha' || snapshot.winner === 'omega';
+      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
       if (this.elVictorTitle) {
-        this.elVictorTitle.textContent = 'VICTOR: ' + winnerName;
+        this.elVictorTitle.textContent = isTeamWin ? 'VICTOR: ' + winnerName : 'TIE';
       }
       if (this.elVictorSubtitle) {
         this.elVictorSubtitle.textContent = snapshot.winner === 'alpha'
           ? 'TEAM ALPHA VICTORY'
-          : (snapshot.winner === 'omega' ? 'TEAM OMEGA VICTORY' : 'MATCH CONCLUDED IN A DRAW');
+          : (snapshot.winner === 'omega' ? 'TEAM OMEGA VICTORY' : 'MUTUAL DESTRUCTION — NO SURVIVORS');
       }
       if (this.elVictorBanner) {
         this.elVictorBanner.classList.toggle('victor-alpha', snapshot.winner === 'alpha');
@@ -771,7 +879,7 @@ class SpectatorApp {
     const dt = this._lastFrameTime ? Math.max(0.001, Math.min(0.1, (now - this._lastFrameTime) / 1000)) : (1 / 60);
     this._lastFrameTime = now;
 
-    const activeSnapshot = this.getActiveRenderSnapshot();
+    const activeSnapshot = this.getActiveRenderSnapshot(now);
     this.updateCamera(activeSnapshot);
 
     // Render Main World Viewport via SpaceRenderer

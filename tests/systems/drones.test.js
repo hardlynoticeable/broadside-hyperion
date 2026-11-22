@@ -138,7 +138,7 @@ describe('DroneManager — Repair Drone Management', () => {
       manager.assignToSubsystem(1, 'bowPort', grid);
       const d1 = manager.drones[0];
       // Target anchor mapped to rcs_thrusters
-      expect(d1.targetPos).toEqual({ row: 0, col: 7.5, x: 0, y: 7.5 });
+      expect(d1.targetPos).toEqual({ row: 0, col: 11.5, x: 0, y: 11.5 });
       expect(d1.state).toBe('moving');
 
       // While moving, subsystem health does not increase
@@ -168,7 +168,7 @@ describe('DroneManager — Repair Drone Management', () => {
 
       manager.assignToSubsystem(1, 'weapons_railgun', grid);
       const d1 = manager.drones[0];
-      expect(d1.targetPos).toEqual({ row: 7.5, col: 9, x: 7.5, y: 9 });
+      expect(d1.targetPos).toEqual({ row: 7.5, col: 13, x: 7.5, y: 13 });
       d1.state = 'repairing';
 
       manager.update(2.0, true, grid, shipSubsystems);

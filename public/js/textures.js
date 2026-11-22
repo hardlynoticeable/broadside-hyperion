@@ -9,7 +9,7 @@
  *  - Crystal ore veins & luminous rock fractures
  *  - Capital Starships (hull plating, ablative armor, team livery, mechanical
  *    greeble trenches, armored bridge canopy, engine nozzles, radiators, shields, plumes)
- *  - Wreckage debris chunks, spiked tether mines, orbital munitions derelict
+ *  - Wreckage debris chunks, orbital munitions derelict
  *    (industrial cargo plating, hazard stripes, photovoltaic solar wings),
  *    arena beacon pylons, accretion disks, ion nebulae, and homing torpedoes
  *
@@ -301,16 +301,21 @@ const cache = {
   radiator: null,
   shieldHex: null,
   plumePlasma: null,
+  rcsGasJet: null,
   asteroids: new Map(),
   oreCrystals: new Map(),
   debris: null,
-  mine: null,
   derelictHull: null,
   solarPanel: null,
   hazardStripe: null,
   accretionDisk: null,
   nebulaCloud: null,
   torpedo: null,
+  nebulaPuff: new Map(),
+  nebulaFlash: null,
+  dustPuff: new Map(),
+  fractureInterior: null,
+  shipLivery: new Map(),
 };
 
 // --- 1. ASTEROID CRATER & FISSURE BITMAPS (4 VARIANTS) ---
@@ -1262,7 +1267,64 @@ export function getPlumePlasmaSkinBitmap() {
   return cache.plumePlasma;
 }
 
-// --- 4. DEBRIS, TETHER MINES, MUNITIONS DERELICT, SOLAR PANELS, ACCRETION & TORPEDOES ---
+/**
+ * Generates wispy cold-gas vapor jet bitmap (128x128) for open-ended RCS cones
+ * whose apex sits at UV.v = 1 (row size - 1) and far open rim sits at UV.v = 0 (row 0).
+ */
+export function getRcsGasJetBitmap() {
+  if (cache.rcsGasJet) return cache.rcsGasJet;
+
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    // DataTexture has flipY=false: row y=0 is UV.v=0 (far open rim), row y=size-1 is UV.v=1 (nozzle apex).
+    const t = 1 - y / (size - 1);
+    const nozzleRamp = smoothstep(0.0, 0.045, t);
+    const axialFade = t >= 0.92 ? 0 : Math.pow(1 - smoothstep(0.03, 0.92, t), 2.15);
+    const wispBlend = smoothstep(0.06, 0.70, t);
+    const fadeT = clamp01(t);
+    const rByte = clampByte(lerp(232, 185, fadeT));
+    const gByte = clampByte(lerp(244, 212, fadeT));
+    const bByte = clampByte(lerp(255, 238, fadeT));
+
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const streak = fbm2DPeriodic(u, t * 0.65, 6, 2903, 3);
+      const grain = fbm2DPeriodic(u, t * 1.6, 12, 2957, 2);
+      const wisp = lerp(0.86 + 0.14 * streak, 0.38 + 0.44 * streak + 0.18 * grain, wispBlend);
+      const alpha = t >= 0.92 ? 0 : clamp01(lerp(0.60, 1.0, nozzleRamp) * axialFade * wisp);
+      const alphaByte = clampByte(alpha * 255);
+
+      const idx = (y * size + x) * 4;
+      if (alphaByte === 0) {
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
+        data[idx + 3] = 0;
+      } else {
+        data[idx] = rByte;
+        data[idx + 1] = gByte;
+        data[idx + 2] = bByte;
+        data[idx + 3] = alphaByte;
+      }
+    }
+  }
+
+  const tex = createBitmapDataTexture(data, size, size, {
+    wrapS: THREE.RepeatWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    srgb: true,
+  });
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+
+  cache.rcsGasJet = tex;
+  return tex;
+}
+
+// --- 4. DEBRIS, MUNITIONS DERELICT, SOLAR PANELS, ACCRETION & TORPEDOES ---
 
 /**
  * Generates scorched, battle-torn wreckage alloy bitmaps (128x128).
@@ -1325,74 +1387,6 @@ export function getDebrisSkinBitmaps() {
     roughnessMap: createBitmapDataTexture(roughData, size, size, { srgb: false }),
   };
   return cache.debris;
-}
-
-/**
- * Generates naval magnetic tether mine casing bitmaps (128x128).
- */
-export function getMineSkinBitmaps() {
-  if (cache.mine) return cache.mine;
-
-  const size = 128;
-  const mapData = new Uint8Array(size * size * 4);
-  const bumpData = new Uint8Array(size * size * 4);
-  const roughData = new Uint8Array(size * size * 4);
-
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const wear = fbm2DPeriodic(u, v, 8, 1021, 3);
-      const isWeldSeam = (y % 32 < 2) || (x % 32 < 2);
-      const isRivet = (y % 32 === 5 || y % 32 === 26) && (x % 8 === 4);
-      const redBand = (v > 0.44 && v < 0.56) && ((x >> 3) % 2 === 0);
-
-      let lum = 0.48 + (wear - 0.5) * 0.18;
-      let heightVal = 0.52 + (wear - 0.5) * 0.12;
-      let roughVal = 0.44 + wear * 0.25;
-
-      if (isWeldSeam) {
-        lum = 0.24;
-        heightVal = 0.20;
-        roughVal = 0.85;
-      } else if (isRivet) {
-        lum = 0.82;
-        heightVal = 0.92;
-        roughVal = 0.24;
-      }
-
-      const idx = (y * size + x) * 4;
-      if (redBand && !isWeldSeam) {
-        mapData[idx] = clampByte(lum * 245);
-        mapData[idx + 1] = clampByte(lum * 85);
-        mapData[idx + 2] = clampByte(lum * 75);
-      } else {
-        mapData[idx] = clampByte(lum * 195);
-        mapData[idx + 1] = clampByte(lum * 208);
-        mapData[idx + 2] = clampByte(lum * 224);
-      }
-      mapData[idx + 3] = 255;
-
-      const bByte = clampByte(heightVal * 255);
-      bumpData[idx] = bByte;
-      bumpData[idx + 1] = bByte;
-      bumpData[idx + 2] = bByte;
-      bumpData[idx + 3] = 255;
-
-      const rByte = clampByte(roughVal * 255);
-      roughData[idx] = rByte;
-      roughData[idx + 1] = rByte;
-      roughData[idx + 2] = rByte;
-      roughData[idx + 3] = 255;
-    }
-  }
-
-  cache.mine = {
-    map: createBitmapDataTexture(mapData, size, size, { srgb: true }),
-    bumpMap: createBitmapDataTexture(bumpData, size, size, { srgb: false }),
-    roughnessMap: createBitmapDataTexture(roughData, size, size, { srgb: false }),
-  };
-  return cache.mine;
 }
 
 /**
@@ -1724,4 +1718,575 @@ export function getTorpedoSkinBitmaps() {
     roughnessMap: createBitmapDataTexture(roughData, size, size, { srgb: false }),
   };
   return cache.torpedo;
+}
+
+// --- 9. NEBULA PUFFS, IONIZATION FLASH, ROCK DUST CLOUDS & FRACTURE INTERIORS ---
+// Sprite bitmaps use real alpha with a radial edge fade so billboards never show square edges.
+
+/**
+ * Radial edge fade in normalized sprite space (d = 0 centre, d = 1 at the mid-edge).
+ * Returns 0 at and beyond the sprite border so every edge and corner is fully transparent.
+ */
+function spriteEdgeFade(d) {
+  return smoothstep(1.0, 0.82, d);
+}
+
+/**
+ * Finalizes a billboard sprite bitmap: forces alpha to exactly 0 within SPRITE_BORDER_PX of any edge
+ * (smooth fade just inside), zeroes RGB of fully transparent texels (so additive blending adds nothing),
+ * and disables mipmaps so distant, minified sprites never bleed interior alpha into the quad border.
+ */
+const SPRITE_BORDER_PX = 8;
+function createSpriteTexture(data, size) {
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const e = Math.min(x, y, size - 1 - x, size - 1 - y);
+      const mask = e < SPRITE_BORDER_PX ? 0 : smoothstep(SPRITE_BORDER_PX, SPRITE_BORDER_PX + 12, e);
+      const idx = (y * size + x) * 4;
+      const a = clampByte(data[idx + 3] * mask);
+      data[idx + 3] = a;
+      if (a === 0) { data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0; }
+    }
+  }
+  const tex = createBitmapDataTexture(data, size, size, {
+    wrapS: THREE.ClampToEdgeWrapping,
+    wrapT: THREE.ClampToEdgeWrapping,
+    srgb: true,
+  });
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const NEBULA_PUFF_SEEDS = [1901, 2029, 2153, 2287];
+
+/**
+ * Generates and caches 128x128 soft ion-cloud puff sprites (4 variants).
+ * Colour is near-white so SpriteMaterial.color tints it cyan / indigo / violet.
+ * Alpha is a radial falloff lumped by multi-octave fbm for wispy, uneven edges.
+ *
+ * @param {number} [variant=0] - 0..3, each variant changes the noise seed and lumpiness
+ * @returns {{ map: THREE.DataTexture }}
+ */
+export function getNebulaPuffSpriteBitmaps(variant = 0) {
+  const vIdx = ((variant | 0) % NEBULA_PUFF_SEEDS.length + NEBULA_PUFF_SEEDS.length) % NEBULA_PUFF_SEEDS.length;
+  if (cache.nebulaPuff.has(vIdx)) return cache.nebulaPuff.get(vIdx);
+
+  const size = 128;
+  const half = size / 2;
+  const data = new Uint8Array(size * size * 4);
+  const seed = NEBULA_PUFF_SEEDS[vIdx];
+  const lumpiness = 0.22 + vIdx * 0.05;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const dy = (y + 0.5 - half) / half;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const dx = (x + 0.5 - half) / half;
+      const d = Math.sqrt(dx * dx + dy * dy);
+
+      const lump = fbm2DPeriodic(u, v, 4, seed, 4);
+      const wisp = fbm2DPeriodic(u, v, 12, seed + 17, 3);
+
+      const r = d + (lump - 0.5) * lumpiness;
+      const falloff = smoothstep(0.95, 0.15, r);
+      const density = clamp01(0.1 + wisp * 0.9 + (lump - 0.5) * 0.3);
+      const alpha = falloff * spriteEdgeFade(d) * density;
+
+      const shade = lump * 0.6 + wisp * 0.4;
+      const idx = (y * size + x) * 4;
+      data[idx] = clampByte(lerp(214, 255, shade));
+      data[idx + 1] = clampByte(lerp(222, 255, shade));
+      data[idx + 2] = clampByte(lerp(232, 255, shade));
+      data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+
+  const bundle = {
+    map: createSpriteTexture(data, size),
+  };
+  cache.nebulaPuff.set(vIdx, bundle);
+  return bundle;
+}
+
+/**
+ * Appends a seeded random-walk polyline of jagged lightning segments to `segs`
+ * (flat array of [ax, ay, bx, by] quads in sprite pixel space).
+ */
+function pushLightningWalk(segs, startX, startY, angle, steps, rng) {
+  let px = startX;
+  let py = startY;
+  let a = angle;
+  for (let k = 0; k < steps; k++) {
+    a += (rng() - 0.5) * 0.9;
+    const len = 2.5 + rng() * 2.5;
+    const nx = px + Math.cos(a) * len;
+    const ny = py + Math.sin(a) * len;
+    segs.push(px, py, nx, ny);
+    px = nx;
+    py = ny;
+  }
+}
+
+/**
+ * Generates and caches a 128x128 ionization flash sprite for additive blending:
+ * a white-hot core, a blue-white glow falloff, and 3-5 short jagged branching
+ * lightning filaments radiating from the centre. Alpha equals brightness.
+ *
+ * @returns {{ map: THREE.DataTexture }}
+ */
+export function getNebulaFlashSpriteBitmap() {
+  if (cache.nebulaFlash) return cache.nebulaFlash;
+
+  const size = 128;
+  const half = size / 2;
+  const data = new Uint8Array(size * size * 4);
+  const rng = createPrng(2207);
+
+  const segs = [];
+  const strands = 3 + Math.floor(rng() * 3);
+  for (let s = 0; s < strands; s++) {
+    const baseAngle = (s / strands) * Math.PI * 2 + (rng() - 0.5) * 0.6;
+    const steps = 8 + Math.floor(rng() * 5);
+    const mainSegStart = segs.length;
+    pushLightningWalk(segs, half, half, baseAngle, steps, rng);
+    if (rng() < 0.7) {
+      // Branch from the middle of the main strand
+      const midIdx = mainSegStart + Math.floor((steps / 2)) * 4;
+      const bx = segs[midIdx + 2];
+      const by = segs[midIdx + 3];
+      const sign = rng() < 0.5 ? -1 : 1;
+      pushLightningWalk(segs, bx, by, baseAngle + sign * (0.5 + rng() * 0.4), 4, rng);
+    }
+  }
+
+  const segCount = segs.length / 4;
+
+  for (let y = 0; y < size; y++) {
+    const py = y + 0.5;
+    for (let x = 0; x < size; x++) {
+      const px = x + 0.5;
+      const dx = (px - half) / half;
+      const dy = (py - half) / half;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const dPx = Math.sqrt((px - half) * (px - half) + (py - half) * (py - half));
+
+      let minDist2 = Infinity;
+      for (let s = 0; s < segCount; s++) {
+        const i = s * 4;
+        const ax = segs[i];
+        const ay = segs[i + 1];
+        const bx = segs[i + 2];
+        const by = segs[i + 3];
+        const ex = bx - ax;
+        const ey = by - ay;
+        const lenSq = ex * ex + ey * ey || 1;
+        const t = clamp01(((px - ax) * ex + (py - ay) * ey) / lenSq);
+        const cx = ax + ex * t - px;
+        const cy = ay + ey * t - py;
+        const dist2 = cx * cx + cy * cy;
+        if (dist2 < minDist2) minDist2 = dist2;
+      }
+      const boltDist = Math.sqrt(minDist2);
+
+      const core = 1.0 - smoothstep(0.0, 0.12, d);
+      const halo = Math.pow(1.0 - smoothstep(0.0, 1.0, d), 2) * 0.9;
+      const bolt = 1.0 - smoothstep(0.6, 2.0, boltDist);
+      const boltGlow = (1.0 - smoothstep(2.0, 6.0, boltDist)) * 0.45;
+
+      const brightness = clamp01(Math.max(core, halo, bolt, boltGlow));
+      const whiteness = clamp01(Math.max(core, bolt));
+      const fade = spriteEdgeFade(dPx / half);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = clampByte(lerp(150, 255, whiteness));
+      data[idx + 1] = clampByte(lerp(200, 255, whiteness));
+      data[idx + 2] = clampByte(lerp(255, 255, whiteness));
+      data[idx + 3] = clampByte(brightness * fade * 255);
+    }
+  }
+
+  cache.nebulaFlash = createSpriteTexture(data, size);
+  return cache.nebulaFlash;
+}
+
+const DUST_LIGHT = [138, 127, 116]; // ~#8a7f74
+const DUST_DARK = [91, 82, 74];     // ~#5b524a
+const DUST_PUFF_SEEDS = [3101, 3217, 3331];
+
+/**
+ * Generates and caches 128x128 rock-dust cloud sprites (3 variants) for debris clouds:
+ * warm grey-brown granular fbm with darker clumps, fine speckle and a soft alpha falloff.
+ *
+ * @param {number} [variant=0] - 0..2
+ * @returns {{ map: THREE.DataTexture }}
+ */
+export function getDustPuffSpriteBitmap(variant = 0) {
+  const vIdx = ((variant | 0) % DUST_PUFF_SEEDS.length + DUST_PUFF_SEEDS.length) % DUST_PUFF_SEEDS.length;
+  if (cache.dustPuff.has(vIdx)) return cache.dustPuff.get(vIdx);
+
+  const size = 128;
+  const half = size / 2;
+  const data = new Uint8Array(size * size * 4);
+  const seed = DUST_PUFF_SEEDS[vIdx];
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const dy = (y + 0.5 - half) / half;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const dx = (x + 0.5 - half) / half;
+      const d = Math.sqrt(dx * dx + dy * dy);
+
+      const gran = fbm2DPeriodic(u, v, 16, seed, 3);
+      const clump = fbm2DPeriodic(u, v, 4, seed + 7, 3);
+      const speck = hashInt2(x, y, seed + 3);
+
+      const t = clamp01(clump * 1.2 - 0.1);
+      const speckle = (speck - 0.5) * 16;
+      const idx = (y * size + x) * 4;
+      data[idx] = clampByte(lerp(DUST_LIGHT[0], DUST_DARK[0], t) + speckle);
+      data[idx + 1] = clampByte(lerp(DUST_LIGHT[1], DUST_DARK[1], t) + speckle);
+      data[idx + 2] = clampByte(lerp(DUST_LIGHT[2], DUST_DARK[2], t) + speckle);
+
+      const radial = smoothstep(1.0, 0.1, d + (gran - 0.5) * 0.35);
+      const density = clamp01(0.2 + gran * 0.9);
+      data[idx + 3] = clampByte(radial * spriteEdgeFade(d) * density * 255);
+    }
+  }
+
+  const bundle = {
+    map: createSpriteTexture(data, size),
+  };
+  cache.dustPuff.set(vIdx, bundle);
+  return bundle;
+}
+
+/**
+ * Generates and caches a 256x128 bitmap set for freshly broken rock interiors:
+ * charcoal-brown, more crystalline than the surface (lighter mineral glints and
+ * fine conchoidal fracture lines). The emissive map holds hot orange ember veins
+ * along the fracture lines on black.
+ *
+ * @returns {{ map: THREE.DataTexture, bumpMap: THREE.DataTexture, roughnessMap: THREE.DataTexture, emissiveMap: THREE.DataTexture }}
+ */
+export function getFractureInteriorSkinBitmaps() {
+  if (cache.fractureInterior) return cache.fractureInterior;
+
+  const width = 256;
+  const height = 128;
+  const mapData = new Uint8Array(width * height * 4);
+  const bumpData = new Uint8Array(width * height * 4);
+  const roughData = new Uint8Array(width * height * 4);
+  const emissiveData = new Uint8Array(width * height * 4);
+
+  const seed = 4421;
+  const darkRock = [34, 28, 24];
+  const midRock = [72, 60, 52];
+  const glint = [196, 184, 160];
+  const ember = [255, 106, 26];
+  const emberCore = [255, 190, 90];
+
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const idx = (y * width + x) * 4;
+
+      const body = fbm2DPeriodic(u, v, 8, seed, 4);
+      // Conchoidal fracture lines: warped sawtooth ridges, zero on the line
+      const warp = fbm2DPeriodic(u, v, 6, seed + 31, 3);
+      const ridge = Math.abs(fract(warp * 7 + u * 3 - v * 2) - 0.5) * 2;
+      const line = 1.0 - smoothstep(0.0, 0.05, ridge);
+
+      // Crystalline mineral glints in coarse hashed cells
+      const cell = hashInt2(Math.floor(u * 64), Math.floor(v * 32), seed + 5);
+      const glintAmt = cell > 0.93 ? (cell - 0.93) / 0.07 : 0;
+      const speck = hashInt2(x, y, seed + 9);
+
+      const base = lerp(darkRock[0], midRock[0], body);
+      const shade = 1.0 - line * 0.55;
+      const r = lerp(base, glint[0], glintAmt * 0.8) * shade + (speck - 0.5) * 10;
+      const g = lerp(lerp(darkRock[1], midRock[1], body), glint[1], glintAmt * 0.8) * shade + (speck - 0.5) * 8;
+      const b = lerp(lerp(darkRock[2], midRock[2], body), glint[2], glintAmt * 0.8) * shade + (speck - 0.5) * 8;
+      mapData[idx] = clampByte(r);
+      mapData[idx + 1] = clampByte(g);
+      mapData[idx + 2] = clampByte(b);
+      mapData[idx + 3] = 255;
+
+      const hByte = clampByte((0.5 + (body - 0.5) * 0.3 - line * 0.35 + glintAmt * 0.08) * 255);
+      bumpData[idx] = hByte;
+      bumpData[idx + 1] = hByte;
+      bumpData[idx + 2] = hByte;
+      bumpData[idx + 3] = 255;
+
+      const rByte = clampByte((0.8 - glintAmt * 0.4 + line * 0.1) * 255);
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+
+      const heat = line * (0.55 + 0.45 * body);
+      const coreHeat = Math.pow(line, 4) * (0.6 + 0.4 * body);
+      emissiveData[idx] = clampByte(lerp(ember[0] * heat, emberCore[0], coreHeat));
+      emissiveData[idx + 1] = clampByte(lerp(ember[1] * heat, emberCore[1], coreHeat));
+      emissiveData[idx + 2] = clampByte(lerp(ember[2] * heat, emberCore[2], coreHeat));
+      emissiveData[idx + 3] = 255;
+    }
+  }
+
+  cache.fractureInterior = {
+    map: createBitmapDataTexture(mapData, width, height, { srgb: true }),
+    bumpMap: createBitmapDataTexture(bumpData, width, height, { srgb: false }),
+    roughnessMap: createBitmapDataTexture(roughData, width, height, { srgb: false }),
+    emissiveMap: createBitmapDataTexture(emissiveData, width, height, { srgb: true }),
+  };
+  return cache.fractureInterior;
+}
+
+// --- 1b. SHIP LIVERY SKIN (painted hull detail for the lofted starship hulls) ---
+//
+// One map per hull class and team, painted in the same UV layout the hull loft
+// uses (see public/js/ship-hull.js): texture X runs stern -> bow along the
+// hull, texture Y runs around the hull with u = 0 at the ventral keel, u = 0.25
+// port (+Y), u = 0.5 dorsal deck, u = 0.75 starboard (-Y). Panel seams, rivets,
+// window rows, team bands, hazard chevrons, hull stencils, drive-ring staining
+// and weathering are all painted here so the geometry can stay minimal.
+
+const LIVERY_LAYOUT = {
+  corvette: {
+    w: 512, h: 256, stencil: 'UNS 04', stencilScale: 3, stencilAt: 0.58,
+    paint: [146, 154, 164], weather: 1.0, panelCols: 9, chevronFrom: 0.94,
+    dorsalStripe: true, sideBand: false, windowOffsets: [0.075], windowFrom: 0.42, windowTo: 0.84,
+  },
+  frigate: {
+    w: 768, h: 384, stencil: 'UNS 17', stencilScale: 4, stencilAt: 0.52,
+    paint: [172, 182, 194], weather: 0.7, panelCols: 13, chevronFrom: 0.92,
+    dorsalStripe: true, sideBand: true, windowOffsets: [0.08], windowFrom: 0.30, windowTo: 0.80,
+  },
+  dreadnought: {
+    w: 1024, h: 512, stencil: 'UNS HYPERION', stencilScale: 6, stencilAt: 0.46,
+    paint: [212, 220, 230], weather: 0.4, panelCols: 18, chevronFrom: 0.90,
+    dorsalStripe: true, sideBand: true, windowOffsets: [0.07, 0.115], windowFrom: 0.22, windowTo: 0.86,
+  },
+};
+
+const LIVERY_GLYPHS = {
+  '0': ['###', '#.#', '#.#', '#.#', '###'],
+  '1': ['.#.', '##.', '.#.', '.#.', '###'],
+  '2': ['###', '..#', '###', '#..', '###'],
+  '3': ['###', '..#', '###', '..#', '###'],
+  '4': ['#.#', '#.#', '###', '..#', '..#'],
+  '5': ['###', '#..', '###', '..#', '###'],
+  '6': ['###', '#..', '###', '#.#', '###'],
+  '7': ['###', '..#', '..#', '..#', '..#'],
+  '8': ['###', '#.#', '###', '#.#', '###'],
+  '9': ['###', '#.#', '###', '..#', '###'],
+  U: ['#.#', '#.#', '#.#', '#.#', '###'],
+  N: ['##.', '#.#', '#.#', '#.#', '#.#'],
+  S: ['###', '#..', '###', '..#', '###'],
+  H: ['#.#', '#.#', '###', '#.#', '#.#'],
+  Y: ['#.#', '#.#', '.#.', '.#.', '.#.'],
+  P: ['###', '#.#', '###', '#..', '#..'],
+  E: ['###', '#..', '##.', '#..', '###'],
+  R: ['##.', '#.#', '##.', '#.#', '#.#'],
+  I: ['###', '.#.', '.#.', '.#.', '###'],
+  O: ['###', '#.#', '#.#', '#.#', '###'],
+  '-': ['...', '...', '###', '...', '...'],
+  ' ': ['...', '...', '...', '...', '...'],
+};
+
+function buildShipLiverySkin(hullClass, teamRgb) {
+  const spec = LIVERY_LAYOUT[hullClass];
+  const W = spec.w;
+  const H = spec.h;
+  const count = W * H * 4;
+  const col = new Uint8Array(count);
+  const bump = new Uint8Array(count);
+  const rough = new Uint8Array(count);
+  const seed = hullClass === 'corvette' ? 811 : (hullClass === 'frigate' ? 823 : 839);
+
+  const put = (x, y, rgb, bumpV, roughV) => {
+    if (x < 0 || x >= W) return;
+    const yy = ((y % H) + H) % H;
+    const idx = (yy * W + x) * 4;
+    col[idx] = rgb[0];
+    col[idx + 1] = rgb[1];
+    col[idx + 2] = rgb[2];
+    col[idx + 3] = 255;
+    bump[idx] = bump[idx + 1] = bump[idx + 2] = bumpV;
+    bump[idx + 3] = 255;
+    rough[idx] = rough[idx + 1] = rough[idx + 2] = roughV;
+    rough[idx + 3] = 255;
+  };
+
+  // Seeded vertical seam positions along the hull (in texels).
+  const vertical = new Uint8Array(W);
+  const cellOf = new Int32Array(W);
+  {
+    let x = 0;
+    let cell = 0;
+    const base = W / spec.panelCols;
+    while (x < W) {
+      const step = Math.max(6, Math.round(base * (0.6 + 0.8 * hashInt2(cell, 3, seed))));
+      vertical[Math.min(W - 1, x)] = 1;
+      for (let i = x; i < Math.min(W, x + step); i++) cellOf[i] = cell;
+      x += step;
+      cell += 1;
+    }
+  }
+
+  // Base paint with weathering and a darker keel.
+  for (let y = 0; y < H; y++) {
+    const u = y / H;
+    for (let x = 0; x < W; x++) {
+      const tX = x / W;
+      const wear = fbm2DPeriodic(tX, u, 8, seed, 4);
+      let lum = 0.92 + (wear - 0.5) * 0.22 * spec.weather;
+      if (u < 0.12 || u > 0.88) lum *= 0.86; // keel, shaded by the hull's underside
+      const tileX = Math.floor(x / 16);
+      const tileY = Math.floor(y / 16);
+      const patch = hashInt2(tileX, tileY, seed + 7);
+      let rgb = [spec.paint[0] * lum, spec.paint[1] * lum, spec.paint[2] * lum];
+      let r = 160 + wear * 60;
+      if (patch < 0.10 * spec.weather) {
+        // Mismatched replacement plate, a scrap-grey tone.
+        rgb = [124 * lum, 120 * lum, 114 * lum];
+        r += 40;
+      }
+      const bv = 118 + hashInt2(x, y, seed + 13) * 22;
+      put(x, y, rgb.map((c) => Math.max(0, Math.min(255, Math.round(c)))), Math.round(bv), Math.round(Math.min(255, r)));
+    }
+  }
+
+  // Panel seams: vertical at seeded stations, horizontal between them, with rivets.
+  const seamRows = [];
+  for (let j = 1; j < 8; j++) seamRows.push(Math.round((j * H) / 8));
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const nearRow = seamRows.findIndex((row) => Math.abs(y - row) <= 0);
+      const isVertical = vertical[x] === 1;
+      let isHorizontal = false;
+      if (nearRow >= 0) {
+        isHorizontal = hashInt2(cellOf[x], nearRow + 1, seed + 29) > 0.22;
+      }
+      if (isVertical || isHorizontal) {
+        put(x, y, [22, 25, 30], 36, 236);
+      }
+      if (isHorizontal && x % 9 === 4) {
+        put(x, y - 1, [70, 76, 86], 215, 200);
+        put(x, y + 1, [70, 76, 86], 215, 200);
+      }
+    }
+  }
+
+  // Team colour: deck stripe along the spine and side bands at the waterline.
+  const teamPaint = (x, y, rgb) => put(x, y, rgb, 110, 88);
+  if (spec.dorsalStripe) {
+    const yc = H / 2;
+    const half = Math.max(2, Math.round(H * 0.022));
+    for (let x = Math.round(W * 0.08); x < Math.round(W * 0.92); x++) {
+      for (let y = Math.round(yc - half); y <= Math.round(yc + half); y++) teamPaint(x, y, teamRgb);
+      // Pinstripes either side of the stripe
+      put(x, Math.round(yc - half - 2), [236, 240, 246], 120, 90);
+      put(x, Math.round(yc + half + 2), [236, 240, 246], 120, 90);
+    }
+  }
+  if (spec.sideBand) {
+    for (const yc of [H * 0.25, H * 0.75]) {
+      const half = Math.max(3, Math.round(H * 0.028));
+      for (let x = Math.round(W * 0.06); x < Math.round(W * 0.94); x++) {
+        for (let y = Math.round(yc - half); y <= Math.round(yc + half); y++) teamPaint(x, y, teamRgb);
+        put(x, Math.round(yc - half - 2), [236, 240, 246], 120, 90);
+        put(x, Math.round(yc + half + 2), [236, 240, 246], 120, 90);
+      }
+    }
+  }
+
+  // Hazard chevrons on the bow.
+  for (let x = Math.round(W * spec.chevronFrom); x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      const stripe = ((x + y) % 22) < 11;
+      put(x, y, stripe ? [222, 176, 36] : [28, 30, 36], 140, 150);
+    }
+  }
+
+  // Window rows: warm lit glass in the paint, recessed in the bump map.
+  const winHalf = Math.max(1, Math.round(H * 0.008));
+  for (const d of spec.windowOffsets) {
+    for (const row of [H * (0.25 + d), H * (0.75 - d)]) {
+      const yr = Math.round(row);
+      for (let x = Math.round(W * spec.windowFrom); x < Math.round(W * spec.windowTo); x++) {
+        if (x % 14 >= 8) continue;
+        for (let y = yr - winHalf; y <= yr + winHalf; y++) {
+          const lit = hashInt2(x, yr, seed + 31) > 0.15 ? [255, 232, 170] : [96, 116, 136];
+          put(x, y, lit, 70, 40);
+        }
+      }
+    }
+  }
+
+  // Hull stencil: class designation painted on both sides, in 3x5 pixel glyphs.
+  const s = spec.stencilScale;
+  const drawText = (x0, y0, text) => {
+    let cx = x0;
+    for (const ch of text) {
+      const glyph = LIVERY_GLYPHS[ch] || LIVERY_GLYPHS[' '];
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 3; c++) {
+          if (glyph[r][c] !== '#') continue;
+          for (let dy = 0; dy < s; dy++) {
+            for (let dx = 0; dx < s; dx++) put(cx + c * s + dx, y0 + r * s + dy, [30, 41, 59], 175, 205);
+          }
+        }
+      }
+      cx += 4 * s;
+    }
+  };
+  const textY = Math.round(H * 0.365);
+  drawText(Math.round(W * spec.stencilAt), textY, spec.stencil);
+  drawText(Math.round(W * spec.stencilAt), Math.round(H * 0.635), spec.stencil);
+
+  // Drive ring at the stern: heat-stained, slotted cooling vents.
+  const aftEnd = Math.round(W * 0.08);
+  for (let x = 0; x < aftEnd; x++) {
+    const heat = 0.58 + 0.3 * (x / aftEnd);
+    for (let y = 0; y < H; y++) {
+      const idx = (y * W + x) * 4;
+      col[idx] = Math.round(col[idx] * heat);
+      col[idx + 1] = Math.round(col[idx + 1] * heat * 0.96);
+      col[idx + 2] = Math.round(col[idx + 2] * heat * 0.92);
+      if (x < Math.round(W * 0.05) && y % 6 < 2) put(x, y, [18, 22, 28], 30, 120);
+    }
+  }
+
+  // Ventral grilles and a thin dorsal sensor strip, to break up the long runs.
+  for (let x = Math.round(W * 0.6); x < Math.round(W * 0.66); x++) {
+    for (let y = 0; y < Math.round(H * 0.06); y++) {
+      if (x % 3 !== 0) put(x, y, [44, 52, 62], 40, 180);
+    }
+  }
+
+  return {
+    map: createBitmapDataTexture(col, W, H, { srgb: true, repeatX: 1, repeatY: 1 }),
+    bumpMap: createBitmapDataTexture(bump, W, H, { srgb: false, repeatX: 1, repeatY: 1 }),
+    roughnessMap: createBitmapDataTexture(rough, W, H, { srgb: false, repeatX: 1, repeatY: 1 }),
+  };
+}
+
+/**
+ * Painted livery skin for one hull class and team: colour, bump (panel seams,
+ * rivets) and roughness (wear, seams, glass). Cached per class and team.
+ */
+export function getShipLiverySkinBitmaps(hullClass = 'frigate', team = 'alpha') {
+  const cls = LIVERY_LAYOUT[hullClass] ? hullClass : 'frigate';
+  const teamKey = team === 'omega' ? 'omega' : 'alpha';
+  const key = `${cls}:${teamKey}`;
+  if (cache.shipLivery.has(key)) return cache.shipLivery.get(key);
+  const teamRgb = teamKey === 'omega' ? [244, 63, 94] : [56, 189, 248];
+  const bundle = buildShipLiverySkin(cls, teamRgb);
+  cache.shipLivery.set(key, bundle);
+  return bundle;
 }

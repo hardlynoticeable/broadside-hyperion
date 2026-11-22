@@ -3,7 +3,7 @@
  *
  * Implements deterministic seeded sector generation (Mulberry32 PRNG),
  * procedural asteroids with ore veins, drifting rigid-body debris fields,
- * concealed magnetic proximity tether mines, micro-singularities (gravity wells),
+ * micro-singularities (gravity wells),
  * ion storm nebulae, and orbital munitions derelict (+3 torpedo resupply).
  */
 
@@ -11,8 +11,18 @@ import {
   ARENA_RADIUS,
   SECTOR_Z_HALF_EXTENT,
   DEFAULT_SPAWN_OFFSET_X,
-  clampAngularVelocity,
 } from '../physics/constants.js';
+import { applyGravity } from '../physics/gravity.js';
+import { G as GRAVITY_G } from '../physics/constants.js';
+import { ASTEROID_DENSITY } from '../physics/rock-collisions.js';
+import {
+  hashStr,
+  createPrng,
+  asteroidRotationMatrix,
+  localThreeToPhysicsM,
+  integrateSpinQuat,
+  computeFractureCells,
+} from '../../public/js/asteroid-fracture.js';
 
 export const SHIP_SPAWN_POINTS = [
   { x: -DEFAULT_SPAWN_OFFSET_X, y: 0, z: 0 },
@@ -22,6 +32,49 @@ export const SHIP_SPAWN_POINTS = [
 // Alpha at (-2200, 0) faces South (+PI/2); Omega at (+2200, 0) faces North (-PI/2).
 export const SHIP_SPAWN_ANGLES = [Math.PI / 2, -Math.PI / 2];
 export const SPAWN_SAFE_RADIUS = 750; // Minimum edge-to-spawn clearance (m)
+export const DERELICT_MAX_HP = 300;
+// Asteroid breakup (PLAN.md WI-6a)
+export const DYNAMIC_DEBRIS_MAX = 120;
+export const ASTEROID_DEBRIS_TTL_SEC = [40, 60];
+// Slow, lingering breakup: medium chunks ease apart inside the dust cloud (renderer DUST_STAGE_SPECS[1])
+// instead of bursting out, so the single-rock -> chunks swap is hidden. Low drag keeps them drifting
+// apart over ~8 s to about the same final spread as before (~v0 / drag).
+export const FRAGMENT_BURST_SPEED = [6, 12];
+export const FRAGMENT_TANGENTIAL_JITTER = 2;
+export const FRAGMENT_IMPACT_KICK = 4; // max extra speed away from the impact point
+export const FRAGMENT_DRIFT_DRAG = 0.12;
+export const FRAGMENT_RESIDUAL_SPEED = 4;
+export const FRAGMENT_SPIN_RATE = [0.1, 0.4];
+// Stage-1 rock bits (asteroid break) fly out a bit faster than the chunks so they streak out of the dust.
+export const STAGE1_BIT_SPEED = [18, 45];
+export const FRAGMENT_COUNT = [4, 6]; // informational: actual count comes from computeFractureCells
+export const STAGE1_BITS = [4, 6];
+export const STAGE2_BITS = [6, 8];
+export const WORMHOLE_RING_RADIUS = 40;
+export const ASTEROID_WELL_SPAWN_MARGIN = 150; // extra clearance beyond well pull radius + asteroid radius (PLAN.md A2)
+export const MIN_WORMHOLE_PAIR_SEPARATION = 1600;
+// Ion storm nebulae (PLAN.md WI-4)
+export const NEBULA_RADIUS_SCALE = 1.75; // nebulae are 75% larger than the original 380..560m clouds
+export const ION_SURGE_INTERVAL_MIN_SEC = 12.0; // shortest random time between ion surges
+export const ION_SURGE_INTERVAL_MAX_SEC = 48.0; // longest random time between ion surges
+export const ION_SURGE_INTERVAL_SEC = ION_SURGE_INTERVAL_MIN_SEC; // legacy alias (minimum interval)
+export const ION_SURGE_WARNING_SEC = 3.5; // pre-surge warning window
+export const ION_SCRAMBLE_ALERT_SEC = 5.0; // Engineer scramble alert duration after an ion reboot completes
+export const ION_SURGE_SHIELD_DRAIN_FRACTION = 0.5; // fraction of each shield quadrant's HP drained per surge
+
+/**
+ * Deterministic random ion surge interval for one nebula cycle, uniform in
+ * [ION_SURGE_INTERVAL_MIN_SEC, ION_SURGE_INTERVAL_MAX_SEC]. Pure: no sector RNG is consumed.
+ *
+ * @param {number|string} sectorSeed - sector seed
+ * @param {string} nebulaId - nebula identifier
+ * @param {number} surgeCount - number of surges already fired by this nebula
+ * @returns {number} seconds until the next surge
+ */
+export function rollIonSurgeInterval(sectorSeed, nebulaId, surgeCount) {
+  const prng = createPrng(hashStr(`${sectorSeed}:${nebulaId}:${surgeCount}`));
+  return ION_SURGE_INTERVAL_MIN_SEC + (ION_SURGE_INTERVAL_MAX_SEC - ION_SURGE_INTERVAL_MIN_SEC) * prng();
+}
 
 /**
  * Returns true iff for every spawn point in spawnPoints:
@@ -93,11 +146,39 @@ export function createSeededRng(seed = 12345) {
 }
 
 /**
+ * Deterministic (no RNG) fix-up for nebula placement: if the scaled nebula radius would
+ * violate SPAWN_SAFE_RADIUS clearance at the sampled position, rotate the position around the
+ * arena centre (same distance from centre, so it stays inside the arena) until it is clear.
+ *
+ * @param {{x: number, y: number, z: number}} pos - nebula centre (mutated in place)
+ * @param {number} radius - scaled nebula radius
+ * @returns {{x: number, y: number, z: number}} pos
+ */
+function keepNebulaClearOfSpawns(pos, radius) {
+  if (isClearOfSpawns(pos, radius)) return pos;
+  const dist = Math.hypot(pos.x, pos.y);
+  const baseAngle = Math.atan2(pos.y, pos.x);
+  const step = Math.PI / 128;
+  for (let k = 1; k <= 256; k++) {
+    for (const sign of [1, -1]) {
+      const a = baseAngle + sign * k * step;
+      const candidate = { x: Math.cos(a) * dist, y: Math.sin(a) * dist, z: pos.z };
+      if (isClearOfSpawns(candidate, radius)) {
+        pos.x = candidate.x;
+        pos.y = candidate.y;
+        return pos;
+      }
+    }
+  }
+  return pos;
+}
+
+/**
  * Generates a complete deterministic sector layout with celestial bodies,
  * hazards, debris fields, and derelicts.
  *
  * @param {number} [seed=12345] - PRNG seed
- * @param {object} [options={}] - optional overrides { forceTetherMine, arenaRadius }
+ * @param {object} [options={}] - optional overrides { arenaRadius }
  * @returns {object} sector state
  */
 export function generateSector(seed = 12345, options = {}) {
@@ -191,6 +272,7 @@ export function generateSector(seed = 12345, options = {}) {
 
     asteroids.push({
       id: 'asteroid_' + i,
+      shapeSeed: hashStr(seed + ':asteroid_' + i),
       pos,
       radius,
       vertices,
@@ -203,9 +285,8 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 2. Debris Fields (80%+ spawn chance across sectors; default sector seed 12345 has 2 fields)
   // Across 100 seeds, >= 80% contain 1–3 debris fields.
-  const hasDebris = (seed === 12345 || options.forceTetherMine) ? true : (rng() < 0.85);
+  const hasDebris = (seed === 12345) ? true : (rng() < 0.85);
   const debrisFields = [];
-  const tetherMines = [];
 
   let numFields = 0;
   if (hasDebris) {
@@ -255,52 +336,48 @@ export function generateSector(seed = 12345, options = {}) {
       });
     }
 
-    // Tether Mines: 25–30% spawn chance per debris field (or forced via options)
-    const spawnMine = options.forceTetherMine || (rng() < 0.28);
-    let mine = null;
-
-    if (spawnMine) {
-      const triggerRadius = 150;
-      let minePos = {
-        x: fieldPos.x + (rng() - 0.5) * fieldRadius * 0.5,
-        y: fieldPos.y + (rng() - 0.5) * fieldRadius * 0.5,
-        z: (fieldPos.z ?? 0) + (rng() - 0.5) * (fieldRadius * 0.3),
-      };
-      if (!isClearOfSpawns(minePos, triggerRadius, 20)) {
-        minePos = { x: fieldPos.x, y: fieldPos.y, z: fieldPos.z ?? 0 };
-      }
-
-      mine = {
-        id: 'tether_mine_' + f,
-        fieldId: 'field_' + f,
-        pos: minePos,
-        vel: { x: 0, y: 0, z: 0 },
-        triggerRadius,
-        blinkPhase: rng(),
-        armed: true,
-        tetheredShipId: null,
-      };
-      tetherMines.push(mine);
-    }
+    // RNG burn: preserves sector layouts from before the debris-field hazard removal (PLAN.md WI-1)
+    if (rng() < 0.28) { rng(); rng(); rng(); rng(); }
 
     debrisFields.push({
       id: 'field_' + f,
       pos: fieldPos,
       radius: fieldRadius,
       debrisChunks,
-      tetherMine: mine,
     });
   }
 
-  // 3. Micro-Singularities / Gravity Wells (1–2 wells)
-  const numWells = 1 + Math.floor(rng() * 2);
+  // 3. Micro-Singularities / Gravity Wells (always paired 2 wells forming a wormhole pair)
+  const numWells = 2;
   const gravityWells = [];
   for (let w = 0; w < numWells; w++) {
     const wellZ = (w % 2 === 0 ? 1 : -1) * (270 + rng() * 480);
-    const pos = sampleSafePosition(rng, 1425, arenaRadius * 0.65, 350, 0, 40, 0);
-    pos.z = wellZ;
+    let pos;
+    if (w === 0) {
+      pos = sampleSafePosition(rng, 1425, arenaRadius * 0.65, 350, 0, 40, 0);
+      pos.z = wellZ;
+    } else {
+      const w0 = gravityWells[0].pos;
+      let pos1 = null;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const candidate = sampleSafePosition(rng, 1425, arenaRadius * 0.65, 350, 0, 1, 0);
+        candidate.z = wellZ;
+        const distToW0 = Math.hypot(candidate.x - w0.x, candidate.y - w0.y, candidate.z - w0.z);
+        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 350, 0)) {
+          pos1 = candidate;
+          break;
+        }
+      }
+      if (!pos1) {
+        pos1 = { x: -w0.x, y: -w0.y, z: wellZ };
+      }
+      pos = pos1;
+    }
+
     gravityWells.push({
       id: 'singularity_' + w,
+      pairId: 'singularity_' + (w === 0 ? 1 : 0),
+      wormholeRadius: WORMHOLE_RING_RADIUS,
       pos,
       mass: 350 + rng() * 250,
       eventHorizonRadius: 35,
@@ -309,20 +386,33 @@ export function generateSector(seed = 12345, options = {}) {
     });
   }
 
+  // 3b. Asteroid relocation (PLAN.md A2): asteroids inside a well's pull zone (+ margin) are moved
+  // with a per-asteroid PRNG so the main rng stream (and every other entity) is untouched.
+  if (!options.skipWellRelocation) relocateAsteroidsFromWells(asteroids, gravityWells, seed, arenaRadius, options.relocationStats);
+
   // 4. Ion Storm Nebulae (1–3 clouds)
   const numNebulae = 1 + Math.floor(rng() * 3);
   const ionNebulae = [];
   for (let n = 0; n < numNebulae; n++) {
-    const radius = 380 + rng() * 180; // 380..560m
+    // Legacy 380..560m draw. Sampling below uses this unscaled radius so the RNG stream (and every
+    // later value, including the munitions derelict) is unchanged by the size increase.
+    const baseRadius = 380 + rng() * 180;
+    const radius = baseRadius * NEBULA_RADIUS_SCALE; // 665..980m
     const nebZ = (n % 2 === 0 ? 1 : -1) * (240 + rng() * 480);
-    const pos = sampleSafePosition(rng, 1050, arenaRadius * 0.68, radius, 0, 40, 0);
+    const pos = sampleSafePosition(rng, 1050, arenaRadius * 0.68, baseRadius, 0, 40, 0);
     pos.z = nebZ;
+    keepNebulaClearOfSpawns(pos, radius);
+    const id = 'nebula_' + n;
     ionNebulae.push({
-      id: 'nebula_' + n,
+      id,
+      seed,
       pos,
       radius,
-      surgeInterval: 12.0,
+      // Random per-cycle interval: distinct nebulae de-synchronise without a fixed stagger
+      surgeInterval: rollIonSurgeInterval(seed, id, 0),
+      surgeWarningSec: ION_SURGE_WARNING_SEC,
       surgeTimer: 0,
+      surgeCount: 0,
     });
   }
 
@@ -345,6 +435,12 @@ export function generateSector(seed = 12345, options = {}) {
     requiredTractorTime: 5.0,
     progressByShip: {},
     cooldown: 0,
+    hp: DERELICT_MAX_HP,
+    maxHp: DERELICT_MAX_HP,
+    destroyed: false,
+    destroyedBy: null,
+    destroyCause: null,
+    blastApplied: false,
   };
 
   return {
@@ -352,103 +448,126 @@ export function generateSector(seed = 12345, options = {}) {
     arenaRadius,
     asteroids,
     debrisFields,
-    tetherMines,
     gravityWells,
     ionNebulae,
     munitionsDerelict,
   };
 }
 
-/**
- * Updates tether mines: triggers proximity detonation when ship comes within 150m.
- * Imparts violent rotational spin impulse to the ship and damages an external RCS bank.
- *
- * @param {Array<object>} mines - array of tether mines
- * @param {Array<object>} ships - array of ships
- * @param {number} dt - timestep in seconds
- * @returns {Array<object>} detonations triggered during this step
- */
-export function updateTetherMines(mines = [], ships = [], dt = 1 / 60) {
-  const detonations = [];
-
-  for (const mine of mines) {
-    if (!mine.armed || mine.destroyed) continue;
-
-    mine.blinkPhase = (mine.blinkPhase || 0) + dt;
-
-    if (mine.vel) {
-      mine.pos.x += (mine.vel.x || 0) * dt;
-      mine.pos.y += (mine.vel.y || 0) * dt;
-      mine.pos.z = (mine.pos.z || 0) + (mine.vel.z || 0) * dt;
-    }
-
-    for (const ship of ships) {
-      const sPos = ship.body?.pos || ship.pos;
-      if (!sPos) continue;
-      const dx = sPos.x - mine.pos.x;
-      const dy = sPos.y - mine.pos.y;
-      const dz = (sPos.z ?? 0) - (mine.pos.z ?? 0);
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist <= (mine.triggerRadius || 150)) {
-        // Mine triggers!
-        mine.armed = false;
-        mine.triggered = true;
-        mine.tetheredShipId = ship.id;
-
-        // Impart violent rotational impulse (at least 2.5 rad/s)
-        const sign = (ship.omega == null || ship.omega >= 0) ? 1 : -1;
-        ship.omega = (ship.omega || 0) + sign * 2.5;
-        clampAngularVelocity(ship);
-        if (ship.body) {
-          clampAngularVelocity(ship.body);
-        }
-
-        // Damage an external RCS thruster bank
-        let damagedBank = null;
-        if (ship.thrusters) {
-          const bankKeys = ['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'];
-          damagedBank = bankKeys.find(k => ship.thrusters[k]?.health > 0) || 'bowPort';
-          if (ship.thrusters[damagedBank]) {
-            ship.thrusters[damagedBank].health = Math.max(0, ship.thrusters[damagedBank].health - 50);
-          }
-        }
-
-        // Damage 1 random conduit tile on the Engineer's 10x10 grid
-        if (ship.grid && typeof ship.grid.damageRandomTiles === 'function') {
-          ship.grid.damageRandomTiles(1);
-        }
-
-        detonations.push({
-          mineId: mine.id,
-          shipId: ship.id,
-          damagedBank,
-        });
-        break;
-      } else if (dist <= 300 && mine.vel) {
-        // 3D chase acceleration towards ship
-        const chaseAcc = 18;
-        mine.vel.x += (dx / dist) * chaseAcc * dt;
-        mine.vel.y += (dy / dist) * chaseAcc * dt;
-        mine.vel.z = (mine.vel.z || 0) + (dz / dist) * chaseAcc * dt;
-      }
-    }
+function wellClearanceOf(pos, radius, wells) {
+  let best = Infinity;
+  for (const w of wells) {
+    const need = (w.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN;
+    const d = Math.hypot(pos.x - w.pos.x, pos.y - w.pos.y, (pos.z || 0) - (w.pos.z || 0));
+    best = Math.min(best, d - need);
   }
-
-  return detonations;
+  return best;
 }
 
 /**
- * Updates Ion Nebulae: marks ships inside nebulae, disrupts locks, and triggers
- * periodic conduit surges flipping 1–2 tiles on the Engineer's 10x10 grid.
+ * Minimal-move relocation: push the asteroid radially out of the worst-offending well's pull zone
+ * (xy plane, z kept) to clearance + 1 m; if that spot fails, sweep the same horizontal radius around the
+ * well at +-10 deg steps. Deterministic, consumes no RNG. Returns true when the asteroid was moved.
+ */
+function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
+  const ast = asteroids[i];
+  const radius = ast.radius;
+  let well = null;
+  let worst = Infinity;
+  for (const w of wells) {
+    const need = (w.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN;
+    const d = Math.hypot(ast.pos.x - w.pos.x, ast.pos.y - w.pos.y, ast.pos.z - (w.pos.z || 0));
+    if (d - need < worst) { worst = d - need; well = w; }
+  }
+  if (!well) return false;
+  const need = (well.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN + 1;
+  const dz = ast.pos.z - (well.pos.z || 0);
+  if (Math.abs(dz) >= need) return false;
+  const h = Math.sqrt(need * need - dz * dz);
+  let bx = ast.pos.x - well.pos.x;
+  let by = ast.pos.y - well.pos.y;
+  if (Math.hypot(bx, by) < 1e-6) { bx = 1; by = 0; }
+  const base = Math.atan2(by, bx);
+  const passes = (c) => {
+    if (wellClearanceOf(c, radius, wells) < 0) return false;
+    const o = Math.hypot(c.x, c.y);
+    if (o < 825 || o > arenaRadius * 0.78) return false;
+    if (asteroids.some((a, j) => j !== i && Math.hypot(c.x - a.pos.x, c.y - a.pos.y, c.z - a.pos.z) < a.radius + radius)) return false;
+    return isClearOfSpawns(c, radius * 1.2, 0);
+  };
+  const offsets = [0];
+  for (let k = 1; k <= 18; k++) offsets.push(k * 10, -k * 10);
+  for (const off of offsets) {
+    const ang = base + (off * Math.PI) / 180;
+    const cand = { x: well.pos.x + Math.cos(ang) * h, y: well.pos.y + Math.sin(ang) * h, z: ast.pos.z };
+    if (!passes(cand)) continue;
+    const dx = cand.x - ast.pos.x, dy = cand.y - ast.pos.y, dz2 = cand.z - ast.pos.z;
+    for (const v of ast.vertices) { v.x += dx; v.y += dy; v.z += dz2; }
+    ast.pos = cand;
+    return true;
+  }
+  return false;
+}
+
+function relocateAsteroidsFromWells(asteroids, wells, seed, arenaRadius, stats) {
+  if (!wells || wells.length === 0) return;
+  for (let i = 0; i < asteroids.length; i++) {
+    const ast = asteroids[i];
+    if (wellClearanceOf(ast.pos, ast.radius, wells) >= 0) continue;
+    const prng = createPrng(hashStr(seed + ':asteroid_relocate_' + i));
+    const radius = ast.radius;
+    if (tryMinimalWellPush(asteroids, i, wells, arenaRadius)) continue;
+    if (stats) stats.fallbacks = (stats.fallbacks || 0) + 1;
+    let best = null;
+    let bestClear = -Infinity;
+    const tryPass = (resampleZ) => {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const angle = prng() * Math.PI * 2;
+        const dist = 825 + prng() * (arenaRadius * 0.78 - 825);
+        const z = resampleZ ? (prng() * 2 - 1) * 800 : ast.pos.z;
+        const candidate = { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist, z };
+        const clear = wellClearanceOf(candidate, radius, wells);
+        const overlaps = asteroids.some(
+          (a, j) => j !== i && Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
+        );
+        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0)) {
+          if (clear >= 0) return candidate;
+          if (clear > bestClear) { bestClear = clear; best = candidate; }
+        }
+      }
+      return null;
+    };
+    const found = tryPass(false) || tryPass(true) || best;
+    if (!found) continue;
+    const dx = found.x - ast.pos.x;
+    const dy = found.y - ast.pos.y;
+    const dz = found.z - ast.pos.z;
+    for (const v of ast.vertices) { v.x += dx; v.y += dy; v.z += dz; }
+    ast.pos = found;
+  }
+}
+
+/**
+ * Updates Ion Nebulae: marks ships inside nebulae and fires periodic ion surges.
+ * Each nebula's surge timer advances exactly once per call regardless of how many ships
+ * are inside. When a surge fires, every ship inside loses ION_SURGE_SHIELD_DRAIN_FRACTION of
+ * each shield quadrant (ShieldSystem.applyIonSurgeDrain) and has 1-2 Engineer grid tiles
+ * rotated (grid.applyIonStormSurge).
  *
  * @param {Array<object>} nebulae - array of ion nebulae
  * @param {Array<object>} ships - array of ships
  * @param {number} dt - timestep in seconds
  * @param {function} [rng=Math.random]
+ * @returns {Array<{ nebula: object, ships: Array<{ ship: object, drained: object|null, tiles: Array }> }>}
+ *   surge records (empty when no nebula surged during this call)
  */
 export function updateIonNebulae(nebulae = [], ships = [], dt = 1 / 60, rng = Math.random) {
+  const surges = [];
+  const insideByNebula = new Map(nebulae.map(neb => [neb, []]));
+
   for (const ship of ships) {
     ship.inNebula = false;
+    ship.currentNebulaId = null;
     const sPos = ship.body?.pos || ship.pos;
     if (!sPos) continue;
 
@@ -459,17 +578,29 @@ export function updateIonNebulae(nebulae = [], ships = [], dt = 1 / 60, rng = Ma
       const dist = Math.hypot(dx, dy, dz);
       if (dist <= neb.radius) {
         ship.inNebula = true;
-        neb.surgeTimer = (neb.surgeTimer || 0) + dt;
-
-        if (neb.surgeTimer >= (neb.surgeInterval || 8.0)) {
-          neb.surgeTimer = 0;
-          if (ship.grid && typeof ship.grid.applyIonStormSurge === 'function') {
-            ship.grid.applyIonStormSurge(rng);
-          }
-        }
+        ship.currentNebulaId = neb.id ?? null;
+        insideByNebula.get(neb).push(ship);
       }
     }
   }
+
+  for (const neb of nebulae) {
+    neb.surgeTimer = (neb.surgeTimer || 0) + dt;
+    if (neb.surgeTimer < (neb.surgeInterval || ION_SURGE_INTERVAL_MIN_SEC)) continue;
+
+    neb.surgeTimer = 0;
+    neb.surgeCount = (neb.surgeCount || 0) + 1;
+    neb.surgeInterval = rollIonSurgeInterval(neb.seed ?? 0, neb.id, neb.surgeCount);
+    const record = { nebula: neb, ships: [] };
+    for (const ship of insideByNebula.get(neb)) {
+      const tiles = ship.grid?.applyIonStormSurge?.(rng) || [];
+      const drained = ship.shields?.applyIonSurgeDrain?.(ION_SURGE_SHIELD_DRAIN_FRACTION) || null;
+      record.ships.push({ ship, drained, tiles });
+    }
+    surges.push(record);
+  }
+
+  return surges;
 }
 
 /**
@@ -485,6 +616,8 @@ export function updateIonNebulae(nebulae = [], ships = [], dt = 1 / 60, rng = Ma
 export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
   const events = [];
   if (!derelict) return events;
+  // A destroyed derelict neither drifts nor resupplies
+  if (derelict.destroyed) return events;
 
   // Move derelict drifting in 3D
   if (derelict.vel) {
@@ -550,7 +683,16 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
  * @param {function} [rng=Math.random] - PRNG function
  * @returns {Array<object>} spawned debris chunks
  */
-export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Math.random) {
+export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Math.random, opts = {}) {
+  const {
+    radiusMin = 10,
+    radiusMax = 22,
+    speedMin = 35,
+    speedMax = 120,
+    inheritVel = null,
+    ttlMin = ASTEROID_DEBRIS_TTL_SEC[0],
+    ttlMax = ASTEROID_DEBRIS_TTL_SEC[1],
+  } = opts || {};
   const chunks = [];
   if (!asteroid || count <= 0) return chunks;
 
@@ -559,7 +701,7 @@ export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Mat
   const hasImpact = impactPos && typeof impactPos.x === 'number' && typeof impactPos.y === 'number';
 
   for (let i = 0; i < count; i++) {
-    const chunkRadius = 10 + rng() * 12; // 10..22
+    const chunkRadius = radiusMin + rng() * (radiusMax - radiusMin); // default 10..22
     const mass = 200 + rng() * 250;      // 200..450
 
     let theta;
@@ -579,13 +721,14 @@ export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Mat
       z: astPos.z ?? 0,
     };
 
-    const speed = 35 + rng() * 85; // 35..120 m/s
+    const speed = speedMin + rng() * (speedMax - speedMin); // default 35..120 m/s
     const vz = (rng() - 0.5) * (speed * 0.35);
     const vel = {
-      x: Math.cos(theta) * speed,
-      y: Math.sin(theta) * speed,
-      z: vz,
+      x: Math.cos(theta) * speed + (inheritVel?.x || 0),
+      y: Math.sin(theta) * speed + (inheritVel?.y || 0),
+      z: vz + (inheritVel?.z || 0),
     };
+    const ttl = ttlMin + rng() * (ttlMax - ttlMin);
 
     const angle = rng() * Math.PI * 2;
     const omega = (rng() - 0.5) * 3.0;
@@ -598,6 +741,9 @@ export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Mat
       omega,
       radius: chunkRadius,
       mass,
+      kind: 'rock',
+      ttl,
+      maxTtl: ttl,
       vertices: [
         { x: -chunkRadius, y: -chunkRadius },
         { x: chunkRadius, y: -chunkRadius },
@@ -610,4 +756,222 @@ export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Mat
   return chunks;
 }
 
+function lerpRange(range, t) {
+  return range[0] + (range[1] - range[0]) * t;
+}
 
+function randomUnit(rng) {
+  const z = rng() * 2 - 1;
+  const a = rng() * Math.PI * 2;
+  const r = Math.sqrt(Math.max(0, 1 - z * z));
+  return { x: r * Math.cos(a), y: r * Math.sin(a), z };
+}
+
+/**
+ * Builds the medium fragment records for a destroyed asteroid. Fragments are exact
+ * slices of the parent mesh (see public/js/asteroid-fracture.js) placed at the cell pivots.
+ */
+export function createAsteroidFragments(asteroid, { breakTime = 0, impactPos = null, rng = Math.random } = {}) {
+  if (!asteroid) return [];
+  const shapeSeed = asteroid.shapeSeed ?? hashStr(String(asteroid.id));
+  const parentRadius = asteroid.radius || 100;
+  const { cells } = computeFractureCells(shapeSeed, parentRadius);
+  const rotM = asteroidRotationMatrix(shapeSeed, breakTime, asteroid.spinQ);
+  const sq = asteroid.spinQ;
+  const aPos = asteroid.pos || { x: 0, y: 0, z: 0 };
+  const aVel = asteroid.vel || { x: 0, y: 0, z: 0 };
+  const hasImpact = impactPos && typeof impactPos.x === 'number' && typeof impactPos.y === 'number';
+  const frags = [];
+
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    const offset = localThreeToPhysicsM(cell.pivotLocal, rotM);
+    const pos = { x: aPos.x + offset.x, y: aPos.y + offset.y, z: (aPos.z || 0) + offset.z };
+    const oLen = Math.hypot(offset.x, offset.y, offset.z);
+    const dir = oLen > 1e-6
+      ? { x: offset.x / oLen, y: offset.y / oLen, z: offset.z / oLen }
+      : randomUnit(rng);
+
+    const speed = lerpRange(FRAGMENT_BURST_SPEED, rng());
+    // Random tangential jitter, perpendicular to dir
+    let t = randomUnit(rng);
+    const td = t.x * dir.x + t.y * dir.y + t.z * dir.z;
+    t = { x: t.x - td * dir.x, y: t.y - td * dir.y, z: t.z - td * dir.z };
+    const tl = Math.hypot(t.x, t.y, t.z) || 1;
+    const jit = rng() * FRAGMENT_TANGENTIAL_JITTER;
+    const vel = {
+      x: dir.x * speed + (t.x / tl) * jit + (aVel.x || 0),
+      y: dir.y * speed + (t.y / tl) * jit + (aVel.y || 0),
+      z: dir.z * speed + (t.z / tl) * jit + (aVel.z || 0),
+    };
+    if (hasImpact) {
+      const dx = pos.x - impactPos.x;
+      const dy = pos.y - impactPos.y;
+      const dz = pos.z - (impactPos.z ?? 0);
+      const dl = Math.hypot(dx, dy, dz);
+      const kick = rng() * FRAGMENT_IMPACT_KICK;
+      if (dl > 1e-6) {
+        vel.x += (dx / dl) * kick;
+        vel.y += (dy / dl) * kick;
+        vel.z += (dz / dl) * kick;
+      }
+    }
+
+    const radius = Math.max(18, cell.boundRadius * 0.85);
+    const hp = Math.round(radius * 2.5);
+    frags.push({
+      id: `${asteroid.id}_frag_${i}`,
+      parentId: asteroid.id,
+      cellIndex: i,
+      cellCount: cells.length,
+      shapeSeed,
+      parentRadius: asteroid.radius,
+      pos,
+      vel,
+      radius,
+      mass: ASTEROID_DENSITY * radius * radius * radius,
+      hp,
+      maxHp: hp,
+      destroyed: false,
+      spinAxis: randomUnit(rng),
+      spinRate: lerpRange(FRAGMENT_SPIN_RATE, rng()),
+      breakTime,
+      age: 0,
+      tier: 'medium',
+      isDebris: true,
+      ...(sq ? { parentSpinQ: { x: sq.x, y: sq.y, z: sq.z, w: sq.w } } : {}),
+    });
+  }
+  return frags;
+}
+
+/**
+ * Integrates asteroid fragments in place: drift, soft drag toward a residual speed,
+ * gravity (same as dynamic debris), aging. Destroyed or out-of-arena fragments are removed.
+ *
+ * @returns {string[]} ids of removed fragments
+ */
+export function updateAsteroidFragments(fragments, dt, wells = [], arenaRadius = ARENA_RADIUS) {
+  const removed = [];
+  if (!Array.isArray(fragments)) return removed;
+  const decay = Math.exp(-FRAGMENT_DRIFT_DRAG * dt);
+  for (let i = fragments.length - 1; i >= 0; i--) {
+    const f = fragments[i];
+    if (!f || f.destroyed) {
+      if (f) removed.push(f.id);
+      fragments.splice(i, 1);
+      continue;
+    }
+    f.pos.x += f.vel.x * dt;
+    f.pos.y += f.vel.y * dt;
+    f.pos.z = (f.pos.z || 0) + (f.vel.z || 0) * dt;
+    if (wells && wells.length > 0) applyGravity(f, wells, dt);
+
+    const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z || 0);
+    if (!f.wormholeEjected && speed > FRAGMENT_RESIDUAL_SPEED) {
+      const target = Math.max(FRAGMENT_RESIDUAL_SPEED, speed * decay);
+      const k = target / speed;
+      f.vel.x *= k;
+      f.vel.y *= k;
+      f.vel.z = (f.vel.z || 0) * k;
+    }
+    f.age = (f.age || 0) + dt;
+
+    if (Math.hypot(f.pos.x, f.pos.y, f.pos.z || 0) > arenaRadius) {
+      removed.push(f.id);
+      fragments.splice(i, 1);
+    }
+  }
+  return removed;
+}
+
+const _asteroidSyncedPos = new WeakMap();
+
+function syncAsteroidVertices(ast) {
+  let last = _asteroidSyncedPos.get(ast);
+  if (!last) {
+    _asteroidSyncedPos.set(ast, { x: ast.pos.x, y: ast.pos.y, z: ast.pos.z || 0 });
+    return;
+  }
+  const dx = ast.pos.x - last.x;
+  const dy = ast.pos.y - last.y;
+  const dz = (ast.pos.z || 0) - last.z;
+  if (dx === 0 && dy === 0 && dz === 0) return;
+  if (Array.isArray(ast.vertices)) {
+    for (const v of ast.vertices) { v.x += dx; v.y += dy; v.z = (v.z || 0) + dz; }
+  }
+  last.x = ast.pos.x; last.y = ast.pos.y; last.z = ast.pos.z || 0;
+}
+
+/**
+ * Integrates awake intact asteroids (PLAN.md A6/A12): drift, gravity restricted to each well's
+ * pull radius (full inside 0.7R, smoothstep taper to 0 at R), spinQ integration, arena removal.
+ * Sleeping asteroids are left untouched. Vertices follow any position change.
+ * @returns {string[]} ids of asteroids marked destroyed (out_of_bounds)
+ */
+export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = ARENA_RADIUS) {
+  const removed = [];
+  if (!Array.isArray(asteroids)) return removed;
+  for (let i = 0; i < asteroids.length; i++) {
+    const ast = asteroids[i];
+    if (!ast || ast.destroyed) continue;
+    syncAsteroidVertices(ast);
+    if (!ast.awake) continue;
+    const vel = ast.vel;
+    if (!vel) continue;
+    ast.pos.x += vel.x * dt;
+    ast.pos.y += vel.y * dt;
+    ast.pos.z = (ast.pos.z || 0) + (vel.z || 0) * dt;
+    if (wells) {
+      for (let w = 0; w < wells.length; w++) {
+        const well = wells[w];
+        const wp = well.pos || well;
+        const rx = (wp.x ?? 0) - ast.pos.x;
+        const ry = (wp.y ?? 0) - ast.pos.y;
+        const rz = (wp.z ?? 0) - ast.pos.z;
+        const distSq = rx * rx + ry * ry + rz * rz;
+        const R = well.pullRadius ?? 750;
+        const d = Math.sqrt(distSq);
+        if (d >= R) continue;
+        let k = 1;
+        if (d > 0.7 * R) {
+          const s = (d - 0.7 * R) / (0.3 * R);
+          k = 1 - s * s * (3 - 2 * s);
+        }
+        const eps = well.epsilon ?? 15.0;
+        const f = k * (GRAVITY_G * (well.mass ?? 1000.0)) / Math.pow(distSq + eps * eps, 1.5);
+        vel.x += f * rx * dt;
+        vel.y += f * ry * dt;
+        vel.z = (vel.z || 0) + f * rz * dt;
+      }
+    }
+    const av = ast.angVel;
+    if (av && (av.x || av.y || av.z)) ast.spinQ = integrateSpinQuat(ast.spinQ, av, dt);
+    syncAsteroidVertices(ast);
+    if (Math.hypot(ast.pos.x, ast.pos.y, ast.pos.z || 0) > arenaRadius) {
+      ast.destroyed = true;
+      ast.destroyCause = 'out_of_bounds';
+      removed.push(ast.id);
+    }
+  }
+  return removed;
+}
+
+/**
+ * Ages dynamic debris with a numeric ttl and removes expired chunks in place.
+ * @returns {number} count removed
+ */
+export function ageDynamicDebris(chunks, dt) {
+  if (!Array.isArray(chunks)) return 0;
+  let removed = 0;
+  for (let i = chunks.length - 1; i >= 0; i--) {
+    const c = chunks[i];
+    if (!c || typeof c.ttl !== 'number') continue;
+    c.ttl -= dt;
+    if (c.ttl <= 0) {
+      chunks.splice(i, 1);
+      removed++;
+    }
+  }
+  return removed;
+}

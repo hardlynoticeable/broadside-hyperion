@@ -11,17 +11,49 @@ import { WeaponsController } from './controls-weapons.js';
 import { EngineerController } from './controls-engineer.js';
 import { SpaceRenderer } from './renderer.js';
 import { initPwa } from './pwa.js';
+import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
+import { SnapshotDeltaDecoder } from './snapshot-delta.js';
+import { SnapshotInterpolator } from './snapshot-interpolator.js';
 
 /**
  * Procedural Web Audio API Sound Synthesizer.
  * Generates zero-dependency sci-fi sound effects directly in code.
  */
+/** Voice alert ids preloaded on the first user gesture (see docs/voice-alerts.md). */
+export const VOICE_ALERT_IDS = ['ion-surge-imminent'];
+
+/** Wave Motion Gun charge tone: targets for progress 0..1 (ready = 1, steady with a slow pulse). */
+export const WMG_CHARGE_WATCHDOG_MS = 45000;
+const WMG_CHARGE_TC = 0.15;
+export function mainGunChargeLevels(progress) {
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  const ready = p >= 1;
+  return {
+    lpHz: 260 * Math.pow(4200 / 260, p),
+    oscMul: Math.pow(950 / 70, p),
+    whine: ready ? 0.10 : 0.03 + 0.17 * p,
+    bpHz: 400 * Math.pow(8, p),
+    noise: ready ? 0.05 : 0.0001 + 0.16 * p,
+    subHz: 38 + 14 * p,
+    lfoHz: ready ? 1.2 : 2 * Math.pow(7, p),
+    lfoDepth: ready ? 0.08 : 0.2,
+  };
+}
+
 export class SoundSynth {
   constructor() {
     this.ctx = null;
     this.unlocked = false;
     this.muted = false;
     this.railgunCharge = null;
+    this.mainGunCharge = null;
+    this.mainGunShip = false;
+    this.reactorClaxxonNodes = null;
+    this.ionBuzz = null;
+    this.ionKlaxonNodes = null;
+    this.ionStormBus = null;
+    this._ionVoices = 0;
+    this.battleEndedFn = null;
   }
 
   /**
@@ -55,6 +87,10 @@ export class SoundSynth {
     this.initContext();
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
+    }
+    // Warm the decoded voice alert cache on the first user gesture
+    for (const id of VOICE_ALERT_IDS) {
+      try { this.preloadVoiceAlert(id); } catch (e) {}
     }
   }
 
@@ -108,6 +144,38 @@ export class SoundSynth {
   }
 
   /**
+   * Slight two-tone warning chirp when a manoeuvre uses a damaged RCS jet.
+   */
+  playRcsFaultAlert() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(660, now + 0.08);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.07, now + 0.01);
+      gain.gain.setValueAtTime(0.07, now + 0.07);
+      gain.gain.linearRampToValueAtTime(0.05, now + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      osc.connect(gain);
+      gain.connect(this.dest(ctx));
+
+      osc.start(now);
+      osc.stop(now + 0.24);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
    * Twin Pulse Laser firing zap.
    */
   playLaserZap() {
@@ -141,6 +209,8 @@ export class SoundSynth {
    * Heavy Railgun hold-to-charge hum.
    */
   playRailgunCharge() {
+    // The dreadnought's fixed Wave Motion Gun has its own charge sound (startMainGunCharge).
+    if (this.mainGunShip) return false;
     const ctx = this.initContext();
     if (!ctx || this.muted) return false;
 
@@ -225,6 +295,355 @@ export class SoundSynth {
     }, cleanupDelay);
 
     return true;
+  }
+
+  /**
+   * Wave Motion Gun charge: a rising whine (two detuned oscillators through an opening lowpass), a filtered
+   * pink-noise swell and a sub throb. The sweep is driven by the real charge progress through
+   * updateMainGunCharge(progress) (called every snapshot), not a fixed timer, so the whine ends with the
+   * charge. At full charge it holds a quiet steady ready tone with a slow pulse until fire or cancel.
+   * Single instance: starting again replaces the running one. Returns true when started, false without
+   * audio or when muted.
+   */
+  startMainGunCharge() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      this.stopMainGunCharge(true);
+
+      const now = ctx.currentTime;
+      const init = mainGunChargeLevels(0);
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.9, now + 0.25);
+      master.connect(this.dest(ctx));
+
+      const nodes = [master];
+      const sources = [];
+
+      // Rising whine: two detuned oscillators through an opening lowpass
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(init.lpHz, now);
+      lp.Q.value = 1.2;
+      const whineGain = ctx.createGain();
+      whineGain.gain.setValueAtTime(init.whine, now);
+      lp.connect(whineGain);
+      whineGain.connect(master);
+      nodes.push(lp, whineGain);
+
+      const oscs = [];
+      [['triangle', 1.0], ['sawtooth', 1.011]].forEach(([type, detune]) => {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(70 * detune, now);
+        osc.connect(lp);
+        osc.start(now);
+        sources.push(osc);
+        nodes.push(osc);
+        oscs.push({ osc, base: 70 * detune });
+      });
+
+      // Filtered noise swell
+      let tone = { lp, whineGain, oscs, bp: null, noiseGain: null, sub: null, lfo: null, lfoDepth: null };
+      const noiseBuf = this.getNoiseBuffer('pink');
+      if (noiseBuf) {
+        const noise = ctx.createBufferSource();
+        noise.buffer = noiseBuf;
+        noise.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(init.bpHz, now);
+        bp.Q.value = 1.4;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(init.noise, now);
+        noise.connect(bp);
+        bp.connect(ng);
+        ng.connect(master);
+        noise.start(now);
+        sources.push(noise);
+        nodes.push(noise, bp, ng);
+        tone = { ...tone, bp, noiseGain: ng };
+      }
+
+      // Sub throb whose rate speeds up with charge (LFO 2 -> 14 Hz modulating the sub amplitude)
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(init.subHz, now);
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.22;
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(init.lfoHz, now);
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.value = init.lfoDepth;
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(subGain.gain);
+      sub.connect(subGain);
+      subGain.connect(master);
+      sub.start(now);
+      lfo.start(now);
+      sources.push(sub, lfo);
+      nodes.push(sub, subGain, lfo, lfoDepth);
+      tone = { ...tone, sub, lfo, lfoDepth };
+
+      const handle = { master, nodes, sources, tone, timerId: null };
+      // Safety net only: the charge normally ends by fire or cancel (stop paths in handleSnapshot / stopAllLoops).
+      handle.timerId = setTimeout(() => {
+        handle.timerId = null;
+        if (this.mainGunCharge === handle) this.stopMainGunCharge(false);
+      }, WMG_CHARGE_WATCHDOG_MS);
+      this.mainGunCharge = handle;
+      return true;
+    } catch (e) {
+      this.mainGunCharge = null;
+      return false;
+    }
+  }
+
+  /**
+   * Drives the running Wave Motion Gun charge tone from the real charge progress (0..1). Uses
+   * setTargetAtTime only, so repeated calls retarget the existing nodes and never start new ones.
+   * Returns false when no charge is running (or without audio).
+   */
+  updateMainGunCharge(progress) {
+    const h = this.mainGunCharge;
+    const ctx = this.ctx;
+    if (!h || !h.tone || !ctx) return false;
+    try {
+      const now = ctx.currentTime;
+      const t = h.tone;
+      const lv = mainGunChargeLevels(progress);
+      const tc = WMG_CHARGE_TC;
+      t.lp.frequency.setTargetAtTime(lv.lpHz, now, tc);
+      for (const o of t.oscs) o.osc.frequency.setTargetAtTime(o.base * lv.oscMul, now, tc);
+      t.whineGain.gain.setTargetAtTime(lv.whine, now, tc);
+      if (t.bp) t.bp.frequency.setTargetAtTime(lv.bpHz, now, tc);
+      if (t.noiseGain) t.noiseGain.gain.setTargetAtTime(lv.noise, now, tc);
+      if (t.sub) t.sub.frequency.setTargetAtTime(lv.subHz, now, tc);
+      if (t.lfo) t.lfo.frequency.setTargetAtTime(lv.lfoHz, now, tc);
+      if (t.lfoDepth) t.lfoDepth.gain.setTargetAtTime(lv.lfoDepth, now, tc);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Stops the Wave Motion Gun charge whine (fade out; immediate = short ramp).
+   */
+  stopMainGunCharge(immediate = false) {
+    const h = this.mainGunCharge;
+    if (!h) return false;
+    this.mainGunCharge = null;
+
+    if (h.timerId) {
+      clearTimeout(h.timerId);
+      h.timerId = null;
+    }
+
+    try {
+      const now = this.ctx?.currentTime || 0;
+      if (h.master?.gain?.setTargetAtTime) {
+        h.master.gain.cancelScheduledValues?.(now);
+        h.master.gain.setTargetAtTime(0, now, immediate ? 0.005 : 0.05);
+      } else if (h.master?.gain) {
+        h.master.gain.value = 0;
+      }
+    } catch (e) {
+      try { if (h.master?.gain) h.master.gain.value = 0; } catch (err) {}
+    }
+
+    setTimeout(() => {
+      for (const s of h.sources || []) {
+        try { s.stop?.(); } catch (e) {}
+      }
+      for (const n of h.nodes || []) {
+        try { n.disconnect?.(); } catch (e) {}
+      }
+    }, immediate ? 40 : 300);
+    return true;
+  }
+
+  /**
+   * Wave Motion Gun discharge: a huge sub drop (80 -> 25 Hz), a bright crack, a ~2.5 s roaring noise body
+   * (band-passed pink and brown noise with a falling filter) and a shimmering high tail, through the shared
+   * compressor and reverb send pattern.
+   */
+  playMainGunFire() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+
+      const master = ctx.createGain();
+      master.gain.value = 0.95;
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.knee.value = 6;
+        comp.ratio.value = 8;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.3;
+        master.connect(comp);
+        comp.connect(this.dest(ctx));
+      } else {
+        master.connect(this.dest(ctx));
+      }
+
+      let reverbSend = null;
+      if (typeof ctx.createConvolver === 'function') {
+        reverbSend = ctx.createGain();
+        reverbSend.gain.value = 0.3;
+        const convolver = ctx.createConvolver();
+        convolver.buffer = this.getReverbImpulse();
+        const ret = ctx.createGain();
+        ret.gain.value = 0.8;
+        reverbSend.connect(convolver);
+        convolver.connect(ret);
+        ret.connect(master);
+      }
+      const toReverb = (node) => { if (reverbSend) node.connect(reverbSend); };
+
+      // 1. Deep sub drop
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(80, now);
+      sub.frequency.exponentialRampToValueAtTime(25, now + 1.6);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(1.0, now);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 2.2);
+      sub.connect(subGain);
+      subGain.connect(master);
+      sub.start(now);
+      sub.stop(now + 2.25);
+
+      // 2. Bright crack
+      const crackBuf = this.getNoiseBuffer('white');
+      if (crackBuf) {
+        const crack = ctx.createBufferSource();
+        crack.buffer = crackBuf;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 1800;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.9, now);
+        cg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        crack.connect(hp);
+        hp.connect(cg);
+        cg.connect(master);
+        toReverb(cg);
+        crack.start(now);
+        crack.stop(now + 0.25);
+      }
+
+      // 3. Long roaring body (about 2.5 s): pink bandpass with a falling centre, brown lowpass underneath
+      const pinkBuf = this.getNoiseBuffer('pink');
+      if (pinkBuf) {
+        const roar = ctx.createBufferSource();
+        roar.buffer = pinkBuf;
+        roar.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2600, now);
+        bp.frequency.exponentialRampToValueAtTime(220, now + 2.5);
+        bp.Q.value = 0.9;
+        const rg = ctx.createGain();
+        rg.gain.setValueAtTime(0.0001, now);
+        rg.gain.linearRampToValueAtTime(0.85, now + 0.06);
+        rg.gain.exponentialRampToValueAtTime(0.001, now + 2.6);
+        roar.connect(bp);
+        bp.connect(rg);
+        rg.connect(master);
+        toReverb(rg);
+        roar.start(now);
+        roar.stop(now + 2.65);
+      }
+      const brownBuf = this.getNoiseBuffer('brown');
+      if (brownBuf) {
+        const body = ctx.createBufferSource();
+        body.buffer = brownBuf;
+        body.loop = true;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(900, now);
+        lp.frequency.exponentialRampToValueAtTime(90, now + 2.4);
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.8, now);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 2.6);
+        body.connect(lp);
+        lp.connect(bg);
+        bg.connect(master);
+        body.start(now);
+        body.stop(now + 2.65);
+      }
+
+      // 4. Shimmering high tail: detuned high sines with a fast shimmer
+      [2400, 2417, 3600].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.6, now + 2.6);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + 0.05);
+        g.gain.linearRampToValueAtTime(0.05 - i * 0.012, now + 0.3);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + 2.8);
+        osc.connect(g);
+        g.connect(master);
+        toReverb(g);
+        osc.start(now);
+        osc.stop(now + 2.85);
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Wave Motion Gun slug impact: a short sub thud and a roaring noise burst (about 1.2 s).
+   */
+  playMainGunImpact() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const sub = ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(90, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.9);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.9, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+      sub.connect(sg);
+      sg.connect(this.dest(ctx));
+      sub.start(now);
+      sub.stop(now + 1.25);
+
+      const buf = this.getNoiseBuffer('brown');
+      if (buf) {
+        const n = ctx.createBufferSource();
+        n.buffer = buf;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2200, now);
+        lp.frequency.exponentialRampToValueAtTime(120, now + 1.1);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.8, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+        n.connect(lp);
+        lp.connect(ng);
+        ng.connect(this.dest(ctx));
+        n.start(now);
+        n.stop(now + 1.25);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   /**
@@ -447,8 +866,14 @@ export class SoundSynth {
   }
 
   /**
-   * Continuous main-engine rumble driven by throttle (0..1). Call every snapshot;
-   * pass 0 to silence. Lazily builds a looping filtered-noise + sub-oscillator voice.
+   * Continuous main-engine rocket roar driven by throttle (0..1). Call every snapshot;
+   * pass 0 to silence. Lazily builds a looping noise voice (no harmonic-rich
+   * oscillators, so there is no periodic "putt-putt"):
+   *   - roar: brown noise through a lowpass that opens with throttle (deep body)
+   *   - blast: white noise through a wide bandpass (tearing exhaust hiss, grows with throttle)
+   *   - sub: brown noise band-limited to ~18-55 Hz (felt rumble, swells with throttle)
+   *   - floor: pure 26-34 Hz sine (smooth infrasonic pressure, no harmonics)
+   *   - turbulence: very slowly played brown noise modulating the master gain
    */
   updateEngine(throttle = 0) {
     const ctx = this.initContext();
@@ -458,33 +883,105 @@ export class SoundSynth {
     try {
       if (!this.engine) {
         if (level <= 0.001) return false;
-        const noise = ctx.createBufferSource();
-        noise.buffer = this.createNoiseBuffer(2);
-        noise.loop = true;
-        const filter = ctx.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.value = 180;
-        const sub = ctx.createOscillator();
-        sub.type = 'sawtooth';
-        sub.frequency.value = 42;
-        const subGain = ctx.createGain();
-        subGain.gain.value = 0.5;
+        const brown = this.getNoiseBuffer('brown');
+        const white = this.getNoiseBuffer('white');
+        const loopSource = (buffer, rate = 1) => {
+          const src = ctx.createBufferSource();
+          src.buffer = buffer;
+          src.loop = true;
+          src.playbackRate.value = rate;
+          return src;
+        };
+        // Random start offsets decorrelate layers that share a cached buffer
+        const startAt = (src) => src.start(0, Math.random() * 1.9);
+
         const gain = ctx.createGain();
         gain.gain.value = 0;
-        noise.connect(filter);
-        filter.connect(gain);
-        sub.connect(subGain);
-        subGain.connect(filter);
-        gain.connect(ctx.destination);
-        noise.start();
-        sub.start();
-        this.engine = { gain, filter, sub };
+        // Turbulence stage: base 1.0, slow random wobble added to its gain param
+        const turbulence = ctx.createGain();
+        turbulence.gain.value = 1.0;
+        gain.connect(turbulence);
+        turbulence.connect(ctx.destination);
+
+        const roarSrc = loopSource(brown);
+        const roarFilter = ctx.createBiquadFilter();
+        roarFilter.type = 'lowpass';
+        roarFilter.frequency.value = 300;
+        roarFilter.Q.value = 0.5;
+        const roarGain = ctx.createGain();
+        roarGain.gain.value = 1.0;
+        roarSrc.connect(roarFilter);
+        roarFilter.connect(roarGain);
+        roarGain.connect(gain);
+
+        const blastSrc = loopSource(white);
+        const blastFilter = ctx.createBiquadFilter();
+        blastFilter.type = 'bandpass';
+        blastFilter.frequency.value = 700;
+        blastFilter.Q.value = 0.45;
+        const blastGain = ctx.createGain();
+        blastGain.gain.value = 0.05;
+        blastSrc.connect(blastFilter);
+        blastFilter.connect(blastGain);
+        blastGain.connect(gain);
+
+        // Felt sub-bass (~20-55 Hz): brown noise through two cascaded lowpasses
+        // (24 dB/oct) so only bone-shaking rumble remains, with a highpass at 18 Hz
+        // to drop inaudible DC drift that would waste speaker excursion.
+        const subSrc = loopSource(brown);
+        const subLp1 = ctx.createBiquadFilter();
+        subLp1.type = 'lowpass';
+        subLp1.frequency.value = 55;
+        subLp1.Q.value = 0.7;
+        const subLp2 = ctx.createBiquadFilter();
+        subLp2.type = 'lowpass';
+        subLp2.frequency.value = 55;
+        subLp2.Q.value = 0.7;
+        const subHp = ctx.createBiquadFilter();
+        subHp.type = 'highpass';
+        subHp.frequency.value = 18;
+        subHp.Q.value = 0.7;
+        const subGain = ctx.createGain();
+        subGain.gain.value = 1.5;
+        subSrc.connect(subLp1);
+        subLp1.connect(subLp2);
+        subLp2.connect(subHp);
+        subHp.connect(subGain);
+        subGain.connect(gain);
+
+        // Steady infrasonic foundation: a pure sine has no harmonics, so it is a
+        // smooth pressure you feel rather than a pulsing "putt-putt" tone.
+        const floorOsc = ctx.createOscillator();
+        floorOsc.type = 'sine';
+        floorOsc.frequency.value = 28;
+        const floorGain = ctx.createGain();
+        floorGain.gain.value = 0.3;
+        floorOsc.connect(floorGain);
+        floorGain.connect(gain);
+        floorOsc.start();
+
+        // Brown noise slowed 40x gives smooth random fluctuation of a few Hz
+        const wobbleSrc = loopSource(brown, 0.025);
+        const wobbleDepth = ctx.createGain();
+        wobbleDepth.gain.value = 0.18;
+        wobbleSrc.connect(wobbleDepth);
+        wobbleDepth.connect(turbulence.gain);
+
+        [roarSrc, blastSrc, subSrc, wobbleSrc].forEach(startAt);
+        this.engine = { gain, roarFilter, blastFilter, blastGain, wobbleDepth, subGain, floorOsc, floorGain };
       }
 
       const now = ctx.currentTime;
-      this.engine.gain.gain.setTargetAtTime(level * 0.22, now, 0.15);
-      this.engine.filter.frequency.setTargetAtTime(150 + level * 350, now, 0.2);
-      this.engine.sub.frequency.setTargetAtTime(38 + level * 30, now, 0.2);
+      const e = this.engine;
+      e.gain.gain.setTargetAtTime(level * 0.3, now, 0.15);
+      e.roarFilter.frequency.setTargetAtTime(220 + level * 700, now, 0.2);
+      e.blastFilter.frequency.setTargetAtTime(600 + level * 1400, now, 0.2);
+      e.blastGain.gain.setTargetAtTime(0.04 + level * level * 0.16, now, 0.2);
+      e.wobbleDepth.gain.setTargetAtTime(0.12 + level * 0.12, now, 0.3);
+      // Sub-bass swells harder than the rest as throttle opens
+      e.subGain.gain.setTargetAtTime(1.5 + level * 2.0, now, 0.3);
+      e.floorGain.gain.setTargetAtTime(0.25 + level * 0.45, now, 0.3);
+      e.floorOsc.frequency.setTargetAtTime(26 + level * 8, now, 0.4);
       return true;
     } catch (e) {
       return false;
@@ -515,6 +1012,398 @@ export class SoundSynth {
 
       osc.start(now);
       osc.stop(now + 1.25);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Cached 2 s noise buffer per kind ('white', 'brown' or 'pink'), shared by looping sources.
+   * 'pink' uses Paul Kellet's economy filter (darker and less hissy than white).
+   */
+  getNoiseBuffer(kind = 'white') {
+    const ctx = this.initContext();
+    if (!ctx) return null;
+    if (!this._noiseCache) this._noiseCache = {};
+    if (this._noiseCache[kind]) return this._noiseCache[kind];
+
+    const length = Math.floor(ctx.sampleRate * 2);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      if (kind === 'brown') {
+        last = (last + 0.02 * white) / 1.02;
+        data[i] = last * 3.5;
+      } else if (kind === 'pink') {
+        b0 = 0.99765 * b0 + white * 0.0990460;
+        b1 = 0.96300 * b1 + white * 0.2965164;
+        b2 = 0.57000 * b2 + white * 1.0526913;
+        data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.11;
+      } else {
+        data[i] = white;
+      }
+    }
+    this._noiseCache[kind] = buffer;
+    return buffer;
+  }
+
+  /**
+   * Cached 2.2 s stereo synthetic reverb impulse response (decaying noise).
+   */
+  getReverbImpulse() {
+    const ctx = this.initContext();
+    if (!ctx) return null;
+    if (this._reverbIR) return this._reverbIR;
+
+    const length = Math.floor(ctx.sampleRate * 2.2);
+    const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const t = i / ctx.sampleRate;
+        const env = Math.pow(1 - i / length, 2.5) * Math.exp(-3 * t);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    this._reverbIR = buffer;
+    return buffer;
+  }
+
+  /**
+   * Ship destruction explosion (PLAN.md W1). Timeline in seconds from now:
+   * 0.0 initial boom; 0.1-1.6 crescendo (rising pink bed, 150-600 Hz brown body, 40
+   * irregular accelerating thud/clatter grains and a last-0.45 s riser, saturated through
+   * a tanh WaveShaper with a convolver reverb send) over a swelling sub rumble; 1.6
+   * climax boom and crack; 1.8-5.5 debris ticks (crack and ticks also feed the reverb);
+   * the rumble decays out by 7.0.
+   */
+  playShipExplosion() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const climax = now + 1.6;
+
+      const master = ctx.createGain();
+      master.gain.value = 0.9;
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -12;
+        comp.knee.value = 6;
+        comp.ratio.value = 8;
+        comp.attack.value = 0.003;
+        comp.release.value = 0.25;
+        master.connect(comp);
+        comp.connect(this.dest(ctx));
+      } else {
+        master.connect(this.dest(ctx));
+      }
+
+      // Reverb send (skipped entirely when the context has no ConvolverNode)
+      let reverbSend = null;
+      if (typeof ctx.createConvolver === 'function') {
+        reverbSend = ctx.createGain();
+        reverbSend.gain.value = 0.22;
+        const convolver = ctx.createConvolver();
+        convolver.buffer = this.getReverbImpulse();
+        const reverbReturn = ctx.createGain();
+        reverbReturn.gain.value = 0.8;
+        reverbSend.connect(convolver);
+        convolver.connect(reverbReturn);
+        reverbReturn.connect(master);
+      }
+      const toReverb = (node) => {
+        if (reverbSend) node.connect(reverbSend);
+      };
+
+      // Crescendo bus: gentle tanh saturation when a WaveShaper is available
+      const crescBus = ctx.createGain();
+      crescBus.gain.value = 1.0;
+      if (typeof ctx.createWaveShaper === 'function') {
+        const shaper = ctx.createWaveShaper();
+        const curve = new Float32Array(1024);
+        const norm = Math.tanh(3);
+        for (let i = 0; i < 1024; i++) {
+          const x = (i / 1023) * 2 - 1;
+          curve[i] = Math.tanh(3 * x) / norm;
+        }
+        shaper.curve = curve;
+        shaper.oversample = '4x';
+        const crescOut = ctx.createGain();
+        crescOut.gain.value = 0.85;
+        crescBus.connect(shaper);
+        shaper.connect(crescOut);
+        crescOut.connect(master);
+      } else {
+        crescBus.connect(master);
+      }
+      toReverb(crescBus);
+
+      // 1. Initial boom (t = 0)
+      const boomOsc = ctx.createOscillator();
+      boomOsc.type = 'sine';
+      boomOsc.frequency.setValueAtTime(140, now);
+      boomOsc.frequency.exponentialRampToValueAtTime(30, now + 1.0);
+      const boomGain = ctx.createGain();
+      boomGain.gain.setValueAtTime(0.9, now);
+      boomGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+      boomOsc.connect(boomGain);
+      boomGain.connect(master);
+      boomOsc.start(now);
+      boomOsc.stop(now + 1.45);
+
+      const blastNoise = ctx.createBufferSource();
+      blastNoise.buffer = this.getNoiseBuffer('white');
+      const blastLp = ctx.createBiquadFilter();
+      blastLp.type = 'lowpass';
+      blastLp.frequency.setValueAtTime(2400, now);
+      blastLp.frequency.exponentialRampToValueAtTime(160, now + 0.9);
+      const blastGain = ctx.createGain();
+      blastGain.gain.setValueAtTime(0.7, now);
+      blastGain.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
+      blastNoise.connect(blastLp);
+      blastLp.connect(blastGain);
+      blastGain.connect(master);
+      blastNoise.start(now);
+      blastNoise.stop(now + 1.05);
+
+      // 2. Deep sub rumble (0-7 s): brown noise bed, beating 31/34.5 Hz sines, 5.5 Hz shudder
+      const rumbleGain = ctx.createGain();
+      rumbleGain.gain.setValueAtTime(0.0001, now);
+      rumbleGain.gain.exponentialRampToValueAtTime(0.55, climax);
+      rumbleGain.gain.setValueAtTime(0.55, climax + 0.6);
+      rumbleGain.gain.exponentialRampToValueAtTime(0.001, now + 7.0);
+
+      const rumbleNoise = ctx.createBufferSource();
+      rumbleNoise.buffer = this.getNoiseBuffer('brown');
+      rumbleNoise.loop = true;
+      const rumbleLp = ctx.createBiquadFilter();
+      rumbleLp.type = 'lowpass';
+      rumbleLp.frequency.value = 110;
+      rumbleLp.Q.value = 0.7;
+      rumbleNoise.connect(rumbleLp);
+      rumbleLp.connect(rumbleGain);
+      rumbleNoise.start(now);
+      rumbleNoise.stop(now + 7.1);
+
+      [31, 34.5].forEach((freq) => {
+        const sub = ctx.createOscillator();
+        sub.type = 'sine';
+        sub.frequency.value = freq;
+        const subGain = ctx.createGain();
+        subGain.gain.value = 0.35;
+        sub.connect(subGain);
+        subGain.connect(rumbleGain);
+        sub.start(now);
+        sub.stop(now + 7.1);
+      });
+
+      // Series tremolo stage (base 0.8 +/- 0.2) so the shudder scales with the rumble
+      // envelope and fades out with it instead of riding on top of the near-silent tail.
+      const rumbleTremolo = ctx.createGain();
+      rumbleTremolo.gain.value = 0.8;
+      rumbleGain.connect(rumbleTremolo);
+      rumbleTremolo.connect(master);
+
+      const shudder = ctx.createOscillator();
+      shudder.type = 'sine';
+      shudder.frequency.value = 5.5;
+      const shudderDepth = ctx.createGain();
+      shudderDepth.gain.value = 0.2;
+      shudder.connect(shudderDepth);
+      shudderDepth.connect(rumbleTremolo.gain);
+      shudder.start(now);
+      shudder.stop(now + 7.1);
+
+      // 3. Crashing crescendo (0.1-1.6 s): pink bed + low-mid body + riser + 40 random grains,
+      // all through crescBus (tanh saturation, reverb send).
+      const bedNoise = ctx.createBufferSource();
+      bedNoise.buffer = this.getNoiseBuffer('pink');
+      bedNoise.loop = true;
+      const bedBp = ctx.createBiquadFilter();
+      bedBp.type = 'bandpass';
+      bedBp.Q.value = 0.9;
+      bedBp.frequency.setValueAtTime(300, now + 0.1);
+      bedBp.frequency.exponentialRampToValueAtTime(4200, climax);
+      const bedGain = ctx.createGain();
+      bedGain.gain.setValueAtTime(0.0001, now);
+      bedGain.gain.setValueAtTime(0.015, now + 0.1);
+      bedGain.gain.exponentialRampToValueAtTime(0.32, climax);
+      bedGain.gain.exponentialRampToValueAtTime(0.001, climax + 0.3);
+      bedNoise.connect(bedBp);
+      bedBp.connect(bedGain);
+      bedGain.connect(crescBus);
+      bedNoise.start(now, Math.random() * 1.5);
+      bedNoise.stop(climax + 0.35);
+
+      const bodyNoise = ctx.createBufferSource();
+      bodyNoise.buffer = this.getNoiseBuffer('brown');
+      bodyNoise.loop = true;
+      const bodyBp = ctx.createBiquadFilter();
+      bodyBp.type = 'bandpass';
+      bodyBp.Q.value = 0.7;
+      bodyBp.frequency.setValueAtTime(150, now + 0.1);
+      bodyBp.frequency.exponentialRampToValueAtTime(600, climax);
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.exponentialRampToValueAtTime(0.4, climax);
+      bodyGain.gain.exponentialRampToValueAtTime(0.001, climax + 0.6);
+      bodyNoise.connect(bodyBp);
+      bodyBp.connect(bodyGain);
+      bodyGain.connect(crescBus);
+      bodyNoise.start(now, Math.random() * 1.5);
+      bodyNoise.stop(climax + 0.65);
+
+      // Riser: swells into the climax then cuts abruptly (reversed-swell feel)
+      const riserNoise = ctx.createBufferSource();
+      riserNoise.buffer = this.getNoiseBuffer('pink');
+      riserNoise.loop = true;
+      const riserHp = ctx.createBiquadFilter();
+      riserHp.type = 'highpass';
+      riserHp.frequency.setValueAtTime(200, climax - 0.45);
+      riserHp.frequency.exponentialRampToValueAtTime(6000, climax);
+      const riserGain = ctx.createGain();
+      riserGain.gain.setValueAtTime(0.0001, climax - 0.45);
+      riserGain.gain.exponentialRampToValueAtTime(0.22, climax);
+      riserGain.gain.setValueAtTime(0.0001, climax + 0.02);
+      riserNoise.connect(riserHp);
+      riserHp.connect(riserGain);
+      riserGain.connect(crescBus);
+      riserNoise.start(climax - 0.45, Math.random() * 1.5);
+      riserNoise.stop(climax + 0.05);
+
+      // Grains: irregular, accelerating times that get louder with progress
+      const GRAIN_COUNT = 40;
+      const grainTimes = [];
+      for (let i = 0; i < GRAIN_COUNT; i++) {
+        const u = (i + 0.5) / GRAIN_COUNT;
+        const base = 0.1 + 1.48 * (1 - Math.pow(1 - u, 2.2));
+        const gap = 1.48 * 2.2 * Math.pow(1 - u, 1.2) / GRAIN_COUNT;
+        const jittered = base + (Math.random() - 0.5) * 0.9 * gap;
+        grainTimes.push(Math.min(1.58, Math.max(0.1, jittered)));
+      }
+      grainTimes.sort((a, b) => a - b);
+      grainTimes.forEach((offset) => {
+        const t = now + offset;
+        const p = (offset - 0.1) / 1.5;
+        const thud = Math.random() < 0.25;
+        const attack = 0.002 + Math.random() * 0.006;
+        let length;
+        let filter;
+        const grain = ctx.createBufferSource();
+        filter = ctx.createBiquadFilter();
+        if (thud) {
+          grain.buffer = this.getNoiseBuffer('brown');
+          filter.type = 'lowpass';
+          filter.frequency.value = 180 + Math.random() * 420;
+          filter.Q.value = 0.7;
+          length = 0.08 + Math.random() * 0.12;
+        } else {
+          grain.buffer = this.getNoiseBuffer('pink');
+          filter.type = 'bandpass';
+          filter.frequency.value = 800 * Math.pow(3000 / 800, Math.random());
+          filter.Q.value = 0.8 + Math.random() * 1.7;
+          length = 0.02 + Math.random() * 0.13;
+        }
+        let peak = (0.05 + 0.28 * Math.pow(p, 1.5)) * (0.6 + 0.4 * Math.random());
+        if (thud) peak *= 1.6;
+        const end = t + attack + length;
+        const grainGain = ctx.createGain();
+        grainGain.gain.setValueAtTime(0.0001, t);
+        grainGain.gain.exponentialRampToValueAtTime(peak, t + attack);
+        grainGain.gain.exponentialRampToValueAtTime(0.001, end);
+        grain.loop = true;
+        grain.connect(filter);
+        filter.connect(grainGain);
+        grainGain.connect(crescBus);
+        grain.start(t, Math.random() * 1.9);
+        grain.stop(end + 0.03);
+      });
+
+      // 4. Climax (1.6 s): sub boom, gritty square, noise crack
+      const climaxOsc = ctx.createOscillator();
+      climaxOsc.type = 'sine';
+      climaxOsc.frequency.setValueAtTime(95, climax);
+      climaxOsc.frequency.exponentialRampToValueAtTime(22, climax + 2.6);
+      const climaxGain = ctx.createGain();
+      climaxGain.gain.setValueAtTime(1.0, climax);
+      climaxGain.gain.exponentialRampToValueAtTime(0.001, climax + 3.0);
+      climaxOsc.connect(climaxGain);
+      climaxGain.connect(master);
+      climaxOsc.start(climax);
+      climaxOsc.stop(climax + 3.05);
+
+      const grit = ctx.createOscillator();
+      grit.type = 'square';
+      grit.frequency.setValueAtTime(55, climax);
+      grit.frequency.exponentialRampToValueAtTime(25, climax + 1.8);
+      const gritLp = ctx.createBiquadFilter();
+      gritLp.type = 'lowpass';
+      gritLp.frequency.value = 180;
+      const gritGain = ctx.createGain();
+      gritGain.gain.setValueAtTime(0.35, climax);
+      gritGain.gain.exponentialRampToValueAtTime(0.001, climax + 1.8);
+      grit.connect(gritLp);
+      gritLp.connect(gritGain);
+      gritGain.connect(master);
+      grit.start(climax);
+      grit.stop(climax + 1.85);
+
+      const crackNoise = ctx.createBufferSource();
+      crackNoise.buffer = this.getNoiseBuffer('white');
+      crackNoise.loop = true;
+      const crackLp = ctx.createBiquadFilter();
+      crackLp.type = 'lowpass';
+      crackLp.frequency.setValueAtTime(7000, climax);
+      crackLp.frequency.exponentialRampToValueAtTime(90, climax + 2.8);
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.95, climax);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, climax + 3.0);
+      crackNoise.connect(crackLp);
+      crackLp.connect(crackGain);
+      crackGain.connect(master);
+      toReverb(crackGain);
+      crackNoise.start(climax);
+      crackNoise.stop(climax + 3.05);
+
+      // 5. Debris tail (climax + 0.2 .. now + 5.5): sparse metallic ticks
+      const tailStart = climax + 0.2;
+      const tailEnd = now + 5.5;
+      const tickTimes = [];
+      for (let k = 0; k < 10; k++) {
+        tickTimes.push(tailStart + Math.random() * (tailEnd - tailStart));
+      }
+      tickTimes.sort((a, b) => a - b);
+      tickTimes.forEach((t, k) => {
+        const peak = 0.18 - 0.15 * (k / 9);
+        const decay = 0.06 + Math.random() * 0.06;
+        const end = t + 0.003 + decay;
+
+        const tick = ctx.createBufferSource();
+        tick.buffer = this.getNoiseBuffer('white');
+        const tickBp = ctx.createBiquadFilter();
+        tickBp.type = 'bandpass';
+        tickBp.frequency.value = 2500 + Math.random() * 3500;
+        tickBp.Q.value = 6;
+        const tickGain = ctx.createGain();
+        tickGain.gain.setValueAtTime(0.0001, t);
+        tickGain.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+        tickGain.gain.exponentialRampToValueAtTime(0.001, end);
+        tick.connect(tickBp);
+        tickBp.connect(tickGain);
+        tickGain.connect(master);
+        toReverb(tickGain);
+        tick.start(t, Math.random() * 1.5);
+        tick.stop(end + 0.05);
+      });
+
       return true;
     } catch (e) {
       return false;
@@ -783,6 +1672,180 @@ export class SoundSynth {
   }
 
   /**
+   * Black hole wormhole entry (~4.5s): deep sub-bass drop (90Hz -> 25Hz) under a slow tremolo,
+   * a high-Q bandpass noise whoosh sweeping up (200Hz -> 3kHz), and a shimmering pair of
+   * detuned high sines (1200Hz / 1207Hz) fading in for an eerie, cosmic character.
+   */
+  playWormholeEnter() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const dur = 4.5;
+
+      // 0. Slow wavering groan: detuned saws through a sweeping lowpass with a slow LFO
+      const groanFilter = ctx.createBiquadFilter();
+      groanFilter.type = 'lowpass';
+      groanFilter.Q.setValueAtTime(6.0, now);
+      groanFilter.frequency.setValueAtTime(180, now);
+      groanFilter.frequency.linearRampToValueAtTime(900, now + 1.8);
+      groanFilter.frequency.linearRampToValueAtTime(260, now + 3.4);
+      groanFilter.frequency.linearRampToValueAtTime(1400, now + dur);
+      const groanGain = ctx.createGain();
+      groanGain.gain.setValueAtTime(0.001, now);
+      groanGain.gain.linearRampToValueAtTime(0.09, now + 0.9);
+      groanGain.gain.setValueAtTime(0.09, now + 3.4);
+      groanGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      const groanLfo = ctx.createOscillator();
+      const groanLfoDepth = ctx.createGain();
+      groanLfo.type = 'sine';
+      groanLfo.frequency.setValueAtTime(0.55, now);
+      groanLfoDepth.gain.setValueAtTime(7, now);
+      groanLfo.connect(groanLfoDepth);
+      groanFilter.connect(groanGain);
+      groanGain.connect(this.dest(ctx));
+      [55, 55.7, 82.6].forEach((freq) => {
+        const saw = ctx.createOscillator();
+        saw.type = 'sawtooth';
+        saw.frequency.setValueAtTime(freq, now);
+        saw.frequency.linearRampToValueAtTime(freq * 1.5, now + 2.2);
+        saw.frequency.linearRampToValueAtTime(freq * 0.9, now + dur);
+        groanLfoDepth.connect(saw.detune);
+        saw.connect(groanFilter);
+        saw.start(now);
+        saw.stop(now + dur + 0.05);
+      });
+      groanLfo.start(now);
+      groanLfo.stop(now + dur + 0.05);
+
+      // 1. Deep sub-bass drop (90Hz -> 25Hz) with slow tremolo
+      const sub = ctx.createOscillator();
+      const subEnv = ctx.createGain();
+      const tremolo = ctx.createGain();
+      const lfo = ctx.createOscillator();
+      const lfoDepth = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(90, now);
+      sub.frequency.exponentialRampToValueAtTime(25, now + dur);
+      subEnv.gain.setValueAtTime(0.001, now);
+      subEnv.gain.exponentialRampToValueAtTime(0.42, now + 0.9);
+      subEnv.gain.setValueAtTime(0.42, now + 3.9);
+      subEnv.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      tremolo.gain.setValueAtTime(0.7, now);
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(1.8, now);
+      lfoDepth.gain.setValueAtTime(0.3, now);
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(tremolo.gain);
+      sub.connect(subEnv);
+      subEnv.connect(tremolo);
+      tremolo.connect(this.dest(ctx));
+      sub.start(now);
+      sub.stop(now + dur + 0.05);
+      lfo.start(now);
+      lfo.stop(now + dur + 0.05);
+
+      // 2. High-Q bandpass noise whoosh (200Hz -> 3kHz)
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.createNoiseBuffer(dur + 0.1);
+      const noiseFilter = ctx.createBiquadFilter();
+      noiseFilter.type = 'bandpass';
+      noiseFilter.frequency.setValueAtTime(200, now);
+      noiseFilter.frequency.exponentialRampToValueAtTime(3000, now + dur);
+      noiseFilter.Q.setValueAtTime(8.0, now);
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.02, now);
+      noiseGain.gain.linearRampToValueAtTime(0.22, now + 3.8);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      noise.connect(noiseFilter);
+      noiseFilter.connect(noiseGain);
+      noiseGain.connect(this.dest(ctx));
+      noise.start(now);
+      noise.stop(now + dur + 0.1);
+
+      // 3. Shimmering detuned high sines (1200Hz / 1207Hz) fading in
+      [1200, 1207].forEach((freq) => {
+        const shimmer = ctx.createOscillator();
+        const shimmerGain = ctx.createGain();
+        shimmer.type = 'sine';
+        shimmer.frequency.setValueAtTime(freq, now);
+        shimmerGain.gain.setValueAtTime(0.001, now);
+        shimmerGain.gain.linearRampToValueAtTime(0.05, now + 3.4);
+        shimmerGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        shimmer.connect(shimmerGain);
+        shimmerGain.connect(this.dest(ctx));
+        shimmer.start(now);
+        shimmer.stop(now + dur + 0.05);
+      });
+
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Black hole wormhole exit eruption: heavy low-passed noise boom plus a sine drop (140Hz -> 30Hz),
+   * and a bright upward chirp (400Hz -> 2400Hz) with a fast decay.
+   */
+  playWormholeExit() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+
+      // 1. Heavy low-passed noise boom
+      const boom = ctx.createBufferSource();
+      boom.buffer = this.createNoiseBuffer(1.6);
+      const boomFilter = ctx.createBiquadFilter();
+      boomFilter.type = 'lowpass';
+      boomFilter.frequency.setValueAtTime(1400, now);
+      boomFilter.frequency.exponentialRampToValueAtTime(140, now + 1.5);
+      const boomGain = ctx.createGain();
+      boomGain.gain.setValueAtTime(0.7, now);
+      boomGain.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
+      boom.connect(boomFilter);
+      boomFilter.connect(boomGain);
+      boomGain.connect(this.dest(ctx));
+      boom.start(now);
+      boom.stop(now + 1.62);
+
+      // 2. Sine drop (140Hz -> 30Hz)
+      const drop = ctx.createOscillator();
+      const dropGain = ctx.createGain();
+      drop.type = 'sine';
+      drop.frequency.setValueAtTime(140, now);
+      drop.frequency.exponentialRampToValueAtTime(28, now + 1.6);
+      dropGain.gain.setValueAtTime(0.6, now);
+      dropGain.gain.exponentialRampToValueAtTime(0.001, now + 1.7);
+      drop.connect(dropGain);
+      dropGain.connect(this.dest(ctx));
+      drop.start(now);
+      drop.stop(now + 1.72);
+
+      // 3. Bright upward chirp (400Hz -> 2400Hz)
+      const chirp = ctx.createOscillator();
+      const chirpGain = ctx.createGain();
+      chirp.type = 'triangle';
+      chirp.frequency.setValueAtTime(400, now);
+      chirp.frequency.exponentialRampToValueAtTime(2400, now + 0.35);
+      chirpGain.gain.setValueAtTime(0.001, now);
+      chirpGain.gain.linearRampToValueAtTime(0.2, now + 0.04);
+      chirpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      chirp.connect(chirpGain);
+      chirpGain.connect(this.dest(ctx));
+      chirp.start(now);
+      chirp.stop(now + 0.47);
+
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
    * Two-tone rising Starfleet bridge startup chime (330Hz -> 495Hz).
    */
   playRebootStage1() {
@@ -859,14 +1922,881 @@ export class SoundSynth {
   }
 
   /**
-   * Stops all active continuous sound loops (railgun charge, engine, warp charge, warp transit).
+   * Urgent two-tone klaxon horn blast for reactor meltdown warning (~0.42s duration).
+   * Headless-safe, non-overlapping.
+   */
+  playReactorClaxxon() {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+
+    try {
+      this.stopReactorClaxxon(true);
+
+      const now = ctx.currentTime || 0;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const filter = typeof ctx.createBiquadFilter === 'function' ? ctx.createBiquadFilter() : null;
+      const gain = ctx.createGain();
+
+      // Tone 1: Sawtooth 440 Hz -> 392 Hz
+      osc1.type = 'sawtooth';
+      if (osc1.frequency?.setValueAtTime) {
+        osc1.frequency.setValueAtTime(440, now);
+        if (typeof osc1.frequency.setValueAtTime === 'function') {
+          osc1.frequency.setValueAtTime(392, now + 0.20);
+        }
+      } else if (osc1.frequency) {
+        osc1.frequency.value = 440;
+      }
+
+      // Tone 2: Triangle 587 Hz -> 523 Hz
+      osc2.type = 'triangle';
+      if (osc2.frequency?.setValueAtTime) {
+        osc2.frequency.setValueAtTime(587, now);
+        if (typeof osc2.frequency.setValueAtTime === 'function') {
+          osc2.frequency.setValueAtTime(523, now + 0.20);
+        }
+      } else if (osc2.frequency) {
+        osc2.frequency.value = 587;
+      }
+
+      if (filter) {
+        filter.type = 'lowpass';
+        if (filter.frequency?.setValueAtTime) {
+          filter.frequency.setValueAtTime(1400, now);
+        }
+      }
+
+      if (gain.gain?.setValueAtTime) {
+        gain.gain.setValueAtTime(0.001, now);
+        if (typeof gain.gain.linearRampToValueAtTime === 'function') {
+          gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+          if (typeof gain.gain.setValueAtTime === 'function') {
+            gain.gain.setValueAtTime(0.28, now + 0.36);
+          }
+          if (typeof gain.gain.exponentialRampToValueAtTime === 'function') {
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+          }
+        } else {
+          gain.gain.value = 0.28;
+        }
+      } else if (gain.gain) {
+        gain.gain.value = 0.28;
+      }
+
+      if (filter) {
+        osc1.connect?.(filter);
+        osc2.connect?.(filter);
+        filter.connect?.(gain);
+      } else {
+        osc1.connect?.(gain);
+        osc2.connect?.(gain);
+      }
+
+      const destNode = this.masterGain || this.dest(ctx);
+      if (destNode) {
+        gain.connect?.(destNode);
+      }
+
+      if (typeof osc1.start === 'function') osc1.start(now);
+      if (typeof osc2.start === 'function') osc2.start(now);
+      if (typeof osc1.stop === 'function') osc1.stop(now + 0.44);
+      if (typeof osc2.stop === 'function') osc2.stop(now + 0.44);
+
+      const handle = { osc1, osc2, filter, gain, timerId: null };
+      handle.timerId = setTimeout(() => {
+        if (this.reactorClaxxonNodes === handle) {
+          this.reactorClaxxonNodes = null;
+        }
+        try { osc1.stop?.(); } catch (e) {}
+        try { osc2.stop?.(); } catch (e) {}
+        try { osc1.disconnect?.(); } catch (e) {}
+        try { osc2.disconnect?.(); } catch (e) {}
+        try { filter?.disconnect?.(); } catch (e) {}
+        try { gain.disconnect?.(); } catch (e) {}
+      }, 450);
+
+      this.reactorClaxxonNodes = handle;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Stops active reactor claxxon audio nodes immediately or smoothly.
+   */
+  stopReactorClaxxon(immediate = false) {
+    if (!this.reactorClaxxonNodes) return false;
+
+    const clax = this.reactorClaxxonNodes;
+    this.reactorClaxxonNodes = null;
+
+    if (clax.timerId) {
+      clearTimeout(clax.timerId);
+      clax.timerId = null;
+    }
+
+    try {
+      const now = this.ctx?.currentTime || 0;
+      if (clax.gain?.gain?.setTargetAtTime) {
+        clax.gain.gain.setTargetAtTime(0, now, immediate ? 0.005 : 0.02);
+      } else if (clax.gain?.gain) {
+        clax.gain.gain.value = 0;
+      }
+    } catch (e) {
+      try {
+        if (clax.gain?.gain) clax.gain.gain.value = 0;
+      } catch (err) {}
+    }
+
+    const cleanupDelay = immediate ? 15 : 60;
+    setTimeout(() => {
+      try { clax.osc1?.stop?.(); } catch (e) {}
+      try { clax.osc2?.stop?.(); } catch (e) {}
+      try { clax.osc1?.disconnect?.(); } catch (e) {}
+      try { clax.osc2?.disconnect?.(); } catch (e) {}
+      try { clax.filter?.disconnect?.(); } catch (e) {}
+      try { clax.gain?.disconnect?.(); } catch (e) {}
+    }, cleanupDelay);
+
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ion storm lightning audio, voice alerts, derelict explosion, scramble klaxon
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Shared ion storm bus: Gain(0.6) -> DynamicsCompressor(-12 dB, 6:1, 3 ms, 150 ms) -> destination,
+   * plus one ConvolverNode reverb send (generated 2.5 s stereo exponential-noise IR, wet 0.3).
+   * Created lazily. Returns { input, reverb } or null when unavailable.
+   */
+  getIonStormBus() {
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return null;
+    if (this.ionStormBus && this.ionStormBus.ctx === ctx) return this.ionStormBus;
+    try {
+      const input = ctx.createGain();
+      input.gain.value = 0.6;
+      let tail = input;
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        const comp = ctx.createDynamicsCompressor();
+        if (comp.threshold) comp.threshold.value = -12;
+        if (comp.ratio) comp.ratio.value = 6;
+        if (comp.attack) comp.attack.value = 0.003;
+        if (comp.release) comp.release.value = 0.15;
+        input.connect(comp);
+        tail = comp;
+      }
+      tail.connect(ctx.destination);
+
+      let reverb = null;
+      if (typeof ctx.createConvolver === 'function') {
+        const conv = ctx.createConvolver();
+        const length = Math.max(1, Math.floor(ctx.sampleRate * 2.5));
+        const ir = ctx.createBuffer(2, length, ctx.sampleRate);
+        for (let ch = 0; ch < 2; ch++) {
+          const data = ir.getChannelData(ch);
+          for (let i = 0; i < length; i++) {
+            const t = i / ctx.sampleRate;
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-3.2 * t);
+          }
+        }
+        conv.buffer = ir;
+        const wet = ctx.createGain();
+        wet.gain.value = 0.3;
+        conv.connect(wet);
+        wet.connect(input);
+        reverb = conv;
+      }
+      this.ionStormBus = { ctx, input, reverb };
+    } catch (e) {
+      this.ionStormBus = null;
+    }
+    return this.ionStormBus;
+  }
+
+  /**
+   * One short filtered-noise crackle voice scheduled at `when` (audio-context seconds).
+   * Counts toward the 24-voice cap until the source ends.
+   */
+  _ionCrackleVoice(ctx, bus, when, opts) {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer('white');
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = opts.freq;
+    bp.Q.value = opts.q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(Math.max(0.0005, opts.peak), when);
+    g.gain.exponentialRampToValueAtTime(0.0005, when + opts.dur);
+    let tail = g;
+    let panner = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, opts.pan));
+    }
+    src.connect(bp);
+    bp.connect(g);
+    if (panner) { g.connect(panner); tail = panner; }
+    tail.connect(bus.input);
+    if (bus.reverb && opts.send > 0) {
+      const send = ctx.createGain();
+      send.gain.value = opts.send;
+      tail.connect(send);
+      send.connect(bus.reverb);
+      opts.sendNode = send;
+    }
+    this._ionVoices = (this._ionVoices || 0) + 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this._ionVoices = Math.max(0, (this._ionVoices || 0) - 1);
+      try { src.disconnect?.(); } catch (e) {}
+      try { bp.disconnect?.(); } catch (e) {}
+      try { g.disconnect?.(); } catch (e) {}
+      try { panner?.disconnect?.(); } catch (e) {}
+      try { opts.sendNode?.disconnect?.(); } catch (e) {}
+    };
+    src.onended = release;
+    src.start(when, Math.random() * 1.9);
+    src.stop(when + opts.dur + 0.02);
+    return src;
+  }
+
+  /**
+   * Electric crackle: 5-30 ms white-noise slice through a random 1.5-6 kHz bandpass, exponential
+   * decay, panned; 50% chance of a quieter, lower re-strike 10-40 ms later. Max 24 live voices.
+   *
+   * @param {number} [intensity=1] - 0..1 loudness scale
+   * @param {number} [pan=0] - -1..1 stereo position
+   * @param {number} [delay=0] - seconds from now
+   * @returns {boolean}
+   */
+  playIonCrackle(intensity = 1, pan = 0, delay = 0) {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+    if ((this._ionVoices || 0) >= 24) return false;
+    try {
+      const bus = this.getIonStormBus();
+      if (!bus) return false;
+      const k = Math.max(0, Math.min(1, Number(intensity) || 0));
+      if (k <= 0.001) return false;
+      const when = (ctx.currentTime || 0) + Math.max(0, delay);
+      const dur = 0.005 + Math.random() * 0.025;
+      this._ionCrackleVoice(ctx, bus, when, {
+        dur, freq: 1500 + Math.random() * 4500, q: 3 + Math.random() * 5,
+        peak: (0.05 + Math.random() * 0.25) * k, pan, send: 0.5,
+      });
+      if (Math.random() < 0.5 && (this._ionVoices || 0) < 24) {
+        const gap = 0.01 + Math.random() * 0.03;
+        this._ionCrackleVoice(ctx, bus, when + dur + gap, {
+          dur: dur * 0.8, freq: 1000 + Math.random() * 2500, q: 3 + Math.random() * 3,
+          peak: (0.03 + Math.random() * 0.12) * k, pan, send: 0.5,
+        });
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Warning buzz that builds toward the surge: detuned saws (60-120 Hz + 2x) through a lowpass
+   * sweeping 400 -> 1200 Hz, 8 -> 40 Hz amplitude LFO (depth 0.3), ring-modulated 2-4 kHz noise
+   * shimmer, overall 0.02 -> 0.15. Single instance; ramps are spread over `timeToSurge` seconds.
+   *
+   * @param {number} [timeToSurge=3.5]
+   * @returns {boolean}
+   */
+  startIonSurgeBuzz(timeToSurge = 3.5) {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+    if (this.ionBuzz) return true;
+    try {
+      const bus = this.getIonStormBus();
+      if (!bus) return false;
+      const T = Math.max(0.3, Number(timeToSurge) || 3.5);
+      const now = ctx.currentTime || 0;
+      const f0 = 60 + Math.random() * 60;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.02, now);
+      env.gain.linearRampToValueAtTime(0.15, now + T);
+      env.connect(bus.input);
+
+      const am = ctx.createGain();
+      am.gain.value = 0.7;
+      am.connect(env);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2 + Math.random() * 4;
+      lp.frequency.setValueAtTime(400, now);
+      lp.frequency.linearRampToValueAtTime(1200, now + T);
+      lp.connect(am);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'sawtooth';
+      osc1.frequency.value = f0;
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.value = f0 * 2;
+      osc1.connect(lp);
+      osc2.connect(lp);
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(8, now);
+      lfo.frequency.linearRampToValueAtTime(40, now + T);
+      const lfoDepth = ctx.createGain();
+      lfoDepth.gain.value = 0.3;
+      lfo.connect(lfoDepth);
+      if (am.gain) lfoDepth.connect(am.gain);
+
+      // Ring-modulated bandpassed noise shimmer
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.getNoiseBuffer('white');
+      noise.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 2000 + Math.random() * 2000;
+      bp.Q.value = 3;
+      const ring = ctx.createGain();
+      ring.gain.value = 0;
+      const ringOsc = ctx.createOscillator();
+      ringOsc.type = 'sine';
+      ringOsc.frequency.value = 300;
+      if (ring.gain) ringOsc.connect(ring.gain);
+      const shimmer = ctx.createGain();
+      shimmer.gain.setValueAtTime(0.01, now);
+      shimmer.gain.linearRampToValueAtTime(0.06, now + T);
+      noise.connect(bp);
+      bp.connect(ring);
+      ring.connect(shimmer);
+      shimmer.connect(bus.input);
+
+      osc1.start(now);
+      osc2.start(now);
+      lfo.start(now);
+      ringOsc.start(now);
+      noise.start(now, Math.random() * 1.9);
+
+      this.ionBuzz = { env, am, lp, osc1, osc2, lfo, lfoDepth, noise, bp, ring, ringOsc, shimmer, timerId: null };
+      return true;
+    } catch (e) {
+      this.ionBuzz = null;
+      return false;
+    }
+  }
+
+  /**
+   * Stops the warning buzz with a short ramp (default 0.2 s) and releases its nodes.
+   */
+  stopIonSurgeBuzz(ramp = 0.2) {
+    const b = this.ionBuzz;
+    if (!b) return false;
+    this.ionBuzz = null;
+    const r = Math.max(0.005, Number(ramp) || 0.2);
+    try {
+      const now = this.ctx?.currentTime || 0;
+      for (const node of [b.env, b.shimmer]) {
+        const p = node?.gain;
+        if (!p) continue;
+        try { p.cancelScheduledValues?.(now); } catch (e) {}
+        if (p.setTargetAtTime) p.setTargetAtTime(0, now, r / 4);
+        else p.value = 0;
+      }
+    } catch (e) {}
+    setTimeout(() => {
+      for (const n of [b.osc1, b.osc2, b.lfo, b.noise, b.ringOsc]) {
+        try { n?.stop?.(); } catch (e) {}
+      }
+      for (const n of Object.values(b)) {
+        try { n?.disconnect?.(); } catch (e) {}
+      }
+    }, Math.round(r * 1000) + 40);
+    return true;
+  }
+
+  /**
+   * Surge thunder: sharp saturated crack, 6-12 staggered bandpass body bursts, brown-noise rumble
+   * (lowpass sweeping 400 -> 60 Hz, half-wave rectified) with two delayed low-passed copies, per-layer
+   * random pan and jitter, reverb send, plus ~12 crackles over 1.2 s.
+   *
+   * @param {number} [gain=1] - 0..1 overall level (1.0 hit, 0.35 near miss)
+   * @returns {boolean}
+   */
+  playIonSurgeThunder(gain = 1) {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+    const level = Math.max(0, Math.min(1, Number(gain) || 0));
+    if (level <= 0.001) return false;
+    try {
+      const bus = this.getIonStormBus();
+      if (!bus) return false;
+      const now = ctx.currentTime || 0;
+      const nodes = [];
+      let pending = 0;
+      const finish = () => {
+        pending -= 1;
+        if (pending <= 0) {
+          for (const n of nodes) { try { n.disconnect?.(); } catch (e) {} }
+        }
+      };
+      const master = ctx.createGain();
+      master.gain.value = level;
+      master.connect(bus.input);
+      nodes.push(master);
+
+      const route = (node, pan, send = 0.35) => {
+        let tail = node;
+        if (typeof ctx.createStereoPanner === 'function') {
+          const p = ctx.createStereoPanner();
+          p.pan.value = pan;
+          node.connect(p);
+          nodes.push(p);
+          tail = p;
+        }
+        tail.connect(master);
+        if (bus.reverb && send > 0) {
+          const s = ctx.createGain();
+          s.gain.value = send * level;
+          tail.connect(s);
+          s.connect(bus.reverb);
+          nodes.push(s);
+        }
+        nodes.push(node);
+      };
+      const shaper = (curveFn, drive) => {
+        if (typeof ctx.createWaveShaper !== 'function') return null;
+        const ws = ctx.createWaveShaper();
+        const curve = new Float32Array(1024);
+        for (let i = 0; i < 1024; i++) curve[i] = curveFn((i / 511.5 - 1) * drive);
+        ws.curve = curve;
+        nodes.push(ws);
+        return ws;
+      };
+      const addSource = (src) => {
+        pending += 1;
+        src.onended = finish;
+        nodes.push(src);
+      };
+      const jitter = () => (Math.random() - 0.5) * 0.06;
+      const rpan = () => (Math.random() * 2 - 1) * 0.6;
+
+      // Crack
+      {
+        const t0 = now + Math.max(0, jitter());
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer('white');
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 1500 + Math.random() * 1000;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0005, t0);
+        g.gain.linearRampToValueAtTime(0.8, t0 + 0.001);
+        g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.06 + Math.random() * 0.06);
+        src.connect(hp);
+        hp.connect(g);
+        const ws = shaper(Math.tanh, 3 + Math.random() * 2);
+        let tail = g;
+        if (ws) { g.connect(ws); tail = ws; }
+        nodes.push(hp, g);
+        route(tail, rpan());
+        addSource(src);
+        src.start(t0, Math.random() * 1.9);
+        src.stop(t0 + 0.12);
+      }
+
+      // Body: staggered bandpassed clap bursts
+      {
+        const count = 6 + Math.floor(Math.random() * 7);
+        let t = now + 0.02;
+        for (let i = 0; i < count; i++) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.getNoiseBuffer('white');
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = Math.random() * 1200 + 100;
+          bp.Q.value = 7 + Math.random() * 3;
+          const g = ctx.createGain();
+          const peak = 0.2 + Math.random() * 0.3;
+          g.gain.setValueAtTime(peak, t);
+          g.gain.exponentialRampToValueAtTime(0.0005, t + 0.12);
+          src.connect(bp);
+          bp.connect(g);
+          nodes.push(bp);
+          route(g, rpan());
+          addSource(src);
+          src.start(t, Math.random() * 1.9);
+          src.stop(t + 0.14);
+          t += 0.02 + Math.random() * 0.06;
+          if (t > now + 0.55) t = now + 0.55;
+        }
+      }
+
+      // Rumble and delayed copies
+      const rumble = (delay, lpStart, level2, dur) => {
+        const t0 = now + delay + Math.max(0, jitter());
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer('brown');
+        src.loop = true;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(lpStart, t0);
+        lp.frequency.exponentialRampToValueAtTime(60, t0 + Math.max(0.5, dur - 0.5));
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(level2, t0);
+        g.gain.linearRampToValueAtTime(0.0005, t0 + dur);
+        src.connect(lp);
+        const ws = shaper((x) => Math.max(x, 0), 1);
+        let tail = lp;
+        if (ws) { lp.connect(ws); tail = ws; }
+        tail.connect(g);
+        nodes.push(lp);
+        route(g, rpan(), 0.4);
+        addSource(src);
+        src.start(t0, Math.random() * 1.9);
+        src.stop(t0 + dur + 0.05);
+      };
+      rumble(0, 400, 1.0, 3.0);
+      rumble(0.15 + Math.random() * 0.25, 250, 0.5, 3.0);
+      rumble(0.6 + Math.random() * 0.4, 120, 0.3, 3.0);
+
+      // Crackle burst over 1.2 s
+      for (let i = 0; i < 12; i++) {
+        this.playIonCrackle(level * (0.5 + Math.random() * 0.5), rpan() * 1.3, (i / 12) * 1.2 + Math.random() * 0.05);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Derelict munitions explosion (~2.5 s): deep boom, sharp crack, brown rumble, sharp secondary
+   * pops from cooking-off ammunition and debris ticks. Routed through dest() so playAtVolume() scales it.
+   */
+  playDerelictExplosion() {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.dest(ctx);
+
+      // Boom
+      const boom = ctx.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(110, now);
+      boom.frequency.exponentialRampToValueAtTime(34, now + 1.2);
+      const boomGain = ctx.createGain();
+      boomGain.gain.setValueAtTime(0.7, now);
+      boomGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+      boom.connect(boomGain);
+      boomGain.connect(out);
+      boom.start(now);
+      boom.stop(now + 1.5);
+
+      // Crack
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.getNoiseBuffer('white');
+      const crackFilter = ctx.createBiquadFilter();
+      crackFilter.type = 'bandpass';
+      crackFilter.frequency.value = 2400;
+      crackFilter.Q.value = 0.8;
+      const crackGain = ctx.createGain();
+      crackGain.gain.setValueAtTime(0.5, now);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      crack.connect(crackFilter);
+      crackFilter.connect(crackGain);
+      crackGain.connect(out);
+      crack.start(now, Math.random() * 1.9);
+      crack.stop(now + 0.35);
+
+      // Rumble
+      const rum = ctx.createBufferSource();
+      rum.buffer = this.getNoiseBuffer('brown');
+      const rumFilter = ctx.createBiquadFilter();
+      rumFilter.type = 'lowpass';
+      rumFilter.frequency.setValueAtTime(420, now);
+      rumFilter.frequency.exponentialRampToValueAtTime(70, now + 2.4);
+      const rumGain = ctx.createGain();
+      rumGain.gain.setValueAtTime(0.55, now);
+      rumGain.gain.exponentialRampToValueAtTime(0.001, now + 2.5);
+      rum.connect(rumFilter);
+      rumFilter.connect(rumGain);
+      rumGain.connect(out);
+      rum.start(now, Math.random() * 1.9);
+      rum.stop(now + 2.55);
+
+      // Secondary ammunition pops and debris ticks
+      const popCount = 6;
+      for (let i = 0; i < popCount + 8; i++) {
+        const isPop = i < popCount;
+        const t = now + (isPop ? 0.12 + Math.random() * 1.7 : 0.6 + Math.random() * 1.8);
+        const src = ctx.createBufferSource();
+        src.buffer = this.getNoiseBuffer('white');
+        const f = ctx.createBiquadFilter();
+        f.type = isPop ? 'highpass' : 'bandpass';
+        f.frequency.value = isPop ? 1600 + Math.random() * 1200 : 1200 + Math.random() * 2500;
+        if (!isPop) f.Q.value = 4;
+        const g = ctx.createGain();
+        const peak = isPop ? 0.35 + Math.random() * 0.25 : 0.06 + Math.random() * 0.08;
+        const dur = isPop ? 0.05 + Math.random() * 0.05 : 0.012;
+        g.gain.setValueAtTime(peak, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        src.connect(f);
+        f.connect(g);
+        g.connect(out);
+        src.start(t, Math.random() * 1.9);
+        src.stop(t + dur + 0.02);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Engineer-only ion scramble klaxon: one two-tone blast (~0.4 s) per beat. The client pulses it ~1 Hz.
+   */
+  playIonScrambleKlaxon() {
+    if (this.muted) return false;
+    const ctx = this.initContext() || this.ctx;
+    if (!ctx) return false;
+    try {
+      this.stopIonScrambleKlaxon(true);
+      const now = ctx.currentTime || 0;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'square';
+      osc1.frequency.setValueAtTime(740, now);
+      osc1.frequency.setValueAtTime(520, now + 0.2);
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(988, now);
+      osc2.frequency.setValueAtTime(700, now + 0.2);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1800;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.2, now + 0.03);
+      gain.gain.setValueAtTime(0.2, now + 0.34);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.dest(ctx));
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.42);
+      osc2.stop(now + 0.42);
+      const handle = { osc1, osc2, filter, gain, timerId: null };
+      handle.timerId = setTimeout(() => {
+        if (this.ionKlaxonNodes === handle) this.ionKlaxonNodes = null;
+        for (const n of [osc1, osc2, filter, gain]) {
+          try { n.disconnect?.(); } catch (e) {}
+        }
+      }, 450);
+      this.ionKlaxonNodes = handle;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  stopIonScrambleKlaxon(immediate = false) {
+    const k = this.ionKlaxonNodes;
+    if (!k) return false;
+    this.ionKlaxonNodes = null;
+    if (k.timerId) clearTimeout(k.timerId);
+    try {
+      const now = this.ctx?.currentTime || 0;
+      if (k.gain?.gain?.setTargetAtTime) k.gain.gain.setTargetAtTime(0, now, immediate ? 0.005 : 0.02);
+      else if (k.gain?.gain) k.gain.gain.value = 0;
+    } catch (e) {}
+    setTimeout(() => {
+      for (const n of [k.osc1, k.osc2]) { try { n?.stop?.(); } catch (e) {} }
+      for (const n of [k.osc1, k.osc2, k.filter, k.gain]) { try { n?.disconnect?.(); } catch (e) {} }
+    }, immediate ? 15 : 60);
+    return true;
+  }
+
+  /**
+   * Returns the URL for a voice alert id, or null when the id is not a safe slug.
+   */
+  getVoiceAlertUrl(id) {
+    return typeof id === 'string' && /^[a-z0-9-]+$/.test(id) ? `/audio/voice/${id}.mp3` : null;
+  }
+
+  /**
+   * Loads and decodes a voice alert once (cached AudioBuffer). Falls back to a cached HTMLAudioElement
+   * when fetch / decodeAudioData is unavailable or fails. Headless-safe: resolves null.
+   */
+  preloadVoiceAlert(id) {
+    const url = this.getVoiceAlertUrl(id);
+    if (!url) return Promise.resolve(null);
+    if (!this._voiceBuffers) this._voiceBuffers = new Map();
+    if (this._voiceBuffers.has(id)) return this._voiceBuffers.get(id);
+    const ctx = this.ctx;
+    if (!ctx || typeof ctx.decodeAudioData !== 'function' || typeof fetch !== 'function') {
+      return Promise.resolve(null);
+    }
+    const p = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res || (res.ok === false)) throw new Error('voice fetch failed');
+        const data = await res.arrayBuffer();
+        const decoded = ctx.decodeAudioData(data);
+        const buffer = decoded && typeof decoded.then === 'function' ? await decoded : decoded;
+        return buffer || null;
+      } catch (e) {
+        this._voiceBuffers.delete(id);
+        return null;
+      }
+    })();
+    this._voiceBuffers.set(id, p);
+    return p;
+  }
+
+  /**
+   * Plays a spoken starship-computer alert (docs/voice-alerts.md): `/audio/voice/<id>.mp3`.
+   * Decoded once into a cached AudioBuffer and played at a fixed gain (0.9) straight to the output,
+   * bypassing SFX ducking buses. Falls back to a cached HTMLAudioElement. Never overlaps itself.
+   *
+   * @param {string} id - Alert id, e.g. 'ion-surge-imminent'
+   * @returns {boolean} true when playback started or was queued
+   */
+  playVoiceAlert(id) {
+    if (this.muted) return false;
+    const url = this.getVoiceAlertUrl(id);
+    if (!url) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+    if (!this._voicePlaying) this._voicePlaying = new Set();
+    if (this._voicePlaying.has(id)) return false;
+
+    const ctx = this.initContext() || this.ctx;
+    const playElement = () => {
+      if (typeof Audio !== 'function') return false;
+      try {
+        if (!this._voiceAudio) this._voiceAudio = new Map();
+        let el = this._voiceAudio.get(id);
+        if (!el) {
+          el = new Audio(url);
+          el.preload = 'auto';
+          this._voiceAudio.set(id, el);
+        }
+        el.volume = 0.9;
+        el.currentTime = 0;
+        this._voicePlaying.add(id);
+        el.onended = () => this._voicePlaying.delete(id);
+        const r = el.play();
+        if (r && typeof r.catch === 'function') r.catch(() => this._voicePlaying.delete(id));
+        return true;
+      } catch (e) {
+        this._voicePlaying.delete(id);
+        return false;
+      }
+    };
+
+    if (!ctx || typeof ctx.decodeAudioData !== 'function' || typeof fetch !== 'function') {
+      return playElement();
+    }
+
+    const requestedAt = Date.now();
+    this._voicePlaying.add(id);
+    this.preloadVoiceAlert(id).then((buffer) => {
+      if (!this._voicePlaying.has(id)) return;
+      const stale = Date.now() - requestedAt > 2500;
+      const gated = typeof this.battleEndedFn === 'function' && this.battleEndedFn();
+      if (!buffer || stale || gated || this.muted) {
+        this._voicePlaying.delete(id);
+        if (!buffer && !stale && !gated) playElement();
+        return;
+      }
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const g = ctx.createGain();
+        g.gain.value = 0.9;
+        src.connect(g);
+        g.connect(ctx.destination);
+        src.onended = () => {
+          this._voicePlaying.delete(id);
+          try { src.disconnect?.(); } catch (e) {}
+          try { g.disconnect?.(); } catch (e) {}
+        };
+        this._voiceSource = src;
+        src.start(ctx.currentTime || 0);
+      } catch (e) {
+        this._voicePlaying.delete(id);
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Stops all active continuous sound loops (railgun charge, claxxon, engine, warp charge, warp transit).
    */
   stopAllLoops() {
     this.stopRailgunCharge(true);
+    this.stopMainGunCharge(true);
+    this.stopReactorClaxxon(true);
+    this.stopIonSurgeBuzz(0.05);
+    this.stopIonScrambleKlaxon(true);
     if (typeof this.updateEngine === 'function') this.updateEngine(0);
     if (typeof this.updateWarpChargeSound === 'function') this.updateWarpChargeSound(false, 0);
     if (typeof this.stopWarpTravelSound === 'function') this.stopWarpTravelSound();
   }
+}
+
+export const MELTDOWN_PULSE_PERIOD_SEC = 1.0;
+
+/**
+ * User-facing uppercase display names keyed by internal station ID.
+ */
+export const STATION_DISPLAY_NAMES = Object.freeze({
+  helm: 'HELM',
+  weapons: 'GUNNERY',
+  engineer: 'ENGINEERING',
+});
+
+/**
+ * Formats an internal station ID ('helm' | 'weapons' | 'engineer') into its display name.
+ *
+ * @param {string} station
+ * @returns {string}
+ */
+export function formatStationName(station) {
+  const key = String(station || '').toLowerCase();
+  return STATION_DISPLAY_NAMES[key] || String(station || '').toUpperCase();
+}
+
+/**
+ * Resolves which bridge station owns the reactor meltdown claxxon audio.
+ * Precedence hierarchy: helm > weapons > engineer.
+ *
+ * @param {Array} players - Snapshot players list
+ * @param {string} team - Team ID ('alpha' or 'omega')
+ * @param {string|null} [fallbackStation=null] - Fallback station from ship.claxxonStation
+ * @returns {string|null}
+ */
+export function resolveClaxxonStation(players, team, fallbackStation = null) {
+  if (Array.isArray(players)) {
+    const crew = players.filter(p => p && !p.isSpectator && p.team === team && p.station);
+    if (crew.some(p => p.station === 'helm')) return 'helm';
+    if (crew.some(p => p.station === 'weapons')) return 'weapons';
+    if (crew.some(p => p.station === 'engineer')) return 'engineer';
+  }
+  return fallbackStation ?? null;
 }
 
 /**
@@ -877,18 +2807,40 @@ export class BroadsideClient {
     this.wsUrl = options.wsUrl || this.resolveWebSocketUrl();
     this.ws = null;
     this.connected = false;
+    this.snapshotDecoder = new SnapshotDeltaDecoder();
+    this._lastResyncAt = 0;
 
     this.playerId = null;
     this.player = null;
     this.team = 'alpha';
     this.station = 'helm';
 
+    // Station takeover consent state
+    this.pendingTakeover = null;
+    this.incomingTakeover = null;
+    this.pendingStationRequest = null;
+    this.pendingMatchAction = null;
+    this._outboundQueue = [];
+    this._noticeTimer = null;
+    this._countdownTimer = null;
+    this._wasSeated = false;
+
     this.sound = new SoundSynth();
+    this.sound.battleEndedFn = () => this._isBattleEndedOrReplay() || this._isOwnShipDestroyed();
+    this._ionSurgeHitUntil = 0;
+    this._ionBuzzOn = false;
+    this._ionKlaxonBeatAt = -Infinity;
+    this._lastNebulaStrikeCount = undefined;
 
     // Snapshot interpolation state
     this.lastSnapshot = null;
     this.currentSnapshot = null;
     this.lastSnapshotTime = 0;
+    // Server-tick timeline interpolation (live play) and a second instance for the 30Hz replay frames
+    this.interpolator = new SnapshotInterpolator();
+    this.replayInterpolator = new SnapshotInterpolator({ requirePlaying: false });
+    this._interpReplayMode = false;
+    this._lastReplayInterpFrame = undefined;
 
     // Controllers
     this.helm = null;
@@ -908,9 +2860,30 @@ export class BroadsideClient {
     this.replayCamera = { x: 0, y: 0, z: 0, zoom: 0.25 };
     this._replayCamInitialized = false;
 
+    // Reactor meltdown alert & claxxon beat state
+    this._lastMeltdownBeat = -1;
+    this._meltdownBeatTimeMs = null;
+    this._meltdownActive = false;
+
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       this.init();
     }
+  }
+
+  get myStation() {
+    return this.station;
+  }
+
+  set myStation(val) {
+    this.station = val;
+  }
+
+  get myTeam() {
+    return this.team;
+  }
+
+  set myTeam(val) {
+    this.team = val;
   }
 
   /**
@@ -1003,6 +2976,9 @@ export class BroadsideClient {
 
     // Initial station controller synchronization
     this.syncStationControllers();
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.toggle('engineer-mode', this.station === 'engineer');
+    }
 
     // Connect WebSocket
     this.connect();
@@ -1018,6 +2994,10 @@ export class BroadsideClient {
   connect() {
     if (typeof WebSocket === 'undefined') return;
 
+    this.snapshotDecoder.reset();
+    this.interpolator?.reset();
+    this.replayInterpolator?.reset();
+    this._lastReplayInterpFrame = undefined;
     try {
       this.ws = new WebSocket(this.wsUrl);
     } catch (e) {
@@ -1026,6 +3006,10 @@ export class BroadsideClient {
 
     this.ws.onopen = () => {
       this.connected = true;
+      const openState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1;
+      while (this._outboundQueue.length > 0 && this.ws && this.ws.readyState === openState) {
+        this.ws.send(this._outboundQueue.shift());
+      }
     };
 
     this.ws.onmessage = (event) => {
@@ -1039,6 +3023,9 @@ export class BroadsideClient {
 
     this.ws.onclose = () => {
       this.connected = false;
+      this._outboundQueue = [];
+      this.clearStationButtonPending();
+      this.clearMatchActionPending();
       // Reconnect after 1.5 seconds
       setTimeout(() => {
         if (this.running) this.connect();
@@ -1047,11 +3034,18 @@ export class BroadsideClient {
   }
 
   /**
-   * Sends JSON message payload over WebSocket.
+   * Sends JSON message payload over WebSocket, queuing messages sent while CONNECTING.
    */
   send(msg) {
-    if (this.ws && this.ws.readyState === (typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1)) {
+    if (!this.ws) return;
+    const openState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1;
+    const connectingState = typeof WebSocket !== 'undefined' ? WebSocket.CONNECTING : 0;
+    if (this.ws.readyState === openState) {
       this.ws.send(JSON.stringify(msg));
+    } else if (this.ws.readyState === connectingState) {
+      if (this._outboundQueue.length < 16) {
+        this._outboundQueue.push(JSON.stringify(msg));
+      }
     }
   }
 
@@ -1067,18 +3061,503 @@ export class BroadsideClient {
         this.player = msg.player;
         if (msg.player?.team) this.team = msg.player.team;
         if (msg.player?.station) this.switchStation(msg.player.station, false);
-        if (msg.snapshot) this.handleSnapshot(msg.snapshot);
+        if (msg.snapshot) {
+          this.snapshotDecoder.acceptWelcome(msg.snapshot);
+          this.handleSnapshot(msg.snapshot);
+        }
         break;
       }
 
       case 'snapshot': {
-        if (msg.snapshot) this.handleSnapshot(msg.snapshot);
+        if (!msg.snapshot) break;
+        const full = this.snapshotDecoder.apply(msg);
+        if (full) {
+          this.handleSnapshot(full);
+        } else {
+          const now = Date.now();
+          if (now - this._lastResyncAt >= 500) {
+            this._lastResyncAt = now;
+            this.send({ type: 'snapshot_resync' });
+          }
+        }
+        break;
+      }
+
+      case 'station_assigned': {
+        this.handleStationAssigned(msg);
+        break;
+      }
+
+      case 'takeover_request': {
+        this.showTakeoverPrompt(msg);
+        break;
+      }
+
+      case 'takeover_pending': {
+        this.showStationRequestPending(msg);
+        break;
+      }
+
+      case 'takeover_result': {
+        this.handleTakeoverResult(msg);
         break;
       }
 
       default:
         break;
     }
+  }
+
+  /**
+   * Returns this client's entry in the authoritative snapshot player list, or null.
+   */
+  getMyServerPlayer(snapshot = this.currentSnapshot) {
+    if (!this.playerId || !Array.isArray(snapshot?.players)) return null;
+    return snapshot.players.find((p) => p && p.id === this.playerId) || null;
+  }
+
+  /**
+   * True when the server confirms this client is connected, not a spectator, and holds no station.
+   */
+  isConfirmedUnseated(snapshot = this.currentSnapshot) {
+    const me = this.getMyServerPlayer(snapshot);
+    return Boolean(this.playerId && me && !me.isSpectator && !me.station);
+  }
+
+  /**
+   * Applies the diegetic sci-fi progress indicator (.btn-pending) to a button element
+   * without mutating textContent or removing child nodes.
+   */
+  setButtonPending(btn, label = 'WORKING...', options = {}) {
+    if (!btn) return false;
+    btn.classList?.add?.('btn-pending', 'is-pending');
+    if (options.waiting) {
+      btn.classList?.add?.('btn-pending-waiting');
+    } else {
+      btn.classList?.remove?.('btn-pending-waiting');
+    }
+    if (btn.dataset && typeof btn.dataset === 'object') {
+      btn.dataset.pendingLabel = label;
+    }
+    btn.setAttribute?.('data-pending-label', label);
+    btn.setAttribute?.('aria-busy', 'true');
+    btn.ariaBusy = 'true';
+    return true;
+  }
+
+  /**
+   * Clears the diegetic sci-fi progress indicator (.btn-pending) from a button element.
+   */
+  clearButtonPending(btn) {
+    if (!btn) return false;
+    btn.classList?.remove?.('btn-pending', 'is-pending', 'btn-pending-waiting');
+    if (btn.dataset && typeof btn.dataset === 'object' && 'pendingLabel' in btn.dataset) {
+      delete btn.dataset.pendingLabel;
+    }
+    btn.removeAttribute?.('data-pending-label');
+    btn.removeAttribute?.('aria-busy');
+    btn.ariaBusy = null;
+    return true;
+  }
+
+  /**
+   * Marks the station slot button (and optional top-bar tab / trigger button) as pending
+   * while awaiting server station assignment or crew takeover consent.
+   */
+  setStationButtonPending(team, station, label = 'ASSIGNING...', options = {}) {
+    this.clearStationButtonPending();
+    const buttons = [];
+    if (typeof document !== 'undefined') {
+      const slotBtns = document.querySelectorAll?.('.btn-station-slot') || [];
+      for (const btn of slotBtns) {
+        if (btn && btn.dataset?.team === team && btn.dataset?.station === station && !buttons.includes(btn)) {
+          buttons.push(btn);
+        }
+      }
+      if (options.includeTab || team === this.team) {
+        const tabBtn = document.getElementById?.(`btn-station-${station}`);
+        if (tabBtn && !buttons.includes(tabBtn)) {
+          buttons.push(tabBtn);
+        }
+      }
+    }
+    if (options.sourceBtn && !buttons.includes(options.sourceBtn)) {
+      buttons.push(options.sourceBtn);
+    }
+    for (const btn of buttons) {
+      this.setButtonPending(btn, label, options);
+    }
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 5000;
+    const timerId = setTimeout(() => {
+      this.clearStationButtonPending();
+    }, timeoutMs);
+    if (typeof timerId?.unref === 'function') timerId.unref();
+    this.pendingStationRequest = {
+      team,
+      station,
+      label,
+      waiting: Boolean(options.waiting),
+      buttons,
+      timerId,
+    };
+  }
+
+  /**
+   * Clears any active station button pending indicator and cancels its safety timeout.
+   */
+  clearStationButtonPending() {
+    if (this.pendingStationRequest) {
+      if (this.pendingStationRequest.timerId) {
+        clearTimeout(this.pendingStationRequest.timerId);
+      }
+      for (const btn of this.pendingStationRequest.buttons || []) {
+        this.clearButtonPending(btn);
+      }
+      this.pendingStationRequest = null;
+    }
+    if (typeof document !== 'undefined') {
+      const slotOrTabs = document.querySelectorAll?.('.btn-station-slot, .station-tab-btn') || [];
+      for (const btn of slotOrTabs) {
+        if (btn?.classList?.contains?.('btn-pending') || btn?.classList?.contains?.('is-pending')) {
+          this.clearButtonPending(btn);
+        }
+      }
+      const closeBtn = document.getElementById?.('btn-close-lobby');
+      if (closeBtn?.classList?.contains?.('btn-pending') || closeBtn?.classList?.contains?.('is-pending')) {
+        this.clearButtonPending(closeBtn);
+      }
+    }
+  }
+
+  /**
+   * Sends a match launch or restart command and activates the diegetic button progress indicator
+   * until the authoritative snapshot confirms the match is live.
+   */
+  triggerMatchAction(actionType, sourceBtn = null) {
+    const label = actionType === 'restart_match' ? 'RESTARTING...' : 'LAUNCHING...';
+    this.clearMatchActionPending();
+    const buttons = [];
+    if (sourceBtn) {
+      buttons.push(sourceBtn);
+    }
+    if (typeof document !== 'undefined') {
+      const bridgeLaunchBtn = document.getElementById?.('btn-bridge-launch');
+      if (bridgeLaunchBtn && !buttons.includes(bridgeLaunchBtn)) {
+        buttons.push(bridgeLaunchBtn);
+      }
+      if (actionType === 'restart_match') {
+        const rematchBtn = document.getElementById?.('btn-outcome-rematch');
+        if (rematchBtn && !buttons.includes(rematchBtn)) {
+          buttons.push(rematchBtn);
+        }
+        const restartBtn = document.getElementById?.('btn-restart-match');
+        if (restartBtn && !buttons.includes(restartBtn)) {
+          buttons.push(restartBtn);
+        }
+      } else {
+        const startBtn = document.getElementById?.('btn-start-match');
+        if (startBtn && !buttons.includes(startBtn)) {
+          buttons.push(startBtn);
+        }
+      }
+    }
+    for (const btn of buttons) {
+      this.setButtonPending(btn, label);
+    }
+    const timerId = setTimeout(() => {
+      this.clearMatchActionPending();
+    }, 5000);
+    if (typeof timerId?.unref === 'function') timerId.unref();
+    this.pendingMatchAction = {
+      type: actionType,
+      label,
+      prevState: this.currentSnapshot?.state ?? null,
+      prevTick: this.currentSnapshot?.tick ?? null,
+      prevSeed: this.currentSnapshot?.sector?.seed ?? null,
+      startedAt: Date.now(),
+      buttons,
+      timerId,
+    };
+    this.send({ type: actionType });
+    this.closeLobby();
+  }
+
+  /**
+   * Clears any active match launch/restart button pending indicator.
+   */
+  clearMatchActionPending() {
+    if (!this.pendingMatchAction) return;
+    if (this.pendingMatchAction.timerId) {
+      clearTimeout(this.pendingMatchAction.timerId);
+    }
+    for (const btn of this.pendingMatchAction.buttons || []) {
+      this.clearButtonPending(btn);
+    }
+    this.pendingMatchAction = null;
+  }
+
+  /**
+   * Requests a station. Server-confirmed once a playerId exists; local optimistic switch otherwise.
+   */
+  requestStation(team, station, options = {}) {
+    if (!['helm', 'weapons', 'engineer'].includes(station)) return;
+    let name;
+    if (typeof document !== 'undefined') {
+      const v = document.getElementById('player-name-input')?.value;
+      if (typeof v === 'string' && v.trim()) name = v.trim();
+    }
+    if (!this.playerId) {
+      this.team = team;
+      this.switchStation(station, false);
+      this.send({ type: 'join_station', team, station, name: name || 'Commander' });
+      this.closeLobby();
+      return;
+    }
+    this.setStationButtonPending(team, station, 'ASSIGNING...', options);
+    const msg = { type: 'join_station', team, station };
+    if (name) msg.name = name;
+    this.send(msg);
+  }
+
+  _setHidden(id, hidden) {
+    if (typeof document === 'undefined') return null;
+    const el = document.getElementById(id);
+    if (el?.classList) {
+      if (hidden) el.classList.add('hidden');
+      else el.classList.remove('hidden');
+    }
+    return el || null;
+  }
+
+  _setText(id, text) {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  _stationLabel(team, station) {
+    return `${String(team || '').toUpperCase()} ${formatStationName(station)}`.trim();
+  }
+
+  _stopCountdown() {
+    if (this._countdownTimer) {
+      clearInterval(this._countdownTimer);
+      this._countdownTimer = null;
+    }
+  }
+
+  _startCountdown() {
+    this._stopCountdown();
+    this.updateTakeoverCountdown();
+    if (typeof setInterval === 'function') {
+      this._countdownTimer = setInterval(() => this.updateTakeoverCountdown(), 250);
+      if (typeof this._countdownTimer?.unref === 'function') this._countdownTimer.unref();
+    }
+  }
+
+  updateTakeoverCountdown() {
+    const nowMs = Date.now();
+    if (this.incomingTakeover) {
+      const secs = Math.max(0, Math.ceil((this.incomingTakeover.expiresAt - nowMs) / 1000));
+      this._setText('takeover-prompt-countdown', `Auto-decline in ${secs}s`);
+    }
+    if (this.pendingTakeover) {
+      const secs = Math.max(0, Math.ceil((this.pendingTakeover.expiresAt - nowMs) / 1000));
+      const p = this.pendingTakeover;
+      this._setText(
+        'station-request-text',
+        `Waiting for ${p.occupantName || 'player'} to accept ${this._stationLabel(p.team, p.station)}... (${secs}s)`
+      );
+    }
+    if (!this.incomingTakeover && !this.pendingTakeover) this._stopCountdown();
+  }
+
+  /**
+   * Shows a short-lived informational notice in the request banner.
+   */
+  showNotice(text) {
+    if (typeof document === 'undefined') return;
+    this._setText('station-request-text', text);
+    this._setHidden('btn-station-request-cancel', true);
+    this._setHidden('station-request-banner', false);
+    if (this._noticeTimer) clearTimeout(this._noticeTimer);
+    this._noticeTimer = setTimeout(() => {
+      this._noticeTimer = null;
+      if (!this.pendingTakeover) this._setHidden('station-request-banner', true);
+    }, 5000);
+    if (typeof this._noticeTimer?.unref === 'function') this._noticeTimer.unref();
+  }
+
+  showTakeoverPrompt(msg) {
+    this.incomingTakeover = {
+      requestId: msg.requestId,
+      expiresAt: Date.now() + (Number(msg.expiresInMs) || 15000),
+    };
+    const target = this._stationLabel(msg.team, msg.station);
+    let text = `${msg.requesterName || 'A player'} wants your station (${target}). `;
+    if (msg.ifAccepted) {
+      text += `Accepting moves you to ${this._stationLabel(msg.ifAccepted.team, msg.ifAccepted.station)}.`;
+    } else {
+      text += 'Accepting returns you to the drydock.';
+    }
+    this._setText('takeover-prompt-text', text);
+    this._setHidden('takeover-prompt', false);
+    this._startCountdown();
+  }
+
+  hideTakeoverPrompt() {
+    this.incomingTakeover = null;
+    this._setHidden('takeover-prompt', true);
+    if (!this.pendingTakeover) this._stopCountdown();
+  }
+
+  respondToTakeover(accept) {
+    const inc = this.incomingTakeover;
+    if (inc) this.send({ type: 'station_takeover_response', requestId: inc.requestId, accept: Boolean(accept) });
+    this.hideTakeoverPrompt();
+  }
+
+  showStationRequestPending(msg) {
+    const expiresInMs = Number(msg.expiresInMs) || 15000;
+    this.pendingTakeover = {
+      requestId: msg.requestId,
+      occupantName: msg.occupantName,
+      team: msg.team,
+      station: msg.station,
+      expiresAt: Date.now() + expiresInMs,
+    };
+    const prevCloseBtn = this.pendingStationRequest?.buttons?.find((b) => b?.id === 'btn-close-lobby') || null;
+    this.setStationButtonPending(msg.team, msg.station, 'AWAITING CREW...', {
+      waiting: true,
+      includeTab: msg.team === this.team,
+      sourceBtn: prevCloseBtn,
+      timeoutMs: expiresInMs + 1000,
+    });
+    this._setHidden('btn-station-request-cancel', false);
+    this._setHidden('station-request-banner', false);
+    this._startCountdown();
+  }
+
+  cancelStationRequest() {
+    this.clearStationButtonPending();
+    if (!this.pendingTakeover) return;
+    this.send({ type: 'station_takeover_cancel', requestId: this.pendingTakeover.requestId });
+  }
+
+  handleStationAssigned(msg) {
+    this.clearStationButtonPending();
+    if (msg.station) {
+      this.team = msg.team || this.team;
+      if (this.player) {
+        this.player.team = this.team;
+        this.player.station = msg.station;
+      }
+      const me = this.getMyServerPlayer(this.currentSnapshot);
+      if (me) {
+        me.team = this.team;
+        me.station = msg.station;
+      }
+      this._wasSeated = true;
+      this.switchStation(msg.station, false);
+      // Force: the latest snapshot predates this assignment and still lists us as unseated.
+      this.closeLobby({ force: true });
+      if (msg.byName) {
+        this.showNotice(
+          `${msg.byName} took your station. You are now at ${this._stationLabel(msg.team, msg.station)}.`
+        );
+      }
+    } else {
+      if (this.player) {
+        this.player.station = null;
+      }
+      const me = this.getMyServerPlayer(this.currentSnapshot);
+      if (me) {
+        me.station = null;
+      }
+      this._wasSeated = false;
+      this.openLobby();
+      if (msg.byName) {
+        this.showNotice(`${msg.byName} took your station. You have been returned to the drydock.`);
+      }
+    }
+  }
+
+  handleTakeoverResult(msg) {
+    if (this.incomingTakeover && (!msg.requestId || this.incomingTakeover.requestId === msg.requestId)) {
+      this.hideTakeoverPrompt();
+    }
+    const wasMine = this.pendingTakeover && (!msg.requestId || this.pendingTakeover.requestId === msg.requestId);
+    const matchesPendingBtn =
+      this.pendingStationRequest &&
+      (!msg.team || this.pendingStationRequest.team === msg.team) &&
+      (!msg.station || this.pendingStationRequest.station === msg.station);
+    if (wasMine) {
+      const occ = this.pendingTakeover.occupantName || 'The player';
+      this.pendingTakeover = null;
+      this.clearStationButtonPending();
+      if (!this.incomingTakeover) this._stopCountdown();
+      const target = this._stationLabel(msg.team, msg.station);
+      let text = null;
+      switch (msg.result) {
+        case 'declined': text = `${occ} declined your request for ${target}.`; break;
+        case 'expired': text = `${occ} did not respond. Request for ${target} expired.`; break;
+        case 'cancelled':
+          // 'replaced' means this client just asked for a different station; no notice needed.
+          if (msg.reason !== 'replaced') {
+            text = msg.reason ? `Request cancelled: ${msg.reason}` : `Request for ${target} cancelled.`;
+          }
+          break;
+        case 'busy': text = `${target} has another request pending.`; break;
+        default: break;
+      }
+      if (text) this.showNotice(text);
+      else this._setHidden('station-request-banner', true);
+    } else if (msg.result === 'busy') {
+      this.clearStationButtonPending();
+      this.showNotice(`${this._stationLabel(msg.team, msg.station)} has another request pending.`);
+    } else if (matchesPendingBtn && msg.reason !== 'replaced') {
+      this.clearStationButtonPending();
+    }
+  }
+
+  /**
+   * Adopts the server-authoritative seat for this client.
+   */
+  reconcileServerSeat(snapshot) {
+    const me = this.getMyServerPlayer(snapshot);
+    if (!me || me.isSpectator) return;
+    if (me.station) {
+      if (['helm', 'weapons', 'engineer'].includes(me.station) && (me.station !== this.station || (me.team && me.team !== this.team))) {
+        if (me.team) this.team = me.team;
+        this.switchStation(me.station, false);
+      }
+      if (
+        this.pendingStationRequest &&
+        !this.pendingTakeover &&
+        me.station === this.pendingStationRequest.station &&
+        (!me.team || me.team === this.pendingStationRequest.team)
+      ) {
+        this.clearStationButtonPending();
+        this.closeLobby({ force: true });
+      }
+      this._wasSeated = true;
+    } else {
+      if (this._wasSeated && !snapshot?.replayActive) this.openLobby();
+      this._wasSeated = false;
+    }
+  }
+
+  /**
+   * Returns true while the Drydock / Lobby modal overlay is open.
+   */
+  _isLobbyOpen() {
+    if (typeof document === 'undefined') return false;
+    const lobbyEl = document.getElementById('lobby-overlay');
+    return Boolean(
+      lobbyEl &&
+      ((typeof lobbyEl.classList?.contains === 'function' && lobbyEl.classList.contains('active')) ||
+        lobbyEl.style?.display === 'flex')
+    );
   }
 
   /**
@@ -1095,14 +3574,18 @@ export class BroadsideClient {
     if (btnOpenLobby) {
       btnOpenLobby.classList.add('active');
     }
+    if (this.currentSnapshot) {
+      this.updateLobbyUI(this.currentSnapshot);
+    }
     this.syncStationControllers();
   }
 
   /**
    * Closes the Drydock / Lobby modal overlay.
    */
-  closeLobby() {
+  closeLobby(options = {}) {
     if (typeof document === 'undefined') return;
+    if (!options?.force && this.isConfirmedUnseated()) return;
     const lobbyOverlay = document.getElementById('lobby-overlay');
     const btnOpenLobby = document.getElementById('btn-open-lobby');
     if (lobbyOverlay) {
@@ -1148,8 +3631,15 @@ export class BroadsideClient {
    * Returns false when snapshot is null or match state is 'lobby'.
    */
   _isBattleEndedOrReplay(snapshot = this.currentSnapshot) {
-    if (this._isOutcomeOverlayVisible()) return true;
-    return Boolean(snapshot?.replayActive || snapshot?.state === 'gameover' || snapshot?.state === 'game_over' || snapshot?.state === 'restarting');
+    if (this._isOutcomeOverlayVisible()) {
+      if (this._meltdownActive) this.updateReactorMeltdownUI(null);
+      return true;
+    }
+    const isEnded = Boolean(snapshot?.replayActive || snapshot?.state === 'gameover' || snapshot?.state === 'game_over' || snapshot?.state === 'restarting');
+    if (isEnded && this._meltdownActive) {
+      this.updateReactorMeltdownUI(snapshot);
+    }
+    return isEnded;
   }
 
   /**
@@ -1191,7 +3681,7 @@ export class BroadsideClient {
       }
     }
 
-    if (lobbyOpen || !this.station || battleEnded || shipDestroyed) {
+    if (lobbyOpen || !this.station || battleEnded || shipDestroyed || this.isConfirmedUnseated(snapshot)) {
       this.helm?.setActive(false);
       this.weapons?.setActive(false);
       this.engineer?.setActive(false);
@@ -1232,18 +3722,7 @@ export class BroadsideClient {
       this._lastReplayFrameIndex = rf.frameIndex;
     }
 
-    let sector = snapshot.sector;
-    if (sector && Array.isArray(sector.asteroids) && Array.isArray(rf.destroyedAsteroidIds)) {
-      const destroyedSet = new Set(rf.destroyedAsteroidIds);
-      sector = {
-        ...sector,
-        asteroids: sector.asteroids.map((ast) => {
-          const isDestroyed = destroyedSet.has(ast.id);
-          if (Boolean(ast.destroyed) === isDestroyed) return ast;
-          return { ...ast, destroyed: isDestroyed };
-        }),
-      };
-    }
+    const sector = applyReplayFrameToSector(snapshot.sector, rf, { stickyDestroyed: false });
 
     const replayShips = {};
     if (rf.ships) {
@@ -1339,7 +3818,7 @@ export class BroadsideClient {
 
     if (isReplay && !this._wasReplayActive) {
       if (typeof this.closeLobby === 'function') {
-        this.closeLobby();
+        this.closeLobby({ force: true });
       }
       this._lastReplayFrameIndex = -1;
       this._lastReplayAudioFrameIndex = -1;
@@ -1389,7 +3868,7 @@ export class BroadsideClient {
     const titleEl = document.getElementById('battle-outcome-title');
     const subtitleEl = document.getElementById('battle-outcome-subtitle');
 
-    if (snapshot.winner) {
+    if (snapshot.winner === 'alpha' || snapshot.winner === 'omega') {
       const isWinner = this.team === snapshot.winner;
       overlay.classList.add(isWinner ? 'outcome-victorious' : 'outcome-destroyed');
       if (titleEl) {
@@ -1400,13 +3879,18 @@ export class BroadsideClient {
           subtitleEl.textContent = 'HOSTILE VESSEL ELIMINATED — SECTOR CONTROL SECURED';
         } else {
           const enemyShipName = snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'UNS HYPERION';
-          subtitleEl.textContent = `CATASTROPHIC HULL COLLAPSE — DESTROYED BY ${enemyShipName}`;
+          const myShip = snapshot?.ships?.[this.team];
+          if (myShip?.reactorMeltdown?.exploded) {
+            subtitleEl.textContent = 'CATASTROPHIC HULL COLLAPSE — REACTOR CORE MELTDOWN';
+          } else {
+            subtitleEl.textContent = `CATASTROPHIC HULL COLLAPSE — DESTROYED BY ${enemyShipName}`;
+          }
         }
       }
     } else {
       overlay.classList.add('outcome-draw');
       if (titleEl) {
-        titleEl.textContent = 'Draw';
+        titleEl.textContent = 'Tie';
       }
       if (subtitleEl) {
         subtitleEl.textContent = 'MUTUAL DESTRUCTION — NO COMBAT SURVIVORS';
@@ -1487,6 +3971,62 @@ export class BroadsideClient {
   }
 
   /**
+   * Updates the all-crew black hole wormhole transit banner. Shows the remaining transit time while
+   * the own ship is in wormhole transit, then flashes an ejection readout for 2.5s after exit.
+   * Ejection is detected from `wormhole.transitCount` increasing between snapshots.
+   *
+   * @param {object} [myShip] - Own ship snapshot
+   * @param {string} [gamePhase='playing'] - Current game phase ('playing'|'lobby'|'gameover'|'replay')
+   * @param {number} [now=Date.now()] - Current time in ms (injectable for tests)
+   */
+  updateWormholeUI(myShip, gamePhase = 'playing', now = Date.now()) {
+    if (typeof document === 'undefined') return;
+
+    const bannerEl = document.getElementById('wormhole-transit-banner');
+    const bannerTextEl = document.getElementById('wormhole-banner-text');
+
+    const wh = myShip?.wormhole;
+    const isPlaying = gamePhase === 'playing' && !myShip?.destroyed;
+
+    const count = Number(wh?.transitCount ?? 0);
+    if (this._wormholeCount !== undefined && count > this._wormholeCount && isPlaying) {
+      const vel = myShip?.vel || {};
+      const fallbackSpeed = Math.hypot(vel.x || 0, vel.y || 0, vel.z || 0);
+      this._wormholeEjectUntil = now + 2500;
+      this._wormholeEjectSpeed = Number(wh?.exitSpeed) > 0 ? Number(wh.exitSpeed) : fallbackSpeed;
+    }
+    this._wormholeCount = count;
+
+    if (!bannerEl) return;
+
+    if (!isPlaying) {
+      this._wormholeEjectUntil = 0;
+      bannerEl.classList.add('hidden');
+      return;
+    }
+
+    if (wh?.state === 'transit') {
+      const duration = Number(wh.duration) || 2.4;
+      const remaining = Math.max(0, duration - (Number(wh.timer) || 0));
+      this._wormholeEjectUntil = 0;
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.remove('wormhole-banner-ejected');
+      if (bannerTextEl) {
+        bannerTextEl.textContent = `WORMHOLE TRANSIT — EXIT IN ${remaining.toFixed(1)}s`;
+      }
+    } else if (this._wormholeEjectUntil && now < this._wormholeEjectUntil) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.add('wormhole-banner-ejected');
+      if (bannerTextEl) {
+        bannerTextEl.textContent = `EJECTED — ${Math.round(this._wormholeEjectSpeed || 0)} M/S`;
+      }
+    } else {
+      this._wormholeEjectUntil = 0;
+      bannerEl.classList.add('hidden');
+    }
+  }
+
+  /**
    * Updates all-crew Hyperspace HUD status banner and external optics blackout overlay.
    *
    * @param {object} [myShip] - Own ship snapshot
@@ -1500,6 +4040,7 @@ export class BroadsideClient {
     const blackoutEl = document.getElementById('hyperspace-blackout-overlay');
     const blackoutBar = document.getElementById('hyperspace-blackout-bar');
     const blackoutTimers = document.getElementById('hyperspace-blackout-timers');
+    const blackoutTitle = document.getElementById('hyperspace-blackout-title');
 
     const hs = myShip?.hyperspace;
     const isPlaying = gamePhase === 'playing';
@@ -1523,7 +4064,13 @@ export class BroadsideClient {
         const stage1 = hs.stage1Sec || 4.0;
         const total = hs.rebootDuration || 7.0;
         if (bannerTextEl) {
-          if (t < stage1) {
+          if (hs.rebootCause === 'ion_surge') {
+            if (t < stage1) {
+              bannerTextEl.textContent = `ION SURGE REBOOT — ENGINES ONLINE IN ${(stage1 - t).toFixed(1)}s`;
+            } else {
+              bannerTextEl.textContent = `ION SURGE REBOOT — FULL SYSTEMS IN ${(total - t).toFixed(1)}s`;
+            }
+          } else if (t < stage1) {
             bannerTextEl.textContent = `HYPERSPACE EXIT — SHIP REBOOTING (VIEWS/ENGINES ${(stage1 - t).toFixed(1)}s · ALL ${(total - t).toFixed(1)}s)`;
           } else {
             bannerTextEl.textContent = `VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (${(total - t).toFixed(1)}s)`;
@@ -1539,6 +4086,12 @@ export class BroadsideClient {
       if (showBlackout) {
         blackoutEl.classList.remove('hidden');
         const t = hs.rebootTimer ?? 0;
+        const isIon = hs.rebootCause === 'ion_surge';
+        if (blackoutTitle) {
+          blackoutTitle.textContent = isIon
+            ? 'ION SURGE — EXTERNAL OPTICS OFFLINE — SHIP REBOOTING'
+            : 'EXTERNAL OPTICS OFFLINE — SHIP REBOOTING';
+        }
         const pct = Math.max(0, Math.min(100, (t / 4.0) * 100));
         if (blackoutBar) {
           blackoutBar.style.width = `${pct.toFixed(1)}%`;
@@ -1550,6 +4103,152 @@ export class BroadsideClient {
         blackoutEl.classList.add('hidden');
       }
     }
+  }
+
+  /**
+   * Updates the ion surge banner: countdown while this ship is inside a charging nebula, then a
+   * 2.5 s post-hit notice after an ion_surge that affected this ship.
+   *
+   * @param {object} [myShip] - Own ship snapshot
+   * @param {string} [gamePhase='playing']
+   * @param {number} [now=Date.now()] - Current time in ms (injectable for tests)
+   */
+  updateIonSurgeUI(myShip, gamePhase = 'playing', now = Date.now()) {
+    if (typeof document === 'undefined') return;
+    const bannerEl = document.getElementById('ion-surge-banner');
+    const textEl = document.getElementById('ion-surge-banner-text');
+    const isPlaying = gamePhase === 'playing' && Boolean(myShip) && !myShip.destroyed;
+    if (!isPlaying) this._ionSurgeHitUntil = 0;
+    if (!bannerEl) return;
+
+    const warning = isPlaying ? myShip.ionSurgeWarning : null;
+    if (isPlaying && this._ionSurgeHitUntil && now < this._ionSurgeHitUntil) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.add('ion-surge-banner-hit');
+      if (textEl) textEl.textContent = 'ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING';
+    } else if (warning) {
+      this._ionSurgeHitUntil = 0;
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.remove('ion-surge-banner-hit');
+      const t = Math.max(0, Number(warning.timeToSurge) || 0);
+      if (textEl) textEl.textContent = `ION SURGE IMMINENT — ${t.toFixed(1)}s`;
+    } else {
+      this._ionSurgeHitUntil = 0;
+      bannerEl.classList.add('hidden');
+      bannerEl.classList.remove('ion-surge-banner-hit');
+    }
+  }
+
+  /**
+   * Handles live (non-replay) ion events that drive HUD and voice state.
+   * `ion_surge` starts the post-hit banner for affected ships; `ion_surge_warning` plays the spoken
+   * alert only at the station the server picked (`voiceStation`) for this client's own ship.
+   */
+  handleIonLiveEvent(ev, now = Date.now()) {
+    if (!ev) return;
+    if (ev.type === 'ion_surge') {
+      if (Array.isArray(ev.affectedShipIds) && ev.affectedShipIds.includes(this.team)) {
+        this._ionSurgeHitUntil = now + 2500;
+      }
+    } else if (ev.type === 'ion_surge_warning') {
+      if (ev.shipId !== this.team) return;
+      if (!this.station || ev.voiceStation !== this.station) return;
+      if (this.isConfirmedUnseated?.()) return;
+      this.sound?.playVoiceAlert?.('ion-surge-imminent');
+    }
+  }
+
+  /**
+   * Starts/stops the ion warning buzz and the engineer scramble klaxon from own-ship state.
+   * Both are silent outside live play, after destruction, and during battle end / replay.
+   */
+  updateIonAudio(myShip, snapshot, nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    if (!this.sound) return;
+    const live = Boolean(
+      snapshot?.state === 'playing' && !snapshot?.replayActive && myShip && !myShip.destroyed &&
+      !(myShip.hullHp !== undefined && myShip.hullHp <= 0) && !this._isBattleEndedOrReplay(snapshot)
+    );
+
+    const warning = live ? myShip.ionSurgeWarning : null;
+    if (warning) {
+      if (!this._ionBuzzOn) {
+        this._ionBuzzOn = Boolean(this.sound.startIonSurgeBuzz?.(warning.timeToSurge));
+      }
+    } else if (this._ionBuzzOn) {
+      this._ionBuzzOn = false;
+      this.sound.stopIonSurgeBuzz?.();
+    }
+
+    const alert = myShip?.ionScrambleAlert;
+    const alertOn = live && this.station === 'engineer' && !this.isConfirmedUnseated?.(snapshot) &&
+      Boolean(alert) && Number(alert.remaining) > 0;
+    if (alertOn) {
+      const last = this._ionKlaxonBeatAt ?? -Infinity;
+      if (nowMs - last >= 1000) {
+        this._ionKlaxonBeatAt = nowMs;
+        this.sound.playIonScrambleKlaxon?.();
+      }
+    } else {
+      this._ionKlaxonBeatAt = -Infinity;
+      this.sound.stopIonScrambleKlaxon?.(true);
+    }
+  }
+
+  /**
+   * Plays one crackle per new renderer lightning strike in a nebula this ship is inside, or within
+   * 1.5 radii of (full volume inside, fading to silence at 1.5 r). Reads the renderer's
+   * `recentNebulaStrikes` ring buffer using the monotonic `nebulaBoltStrikes` counter, so buffer
+   * wrap-around never replays old strikes. Live play only.
+   */
+  driveIonCrackles(snapshot = this.currentSnapshot) {
+    const r = this.renderer;
+    if (!r || !this.sound) return 0;
+    const count = Number(r.nebulaBoltStrikes) || 0;
+    const last = this._lastNebulaStrikeCount;
+    this._lastNebulaStrikeCount = count;
+    if (last === undefined || last === null) return 0;
+    const fresh = count - last;
+    if (fresh <= 0) return 0;
+
+    const ship = snapshot?.ships?.[this.team];
+    const live = Boolean(
+      snapshot?.state === 'playing' && !snapshot?.replayActive && ship && !ship.destroyed &&
+      !(ship.hullHp !== undefined && ship.hullHp <= 0) && !this._isBattleEndedOrReplay(snapshot)
+    );
+    const ring = Array.isArray(r.recentNebulaStrikes) ? r.recentNebulaStrikes : [];
+    if (!live || !ship?.pos || ring.length === 0) return 0;
+    const nebulae = snapshot?.sector?.ionNebulae || [];
+
+    let played = 0;
+    const strikes = ring.slice(-Math.min(fresh, ring.length));
+    for (const strike of strikes) {
+      const neb = nebulae.find((n) => n.id === strike.nebulaId);
+      if (!neb?.pos || !(neb.radius > 0)) continue;
+      const dx = neb.pos.x - ship.pos.x;
+      const dy = neb.pos.y - ship.pos.y;
+      const dz = (neb.pos.z || 0) - (ship.pos.z || 0);
+      const d = Math.hypot(dx, dy, dz);
+      let factor = 1;
+      if (d > neb.radius) factor = 1 - (d - neb.radius) / (0.5 * neb.radius);
+      if (factor <= 0) continue;
+      let pan = (Math.random() * 2 - 1) * 0.8;
+      if (d > 0.2 * neb.radius) {
+        const a = ship.angle || 0;
+        pan = Math.max(-0.8, Math.min(0.8, ((dx * Math.sin(a) - dy * Math.cos(a)) / Math.hypot(dx, dy)) * 0.8));
+        if (!Number.isFinite(pan)) pan = 0;
+      }
+      const intensity = Math.max(0.05, Math.min(1, Number(strike.intensity) || 0.5)) * factor;
+      if (this.sound.playIonCrackle?.(intensity, pan)) played++;
+    }
+    return played;
+  }
+
+  /**
+   * Position of this client's ship in a snapshot (live or replay frame), or null.
+   */
+  _getMyShipPos(snapshot = this.currentSnapshot) {
+    const ships = (snapshot?.replayActive && snapshot?.replayFrame?.ships) ? snapshot.replayFrame.ships : snapshot?.ships;
+    return ships?.[this.team]?.pos || null;
   }
 
   /**
@@ -1580,6 +4279,117 @@ export class BroadsideClient {
   }
 
   /**
+   * Determines whether this client instance is the designated crew member
+   * to play the reactor meltdown claxxon horn audio.
+   * Priority: helm > weapons > engineer.
+   *
+   * @param {object} snapshot
+   * @returns {boolean}
+   */
+  shouldPlayReactorClaxxon(snapshot) {
+    if (!snapshot || snapshot.state !== 'playing' || snapshot.replayActive || !this.myStation || !this.myTeam) {
+      return false;
+    }
+    const myShip = snapshot.ships?.[this.myTeam];
+    if (!myShip || myShip.destroyed || (myShip.hullHp !== undefined && myShip.hullHp <= 0) || !myShip.reactorMeltdown?.inDanger) {
+      return false;
+    }
+    const owner = resolveClaxxonStation(snapshot.players, this.myTeam, myShip.claxxonStation);
+    return owner === this.myStation;
+  }
+
+  /**
+   * Updates reactor meltdown alert banner, full-screen red pulsing border,
+   * and triggers the station-routed claxxon audio on beat boundaries.
+   *
+   * @param {object} snapshot
+   * @param {number} [nowMs]
+   */
+  updateReactorMeltdownUI(snapshot, nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    const myShip = snapshot?.ships?.[this.myTeam];
+    const inDanger = Boolean(
+      snapshot?.state === 'playing' &&
+      !snapshot?.replayActive &&
+      myShip &&
+      !myShip.destroyed &&
+      (myShip.hullHp === undefined || myShip.hullHp > 0) &&
+      myShip.reactorMeltdown?.inDanger === true
+    );
+
+    const borderEl = typeof document !== 'undefined' ? document.getElementById('reactor-meltdown-border') : null;
+    const bannerEl = typeof document !== 'undefined' ? document.getElementById('reactor-meltdown-banner') : null;
+    const bannerTextEl = typeof document !== 'undefined' ? document.getElementById('reactor-meltdown-banner-text') : null;
+
+    if (!inDanger) {
+      if (borderEl) {
+        borderEl.classList.add('hidden');
+        borderEl.classList.remove('active');
+        borderEl.style.setProperty('--meltdown-pulse', '0');
+      }
+      if (bannerEl) {
+        bannerEl.classList.add('hidden');
+        bannerEl.classList.remove('active');
+      }
+      this._lastMeltdownBeat = -1;
+      this._meltdownBeatTimeMs = null;
+      this._meltdownActive = false;
+      this.sound?.stopReactorClaxxon?.();
+      return;
+    }
+
+    if (borderEl) {
+      borderEl.classList.remove('hidden');
+      borderEl.classList.add('active');
+    }
+    if (bannerEl) {
+      bannerEl.classList.remove('hidden');
+      bannerEl.classList.add('active');
+    }
+
+    const meltdown = myShip.reactorMeltdown;
+    const remStr = Math.max(0, meltdown.remaining ?? 10).toFixed(1);
+    if (bannerTextEl) {
+      bannerTextEl.textContent = `REACTOR COOLING LOST — MELTDOWN IN ${remStr}s`;
+    }
+
+    const timerVal = Math.max(0, meltdown.timer || 0);
+    const beatIdx = Math.floor(timerVal / MELTDOWN_PULSE_PERIOD_SEC);
+
+    if (beatIdx !== this._lastMeltdownBeat) {
+      this._lastMeltdownBeat = beatIdx;
+      this._meltdownBeatTimeMs = nowMs;
+      this._meltdownActive = true;
+      if (borderEl) {
+        borderEl.style.setProperty('--meltdown-pulse', '1.000');
+      }
+      if (this.shouldPlayReactorClaxxon(snapshot)) {
+        this.sound?.playReactorClaxxon?.();
+      } else {
+        this.sound?.stopReactorClaxxon?.();
+      }
+    } else if (!this.shouldPlayReactorClaxxon(snapshot)) {
+      this.sound?.stopReactorClaxxon?.();
+    }
+  }
+
+  /**
+   * Modulates the --meltdown-pulse CSS property on #reactor-meltdown-border
+   * smoothly across the 1.0-second beat cycle in the 60FPS animation loop.
+   *
+   * @param {number} [nowMs]
+   */
+  updateReactorMeltdownPulse(nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    if (!this._meltdownActive) return;
+    const elapsedSec = Math.max(0, (nowMs - (this._meltdownBeatTimeMs ?? nowMs)) / 1000);
+    const phase = (elapsedSec % MELTDOWN_PULSE_PERIOD_SEC) / MELTDOWN_PULSE_PERIOD_SEC;
+    const pulse = Math.exp(-phase * 4.0);
+    const borderEl = typeof document !== 'undefined' ? document.getElementById('reactor-meltdown-border') : null;
+    if (borderEl) {
+      borderEl.style.setProperty('--meltdown-pulse', pulse.toFixed(3));
+    }
+  }
+
+  /**
    * Updates pre-game bridge standby banner text and actions.
    */
   updatePreGameBanner(snapshot) {
@@ -1599,7 +4409,7 @@ export class BroadsideClient {
       banner.classList.remove('hidden');
       if (textEl) {
         const shipName = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
-        textEl.textContent = `PRE-FLIGHT STATION CHECK — ${shipName} [${this.station.toUpperCase()}] READY`;
+        textEl.textContent = `PRE-FLIGHT STATION CHECK — ${shipName} [${formatStationName(this.station)}] READY`;
       }
       if (launchBtn) {
         launchBtn.textContent = 'LAUNCH MATCH';
@@ -1609,8 +4419,12 @@ export class BroadsideClient {
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
       banner.classList.remove('hidden');
       if (textEl) {
-        const winnerName = snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'UNS HYPERION';
-        textEl.textContent = `MATCH COMPLETE — ${winnerName} VICTORY`;
+        if (snapshot.winner === 'alpha' || snapshot.winner === 'omega') {
+          const winnerName = snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'UNS HYPERION';
+          textEl.textContent = `MATCH COMPLETE — ${winnerName} VICTORY`;
+        } else {
+          textEl.textContent = 'MATCH COMPLETE — TIE';
+        }
       }
       if (launchBtn) {
         launchBtn.textContent = 'START NEW MATCH';
@@ -1633,7 +4447,22 @@ export class BroadsideClient {
       hyperspace_exit: 'playWarpExitBoom',
       hyperspace_reboot_stage1: 'playRebootStage1',
       hyperspace_reboot_complete: 'playRebootComplete',
+      wormhole_enter: 'playWormholeEnter',
+      wormhole_exit: 'playWormholeExit',
+      killing_blow: 'playShipExplosion',
     };
+    if (this.playIonOrDerelictEventSound(ev)) return;
+
+    // Wave Motion Gun: full volume for every crew of both ships, live and in replay.
+    if (ev.mainGun === true && (ev.type === 'railgun_fired' || ev.type === 'railgun_hit')) {
+      if (ev.type === 'railgun_fired') {
+        if (ev.shipId === this.team) this.sound.stopMainGunCharge?.(true);
+        this.sound.playMainGunFire?.();
+      } else {
+        this.sound.playMainGunImpact?.();
+      }
+      return;
+    }
     const method = players[ev.type];
     if (!method || typeof this.sound[method] !== 'function') return;
 
@@ -1647,6 +4476,55 @@ export class BroadsideClient {
   }
 
   /**
+   * Sounds for ion surge thunder and derelict events. Returns true when the event type was handled
+   * (even if silenced by distance).
+   *
+   * - ion_surge: thunder at gain 1.0 when this ship was hit, 0.35 within 3 radii of the nebula, else silent.
+   * - derelict_destroyed: explosion, full within 600 m fading to 0.3 at 2500 m.
+   * - derelict_hit: reduced-gain impact; derelict_explosion_hit: impact when it hit this ship.
+   */
+  playIonOrDerelictEventSound(ev) {
+    const sound = this.sound;
+    if (!ev || !sound) return false;
+    const pos = this._getMyShipPos();
+    const dist = (p) => (pos && p ? Math.hypot((p.x || 0) - pos.x, (p.y || 0) - pos.y, (p.z || 0) - (pos.z || 0)) : null);
+
+    if (ev.type === 'ion_surge') {
+      let gain = 0;
+      if (Array.isArray(ev.affectedShipIds) && ev.affectedShipIds.includes(this.team)) {
+        gain = 1.0;
+      } else {
+        const d = dist(ev.pos);
+        if (d !== null && ev.radius > 0 && d <= 3 * ev.radius) gain = 0.35;
+      }
+      if (gain > 0) sound.playIonSurgeThunder?.(gain);
+      return true;
+    }
+    if (ev.type === 'derelict_destroyed') {
+      const d = dist(ev.pos);
+      let vol = 1.0;
+      if (d !== null && d > 600) vol = Math.max(0.3, 1 - 0.7 * Math.min(1, (d - 600) / 1900));
+      if (typeof sound.playAtVolume === 'function') {
+        sound.playAtVolume(vol, () => sound.playDerelictExplosion?.());
+      } else {
+        sound.playDerelictExplosion?.();
+      }
+      return true;
+    }
+    if (ev.type === 'derelict_hit' || ev.type === 'derelict_explosion_hit') {
+      if (ev.type === 'derelict_explosion_hit' && ev.targetId !== this.team) return true;
+      const vol = ev.type === 'derelict_hit' ? 0.4 : 1.0;
+      if (typeof sound.playAtVolume === 'function') {
+        sound.playAtVolume(vol, () => sound.playFlakDetonation?.());
+      } else {
+        sound.playFlakDetonation?.();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Drives the continuous main-engine rumble from the player's own ship throttle.
    * Silent during replay, lobby, game over, or when the ship is destroyed.
    */
@@ -1654,17 +4532,38 @@ export class BroadsideClient {
     if (!this.sound || typeof this.sound.updateEngine !== 'function') return;
     const ship = snapshot?.ships?.[this.team];
     const live = snapshot?.state === 'playing' && !snapshot?.replayActive && ship && !ship.destroyed;
-    const throttle = live ? (ship.mainDrive?.throttle || 0) : 0;
+    const md = ship?.mainDrive;
+    const mdActive = Boolean(
+      live &&
+      md &&
+      md.isFiring !== false &&
+      md.powered !== false &&
+      (md.health === undefined || md.health > 0) &&
+      (ship.powerMap?.main_drive === undefined || ship.powerMap.main_drive > 0) &&
+      ship.wormhole?.state !== 'transit'
+    );
+    const throttle = mdActive ? (md.throttle || 0) : 0;
     this.sound.updateEngine(throttle);
   }
 
   /**
    * Ingests 30Hz snapshot and dispatches telemetry to HUD and station consoles.
    */
+  /** Merge sector.asteroidMotion into a copy of the snapshot (snapshots are read-only); same object when none. */
+  withLiveAsteroidMotion(snapshot) {
+    if (!snapshot?.sector) return snapshot;
+    // During replay the replay frame supplies asteroid motion; the live overlay would be wrong for past frames.
+    if (snapshot.replayActive && snapshot.replayFrame) return snapshot;
+    const sector = applyAsteroidMotion(snapshot.sector);
+    return sector === snapshot.sector ? snapshot : { ...snapshot, sector };
+  }
+
   handleSnapshot(snapshot) {
+    snapshot = this.withLiveAsteroidMotion(snapshot);
     this.lastSnapshot = this.currentSnapshot;
     this.currentSnapshot = snapshot;
     this.lastSnapshotTime = performance.now();
+    this.interpolator.push(snapshot, undefined, this.lastSnapshotTime);
 
     // 1. Update Replay mode transition & banner
     this.updateReplayBanner(snapshot);
@@ -1679,7 +4578,10 @@ export class BroadsideClient {
         }
       }
     } else if (snapshot.state === 'playing' && snapshot.events && snapshot.events.length > 0) {
-      for (const ev of snapshot.events) this.playWeaponEventSound(ev);
+      for (const ev of snapshot.events) {
+        this.playWeaponEventSound(ev);
+        this.handleIonLiveEvent(ev);
+      }
     }
 
     // 2b. Engine rumble for own ship, audible to every crew station
@@ -1693,6 +4595,27 @@ export class BroadsideClient {
       if (!live) {
         this.sound.stopRailgunCharge?.();
       }
+      // Dreadnought: the main gun charge has its own whine; suppress the generic railgun charge hum.
+      const isMainGunShip = Boolean(myShip && (myShip.hullClass === 'dreadnought' || myShip.weapons?.mainGun?.fixed));
+      this.sound.mainGunShip = isMainGunShip;
+      // Stays on through full charge (the ready tone) until the gun fires or charging is cancelled.
+      const mainGunCharged = (myShip?.weapons?.chargeProgress ?? 0) >= 1.0;
+      const mainGunPowered = (myShip?.powerMap?.weapons_railgun ?? 1) > 0 || mainGunCharged;
+      const mainGunCharging = Boolean(
+        live &&
+        isMainGunShip &&
+        myShip.weaponsOnline !== false &&
+        myShip.weapons?.charging &&
+        (myShip.weapons?.railgunHealth ?? 100) > 0 &&
+        mainGunPowered
+      );
+      if (mainGunCharging) {
+        if (!this._wasMainGunCharging && !this.sound.mainGunCharge) this.sound.startMainGunCharge?.();
+        this.sound.updateMainGunCharge?.(myShip.weapons?.chargeProgress ?? 0);
+      } else if (this.sound.mainGunCharge) {
+        this.sound.stopMainGunCharge?.();
+      }
+      this._wasMainGunCharging = mainGunCharging;
       const hs = myShip?.hyperspace;
       const isCharging = Boolean(live && hs?.state === 'charging');
       if (typeof this.sound.updateWarpChargeSound === 'function') {
@@ -1723,11 +4646,30 @@ export class BroadsideClient {
     }
 
     // 4. Update UI and controllers
-    this.updateLobbyUI(snapshot);
+    if (this.pendingMatchAction && snapshot?.state === 'playing' && !snapshot?.replayActive) {
+      const p = this.pendingMatchAction;
+      const transitionedToPlaying = p.prevState !== 'playing';
+      const restartedWhilePlaying =
+        p.prevState === 'playing' &&
+        (p.prevTick === null ||
+          (typeof snapshot.tick === 'number' && (snapshot.tick <= p.prevTick || snapshot.tick <= 20)) ||
+          (snapshot.sector?.seed !== undefined && snapshot.sector?.seed !== p.prevSeed));
+      if (transitionedToPlaying || restartedWhilePlaying) {
+        this.clearMatchActionPending();
+      }
+    }
+    if (this._isLobbyOpen()) {
+      this.updateLobbyUI(snapshot);
+    }
     this.updatePreGameBanner(snapshot);
     this.updateHyperspaceUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
+    this.updateWormholeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateDampeningFieldUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
+    this.updateIonSurgeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
+    this.updateIonAudio(myShip, snapshot);
     this.updateBattleOutcomeOverlay(snapshot);
+    this.updateReactorMeltdownUI(snapshot);
+    this.reconcileServerSeat(snapshot);
     this.syncStationControllers(snapshot);
   }
 
@@ -1788,8 +4730,13 @@ export class BroadsideClient {
       if (btn) {
         btn.addEventListener('click', (e) => {
           e.preventDefault();
-          this.switchStation(st, true);
-          this.closeLobby();
+          if (this.playerId) {
+            this.requestStation(this.team, st, { sourceBtn: btn, includeTab: true });
+            btn.blur?.();
+          } else {
+            this.switchStation(st, true);
+            this.closeLobby();
+          }
         });
       }
     }
@@ -1808,7 +4755,36 @@ export class BroadsideClient {
     if (btnCloseLobby) {
       btnCloseLobby.addEventListener('click', (e) => {
         e.preventDefault();
-        this.closeLobby();
+        if (this.isConfirmedUnseated()) {
+          this.requestStation(this.team, this.station, { sourceBtn: btnCloseLobby, includeTab: true });
+        } else {
+          this.closeLobby();
+        }
+      });
+    }
+
+    const btnTakeoverAccept = document.getElementById('btn-takeover-accept');
+    if (btnTakeoverAccept) {
+      btnTakeoverAccept.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        this.respondToTakeover(true);
+        btnTakeoverAccept.blur?.();
+      });
+    }
+    const btnTakeoverDecline = document.getElementById('btn-takeover-decline');
+    if (btnTakeoverDecline) {
+      btnTakeoverDecline.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        this.respondToTakeover(false);
+        btnTakeoverDecline.blur?.();
+      });
+    }
+    const btnRequestCancel = document.getElementById('btn-station-request-cancel');
+    if (btnRequestCancel) {
+      btnRequestCancel.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        this.cancelStationRequest();
+        btnRequestCancel.blur?.();
       });
     }
 
@@ -1829,8 +4805,7 @@ export class BroadsideClient {
           this.currentSnapshot?.state === 'gameover' || this.currentSnapshot?.state === 'game_over'
             ? 'restart_match'
             : 'start_match';
-        this.send({ type: actionType });
-        this.closeLobby();
+        this.triggerMatchAction(actionType, btnBridgeLaunch);
       });
     }
 
@@ -1841,20 +4816,8 @@ export class BroadsideClient {
         e.preventDefault();
         const team = btn.dataset.team;
         const station = btn.dataset.station;
-        const nameInput = document.getElementById('player-name-input');
-        const name = nameInput?.value?.trim() || 'Commander';
-
-        this.team = team;
-        this.switchStation(station, false);
-
-        this.send({
-          type: 'join_station',
-          team,
-          station,
-          name,
-        });
-
-        this.closeLobby();
+        this.requestStation(team, station, { sourceBtn: btn });
+        btn.blur?.();
       });
     });
 
@@ -1876,16 +4839,14 @@ export class BroadsideClient {
     const btnStartMatch = document.getElementById('btn-start-match');
     if (btnStartMatch) {
       btnStartMatch.addEventListener('click', () => {
-        this.send({ type: 'start_match' });
-        this.closeLobby();
+        this.triggerMatchAction('start_match', btnStartMatch);
       });
     }
 
     const btnRestartMatch = document.getElementById('btn-restart-match');
     if (btnRestartMatch) {
       btnRestartMatch.addEventListener('click', () => {
-        this.send({ type: 'restart_match' });
-        this.closeLobby();
+        this.triggerMatchAction('restart_match', btnRestartMatch);
       });
     }
 
@@ -1894,8 +4855,7 @@ export class BroadsideClient {
     if (btnOutcomeRematch) {
       btnOutcomeRematch.addEventListener('click', (e) => {
         e.preventDefault();
-        this.send({ type: 'restart_match' });
-        this.closeLobby();
+        this.triggerMatchAction('restart_match', btnOutcomeRematch);
       });
     }
 
@@ -1941,9 +4901,19 @@ export class BroadsideClient {
   switchStation(newStation, notifyServer = true) {
     if (!['helm', 'weapons', 'engineer'].includes(newStation)) return;
     this.station = newStation;
+    if (newStation !== 'engineer') this.sound?.stopIonScrambleKlaxon?.(true);
 
     // Update switcher tabs and console visibility if DOM is present
     if (typeof document !== 'undefined') {
+      document.body?.classList?.toggle('engineer-mode', newStation === 'engineer');
+      if (newStation === 'engineer') {
+        const indEl = document.getElementById('enemy-edge-indicator');
+        if (indEl) {
+          indEl.classList.add('hidden');
+          indEl.style.display = 'none';
+        }
+        this._enemyEdgeHidden = true;
+      }
       ['helm', 'weapons', 'engineer'].forEach((st) => {
         const tab = document.getElementById(`btn-station-${st}`);
         if (tab) {
@@ -1957,6 +4927,10 @@ export class BroadsideClient {
           else consoleEl.classList.remove('active');
         }
       });
+    }
+
+    if (newStation !== 'weapons') {
+      this.weapons?.clearTargetingOverlay?.();
     }
 
     if (notifyServer) {
@@ -1995,12 +4969,31 @@ export class BroadsideClient {
       // Render interpolated space canvas
       if (this.renderer && this.currentSnapshot) {
         if (this.currentSnapshot.replayActive && this.currentSnapshot.replayFrame) {
-          const renderSnap = this.buildReplayRenderSnapshot(this.currentSnapshot);
+          if (!this._wasReplayActive && (this.activeStation || this.station) === 'engineer') {
+            this.renderer?.resize();
+          }
+          this._wasReplayActive = true;
+          if (!this._interpReplayMode) {
+            this._interpReplayMode = true;
+            this.interpolator.reset();
+            this.replayInterpolator.reset();
+            this._lastReplayInterpFrame = undefined;
+          }
+          const builtSnap = this.buildReplayRenderSnapshot(this.currentSnapshot);
+          const rfNow = this.currentSnapshot.replayFrame;
+          const frameKey = rfNow.frameIndex !== undefined ? rfNow.frameIndex : rfNow.tick;
+          if (frameKey !== this._lastReplayInterpFrame) {
+            this._lastReplayInterpFrame = frameKey;
+            const replayTick = rfNow.frameIndex !== undefined ? rfNow.frameIndex * 2 : rfNow.tick;
+            this.replayInterpolator.push(builtSnap, replayTick, now);
+          }
+          const renderSnap = this.replayInterpolator.apply(builtSnap, now);
           this.updateReplayCamera(renderSnap, dt);
 
-          if (typeof document !== 'undefined') {
+          if (typeof document !== 'undefined' && !this._enemyEdgeHidden) {
             const indEl = document.getElementById('enemy-edge-indicator');
             if (indEl) indEl.classList.add('hidden');
+            this._enemyEdgeHidden = true;
           }
 
           this.renderer.render(renderSnap, {
@@ -2013,110 +5006,142 @@ export class BroadsideClient {
             leadReticle: null,
             pipSlots: undefined,
           });
+          this.weapons?.clearTargetingOverlay?.();
         } else {
-          const myShip = this.currentSnapshot.ships?.[this.team];
-          const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
-          const enemyShip = this.currentSnapshot.ships?.[enemyTeam];
-
-          if (myShip?.pos) {
-            this.camera.x = myShip.pos.x;
-            this.camera.y = myShip.pos.y;
-            this.camera.z = myShip.pos.z || 0;
+          this._wasReplayActive = false;
+          if (this._interpReplayMode) {
+            this._interpReplayMode = false;
+            this.interpolator.reset();
+            this.replayInterpolator.reset();
+            this._lastReplayInterpFrame = undefined;
           }
+          const currentStation = this.activeStation || this.station;
+          if (currentStation !== 'engineer') {
+            const renderSnap = this.interpolator.apply(this.currentSnapshot, now);
+            const myShip = renderSnap.ships?.[this.team];
+            const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
+            const enemyShip = renderSnap.ships?.[enemyTeam];
 
-          // Advance helm throttle ramping & controls step
-          if (this.station === 'helm' && this.helm) {
-            this.helm.step(dt);
-          }
-
-          // Sync weapons context and update free-look orientation
-          if (this.weapons) {
-            this.weapons.renderer = this.renderer;
-            this.weapons.latestSnapshot = this.currentSnapshot;
-            this.weapons.myTeam = this.team;
-            if (this.station === 'weapons') {
-              this.weapons.updateGunnerView(dt, myShip);
+            if (myShip?.pos) {
+              this.camera.x = myShip.pos.x;
+              this.camera.y = myShip.pos.y;
+              this.camera.z = myShip.pos.z || 0;
             }
-          }
 
-          // Render Helm Sector Radar mini-map
-          if (this.station === 'helm' && typeof document !== 'undefined') {
-            const miniCanvas = document.getElementById('helm-minimap-canvas');
-            if (miniCanvas) {
-              SpaceRenderer.renderArenaMiniMap(miniCanvas, this.currentSnapshot, this.team);
+            // Advance helm throttle ramping & controls step
+            if (this.station === 'helm' && this.helm) {
+              this.helm.step(dt);
             }
-          }
 
-          // Render Enemy Edge Indicator
-          const sensorsOffline = myShip?.sensorsOnline === false || !myShip?.targetAvailable || enemyShip?.hyperspace?.state === 'jumping' || myShip?.hyperspace?.state === 'jumping';
-          if (this.station === 'helm' && typeof this.renderer.projectEnemyToViewportEdge === 'function' && typeof document !== 'undefined') {
-            const viewportRect = this.renderer.canvas?.getBoundingClientRect
-              ? this.renderer.canvas.getBoundingClientRect()
-              : { width: this.renderer.width, height: this.renderer.height };
-            const edgeInfo = !sensorsOffline ? this.renderer.projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) : null;
-            const indEl = document.getElementById('enemy-edge-indicator');
-            const lobbyEl = document.getElementById('lobby-overlay');
-            const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList.contains('active') || lobbyEl.style.display === 'flex'));
+            // Sync weapons context and update free-look orientation
+            if (this.weapons) {
+              this.weapons.renderer = this.renderer;
+              this.weapons.latestSnapshot = this.currentSnapshot;
+              this.weapons.myTeam = this.team;
+              if (this.station === 'weapons') {
+                this.weapons.updateGunnerView(dt, myShip, enemyShip);
+              }
+            }
 
-            if (indEl) {
-              if (!lobbyOpen && !sensorsOffline && edgeInfo?.visible && !edgeInfo.inFrustum) {
-                indEl.classList.remove('hidden');
-                indEl.style.display = '';
-                indEl.style.left = `${edgeInfo.screenX}px`;
-                indEl.style.top = `${edgeInfo.screenY}px`;
-                const arrowEl = indEl.querySelector('.edge-arrow-icon') || indEl;
-                arrowEl.style.transform = `rotate(${edgeInfo.arrowAngleRad + Math.PI / 2}rad)`;
-                const distEl = document.getElementById('enemy-edge-dist');
-                if (distEl) {
-                  distEl.textContent = `${Math.round(edgeInfo.distanceMeters || 0)}m`;
+            // Render Helm Sector Radar mini-map
+            if (this.station === 'helm' && typeof document !== 'undefined') {
+              const miniCanvas = document.getElementById('helm-minimap-canvas');
+              if (miniCanvas) {
+                SpaceRenderer.renderArenaMiniMap(miniCanvas, this.currentSnapshot, this.team);
+              }
+            }
+
+            // Render Enemy Edge Indicator
+            const sensorsOffline = myShip?.sensorsOnline === false || !myShip?.targetAvailable || enemyShip?.hyperspace?.state === 'jumping' || myShip?.hyperspace?.state === 'jumping';
+            if (this.station === 'helm' && typeof this.renderer.projectEnemyToViewportEdge === 'function' && typeof document !== 'undefined') {
+              const viewportRect = this.renderer.canvas?.getBoundingClientRect
+                ? this.renderer.canvas.getBoundingClientRect()
+                : { width: this.renderer.width, height: this.renderer.height };
+              const edgeInfo = !sensorsOffline ? this.renderer.projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) : null;
+              const indEl = document.getElementById('enemy-edge-indicator');
+              const lobbyEl = document.getElementById('lobby-overlay');
+              const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList.contains('active') || lobbyEl.style.display === 'flex'));
+
+              if (indEl) {
+                if (!lobbyOpen && !sensorsOffline && edgeInfo?.visible && !edgeInfo.inFrustum) {
+                  indEl.classList.remove('hidden');
+                  indEl.style.display = '';
+                  indEl.style.left = `${edgeInfo.screenX}px`;
+                  indEl.style.top = `${edgeInfo.screenY}px`;
+                  const arrowEl = indEl.querySelector('.edge-arrow-icon') || indEl;
+                  arrowEl.style.transform = `rotate(${edgeInfo.arrowAngleRad + Math.PI / 2}rad)`;
+                  const distEl = document.getElementById('enemy-edge-dist');
+                  if (distEl) {
+                    distEl.textContent = `${Math.round(edgeInfo.distanceMeters || 0)}m`;
+                  }
+                  this._enemyEdgeHidden = false;
+                } else if (!this._enemyEdgeHidden) {
+                  indEl.classList.add('hidden');
+                  indEl.style.display = 'none';
+                  this._enemyEdgeHidden = true;
                 }
-              } else {
+              }
+            } else if (typeof document !== 'undefined' && !this._enemyEdgeHidden) {
+              const indEl = document.getElementById('enemy-edge-indicator');
+              if (indEl) {
                 indEl.classList.add('hidden');
                 indEl.style.display = 'none';
               }
+              this._enemyEdgeHidden = true;
             }
+
+            const cameraMode = currentStation === 'helm'
+              ? 'helm_pov'
+              : (currentStation === 'weapons'
+                  ? 'weapons_pov'
+                  : 'spectator');
+            let pipSlots = undefined;
+            if (this.station === 'helm' && typeof document !== 'undefined') {
+              pipSlots = [
+                { el: document.querySelector('.pip-slot[data-pip="dorsal"]'), view: 'dorsal' },
+                { el: document.querySelector('.pip-slot[data-pip="side"]'), view: 'side' },
+                { el: document.querySelector('.pip-slot[data-pip="stern"]'), view: 'stern' },
+              ].filter((s) => s.el);
+            }
+            const gunnerWorldAngle = this.weapons ? this.weapons.getGunnerWorldAngle(myShip) : (myShip?.angle || 0);
+            const pitchOffset = this.weapons?.gunnerPitchOffset || 0;
+            const weaponsZoom = this.weapons?.weaponsZoom ?? 1.0;
+            const leadReticle = this.weapons ? this.weapons.getLeadReticle() : null;
+
+            this.renderer.render(renderSnap, {
+              cameraPos: this.camera,
+              zoom: this.camera.zoom || 1.0,
+              myShipTeam: this.team,
+              cameraMode,
+              pipSlots,
+              gunnerWorldAngle,
+              pitchOffset,
+              weaponsZoom,
+              showLeadReticle: this.station === 'weapons' || Boolean(leadReticle),
+              leadReticle,
+            });
+            const battleEnded = this._isBattleEndedOrReplay(this.currentSnapshot);
+            if (currentStation === 'weapons' && this.weapons && !battleEnded) {
+              this.weapons.updateTargetingOverlay?.(dt, renderSnap);
+            } else {
+              this.weapons?.clearTargetingOverlay?.();
+            }
+            this.driveIonCrackles(this.currentSnapshot);
           } else if (typeof document !== 'undefined') {
-            const indEl = document.getElementById('enemy-edge-indicator');
-            if (indEl) {
-              indEl.classList.add('hidden');
-              indEl.style.display = 'none';
+            this.weapons?.clearTargetingOverlay?.();
+            if (!this._enemyEdgeHidden) {
+              const indEl = document.getElementById('enemy-edge-indicator');
+              if (indEl) {
+                indEl.classList.add('hidden');
+                indEl.style.display = 'none';
+              }
+              this._enemyEdgeHidden = true;
             }
           }
-
-          const currentStation = this.activeStation || this.station;
-          const cameraMode = currentStation === 'helm'
-            ? 'helm_pov'
-            : (currentStation === 'weapons'
-                ? 'weapons_pov'
-                : (currentStation === 'engineer' ? 'engineer_pov' : 'spectator'));
-          let pipSlots = undefined;
-          if (this.station === 'helm' && typeof document !== 'undefined') {
-            pipSlots = [
-              { el: document.querySelector('.pip-slot[data-pip="dorsal"]'), view: 'dorsal' },
-              { el: document.querySelector('.pip-slot[data-pip="side"]'), view: 'side' },
-              { el: document.querySelector('.pip-slot[data-pip="stern"]'), view: 'stern' },
-            ].filter((s) => s.el);
-          }
-          const gunnerWorldAngle = this.weapons ? this.weapons.getGunnerWorldAngle(myShip) : (myShip?.angle || 0);
-          const pitchOffset = this.weapons?.gunnerPitchOffset || 0;
-          const weaponsZoom = this.weapons?.weaponsZoom ?? 1.0;
-          const leadReticle = this.weapons ? this.weapons.getLeadReticle() : null;
-
-          this.renderer.render(this.currentSnapshot, {
-            cameraPos: this.camera,
-            zoom: this.camera.zoom || 1.0,
-            myShipTeam: this.team,
-            cameraMode,
-            pipSlots,
-            gunnerWorldAngle,
-            pitchOffset,
-            weaponsZoom,
-            showLeadReticle: this.station === 'weapons' || Boolean(leadReticle),
-            leadReticle,
-          });
         }
       }
 
+      this.updateReactorMeltdownPulse(now);
       requestAnimationFrame(loop);
     };
 
@@ -2130,8 +5155,18 @@ export class BroadsideClient {
    */
   destroy() {
     this.running = false;
+    this._stopCountdown();
+    this.clearStationButtonPending();
+    this.clearMatchActionPending();
+    this._outboundQueue = [];
+    if (this._noticeTimer) {
+      clearTimeout(this._noticeTimer);
+      this._noticeTimer = null;
+    }
+    this.updateReactorMeltdownUI(null);
     if (typeof document !== 'undefined') {
       document.body?.classList?.remove('replay-mode');
+      document.body?.classList?.remove('engineer-mode');
     }
     if (this.ws) {
       try { this.ws.close(); } catch (e) {}

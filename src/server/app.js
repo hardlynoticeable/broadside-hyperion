@@ -3,7 +3,9 @@
  *
  * Serves static client console assets, /spectate broadcast screen, /api/health endpoint,
  * coordinates low-latency WebSocket messaging, and runs the 60Hz simulation loop
- * with 30Hz state snapshot broadcasting to PC, tablet, and TV clients.
+ * with 30Hz state snapshot broadcasting to PC, tablet, and TV clients. Snapshots are sent as
+ * deltas against each client's last acknowledged seq (full on connect/resync), and clients with
+ * a backed-up socket buffer are skipped and resynced with a full snapshot once they drain.
  */
 
 import express from 'express';
@@ -16,6 +18,8 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GameRoom } from './game-room.js';
 import { ensureTlsCredentials } from './tls.js';
+import { createFixedStepLoop } from './fixed-step-loop.js';
+import { createSnapshotDeltaEncoder } from './snapshot-delta.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -152,9 +156,23 @@ export function createAppServer(options = {}) {
   // WebSocket Server
   const wss = new WebSocketServer({ server });
 
+  // playerId -> ws, used to deliver per-player room messages (station takeover consent)
+  const socketsByPlayer = new Map();
+  const flushPlayerMessages = () => {
+    for (const { playerId, msg } of room.drainPlayerMessages()) {
+      const target = socketsByPlayer.get(playerId);
+      if (target && target.readyState === WebSocket.OPEN) {
+        target.send(JSON.stringify(msg));
+      }
+    }
+  };
+
   wss.on('connection', (ws, req) => {
     const playerId = 'player_' + Math.random().toString(36).slice(2, 9);
     ws.playerId = playerId;
+    ws.snapshotSeq = null;
+    ws.needsFullSnapshot = false;
+    socketsByPlayer.set(playerId, ws);
 
     const isSpectator = Boolean(typeof req?.url === 'string' && req.url.includes('role=spectator'));
     const defaultName = (isSpectator ? 'Spectator_' : 'Crew_') + playerId.slice(-4);
@@ -169,14 +187,18 @@ export function createAppServer(options = {}) {
         playerId,
         player,
         musicOwnerId: room.musicOwnerId,
-        snapshot: room.getSnapshot(),
+        snapshot: room.getSnapshot({ drainEvents: false }),
       }));
     }
 
     ws.on('message', (data) => {
       try {
         const msg = JSON.parse(data.toString());
+        if (msg && msg.type === 'snapshot_resync') {
+          ws.needsFullSnapshot = true;
+        }
         room.handleClientMessage(ws.playerId, msg);
+        flushPlayerMessages();
         if (msg.type === 'register_spectator' || msg.type === 'claim_music') {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({
@@ -193,34 +215,78 @@ export function createAppServer(options = {}) {
 
     ws.on('close', () => {
       room.removePlayer(ws.playerId);
+      socketsByPlayer.delete(ws.playerId);
+      flushPlayerMessages();
     });
   });
 
-  // 60Hz Authoritative Simulation Loop (16.67ms)
-  let loopInterval = null;
+  // Delta snapshot broadcast with per-client backpressure (see snapshot-delta.js)
+  const snapshotEncoder = createSnapshotDeltaEncoder();
+  const maxSnapshotBufferedBytes = options.maxSnapshotBufferedBytes ?? 256 * 1024;
+  const broadcastStats = {
+    broadcasts: 0,
+    fullSent: 0,
+    deltaSent: 0,
+    skipped: 0,
+    lastDeltaBytes: 0,
+    lastFullBytes: 0,
+  };
+
+  const broadcastSnapshot = () => {
+    if (wss.clients.size === 0) return;
+    broadcastStats.broadcasts++;
+    const encoded = snapshotEncoder.encode(room.getSnapshot());
+    for (const client of wss.clients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      if (client.bufferedAmount > maxSnapshotBufferedBytes) {
+        // Slow client: skip this frame and force a full resync once it drains
+        client.snapshotSeq = null;
+        broadcastStats.skipped++;
+        continue;
+      }
+      if (!client.needsFullSnapshot && client.snapshotSeq != null && client.snapshotSeq === encoded.baseSeq) {
+        client.send(encoded.deltaJson);
+        broadcastStats.deltaSent++;
+        broadcastStats.lastDeltaBytes = encoded.deltaJson.length;
+      } else {
+        const fullJson = encoded.getFullJson();
+        client.send(fullJson);
+        broadcastStats.fullSent++;
+        broadcastStats.lastFullBytes = fullJson.length;
+      }
+      client.snapshotSeq = encoded.seq;
+      client.needsFullSnapshot = false;
+    }
+  };
+
+  const getBroadcastStats = () => ({ ...broadcastStats });
+
+  // 60Hz Authoritative Simulation Loop on real elapsed time (see fixed-step-loop.js)
+  let simLoop = null;
   let tickCounter = 0;
+  let broadcastDue = false;
 
   const startLoop = () => {
-    if (loopInterval) return;
-    loopInterval = setInterval(() => {
-      room.step(1 / 60);
-      tickCounter++;
+    if (simLoop) return;
+    simLoop = createFixedStepLoop({
+      onTick() {
+        room.step(1 / 60);
+        flushPlayerMessages();
+        tickCounter++;
 
-      // Broadcast snapshot at 30Hz (every 2 simulation ticks)
-      if (tickCounter % 2 === 0) {
-        if (wss.clients.size > 0) {
-          const snapshotPayload = JSON.stringify({
-            type: 'snapshot',
-            snapshot: room.getSnapshot(),
-          });
-          for (const client of wss.clients) {
-            if (client.readyState === WebSocket.OPEN) {
-              client.send(snapshotPayload);
-            }
-          }
+        // Snapshot at 30Hz (every 2 simulation ticks); sent once per pump, after all ticks
+        if (tickCounter % 2 === 0) {
+          broadcastDue = true;
         }
-      }
-    }, 1000 / 60);
+      },
+      onAfterTicks() {
+        if (broadcastDue) {
+          broadcastDue = false;
+          broadcastSnapshot();
+        }
+      },
+    });
+    simLoop.start();
   };
 
   if (options.autoStartLoop !== false) {
@@ -237,9 +303,9 @@ export function createAppServer(options = {}) {
    */
   const close = () => {
     return new Promise((resolve) => {
-      if (loopInterval) {
-        clearInterval(loopInterval);
-        loopInterval = null;
+      if (simLoop) {
+        simLoop.stop();
+        simLoop = null;
       }
       for (const client of wss.clients) {
         try {
@@ -265,6 +331,8 @@ export function createAppServer(options = {}) {
     wss,
     room,
     startLoop,
+    broadcastSnapshot,
+    getBroadcastStats,
     close,
     protocol: tlsCreds ? 'https' : 'http',
     tls: tlsCreds || null,

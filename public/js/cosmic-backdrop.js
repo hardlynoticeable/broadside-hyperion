@@ -1,0 +1,1942 @@
+/**
+ * BROADSIDE HYPERION — Animated Cosmic Background (Black Hole Tearing a Planet Apart)
+ *
+ * Pure Three.js + headless-safe skybox phenomenon rendered in its own isolated
+ * scene/camera pass at infinite distance (camera fixed at origin, depth cleared
+ * before main world pass).
+ */
+
+import * as THREE from 'three';
+
+export const BACKDROP_DISTANCE = 780;
+export const BACKDROP_BH_RADIUS = 46;
+export const BACKDROP_PLANET_RADIUS = 19;
+export const BACKDROP_STAR_COUNT = 2400;
+export const BACKDROP_STREAM_PARTICLES = 1400;
+export const BACKDROP_CRUST_CHUNKS = 48;
+
+const GLSL_NOISE_3D = `
+float hash31(vec3 p) {
+  p = fract(p * vec3(443.8975, 397.2973, 491.1871));
+  p += dot(p, p.yxz + 19.19);
+  return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+  float nxy0 = mix(nx00, nx10, f.y);
+  float nxy1 = mix(nx01, nx11, f.y);
+  return mix(nxy0, nxy1, f.z);
+}
+
+float fbm3(vec3 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * noise3(p);
+    p = p * 2.07 + vec3(13.1, 7.7, 5.3);
+    a *= 0.5;
+  }
+  return v;
+}
+`;
+
+const _fallbackUp = new THREE.Vector3(0, 0, 1);
+
+function smooth01(x) {
+  const t = Math.max(0, Math.min(1, x));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Deterministic Mulberry32 PRNG returning floats in [0, 1).
+ * @param {number} seed
+ * @returns {() => number}
+ */
+export function createBackdropPrng(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Builds a right-handed orthonormal basis quaternion mapping local -Z to forwardDir.
+ * @param {THREE.Vector3} forwardDir
+ * @param {THREE.Vector3} upHint
+ * @returns {THREE.Quaternion}
+ */
+export function computeBackdropBasisQuaternion(forwardDir, upHint) {
+  const fwd = forwardDir && forwardDir.lengthSq() > 1e-10
+    ? forwardDir.clone().normalize()
+    : new THREE.Vector3(0, 0, -1);
+
+  let hint = upHint && upHint.lengthSq() > 1e-10
+    ? upHint.clone().normalize()
+    : new THREE.Vector3(0, 1, 0);
+
+  const right = new THREE.Vector3().crossVectors(fwd, hint);
+  if (right.lengthSq() < 1e-8) {
+    hint = Math.abs(fwd.z) < 0.9
+      ? new THREE.Vector3(0, 0, 1)
+      : new THREE.Vector3(0, 1, 0);
+    right.crossVectors(fwd, hint);
+    if (right.lengthSq() < 1e-8) {
+      right.set(1, 0, 0);
+    }
+  }
+  right.normalize();
+
+  const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+  const back = fwd.clone().negate();
+
+  const basis = new THREE.Matrix4().makeBasis(right, up, back);
+  return new THREE.Quaternion().setFromRotationMatrix(basis);
+}
+
+/**
+ * Creates the analytic geometry specification for the black hole, shattered planet,
+ * accretion disk, and C1-continuous Bezier-to-inspiral tidal stream.
+ */
+export function createTidalStreamSpec() {
+  const bhPos = new THREE.Vector3(-92, -16, 0);
+  const bhQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.24, 0.04, 0.15));
+  const diskU = new THREE.Vector3(1, 0, 0).applyQuaternion(bhQuat);
+  const diskNormal = new THREE.Vector3(0, 1, 0).applyQuaternion(bhQuat);
+  const diskV = new THREE.Vector3(0, 0, 1).applyQuaternion(bhQuat);
+
+  const rInner = BACKDROP_BH_RADIUS * 1.18;
+  const rOuter = BACKDROP_BH_RADIUS * 4.45;
+  const rJoin = BACKDROP_BH_RADIUS * 4.05;
+  const thetaJoin = 0.48;
+  const joinS = 0.42;
+  const spiralTurns = 2.65;
+  const deltaTheta = spiralTurns * Math.PI * 2;
+
+  const rPlanet = 290;
+  const thetaPlanet = -0.04;
+  const planetPos = bhPos
+    .clone()
+    .addScaledVector(diskU, rPlanet * Math.cos(thetaPlanet))
+    .addScaledVector(diskV, rPlanet * Math.sin(thetaPlanet));
+
+  const cosJoin = Math.cos(thetaJoin);
+  const sinJoin = Math.sin(thetaJoin);
+  const p3 = bhPos
+    .clone()
+    .addScaledVector(diskU, rJoin * cosJoin)
+    .addScaledVector(diskV, rJoin * sinJoin);
+
+  const drDv = rInner - rJoin;
+  const dThetaDv0 = deltaTheta * 0.65;
+  const dPosDv0 = diskU
+    .clone()
+    .multiplyScalar(drDv * cosJoin - rJoin * dThetaDv0 * sinJoin)
+    .addScaledVector(diskV, drDv * sinJoin + rJoin * dThetaDv0 * cosJoin);
+  const tangentJoin = dPosDv0.clone().normalize();
+
+  const toBH = bhPos.clone().sub(planetPos).normalize();
+  const progradeAtPlanet = diskU
+    .clone()
+    .multiplyScalar(-Math.sin(thetaPlanet))
+    .addScaledVector(diskV, Math.cos(thetaPlanet))
+    .normalize();
+  const p0 = planetPos.clone().addScaledVector(toBH, BACKDROP_PLANET_RADIUS * 1.14);
+  const chordLen = p0.distanceTo(p3);
+  const launchDir = toBH.clone().multiplyScalar(0.60).addScaledVector(progradeAtPlanet, 0.80).normalize();
+  const p1 = p0.clone().addScaledVector(launchDir, chordLen * 0.36);
+  const p2 = p3.clone().addScaledVector(tangentJoin, -52);
+
+  return {
+    bhPos,
+    planetPos,
+    rPlanet,
+    thetaPlanet,
+    bhQuat,
+    diskU,
+    diskNormal,
+    diskV,
+    rInner,
+    rOuter,
+    rJoin,
+    thetaJoin,
+    joinS,
+    spiralTurns,
+    deltaTheta,
+    toBH,
+    p0,
+    p1,
+    p2,
+    p3,
+  };
+}
+
+/**
+ * Evaluates position, orthonormal Frenet-style frame, stream width, plasma heat, and diskBlend at s in [0, 1].
+ * @param {ReturnType<typeof createTidalStreamSpec>} spec
+ * @param {number} s
+ * @param {object|null} [out=null]
+ */
+export function sampleTidalStream(spec, s, out = null) {
+  const sc = Math.max(0, Math.min(1, Number.isFinite(s) ? s : 0));
+
+  const res = out || {
+    pos: new THREE.Vector3(),
+    tangent: new THREE.Vector3(),
+    normal: new THREE.Vector3(),
+    binormal: new THREE.Vector3(),
+    width: 10,
+    heat: 0,
+    diskBlend: 0,
+  };
+  if (!res.pos) res.pos = new THREE.Vector3();
+  if (!res.tangent) res.tangent = new THREE.Vector3();
+  if (!res.normal) res.normal = new THREE.Vector3();
+  if (!res.binormal) res.binormal = new THREE.Vector3();
+  if (res.diskBlend === undefined) res.diskBlend = 0;
+
+  if (sc <= spec.joinS) {
+    const u = sc / spec.joinS;
+    const om = 1 - u;
+    const om2 = om * om;
+    const u2 = u * u;
+    const b0 = om2 * om;
+    const b1 = 3 * om2 * u;
+    const b2 = 3 * om * u2;
+    const b3 = u2 * u;
+
+    const { p0, p1, p2, p3 } = spec;
+    res.pos.set(
+      b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+      b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+      b0 * p0.z + b1 * p1.z + b2 * p2.z + b3 * p3.z,
+    );
+
+    const d0 = 3 * om2;
+    const d1 = 6 * om * u;
+    const d2 = 3 * u2;
+    const invJoin = 1 / spec.joinS;
+    res.tangent.set(
+      (d0 * (p1.x - p0.x) + d1 * (p2.x - p1.x) + d2 * (p3.x - p2.x)) * invJoin,
+      (d0 * (p1.y - p0.y) + d1 * (p2.y - p1.y) + d2 * (p3.y - p2.y)) * invJoin,
+      (d0 * (p1.z - p0.z) + d1 * (p2.z - p1.z) + d2 * (p3.z - p2.z)) * invJoin,
+    );
+  } else {
+    const v = (sc - spec.joinS) / (1 - spec.joinS);
+    const dr = spec.rInner - spec.rJoin;
+    const r = spec.rJoin + dr * v;
+    const theta = spec.thetaJoin + spec.deltaTheta * (0.65 * v + 0.35 * v * v);
+    const dThetaDv = spec.deltaTheta * (0.65 + 0.70 * v);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    const { bhPos, diskU, diskV } = spec;
+    res.pos.set(
+      bhPos.x + r * (cosT * diskU.x + sinT * diskV.x),
+      bhPos.y + r * (cosT * diskU.y + sinT * diskV.y),
+      bhPos.z + r * (cosT * diskU.z + sinT * diskV.z),
+    );
+
+    const cu = dr * cosT - r * dThetaDv * sinT;
+    const cv = dr * sinT + r * dThetaDv * cosT;
+    res.tangent.set(
+      cu * diskU.x + cv * diskV.x,
+      cu * diskU.y + cv * diskV.y,
+      cu * diskU.z + cv * diskV.z,
+    );
+  }
+
+  if (res.tangent.lengthSq() > 1e-10) {
+    res.tangent.normalize();
+  } else {
+    res.tangent.set(-1, 0, 0);
+  }
+
+  // Orthonormal (normal, binormal) around tangent using diskNormal with Z fallback
+  res.binormal.crossVectors(res.tangent, spec.diskNormal);
+  if (res.binormal.lengthSq() < 1e-8) {
+    res.binormal.crossVectors(res.tangent, _fallbackUp);
+    if (res.binormal.lengthSq() < 1e-8) {
+      res.binormal.set(1, 0, 0);
+    }
+  }
+  res.binormal.normalize();
+  res.normal.crossVectors(res.binormal, res.tangent).normalize();
+
+  // Smooth width profile: 18 at s=0 -> 12 at throat (0.28) -> 30 at s=0.56 -> 11 at s=1.0
+  const throatS = 0.28;
+  const widenS = 0.56;
+  let width;
+  if (sc <= throatS) {
+    width = 18 + (12 - 18) * smooth01(sc / throatS);
+  } else if (sc <= widenS) {
+    width = 12 + (30 - 12) * smooth01((sc - throatS) / (widenS - throatS));
+  } else {
+    width = 30 + (11 - 30) * smooth01((sc - widenS) / (1 - widenS));
+  }
+  res.width = Math.max(10, width);
+  res.heat = Math.min(1, Math.max(0, 0.15 + 0.85 * Math.pow(sc, 0.85)));
+  res.diskBlend = smooth01((sc - (spec.joinS - 0.08)) / 0.22);
+
+  return res;
+}
+
+function createJaggedChunkGeometry() {
+  const geo = new THREE.IcosahedronGeometry(1.0, 1);
+  const posAttr = geo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    const n = h - Math.floor(h);
+    const scale = 0.72 + 0.48 * n;
+    posAttr.setXYZ(i, x * scale, y * scale * 0.78, z * scale);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildTidalStreamGeometry(spec) {
+  const stations = 160;
+  const maxS = 0.98;
+  const angles = [0, Math.PI / 3, (2 * Math.PI) / 3];
+  const vertsPerStrip = stations * 2;
+  const totalVerts = angles.length * vertsPerStrip;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const heats = new Float32Array(totalVerts);
+  const diskBlends = new Float32Array(totalVerts);
+  const ribbonWeights = new Float32Array(totalVerts);
+  const indices = [];
+
+  const sample = {
+    pos: new THREE.Vector3(),
+    tangent: new THREE.Vector3(),
+    normal: new THREE.Vector3(),
+    binormal: new THREE.Vector3(),
+    width: 0,
+    heat: 0,
+    diskBlend: 0,
+  };
+  const axis = new THREE.Vector3();
+  const radialInDisk = new THREE.Vector3();
+  const outOfPlane = new THREE.Vector3();
+
+  for (let r = 0; r < angles.length; r++) {
+    const ang = angles[r];
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+    const baseVertex = r * vertsPerStrip;
+
+    for (let i = 0; i < stations; i++) {
+      const sNorm = i / (stations - 1);
+      const s = sNorm * maxS;
+      sampleTidalStream(spec, s, sample);
+
+      const hw = sample.width * 0.5;
+      radialInDisk.crossVectors(sample.tangent, spec.diskNormal);
+      if (radialInDisk.lengthSq() < 1e-8) {
+        radialInDisk.copy(sample.binormal);
+      } else {
+        radialInDisk.normalize();
+      }
+      outOfPlane.crossVectors(radialInDisk, sample.tangent).normalize();
+
+      const flatSin = sinA * (1.0 - 0.92 * sample.diskBlend);
+      axis.set(
+        radialInDisk.x * cosA + outOfPlane.x * flatSin,
+        radialInDisk.y * cosA + outOfPlane.y * flatSin,
+        radialInDisk.z * cosA + outOfPlane.z * flatSin,
+      );
+
+      const vIdx0 = baseVertex + i * 2;
+      const vIdx1 = vIdx0 + 1;
+
+      positions[vIdx0 * 3] = sample.pos.x - axis.x * hw;
+      positions[vIdx0 * 3 + 1] = sample.pos.y - axis.y * hw;
+      positions[vIdx0 * 3 + 2] = sample.pos.z - axis.z * hw;
+
+      positions[vIdx1 * 3] = sample.pos.x + axis.x * hw;
+      positions[vIdx1 * 3 + 1] = sample.pos.y + axis.y * hw;
+      positions[vIdx1 * 3 + 2] = sample.pos.z + axis.z * hw;
+
+      uvs[vIdx0 * 2] = sNorm;
+      uvs[vIdx0 * 2 + 1] = 0;
+      uvs[vIdx1 * 2] = sNorm;
+      uvs[vIdx1 * 2 + 1] = 1;
+
+      heats[vIdx0] = sample.heat;
+      heats[vIdx1] = sample.heat;
+
+      diskBlends[vIdx0] = sample.diskBlend;
+      diskBlends[vIdx1] = sample.diskBlend;
+
+      const rWeight = r === 0 ? 1.0 : 0.62 * (1.0 - sample.diskBlend);
+      ribbonWeights[vIdx0] = rWeight;
+      ribbonWeights[vIdx1] = rWeight;
+
+      if (i < stations - 1) {
+        const a = vIdx0;
+        const b = vIdx1;
+        const c = vIdx0 + 2;
+        const d = vIdx1 + 2;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('aHeat', new THREE.BufferAttribute(heats, 1));
+  geo.setAttribute('aDiskBlend', new THREE.BufferAttribute(diskBlends, 1));
+  geo.setAttribute('aRibbonWeight', new THREE.BufferAttribute(ribbonWeights, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function buildOuterTidalTailGeometry() {
+  const stations = 32;
+  const ribbonAngles = [0, Math.PI * 0.5];
+  const vertsPerStrip = stations * 2;
+  const totalVerts = ribbonAngles.length * vertsPerStrip;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const indices = [];
+
+  const q0 = new THREE.Vector3(BACKDROP_PLANET_RADIUS * 0.90, 0, -2.5);
+  const q1 = new THREE.Vector3(BACKDROP_PLANET_RADIUS * 1.85, 0, -20);
+  const q2 = new THREE.Vector3(48, 0, -58);
+
+  const pos = new THREE.Vector3();
+  const tang = new THREE.Vector3();
+  const sideA = new THREE.Vector3();
+  const sideB = new THREE.Vector3();
+  const upRef = new THREE.Vector3(0, 1, 0);
+
+  for (let r = 0; r < ribbonAngles.length; r++) {
+    const cosA = Math.cos(ribbonAngles[r]);
+    const sinA = Math.sin(ribbonAngles[r]);
+    const baseVertex = r * vertsPerStrip;
+
+    for (let i = 0; i < stations; i++) {
+      const u = i / (stations - 1);
+      const om = 1 - u;
+
+      pos.set(
+        om * om * q0.x + 2 * om * u * q1.x + u * u * q2.x,
+        om * om * q0.y + 2 * om * u * q1.y + u * u * q2.y,
+        om * om * q0.z + 2 * om * u * q1.z + u * u * q2.z,
+      );
+      tang.set(
+        2 * om * (q1.x - q0.x) + 2 * u * (q2.x - q1.x),
+        2 * om * (q1.y - q0.y) + 2 * u * (q2.y - q1.y),
+        2 * om * (q1.z - q0.z) + 2 * u * (q2.z - q1.z),
+      ).normalize();
+
+      sideA.crossVectors(tang, upRef).normalize();
+      sideB.crossVectors(sideA, tang).normalize();
+
+      const hw = 7 * (1 - 0.65 * u) * (0.4 + 0.6 * Math.sin(Math.min(1, u * 4) * Math.PI * 0.5));
+      const thicknessScale = r === 0 ? 1.0 : 0.35;
+      const ax = (cosA * sideA.x + sinA * sideB.x) * thicknessScale;
+      const ay = (cosA * sideA.y + sinA * sideB.y) * thicknessScale;
+      const az = (cosA * sideA.z + sinA * sideB.z) * thicknessScale;
+
+      const v0 = baseVertex + i * 2;
+      const v1 = v0 + 1;
+
+      positions[v0 * 3] = pos.x - ax * hw;
+      positions[v0 * 3 + 1] = pos.y - ay * hw;
+      positions[v0 * 3 + 2] = pos.z - az * hw;
+
+      positions[v1 * 3] = pos.x + ax * hw;
+      positions[v1 * 3 + 1] = pos.y + ay * hw;
+      positions[v1 * 3 + 2] = pos.z + az * hw;
+
+      uvs[v0 * 2] = u;
+      uvs[v0 * 2 + 1] = 0;
+      uvs[v1 * 2] = u;
+      uvs[v1 * 2 + 1] = 1;
+
+      if (i < stations - 1) {
+        indices.push(v0, v1, v0 + 2, v1, v1 + 2, v0 + 2);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+export class CosmicBackdrop {
+  /**
+   * @param {{ pixelRatio?: number }} [options={}]
+   */
+  constructor({ pixelRatio = 1 } = {}) {
+    this.time = 0;
+    this.viewMode = 'horizon';
+    this.intensity = 1.0;
+    this.visible = true;
+    this._disposed = false;
+    this.pixelRatio = Math.max(1, Math.min(3, Number.isFinite(pixelRatio) ? pixelRatio : 1));
+
+    this.spec = createTidalStreamSpec();
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 1, 3000);
+    this.camera.position.set(0, 0, 0);
+
+    this.root = new THREE.Group();
+    this.root.name = 'cosmicBackdropRoot';
+    this.scene.add(this.root);
+
+    this.skyAnchor = new THREE.Group();
+    this.skyAnchor.name = 'cosmicSkyAnchor';
+    this.scene.add(this.skyAnchor);
+
+    this._shaderMaterials = [];
+    this._disposables = [];
+
+    // Scratch allocations for zero-GC update(dt) and syncCamera(sourceCamera)
+    this._specNeutralCam = new THREE.Vector3(0, -1975, 3420);
+    this._horizonNeutralCam = new THREE.Vector3(0, 0, 0);
+    this._tmpCamLocal = new THREE.Vector3();
+    this._tmpBhWorld = new THREE.Vector3();
+    this._tmpAxisX = new THREE.Vector3();
+    this._tmpAxisY = new THREE.Vector3();
+    this._tmpAxisZ = new THREE.Vector3();
+    this._tmpQuatB = new THREE.Quaternion();
+    this._tmpBasis = new THREE.Matrix4();
+    this._bhQuatInv = this.spec.bhQuat.clone().invert();
+    this._tmpCamBhLocal = new THREE.Vector3();
+
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
+    this._tmpVecC = new THREE.Vector3();
+    this._tmpQuat = new THREE.Quaternion();
+    this._tmpMat4 = new THREE.Matrix4();
+    this._tmpScale = new THREE.Vector3();
+    this._sampleOut = {
+      pos: new THREE.Vector3(),
+      tangent: new THREE.Vector3(),
+      normal: new THREE.Vector3(),
+      binormal: new THREE.Vector3(),
+      width: 0,
+      heat: 0,
+      diskBlend: 0,
+    };
+
+    this._horizonQuat = computeBackdropBasisQuaternion(
+      new THREE.Vector3(0.50, 0.84, 0.22),
+      new THREE.Vector3(0, 0, 1),
+    );
+    this._spectatorQuat = computeBackdropBasisQuaternion(
+      new THREE.Vector3(0.05, 0.56, -0.827),
+      new THREE.Vector3(0, 0.866, 0.5),
+    );
+
+    const bhDir = new THREE.Vector3(
+      this.spec.bhPos.x,
+      this.spec.bhPos.y,
+      -BACKDROP_DISTANCE + this.spec.bhPos.z,
+    ).normalize();
+    this._bhDir = bhDir;
+
+    this._buildSkyDome(bhDir);
+    this._buildDeepStars(bhDir);
+    this._buildPhenomenonGroup();
+
+    this.setViewMode('horizon');
+    this.update(0);
+  }
+
+  _trackShader(mat) {
+    this._shaderMaterials.push(mat);
+    this._disposables.push(mat);
+    return mat;
+  }
+
+  _trackGeo(geo) {
+    this._disposables.push(geo);
+    return geo;
+  }
+
+  _buildSkyDome(bhDir) {
+    const geo = this._trackGeo(new THREE.SphereGeometry(1400, 32, 20));
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uBhDir: { value: bhDir.clone() },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+      transparent: false,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform vec3 uBhDir;
+        varying vec3 vDir;
+        ${GLSL_NOISE_3D}
+        void main() {
+          vec3 dir = normalize(vDir);
+          vec3 galPole = normalize(vec3(0.28, 0.88, -0.38));
+          float galLat = dot(dir, galPole);
+          float bandWide = exp(-galLat * galLat * 6.5);
+          float bandCore = exp(-galLat * galLat * 22.0);
+          float n1 = fbm3(dir * 3.2 + vec3(0.0, uTime * 0.002, 0.0));
+          float n2 = fbm3(dir * 7.8 + vec3(4.2, 1.9, -2.1));
+          float n3 = fbm3(dir * 14.5 + vec3(-3.1, 2.7, 5.4));
+          float dustRidge = 1.0 - abs(n2 * 2.0 - 1.0);
+          float dustLane = smoothstep(0.35, 0.82, dustRidge) * exp(-galLat * galLat * 28.0);
+
+          vec3 voidCol = mix(vec3(0.010, 0.016, 0.040), vec3(0.024, 0.038, 0.086), 0.5 + 0.5 * dir.y);
+          vec3 bandIndigo = vec3(0.032, 0.058, 0.145) * bandWide * (0.45 + 0.55 * n1);
+          vec3 bandSapphire = vec3(0.052, 0.095, 0.185) * bandCore * (0.35 + 0.65 * n3) * (1.0 - 0.68 * dustLane);
+          vec3 nebulaRose = vec3(0.095, 0.034, 0.078) * bandWide * smoothstep(0.42, 0.82, n1) * (1.0 - 0.55 * dustLane);
+          vec3 nebulaAmber = vec3(0.092, 0.052, 0.024) * bandCore * smoothstep(0.52, 0.88, n3) * (1.0 - 0.60 * dustLane);
+
+          float bhGlow = pow(max(1e-4, dot(dir, normalize(uBhDir))), 10.0);
+          vec3 warmGlow = vec3(0.115, 0.048, 0.018) * bhGlow;
+
+          vec3 col = voidCol + bandIndigo + bandSapphire + nebulaRose + nebulaAmber + warmGlow;
+          col = min(col, vec3(0.21));
+          gl_FragColor = vec4(col * uIntensity, 1.0);
+        }
+      `,
+    }));
+
+    this.skyDome = new THREE.Mesh(geo, mat);
+    this.skyDome.name = 'cosmicSkyDome';
+    this.skyDome.renderOrder = -100;
+    this.skyDome.frustumCulled = false;
+    this.skyAnchor.add(this.skyDome);
+  }
+
+  _buildDeepStars(bhDir) {
+    const rng = createBackdropPrng(902107);
+    const positions = new Float32Array(BACKDROP_STAR_COUNT * 3);
+    const colors = new Float32Array(BACKDROP_STAR_COUNT * 3);
+    const sizes = new Float32Array(BACKDROP_STAR_COUNT);
+    const phases = new Float32Array(BACKDROP_STAR_COUNT);
+
+    const galPole = new THREE.Vector3(0.28, 0.88, -0.38).normalize();
+    const galU = new THREE.Vector3(1, 0, 0).cross(galPole);
+    if (galU.lengthSq() < 1e-6) galU.set(0, 0, 1).cross(galPole);
+    galU.normalize();
+    const galV = new THREE.Vector3().crossVectors(galPole, galU).normalize();
+
+    const galacticCount = Math.floor(BACKDROP_STAR_COUNT * 0.35);
+    const radius = 1250;
+    for (let i = 0; i < BACKDROP_STAR_COUNT; i++) {
+      if (i < galacticCount) {
+        const phi = rng() * Math.PI * 2;
+        const zGal = (rng() * 2 - 1) * (0.04 + rng() * 0.34);
+        const rxy = Math.sqrt(Math.max(0, 1 - zGal * zGal));
+        const cx = rxy * Math.cos(phi);
+        const cy = rxy * Math.sin(phi);
+        positions[i * 3] = radius * (galU.x * cx + galV.x * cy + galPole.x * zGal);
+        positions[i * 3 + 1] = radius * (galU.y * cx + galV.y * cy + galPole.y * zGal);
+        positions[i * 3 + 2] = radius * (galU.z * cx + galV.z * cy + galPole.z * zGal);
+      } else {
+        const z = rng() * 2 - 1;
+        const phi = rng() * Math.PI * 2;
+        const rxy = Math.sqrt(Math.max(0, 1 - z * z));
+        positions[i * 3] = radius * rxy * Math.cos(phi);
+        positions[i * 3 + 1] = radius * rxy * Math.sin(phi);
+        positions[i * 3 + 2] = radius * z;
+      }
+
+      const tint = rng();
+      if (tint > 0.84) {
+        colors[i * 3] = 0.62;
+        colors[i * 3 + 1] = 0.84;
+        colors[i * 3 + 2] = 1.0;
+      } else if (tint > 0.68) {
+        colors[i * 3] = 1.0;
+        colors[i * 3 + 1] = 0.82;
+        colors[i * 3 + 2] = 0.58;
+      } else {
+        colors[i * 3] = 0.93;
+        colors[i * 3 + 1] = 0.95;
+        colors[i * 3 + 2] = 1.0;
+      }
+
+      sizes[i] = 1.4 + Math.pow(rng(), 2.2) * 3.4;
+      phases[i] = rng() * Math.PI * 2;
+    }
+
+    const geo = this._trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uPixelRatio: { value: this.pixelRatio },
+        uBhDir: { value: bhDir.clone() },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec3 color;
+        attribute float aSize;
+        attribute float aPhase;
+        uniform float uPixelRatio;
+        uniform vec3 uBhDir;
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          vec3 dir = normalize(position);
+          vec3 bhD = normalize(uBhDir);
+          float cosAng = clamp(dot(dir, bhD), -1.0, 1.0);
+          float ang = acos(cosAng);
+          float einsteinR = 0.064;
+
+          vec3 away = dir - bhD * cosAng;
+          float awayLen = length(away);
+          vec3 tang = awayLen > 1e-5 ? away / awayLen : vec3(0.0, 1.0, 0.0);
+
+          float defl = (einsteinR * einsteinR) / max(ang, 0.020) * 0.62 * smoothstep(0.42, 0.045, ang);
+          vec3 lensedDir = normalize(dir + tang * defl);
+
+          float shadow = smoothstep(0.053, 0.063, ang);
+          float ringDist = (ang - einsteinR) / 0.016;
+          float ringBoost = 1.0 + 1.35 * exp(-ringDist * ringDist);
+
+          vColor = color;
+          vAlpha = shadow * ringBoost;
+          vPhase = aPhase;
+
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(lensedDir * 1250.0, 1.0);
+          gl_PointSize = clamp(aSize * uPixelRatio * (0.85 + 0.3 * ringBoost), 1.0, 8.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          vec2 p = gl_PointCoord - vec2(0.5);
+          float d = length(p) * 2.0;
+          if (d > 1.0) discard;
+          float core = exp(-d * d * 5.2);
+          float twinkle = 0.74 + 0.26 * sin(uTime * 1.9 + vPhase);
+          float a = core * twinkle * vAlpha * uIntensity;
+          gl_FragColor = vec4(vColor * a, a);
+        }
+      `,
+    }));
+
+    this.deepStars = new THREE.Points(geo, mat);
+    this.deepStars.name = 'cosmicDeepStars';
+    this.deepStars.renderOrder = -90;
+    this.deepStars.frustumCulled = false;
+    this.skyAnchor.add(this.deepStars);
+  }
+
+  _buildPhenomenonGroup() {
+    this.phenomenonGroup = new THREE.Group();
+    this.phenomenonGroup.name = 'cosmicPhenomenon';
+    this.phenomenonGroup.position.set(0, 0, -BACKDROP_DISTANCE);
+    this.root.add(this.phenomenonGroup);
+
+    this._buildBlackHole();
+    this._buildPhotonHalo();
+    this._buildPlanet();
+    this._buildTidalStream();
+    this._buildTidalParticles();
+    this._buildCrustChunks();
+  }
+
+  _buildBlackHole() {
+    this.blackHoleGroup = new THREE.Group();
+    this.blackHoleGroup.name = 'cosmicBlackHole';
+    this.blackHoleGroup.position.copy(this.spec.bhPos);
+    this.blackHoleGroup.quaternion.copy(this.spec.bhQuat);
+    this.phenomenonGroup.add(this.blackHoleGroup);
+
+    // Event horizon
+    const ehGeo = this._trackGeo(new THREE.SphereGeometry(BACKDROP_BH_RADIUS, 48, 32));
+    const ehMat = new THREE.MeshBasicMaterial({ color: 0x000000, depthWrite: true, depthTest: true });
+    this._disposables.push(ehMat);
+    this.eventHorizon = new THREE.Mesh(ehGeo, ehMat);
+    this.eventHorizon.name = 'cosmicEventHorizon';
+    this.eventHorizon.renderOrder = 10;
+    this.blackHoleGroup.add(this.eventHorizon);
+
+    // Accretion disk in local XZ plane
+    const diskGeo = this._trackGeo(new THREE.RingGeometry(this.spec.rInner, this.spec.rOuter, 128, 16));
+    diskGeo.rotateX(-Math.PI / 2);
+    const diskMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uInnerR: { value: this.spec.rInner },
+        uOuterR: { value: this.spec.rOuter },
+        uJoinR: { value: this.spec.rJoin },
+        uJoinAngle: { value: this.spec.thetaJoin },
+        uDeltaTheta: { value: this.spec.deltaTheta },
+        uCamDirLocal: { value: new THREE.Vector3(0, 0.24, 0.97) },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      vertexShader: `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform float uInnerR;
+        uniform float uOuterR;
+        uniform float uJoinR;
+        uniform float uJoinAngle;
+        uniform float uDeltaTheta;
+        uniform vec3 uCamDirLocal;
+        varying vec3 vLocalPos;
+        ${GLSL_NOISE_3D}
+        vec2 rotate2D(vec2 v, float a) {
+          float c = cos(a);
+          float s = sin(a);
+          return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+        void main() {
+          float r = length(vLocalPos.xz);
+          float rn = clamp((r - uInnerR) / max(1.0, uOuterR - uInnerR), 0.0, 1.0);
+          vec2 dir = vLocalPos.xz / max(r, 0.001);
+
+          // Dual-phase bounded Keplerian flow advection with modest steady rotation
+          float p0 = fract(uTime * 0.085);
+          float p1 = fract(uTime * 0.085 + 0.5);
+          float w1 = smoothstep(0.0, 1.0, abs(2.0 * p0 - 1.0));
+          float omega = 2.85 / (0.24 + rn);
+          float baseRot = -0.22 * uTime;
+          float shear = rn * 10.5;
+
+          vec2 rot0 = rotate2D(dir, baseRot - omega * (p0 - 0.5) + shear);
+          vec2 rot1 = rotate2D(dir, baseRot - omega * (p1 - 0.5) + shear);
+
+          float nA0 = fbm3(vec3(rot0 * (2.2 + rn * 3.2), rn * 9.5));
+          float nA1 = fbm3(vec3(rot1 * (2.2 + rn * 3.2), rn * 9.5));
+          float nMacro = mix(nA0, nA1, w1);
+
+          float nB0 = fbm3(vec3(rot0 * (5.4 + rn * 5.8) + vec2(3.1, -1.7), rn * 20.0));
+          float nB1 = fbm3(vec3(rot1 * (5.4 + rn * 5.8) + vec2(3.1, -1.7), rn * 20.0));
+          float nFine = mix(nB0, nB1, w1);
+
+          // Turbulent magneto-rotational dust lanes
+          float d0 = fbm3(vec3(rot0 * 3.4, rn * 17.0 + 4.7));
+          float d1 = fbm3(vec3(rot1 * 3.4, rn * 17.0 + 4.7));
+          float dustRaw = mix(d0, d1, w1);
+          float dustRidge = 1.0 - abs(dustRaw * 2.0 - 1.0);
+          float dustLane = smoothstep(0.46, 0.80, dustRidge) * smoothstep(0.05, 0.35, rn);
+
+          // True line-of-sight relativistic Doppler beaming
+          vec3 velDirLocal = vec3(-dir.y, 0.0, dir.x);
+          float vLos = dot(velDirLocal, normalize(uCamDirLocal));
+          float beta = 0.44 / sqrt(0.30 + rn);
+          float dopplerBase = clamp(1.0 + beta * vLos, 1e-4, 2.5);
+          float doppler = clamp(pow(clamp(dopplerBase, 1e-4, 2.5), 2.4), 0.24, 2.35);
+
+          // Continuous inward-winding tidal accretion spiral arm from (uJoinR, uJoinAngle)
+          float vArm = clamp((uJoinR - r) / max(1.0, uJoinR - uInnerR), 0.0, 1.0);
+          float armTheta = uJoinAngle + uDeltaTheta * (0.65 * vArm + 0.35 * vArm * vArm);
+          vec2 armDir = vec2(cos(armTheta), sin(armTheta));
+          float armDot = dot(dir, armDir);
+          float armWidthExp = mix(18.0, 5.5, vArm);
+          float armFocus = exp(-max(0.0, 1.0 - armDot) * armWidthExp);
+          float armOuterFade = 1.0 - smoothstep(uJoinR - 6.0, uOuterR, r);
+          float armInnerFade = 1.0 - smoothstep(0.62, 1.0, vArm);
+          float armFlow = 0.72 + 0.28 * nFine;
+          float spiralArm = armFocus * armOuterFade * armInnerFade * armFlow;
+
+          // Impact shock glow near stream-to-disk join point
+          vec2 joinDir = vec2(cos(uJoinAngle), sin(uJoinAngle));
+          float joinAngDist = max(0.0, 1.0 - dot(dir, joinDir));
+          float joinRadDist = (r - uJoinR) / max(1.0, uOuterR - uInnerR);
+          float impactGlow = exp(-joinAngDist * 14.0 - joinRadDist * joinRadDist * 70.0) * (0.75 + 0.25 * nMacro);
+
+          // Rich blackbody color palette with approaching blue-white hint
+          vec3 creamHot = mix(vec3(1.0, 0.96, 0.86), vec3(0.90, 0.95, 1.0), smoothstep(1.20, 2.15, doppler) * (1.0 - smoothstep(0.0, 0.35, rn)));
+          vec3 goldenAmber = vec3(1.0, 0.68, 0.20);
+          vec3 burntOrange = vec3(0.86, 0.26, 0.045);
+          vec3 crimsonOuter = vec3(0.42, 0.055, 0.015);
+
+          float striation = 0.64 + 0.36 * sin(rn * 38.0 + nMacro * 5.2 - nFine * 2.4);
+          vec3 baseCol = mix(creamHot, goldenAmber, smoothstep(0.0, 0.28, rn));
+          baseCol = mix(baseCol, burntOrange, smoothstep(0.26, 0.66, rn));
+          baseCol = mix(baseCol, crimsonOuter, smoothstep(0.62, 1.0, rn));
+          baseCol *= (1.0 - 0.58 * dustLane);
+          baseCol = mix(baseCol, vec3(1.0, 0.96, 0.86), clamp(spiralArm * 0.56 + impactGlow * 0.72, 0.0, 1.0));
+          baseCol *= mix(0.56, 1.48, smoothstep(0.24, 2.10, doppler));
+
+          float edgeFade = smoothstep(0.0, 0.055, rn) * (1.0 - smoothstep(0.62, 1.0, rn));
+          float plasmaTex = (0.56 + 0.44 * nMacro) * (0.72 + 0.28 * nFine) * striation * (1.0 - 0.60 * dustLane);
+          float alpha = edgeFade * plasmaTex * clamp(0.62 + 0.68 * doppler, 0.45, 1.48);
+          alpha = clamp((alpha + spiralArm * 0.48 * edgeFade + impactGlow * 0.44 * edgeFade) * uIntensity, 0.0, 0.98);
+
+          gl_FragColor = vec4(baseCol, alpha);
+        }
+      `,
+    }));
+
+    this.accretionDisk = new THREE.Mesh(diskGeo, diskMat);
+    this.accretionDisk.name = 'cosmicAccretionDisk';
+    this.accretionDisk.renderOrder = 14;
+    this.blackHoleGroup.add(this.accretionDisk);
+
+    // Coplanar planetary debris wake in local XZ plane
+    const wakeGeo = this._trackGeo(new THREE.RingGeometry(this.spec.rOuter * 0.84, this.spec.rPlanet * 1.18, 128, 8));
+    wakeGeo.rotateX(-Math.PI / 2);
+    const wakeMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uOuterR: { value: this.spec.rOuter },
+        uPlanetR: { value: this.spec.rPlanet },
+        uPlanetAngle: { value: this.spec.thetaPlanet },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform float uOuterR;
+        uniform float uPlanetR;
+        uniform float uPlanetAngle;
+        varying vec3 vLocalPos;
+        ${GLSL_NOISE_3D}
+        void main() {
+          float r = length(vLocalPos.xz);
+          float theta = atan(vLocalPos.z, vLocalPos.x);
+          float lag = mod(uPlanetAngle - theta + 6.2831853, 6.2831853);
+          float lead = mod(theta - uPlanetAngle + 6.2831853, 6.2831853);
+          float arcFade = exp(-lag * 1.9) * smoothstep(0.0, 0.14, lag) + exp(-lead * 9.0) * 0.45;
+
+          float bridgeT = smoothstep(0.0, 1.5, lag);
+          float targetR = mix(uPlanetR, uOuterR * 0.96, bridgeT * 0.45);
+          float bandWidth = mix(22.0, 44.0, bridgeT);
+          float radDiff = (r - targetR) / bandWidth;
+          float radProfile = exp(-radDiff * radDiff);
+
+          float innerBound = smoothstep(uOuterR * 0.84, uOuterR * 0.94, r);
+          float outerBound = 1.0 - smoothstep(uPlanetR * 1.05, uPlanetR * 1.18, r);
+
+          float n = fbm3(vec3(r * 0.032, theta * 3.5 - uTime * 0.08, 1.4));
+          float wisps = 0.42 + 0.58 * n;
+
+          vec3 col = mix(vec3(0.46, 0.22, 0.14), vec3(0.95, 0.42, 0.11), exp(-lag * 1.6) * 0.85);
+          float rawAlpha = arcFade * radProfile * innerBound * outerBound * wisps * 0.23;
+          float alpha = clamp(rawAlpha, 0.0, 0.24) * uIntensity;
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+    }));
+
+    this.planetOrbitalWake = new THREE.Mesh(wakeGeo, wakeMat);
+    this.planetOrbitalWake.name = 'cosmicPlanetOrbitalWake';
+    this.planetOrbitalWake.renderOrder = 13;
+    this.blackHoleGroup.add(this.planetOrbitalWake);
+
+    // Relativistic polar jets (flaring outward from poles)
+    const jetGeo = this._trackGeo(new THREE.CylinderGeometry(20, 3.8, 340, 28, 1, true));
+    const jetMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vNormal = normalize(normalMatrix * normal);
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vViewDir;
+        void main() {
+          float baseFade = smoothstep(0.0, 0.14, vUv.y);
+          float tipFade = 1.0 - smoothstep(0.32, 1.0, vUv.y);
+          float fresnel = pow(max(1e-4, abs(dot(normalize(vNormal), normalize(vViewDir)))), 1.8);
+          float flow = 0.62 + 0.38 * sin(vUv.y * 22.0 - uTime * 5.2 + vUv.x * 12.56637);
+          float stream = 0.68 + 0.32 * cos(vUv.x * 18.84955 + vUv.y * 6.0 - uTime * 2.4);
+          vec3 col = mix(vec3(0.46, 0.56, 1.0), vec3(0.76, 0.90, 1.0), 1.0 - vUv.y * 0.55);
+          float alpha = baseFade * tipFade * fresnel * flow * stream * 0.13 * uIntensity;
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+    }));
+
+    const northJet = new THREE.Mesh(jetGeo, jetMat);
+    northJet.name = 'cosmicPolarJetNorth';
+    northJet.position.set(0, 214, 0);
+    northJet.renderOrder = 5;
+
+    const southJet = new THREE.Mesh(jetGeo, jetMat);
+    southJet.name = 'cosmicPolarJetSouth';
+    southJet.position.set(0, -214, 0);
+    southJet.rotation.x = Math.PI;
+    southJet.renderOrder = 5;
+
+    this.polarJets = [northJet, southJet];
+    this.blackHoleGroup.add(northJet, southJet);
+  }
+
+  _buildPhotonHalo() {
+    const HALO_SCALE = 9.2;
+    const size = BACKDROP_BH_RADIUS * HALO_SCALE;
+    const geo = this._trackGeo(new THREE.PlaneGeometry(size, size));
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uInnerRNorm: { value: this.spec.rInner / BACKDROP_BH_RADIUS },
+        uOuterRNorm: { value: this.spec.rOuter / BACKDROP_BH_RADIUS },
+        uViewElev: { value: 0.24 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform float uInnerRNorm;
+        uniform float uOuterRNorm;
+        uniform float uViewElev;
+        varying vec2 vUv;
+        ${GLSL_NOISE_3D}
+        vec3 blackbodyArch(float rn, float doppler) {
+          vec3 creamHot = mix(vec3(1.0, 0.96, 0.86), vec3(0.90, 0.95, 1.0), smoothstep(1.15, 1.80, doppler) * (1.0 - smoothstep(0.0, 0.35, rn)));
+          vec3 goldenAmber = vec3(1.0, 0.68, 0.20);
+          vec3 burntOrange = vec3(0.86, 0.26, 0.045);
+          vec3 crimsonOuter = vec3(0.42, 0.055, 0.015);
+          vec3 col = mix(creamHot, goldenAmber, smoothstep(0.0, 0.26, rn));
+          col = mix(col, burntOrange, smoothstep(0.24, 0.64, rn));
+          col = mix(col, crimsonOuter, smoothstep(0.60, 1.0, rn));
+          return col * mix(0.55, 1.35, smoothstep(0.38, 1.85, doppler));
+        }
+        void main() {
+          vec2 p = (vUv - 0.5) * 9.2;
+          float r = length(p);
+          if (r < 0.985) {
+            gl_FragColor = vec4(0.0);
+            return;
+          }
+          float shadowMask = smoothstep(0.985, 1.008, r);
+          vec2 dir = p / max(r, 0.001);
+          float viewSign = uViewElev >= 0.0 ? 1.0 : -1.0;
+          float sideY = p.y * viewSign;
+          float dirY = dir.y * viewSign;
+
+          float ax = abs(dir.x);
+          float ay = abs(dir.y);
+          float wVert = (ay * ay) / max(1e-4, ax * ax + ay * ay);
+
+          // 1. Razor-sharp Einstein photon ring + inner relativistic gleam
+          float pr = (r - 1.022) / 0.022;
+          float innerGleam = exp(-max(0.0, r - 1.006) * 18.0) * 0.42;
+          float ringDoppler = clamp(0.68 + 0.48 * dir.x, 0.35, 1.45);
+          float photonRing = (exp(-(pr * pr)) * 0.88 + innerGleam) * ringDoppler;
+
+          // Dual-phase bounded advection for lensed far-side bands (left-to-right)
+          float ph0 = fract(uTime * 0.085);
+          float ph1 = fract(uTime * 0.085 + 0.5);
+          float blendW = smoothstep(0.0, 1.0, abs(2.0 * ph0 - 1.0));
+          float spanNorm = max(0.1, uOuterRNorm - uInnerRNorm);
+          float archDoppler = clamp(0.85 + 0.68 * dir.x + 0.22 * dir.x * (1.0 - smoothstep(1.02, 2.2, r)), 0.38, 1.85);
+
+          // 2. Primary upper lensed arch (far-side accretion disk bent over top)
+          float rDiskUpper = 1.03 + max(0.0, r - 1.03) * mix(1.0, 2.65, wVert);
+          float rnUpper = clamp((rDiskUpper - uInnerRNorm) / spanNorm, 0.0, 1.0);
+          float upperMask = sideY > 0.0 ? smoothstep(0.04, 0.30, dirY) : 0.0;
+          float upperEnv = smoothstep(1.005, 1.035, rDiskUpper) * (1.0 - smoothstep(uOuterRNorm * 0.34, uOuterRNorm * 0.78, rDiskUpper));
+          float phiTop = atan(dir.x, max(0.08, dirY));
+          float omegaU = 2.6 / (0.24 + rnUpper);
+          vec2 uvU0 = vec2(phiTop * 2.5 - 0.22 * uTime - (ph0 - 0.5) * omegaU + rnUpper * 6.5, rnUpper * 10.5);
+          vec2 uvU1 = vec2(phiTop * 2.5 - 0.22 * uTime - (ph1 - 0.5) * omegaU + rnUpper * 6.5, rnUpper * 10.5);
+          float nU = mix(fbm3(vec3(uvU0, 1.2)), fbm3(vec3(uvU1, 1.2)), blendW);
+          float fU = mix(fbm3(vec3(uvU0 * 2.2, 4.7)), fbm3(vec3(uvU1 * 2.2, 4.7)), blendW);
+          float striaU = 0.64 + 0.36 * sin(rnUpper * 34.0 + nU * 4.5);
+          float upperArch = upperMask * upperEnv * striaU * (0.46 + 0.54 * nU) * (0.68 + 0.32 * fU) * clamp(0.48 + 0.58 * archDoppler, 0.34, 1.35);
+
+          // 3. Secondary lower lensed crescent (underside arch hugging below shadow)
+          float rDiskLower = 1.02 + max(0.0, r - 1.02) * mix(1.0, 5.4, wVert);
+          float rnLower = clamp((rDiskLower - uInnerRNorm) / spanNorm, 0.0, 1.0);
+          float lowerMask = sideY < 0.0 ? smoothstep(0.04, 0.28, -dirY) : 0.0;
+          float lowerEnv = smoothstep(1.005, 1.045, rDiskLower) * (1.0 - smoothstep(uOuterRNorm * 0.36, uOuterRNorm * 0.76, rDiskLower));
+          float phiBot = atan(dir.x, max(0.08, -dirY));
+          float omegaL = 2.6 / (0.24 + rnLower);
+          vec2 uvL0 = vec2(phiBot * 2.5 - 0.22 * uTime - (ph0 - 0.5) * omegaL + rnLower * 6.5, rnLower * 10.5);
+          vec2 uvL1 = vec2(phiBot * 2.5 - 0.22 * uTime - (ph1 - 0.5) * omegaL + rnLower * 6.5, rnLower * 10.5);
+          float nL = mix(fbm3(vec3(uvL0, 2.8)), fbm3(vec3(uvL1, 2.8)), blendW);
+          float striaL = 0.64 + 0.36 * sin(rnLower * 34.0 + nL * 4.5);
+          float lowerArch = lowerMask * lowerEnv * striaL * (0.46 + 0.54 * nL) * clamp(0.48 + 0.58 * archDoppler, 0.34, 1.35) * 0.56;
+
+          // 4. Soft warm gravitational scattering corona
+          float corona = exp(-max(0.0, r - 1.01) * 4.5) * 0.08;
+
+          vec3 ringCol = vec3(1.0, 0.88, 0.62) * ringDoppler;
+          vec3 upperCol = blackbodyArch(rnUpper, archDoppler);
+          vec3 lowerCol = blackbodyArch(rnLower, archDoppler);
+          vec3 coronaCol = vec3(0.95, 0.46, 0.14);
+
+          vec3 col = ringCol * photonRing
+            + upperCol * upperArch * 1.15
+            + lowerCol * lowerArch * 1.05
+            + coronaCol * corona;
+          float alpha = shadowMask * clamp(photonRing + upperArch * 0.92 + lowerArch * 0.85 + corona, 0.0, 1.0) * uIntensity;
+          gl_FragColor = vec4(col * shadowMask * uIntensity, alpha);
+        }
+      `,
+    }));
+
+    this.photonHalo = new THREE.Mesh(geo, mat);
+    this.photonHalo.name = 'cosmicPhotonHalo';
+    this.photonHalo.position.copy(this.spec.bhPos);
+    this.photonHalo.renderOrder = 12;
+
+    const zAxis = new THREE.Vector3(0, 0, BACKDROP_DISTANCE).sub(this.spec.bhPos).normalize();
+    const xAxis = new THREE.Vector3().crossVectors(this.spec.diskNormal, zAxis);
+    if (xAxis.lengthSq() < 1e-8) {
+      xAxis.set(1, 0, 0);
+    } else {
+      xAxis.normalize();
+    }
+    const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+    const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+    this.photonHalo.quaternion.setFromRotationMatrix(basis);
+
+    this.phenomenonGroup.add(this.photonHalo);
+  }
+
+  _buildPlanet() {
+    this.planetGroup = new THREE.Group();
+    this.planetGroup.name = 'cosmicPlanetGroup';
+    this.planetGroup.position.copy(this.spec.planetPos);
+
+    // Orient planetGroup coplanarly: local -X === spec.toBH, +Y === diskNormal, +Z === prograde
+    const posX = this.spec.toBH.clone().normalize().negate();
+    const up = this.spec.diskNormal.clone().normalize();
+    const side = new THREE.Vector3().crossVectors(posX, up).normalize();
+    this.planetGroup.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(posX, up, side));
+    this.phenomenonGroup.add(this.planetGroup);
+
+    const tearDropVertex = `
+      uniform float uTime;
+      varying vec3 vDir;
+      varying vec3 vNormal;
+      varying vec3 vObjNormal;
+      varying vec3 vViewDir;
+      varying float vBhSide;
+      ${GLSL_NOISE_3D}
+      void main() {
+        vec3 dir = normalize(position);
+        float bhSide = -dir.x;
+        float frontPull = pow(max(1e-4, bhSide), 1.7) * 0.22;
+        float opp = max(0.0, -bhSide);
+        float backBulge = opp * opp * 0.07;
+        float eqSqueeze = -0.055 * (1.0 - dir.x * dir.x);
+        float shatterMask = smoothstep(-0.2, 0.85, bhSide);
+        float seismic = (noise3(dir * 5.5 + vec3(uTime * 0.12, 0.0, 0.0)) - 0.5) * 0.065 * shatterMask;
+        float disp = 1.0 + frontPull + backBulge + eqSqueeze + seismic;
+
+        // Approximate displaced surface normal along the Roche-lobe pull (dDisp/dDirX)
+        float frontSlope = pow(max(1e-4, bhSide), 0.7);
+        float dFrontDx = bhSide > 0.001 ? (-0.374 * frontSlope) : 0.0;
+        float dBackDx = dir.x > 0.0 ? (0.14 * dir.x) : 0.0;
+        float dEqDx = 0.11 * dir.x;
+        float dDispDx = dFrontDx + dBackDx + dEqDx;
+        vec3 tangX = vec3(1.0, 0.0, 0.0) - dir.x * dir;
+        vec3 objNormal = normalize(dir - (dDispDx / max(0.35, disp)) * tangX);
+
+        vec3 displaced = position * disp;
+        vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+        vDir = dir;
+        vBhSide = bhSide;
+        vObjNormal = objNormal;
+        vNormal = normalize(normalMatrix * objNormal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `;
+
+    // Opaque shattered planet surface
+    const surfGeo = this._trackGeo(new THREE.SphereGeometry(BACKDROP_PLANET_RADIUS, 64, 48));
+    const surfMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+      },
+      depthWrite: true,
+      depthTest: true,
+      transparent: false,
+      vertexShader: tearDropVertex,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec3 vDir;
+        varying vec3 vNormal;
+        varying vec3 vObjNormal;
+        varying vec3 vViewDir;
+        varying float vBhSide;
+        ${GLSL_NOISE_3D}
+        void main() {
+          float nMacro = fbm3(vDir * 3.8);
+          float nMid = fbm3(vDir * 7.6 + vec3(1.7, -2.1, 0.9));
+          float nDetail = fbm3(vDir * 14.5);
+
+          // Topographic crust relief gradient
+          float reliefU = fbm3(vDir * 9.0 + vec3(0.06, 0.0, 0.0)) - fbm3(vDir * 9.0 - vec3(0.06, 0.0, 0.0));
+          float reliefV = fbm3(vDir * 9.0 + vec3(0.0, 0.06, 0.0)) - fbm3(vDir * 9.0 - vec3(0.0, 0.06, 0.0));
+          vec3 reliefN = normalize(vObjNormal + vec3(reliefU, reliefV, (nDetail - 0.5) * 0.25) * 1.45);
+
+          // Branching molten tectonic fissures widening into tidal rupture caldera at -X
+          float ridge1 = 1.0 - abs(fbm3(vDir * 2.3 + vec3(0.0, uTime * 0.008, 0.0)) * 2.0 - 1.0);
+          float ridge2 = 1.0 - abs(fbm3(vDir * 5.2 + vec3(2.4, -1.3, 0.8)) * 2.0 - 1.0);
+
+          float crack1 = smoothstep(0.89, 0.985, ridge1);
+          float crack2 = smoothstep(0.91, 0.99, ridge2);
+          float veins = max(crack1, crack2 * 0.72);
+
+          float widen = smoothstep(0.15, 0.92, vBhSide);
+          float wideCracks = smoothstep(0.90 - widen * 0.22, 0.98 - widen * 0.12, ridge1);
+          float caldera = smoothstep(0.78, 0.98, vBhSide) * (0.45 + 0.55 * nDetail);
+          float molten = clamp(max(max(veins * (0.20 + 0.80 * smoothstep(-0.35, 0.65, vBhSide)), wideCracks), caldera), 0.0, 1.0);
+
+          // Rocky basalt / iron-silicate crust albedo with crater-ridge occlusion
+          vec3 darkBasalt = vec3(0.055, 0.055, 0.072);
+          vec3 silicateCrust = vec3(0.19, 0.115, 0.092);
+          vec3 highlandDust = vec3(0.28, 0.18, 0.13);
+          vec3 crustAlbedo = mix(darkBasalt, silicateCrust, smoothstep(0.28, 0.72, nMacro));
+          crustAlbedo = mix(crustAlbedo, highlandDust, smoothstep(0.55, 0.88, nMid) * 0.55);
+          crustAlbedo *= (0.72 + 0.52 * nDetail);
+
+          // Extended-source golden-amber accretion illumination (-X) wrapping softly past terminator
+          vec3 lDisk = normalize(vec3(-1.0, -0.05, 0.16));
+          float ndl = dot(reliefN, lDisk);
+          float softDiff = smoothstep(-0.32, 0.88, ndl);
+          float directDiff = max(0.0, ndl);
+          vec3 diskLight = vec3(1.0, 0.64, 0.24) * (0.62 * softDiff + 0.92 * directDiff);
+
+          // Deep space nightside (+X) with cool starlight rim
+          float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+          float spaceRim = pow(clamp(1.0 - ndv, 1e-4, 1.0), 2.6);
+          vec3 nightAmbient = vec3(0.032, 0.048, 0.088);
+          vec3 starRim = vec3(0.16, 0.28, 0.48) * spaceRim * (1.0 - widen * 0.65);
+          vec3 crustLit = crustAlbedo * (nightAmbient + diskLight) + starRim;
+
+          // Incandescent magma glow inside fissures & caldera
+          float pulse = 0.88 + 0.12 * sin(uTime * 2.2 + nDetail * 6.0);
+          vec3 lavaCol = mix(vec3(0.78, 0.10, 0.01), vec3(1.0, 0.46, 0.06), smoothstep(0.0, 0.60, molten));
+          lavaCol = mix(lavaCol, vec3(1.0, 0.90, 0.52), smoothstep(0.68, 1.0, molten));
+
+          vec3 col = mix(crustLit, lavaCol * 1.24 * pulse, molten);
+          gl_FragColor = vec4(col * uIntensity, 1.0);
+        }
+      `,
+    }));
+
+    this.planetSurface = new THREE.Mesh(surfGeo, surfMat);
+    this.planetSurface.name = 'cosmicPlanetSurface';
+    this.planetSurface.renderOrder = 10;
+    this.planetGroup.add(this.planetSurface);
+
+    // Stripping atmosphere rim glow (cool sapphire-teal dark limb -> superheated orange-gold toward -X)
+    const atmoGeo = this._trackGeo(new THREE.SphereGeometry(BACKDROP_PLANET_RADIUS * 1.09, 48, 32));
+    const atmoMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      vertexShader: tearDropVertex,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec3 vDir;
+        varying vec3 vNormal;
+        varying vec3 vObjNormal;
+        varying vec3 vViewDir;
+        varying float vBhSide;
+        void main() {
+          float ndv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+          float fresnel = pow(clamp(1.0 - ndv, 1e-4, 1.0), 2.6);
+          float bhBlend = smoothstep(-0.38, 0.48, vBhSide);
+          float darkSide = smoothstep(0.35, -0.55, vBhSide);
+          vec3 coolLimb = vec3(0.14, 0.62, 0.84);
+          vec3 hotLimb = vec3(1.0, 0.56, 0.14);
+          vec3 col = mix(coolLimb, hotLimb, bhBlend);
+          float flicker = 0.88 + 0.12 * sin(uTime * 2.1 + vDir.y * 5.0);
+          float alpha = fresnel * (0.34 * darkSide + 0.72 * bhBlend + 0.16) * flicker * uIntensity;
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+    }));
+
+    this.planetAtmosphere = new THREE.Mesh(atmoGeo, atmoMat);
+    this.planetAtmosphere.name = 'cosmicPlanetAtmosphere';
+    this.planetAtmosphere.renderOrder = 13;
+    this.planetGroup.add(this.planetAtmosphere);
+
+    // Outer tidal debris/ash tail off the far +X limb
+    const tailGeo = this._trackGeo(buildOuterTidalTailGeometry());
+    const tailMat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        ${GLSL_NOISE_3D}
+        void main() {
+          float crossFade = pow(max(1e-4, sin(vUv.y * 3.14159265)), 1.4);
+          float lenFade = smoothstep(0.0, 0.12, vUv.x) * (1.0 - smoothstep(0.25, 1.0, vUv.x));
+          float n = fbm3(vec3(vUv.x * 5.5 - uTime * 0.25, vUv.y * 3.0, 1.7));
+          vec3 col = mix(vec3(0.95, 0.36, 0.09), vec3(0.42, 0.22, 0.20), vUv.x);
+          float alpha = crossFade * lenFade * (0.35 + 0.65 * n) * 0.55 * uIntensity;
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
+      `,
+    }));
+
+    this.outerTidalTail = new THREE.Mesh(tailGeo, tailMat);
+    this.outerTidalTail.name = 'cosmicOuterTidalTail';
+    this.outerTidalTail.renderOrder = 14;
+    this.planetGroup.add(this.outerTidalTail);
+  }
+
+  _buildTidalStream() {
+    const geo = this._trackGeo(buildTidalStreamGeometry(this.spec));
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute float aHeat;
+        attribute float aDiskBlend;
+        attribute float aRibbonWeight;
+        varying vec2 vUv;
+        varying float vHeat;
+        varying float vDiskBlend;
+        varying float vRibbonWeight;
+        void main() {
+          vUv = uv;
+          vHeat = aHeat;
+          vDiskBlend = aDiskBlend;
+          vRibbonWeight = aRibbonWeight;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        varying float vHeat;
+        varying float vDiskBlend;
+        varying float vRibbonWeight;
+        ${GLSL_NOISE_3D}
+        void main() {
+          float edge = pow(max(1e-4, sin(vUv.y * 3.14159265)), 1.25);
+          float ends = smoothstep(0.0, 0.025, vUv.x) * (1.0 - smoothstep(0.42, 0.82, vUv.x));
+
+          float flowPos = vUv.x * 8.0 - uTime * (0.75 + vUv.x * 0.65);
+          float braid1 = 0.5 + 0.5 * sin(flowPos * 4.2 + vUv.y * 9.42477);
+          float braid2 = 0.5 + 0.5 * cos(flowPos * 6.5 - vUv.y * 6.28318);
+          float n = fbm3(vec3(vUv.x * 10.0 - uTime * 1.1, vUv.y * 4.5, 2.3));
+
+          float streamFilament = (0.55 + 0.45 * n) * (0.68 + 0.32 * braid1 * braid2);
+
+          float shearCoord = vUv.y * 18.0 + vUv.x * 14.0 - uTime * 2.4;
+          float fineRings = 0.55 + 0.45 * sin(shearCoord + n * 3.5);
+          float nShear = fbm3(vec3(vUv.x * 18.0 - uTime * 1.8, vUv.y * 11.0 + vUv.x * 4.0, 5.1));
+          float ringFilament = (0.52 + 0.48 * nShear) * fineRings;
+
+          float filament = mix(streamFilament, ringFilament, vDiskBlend);
+          vec3 rockyEmber = vec3(0.58, 0.14, 0.03);
+          vec3 hotAmber = vec3(1.0, 0.54, 0.14);
+          vec3 goldenWhite = vec3(1.0, 0.94, 0.74);
+          vec3 col = mix(rockyEmber, hotAmber, smoothstep(0.06, 0.50, vHeat));
+          col = mix(col, goldenWhite, smoothstep(0.50, 0.95, vHeat));
+
+          float impactDist = (vUv.x - 0.42) / 0.055;
+          float impactHotspot = exp(-impactDist * impactDist) * smoothstep(0.32, 0.39, vUv.x) * (1.0 - smoothstep(0.45, 0.52, vUv.x));
+          col = mix(col, vec3(1.0, 0.97, 0.88), clamp(impactHotspot * 0.85, 0.0, 1.0));
+
+          float alpha = edge * ends * filament * vRibbonWeight * (0.76 + 0.48 * vHeat + 0.38 * impactHotspot) * mix(1.0, 0.78, vDiskBlend) * uIntensity;
+          alpha = clamp(alpha, 0.0, 1.0);
+          gl_FragColor = vec4(col * alpha * 1.35, alpha);
+        }
+      `,
+    }));
+
+    this.tidalStreamMesh = new THREE.Mesh(geo, mat);
+    this.tidalStreamMesh.name = 'cosmicTidalStream';
+    this.tidalStreamMesh.renderOrder = 15;
+    this.tidalStreamMesh.frustumCulled = false;
+    this.phenomenonGroup.add(this.tidalStreamMesh);
+  }
+
+  _buildTidalParticles() {
+    const rng = createBackdropPrng(424242);
+    const positions = new Float32Array(BACKDROP_STREAM_PARTICLES * 3);
+    const seeds = new Float32Array(BACKDROP_STREAM_PARTICLES * 4);
+    const sizes = new Float32Array(BACKDROP_STREAM_PARTICLES);
+
+    for (let i = 0; i < BACKDROP_STREAM_PARTICLES; i++) {
+      seeds[i * 4] = rng();
+      seeds[i * 4 + 1] = 0.045 + rng() * 0.075;
+      seeds[i * 4 + 2] = rng() * Math.PI * 2;
+      seeds[i * 4 + 3] = (rng() * 2 - 1);
+      sizes[i] = 1.2 + rng() * 2.4;
+    }
+
+    const geo = this._trackGeo(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uPixelRatio: { value: this.pixelRatio },
+        uP0: { value: this.spec.p0.clone() },
+        uP1: { value: this.spec.p1.clone() },
+        uP2: { value: this.spec.p2.clone() },
+        uP3: { value: this.spec.p3.clone() },
+        uBhPos: { value: this.spec.bhPos.clone() },
+        uDiskU: { value: this.spec.diskU.clone() },
+        uDiskV: { value: this.spec.diskV.clone() },
+        uDiskNormal: { value: this.spec.diskNormal.clone() },
+        uJoinS: { value: this.spec.joinS },
+        uRInner: { value: this.spec.rInner },
+        uRJoin: { value: this.spec.rJoin },
+        uThetaJoin: { value: this.spec.thetaJoin },
+        uDeltaTheta: { value: this.spec.deltaTheta },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec4 aSeed;
+        attribute float aSize;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform vec3 uP0;
+        uniform vec3 uP1;
+        uniform vec3 uP2;
+        uniform vec3 uP3;
+        uniform vec3 uBhPos;
+        uniform vec3 uDiskU;
+        uniform vec3 uDiskV;
+        uniform vec3 uDiskNormal;
+        uniform float uJoinS;
+        uniform float uRInner;
+        uniform float uRJoin;
+        uniform float uThetaJoin;
+        uniform float uDeltaTheta;
+        varying float vHeat;
+        varying float vAlpha;
+        varying float vTempVar;
+        void main() {
+          float s = fract(aSeed.x + uTime * aSeed.y);
+          vec3 pos;
+          vec3 tang;
+          if (s <= uJoinS) {
+            float u = s / uJoinS;
+            float om = 1.0 - u;
+            pos = om*om*om * uP0 + 3.0*om*om*u * uP1 + 3.0*om*u*u * uP2 + u*u*u * uP3;
+            tang = normalize(3.0*om*om*(uP1 - uP0) + 6.0*om*u*(uP2 - uP1) + 3.0*u*u*(uP3 - uP2));
+          } else {
+            float v = (s - uJoinS) / (1.0 - uJoinS);
+            float dr = uRInner - uRJoin;
+            float r = uRJoin + dr * v;
+            float theta = uThetaJoin + uDeltaTheta * (0.65 * v + 0.35 * v * v);
+            float dThetaDv = uDeltaTheta * (0.65 + 0.70 * v);
+            float cs = cos(theta);
+            float sn = sin(theta);
+            pos = uBhPos + r * (cs * uDiskU + sn * uDiskV);
+            tang = normalize((dr * cs - r * dThetaDv * sn) * uDiskU + (dr * sn + r * dThetaDv * cs) * uDiskV);
+          }
+
+          vec3 binorm = normalize(cross(tang, uDiskNormal));
+          vec3 norm = normalize(cross(binorm, tang));
+
+          float diskBlend = smoothstep(uJoinS - 0.08, uJoinS + 0.14, s);
+          float width = mix(16.0, 26.0, diskBlend) * (1.0 - 0.45 * smoothstep(0.65, 1.0, s));
+          float swirlAng = aSeed.z + s * 14.0 - uTime * 1.6;
+          float outScatter = cos(swirlAng) * mix(0.85, 0.04, diskBlend);
+          float inScatter = sin(swirlAng) * mix(1.0, 1.45, diskBlend);
+          vec3 offset = (outScatter * norm + inScatter * binorm) * (width * 0.48 * aSeed.w);
+          pos += offset;
+
+          vHeat = clamp(0.15 + 0.85 * pow(max(1e-4, s), 0.85), 0.0, 1.0);
+          vAlpha = smoothstep(0.0, 0.06, s) * (1.0 - smoothstep(0.38, 0.62, s));
+          vTempVar = 0.5 + 0.5 * sin(aSeed.z * 2.0);
+
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+          gl_PointSize = clamp(aSize * uPixelRatio * (0.75 + 0.45 * vHeat), 1.0, 7.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uIntensity;
+        varying float vHeat;
+        varying float vAlpha;
+        varying float vTempVar;
+        void main() {
+          vec2 p = gl_PointCoord - vec2(0.5);
+          float d = length(p) * 2.0;
+          if (d > 1.0) discard;
+          float glow = exp(-d * d * 4.5);
+          vec3 emberCol = mix(vec3(0.88, 0.24, 0.04), vec3(1.0, 0.48, 0.10), vTempVar);
+          vec3 hotCol = mix(vec3(1.0, 0.82, 0.48), vec3(1.0, 0.96, 0.86), vTempVar);
+          vec3 col = mix(emberCol, hotCol, vHeat);
+          float a = glow * vAlpha * 0.68 * uIntensity;
+          gl_FragColor = vec4(col * a, a);
+        }
+      `,
+    }));
+
+    this.tidalParticles = new THREE.Points(geo, mat);
+    this.tidalParticles.name = 'cosmicTidalParticles';
+    this.tidalParticles.renderOrder = 16;
+    this.tidalParticles.frustumCulled = false;
+    this.phenomenonGroup.add(this.tidalParticles);
+  }
+
+  _buildCrustChunks() {
+    const geo = this._trackGeo(createJaggedChunkGeometry());
+    this._chunkHeatArray = new Float32Array(BACKDROP_CRUST_CHUNKS);
+    this._chunkHeatAttr = new THREE.InstancedBufferAttribute(this._chunkHeatArray, 1);
+    geo.setAttribute('aChunkHeat', this._chunkHeatAttr);
+
+    const mat = this._trackShader(new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uIntensity: { value: this.intensity },
+        uBhPos: { value: this.spec.bhPos.clone() },
+      },
+      depthWrite: true,
+      depthTest: true,
+      transparent: false,
+      vertexShader: `
+        attribute float aChunkHeat;
+        varying float vChunkHeat;
+        varying vec3 vPhenomNormal;
+        varying vec3 vPhenomPos;
+        varying vec3 vLocalPos;
+        void main() {
+          vChunkHeat = aChunkHeat;
+          vLocalPos = position;
+          vec4 mvPosition = vec4(position, 1.0);
+          vec3 transformedNormal = normal;
+          #ifdef USE_INSTANCING
+            mat4 instMat = instanceMatrix;
+            mvPosition = instMat * mvPosition;
+            vec3 invSq = vec3(
+              1.0 / max(1e-6, dot(instMat[0].xyz, instMat[0].xyz)),
+              1.0 / max(1e-6, dot(instMat[1].xyz, instMat[1].xyz)),
+              1.0 / max(1e-6, dot(instMat[2].xyz, instMat[2].xyz))
+            );
+            transformedNormal = mat3(instMat) * (invSq * transformedNormal);
+          #endif
+          vPhenomPos = mvPosition.xyz;
+          vPhenomNormal = normalize(transformedNormal);
+          gl_Position = projectionMatrix * modelViewMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uIntensity;
+        uniform vec3 uBhPos;
+        varying float vChunkHeat;
+        varying vec3 vPhenomNormal;
+        varying vec3 vPhenomPos;
+        varying vec3 vLocalPos;
+        ${GLSL_NOISE_3D}
+        void main() {
+          vec3 nrm = normalize(vPhenomNormal);
+          vec3 toBh = normalize(uBhPos - vPhenomPos);
+          float diff = max(0.0, dot(nrm, toBh));
+          float n = fbm3(vLocalPos * 3.4);
+          float fissure = smoothstep(0.84 - vChunkHeat * 0.12, 0.97, 1.0 - abs(n * 2.0 - 1.0));
+          vec3 basalt = vec3(0.11, 0.085, 0.095) * (0.30 + 1.25 * diff);
+          vec3 magma = mix(vec3(0.92, 0.22, 0.03), vec3(1.0, 0.72, 0.25), vChunkHeat);
+          vec3 col = mix(basalt, magma * (0.85 + 0.55 * vChunkHeat), fissure * (0.35 + 0.65 * vChunkHeat));
+          gl_FragColor = vec4(col * uIntensity, 1.0);
+        }
+      `,
+    }));
+
+    this.crustChunks = new THREE.InstancedMesh(geo, mat, BACKDROP_CRUST_CHUNKS);
+    this.crustChunks.name = 'cosmicCrustChunks';
+    this.crustChunks.renderOrder = 11;
+    this.crustChunks.frustumCulled = false;
+    this._disposables.push(this.crustChunks);
+
+    const rng = createBackdropPrng(778899);
+    this._chunkDefs = [];
+    for (let i = 0; i < BACKDROP_CRUST_CHUNKS; i++) {
+      const ax = new THREE.Vector3(rng() * 2 - 1, rng() * 2 - 1, rng() * 2 - 1);
+      if (ax.lengthSq() < 1e-4) ax.set(0, 1, 0);
+      ax.normalize();
+      this._chunkDefs.push({
+        sOffset: i / BACKDROP_CRUST_CHUNKS + rng() * 0.015,
+        speed: 0.032 + rng() * 0.042,
+        swirlAngle: rng() * Math.PI * 2,
+        swirlSpeed: (rng() > 0.5 ? 1 : -1) * (0.6 + rng() * 1.4),
+        radialFrac: 0.18 + rng() * 0.72,
+        baseScale: 0.55 + rng() * 0.85,
+        rotAxis: ax,
+        spinSpeed: 0.5 + rng() * 1.8,
+        phase: rng() * Math.PI * 2,
+      });
+    }
+
+    this.phenomenonGroup.add(this.crustChunks);
+  }
+
+  /**
+   * Switches backdrop orientation and brightness between 'horizon' and 'spectator'.
+   * @param {'horizon'|'spectator'} mode
+   */
+  setViewMode(mode) {
+    const next = mode === 'spectator' ? 'spectator' : 'horizon';
+    this.viewMode = next;
+    if (next === 'spectator') {
+      this.root.quaternion.copy(this._spectatorQuat);
+      this.intensity = 0.78;
+    } else {
+      this.root.quaternion.copy(this._horizonQuat);
+      this.intensity = 1.0;
+    }
+    if (this.skyAnchor) {
+      this.skyAnchor.quaternion.copy(this.root.quaternion);
+      this.skyAnchor.updateMatrixWorld(true);
+    }
+    this.root.updateMatrixWorld(true);
+    for (let i = 0; i < this._shaderMaterials.length; i++) {
+      const uniforms = this._shaderMaterials[i].uniforms;
+      if (uniforms && uniforms.uIntensity) {
+        uniforms.uIntensity.value = this.intensity;
+      }
+    }
+  }
+
+  /**
+   * Controls visibility of the cosmic backdrop root and sky anchor.
+   * @param {boolean} visible
+   */
+  setVisible(visible) {
+    this.visible = Boolean(visible);
+    if (this.root) {
+      this.root.visible = this.visible;
+    }
+    if (this.skyAnchor) {
+      this.skyAnchor.visible = this.visible;
+    }
+  }
+
+  /**
+   * Updates device pixel ratio scaling for point-sprite star & particle shaders.
+   * @param {number} dpr
+   */
+  setPixelRatio(dpr) {
+    const clamped = Math.max(1, Math.min(3, Number.isFinite(dpr) ? dpr : 1));
+    this.pixelRatio = clamped;
+    for (let i = 0; i < this._shaderMaterials.length; i++) {
+      const uniforms = this._shaderMaterials[i].uniforms;
+      if (uniforms && uniforms.uPixelRatio) {
+        uniforms.uPixelRatio.value = clamped;
+      }
+    }
+  }
+
+  /**
+   * Synchronizes backdrop camera orientation, lens, parallax offset, skyAnchor, photonHalo, and lensing uBhDir
+   * with the main scene camera using zero per-frame heap allocations.
+   * @param {THREE.PerspectiveCamera} sourceCamera
+   */
+  syncCamera(sourceCamera) {
+    if (!sourceCamera) return;
+    const sp = sourceCamera.position;
+    if (sp && Number.isFinite(sp.x) && Number.isFinite(sp.y) && Number.isFinite(sp.z)) {
+      const neutral = this.viewMode === 'spectator' ? this._specNeutralCam : this._horizonNeutralCam;
+      const scale = this.viewMode === 'spectator' ? 0.055 : 0.014;
+      this._tmpVecA.set(
+        (sp.x - neutral.x) * scale,
+        (sp.y - neutral.y) * scale,
+        (sp.z - neutral.z) * scale,
+      );
+      const len = this._tmpVecA.length();
+      if (len > 1e-6) {
+        const maxOffset = 280;
+        const scaledLen = maxOffset * Math.tanh(len / maxOffset);
+        this.camera.position.copy(this._tmpVecA).multiplyScalar(scaledLen / len);
+      } else {
+        this.camera.position.set(0, 0, 0);
+      }
+    } else {
+      this.camera.position.set(0, 0, 0);
+    }
+
+    if (sourceCamera.quaternion) {
+      this.camera.quaternion.copy(sourceCamera.quaternion);
+    }
+    const nextFov = Number.isFinite(sourceCamera.fov) && sourceCamera.fov > 0 ? sourceCamera.fov : 45;
+    const nextAspect = Number.isFinite(sourceCamera.aspect) && sourceCamera.aspect > 0 ? sourceCamera.aspect : (16 / 9);
+    this.camera.fov = nextFov;
+    this.camera.aspect = nextAspect;
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(true);
+
+    if (this.skyAnchor) {
+      this.skyAnchor.position.copy(this.camera.position);
+      this.skyAnchor.quaternion.copy(this.root.quaternion);
+      this.skyAnchor.updateMatrixWorld(true);
+    }
+
+    this._tmpQuatB.copy(this.root.quaternion).invert();
+    this._tmpCamLocal.copy(this.camera.position).applyQuaternion(this._tmpQuatB);
+    this._tmpCamLocal.z += BACKDROP_DISTANCE;
+    this._tmpAxisZ.copy(this._tmpCamLocal).sub(this.spec.bhPos).normalize();
+
+    if (this.photonHalo) {
+      this._tmpAxisX.crossVectors(this.spec.diskNormal, this._tmpAxisZ);
+      if (this._tmpAxisX.lengthSq() < 1e-8) {
+        this._tmpAxisX.set(1, 0, 0);
+      } else {
+        this._tmpAxisX.normalize();
+      }
+      this._tmpAxisY.crossVectors(this._tmpAxisZ, this._tmpAxisX).normalize();
+      this._tmpBasis.makeBasis(this._tmpAxisX, this._tmpAxisY, this._tmpAxisZ);
+      this.photonHalo.quaternion.setFromRotationMatrix(this._tmpBasis);
+      if (this.photonHalo.material?.uniforms?.uViewElev) {
+        this.photonHalo.material.uniforms.uViewElev.value = this.spec.diskNormal.dot(this._tmpAxisZ);
+      }
+    }
+
+    if (this.accretionDisk?.material?.uniforms?.uCamDirLocal) {
+      this._tmpCamBhLocal.copy(this._tmpAxisZ).applyQuaternion(this._bhQuatInv).normalize();
+      this.accretionDisk.material.uniforms.uCamDirLocal.value.copy(this._tmpCamBhLocal);
+    }
+
+    this._tmpBhWorld.copy(this.spec.bhPos);
+    this._tmpBhWorld.z -= BACKDROP_DISTANCE;
+    this._tmpBhWorld
+      .applyQuaternion(this.root.quaternion)
+      .sub(this.camera.position)
+      .applyQuaternion(this._tmpQuatB)
+      .normalize();
+
+    if (this.skyDome?.material?.uniforms?.uBhDir) {
+      this.skyDome.material.uniforms.uBhDir.value.copy(this._tmpBhWorld);
+    }
+    if (this.deepStars?.material?.uniforms?.uBhDir) {
+      this.deepStars.material.uniforms.uBhDir.value.copy(this._tmpBhWorld);
+    }
+  }
+
+  /**
+   * Advances cosmic backdrop animation and updates instanced planetary crust chunks with zero heap allocations.
+   * @param {number} [dt=0.016]
+   */
+  update(dt = 0.016) {
+    if (this._disposed) return;
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
+    this.time += safeDt;
+
+    for (let i = 0; i < this._shaderMaterials.length; i++) {
+      const uniforms = this._shaderMaterials[i].uniforms;
+      if (uniforms && uniforms.uTime) {
+        uniforms.uTime.value = this.time;
+      }
+      if (uniforms && uniforms.uIntensity) {
+        uniforms.uIntensity.value = this.intensity;
+      }
+    }
+
+    if (this.crustChunks && this._chunkDefs) {
+      const sample = this._sampleOut;
+      const pos = this._tmpVecA;
+      const quat = this._tmpQuat;
+      const spinQuat = this._tmpQuatB;
+      const basis = this._tmpBasis;
+      const spinAxis = this._tmpAxisZ;
+      const scaleVec = this._tmpScale;
+      const mat4 = this._tmpMat4;
+
+      for (let i = 0; i < BACKDROP_CRUST_CHUNKS; i++) {
+        const def = this._chunkDefs[i];
+        const rawS = def.sOffset + this.time * def.speed;
+        const sWrapped = rawS - Math.floor(rawS);
+        const s = 0.01 + sWrapped * 0.69;
+
+        sampleTidalStream(this.spec, s, sample);
+
+        const swirl = def.swirlAngle + this.time * def.swirlSpeed + s * 6.0;
+        const cosSw = Math.cos(swirl);
+        const sinSw = Math.sin(swirl);
+        const offsetR = sample.width * 0.42 * def.radialFrac;
+        const outPlaneFactor = 1.0 - 0.94 * sample.diskBlend;
+
+        pos.set(
+          sample.pos.x + (cosSw * outPlaneFactor * sample.normal.x + sinSw * sample.binormal.x) * offsetR,
+          sample.pos.y + (cosSw * outPlaneFactor * sample.normal.y + sinSw * sample.binormal.y) * offsetR,
+          sample.pos.z + (cosSw * outPlaneFactor * sample.normal.z + sinSw * sample.binormal.z) * offsetR,
+        );
+
+        basis.makeBasis(sample.binormal, sample.normal, sample.tangent);
+        quat.setFromRotationMatrix(basis);
+        spinAxis.set(0, 0, 1);
+        spinQuat.setFromAxisAngle(spinAxis, def.phase + this.time * def.spinSpeed);
+        quat.multiply(spinQuat);
+
+        const spawnIn = smooth01(sWrapped / 0.08);
+        const ablate = 1.0 - smooth01((s - 0.50) / 0.18);
+        const sc = Math.max(0.001, def.baseScale * spawnIn * ablate);
+        scaleVec.set(sc * 0.85, sc * 0.85, sc * (1.20 + 0.35 * sample.heat));
+
+        mat4.compose(pos, quat, scaleVec);
+        this.crustChunks.setMatrixAt(i, mat4);
+        this._chunkHeatArray[i] = sample.heat;
+      }
+
+      this.crustChunks.instanceMatrix.needsUpdate = true;
+      this._chunkHeatAttr.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Releases all GPU geometries, shader materials, and scene graph nodes.
+   */
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    for (let i = 0; i < this._disposables.length; i++) {
+      this._disposables[i]?.dispose?.();
+    }
+    this._disposables.length = 0;
+    this._shaderMaterials.length = 0;
+    if (this.scene && this.root) {
+      this.scene.remove(this.root);
+    }
+    if (this.scene && this.skyAnchor) {
+      this.scene.remove(this.skyAnchor);
+    }
+  }
+}

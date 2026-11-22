@@ -4,9 +4,12 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as THREE from 'three';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   SpaceRenderer,
   BSG_HULL_RADII,
+  RCS_JET_SPECS,
   isExternalBlackoutActive,
   getHullPanelDataTexture,
 } from '../../public/js/renderer.js';
@@ -22,8 +25,8 @@ import {
   getRadiatorSkinBitmaps,
   getShieldHexSkinBitmap,
   getPlumePlasmaSkinBitmap,
+  getRcsGasJetBitmap,
   getDebrisSkinBitmaps,
-  getMineSkinBitmaps,
   getDerelictHullSkinBitmaps,
   getSolarPanelSkinBitmaps,
   getHazardStripeSkinBitmaps,
@@ -36,6 +39,8 @@ import {
   SPECTATOR_MUSIC_TRACKS,
   DEFAULT_MUSIC_VOLUME,
   MUSIC_VOLUME_STEP,
+  getMusicRepeatWindow,
+  pickNextMusicTrack,
 } from '../../public/js/spectator.js';
 
 function createMockContext() {
@@ -525,9 +530,6 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
         debrisChunks: [
           { pos: { x: 100, y: 100 }, radius: 10, angle: 0.5 },
         ],
-        tetherMines: [
-          { pos: { x: 200, y: 200 }, radius: 18, tetheredShipId: 'alpha' },
-        ],
         munitionsDerelict: {
           pos: { x: -200, y: 300 },
           resupplyRange: 80,
@@ -615,14 +617,14 @@ describe('SpaceRenderer.renderMiniGrid10x10', () => {
       cols: 10,
       tiles,
       lastPowerMap: {
-        sas_computer: 0.8,
+        weapons_flak: 0.8,
         shields_fore: 0.8,
         coolantMap: {
-          sas_computer: 0.8,
+          weapons_flak: 0.8,
         },
       },
       externalSystems: [
-        { key: 'sas_computer', side: 'N', cells: [[0, 1], [0, 2]] },
+        { key: 'weapons_flak', side: 'N', cells: [[0, 1], [0, 2]] },
         { key: 'shields_fore', side: 'N', cells: [[0, 4], [0, 5]] },
       ],
     };
@@ -647,6 +649,65 @@ describe('SpaceRenderer.renderMiniGrid10x10', () => {
       SpaceRenderer.renderMiniGrid10x10(ctx, null, [], 0, 0, 220, '#38bdf8');
       SpaceRenderer.renderMiniGrid10x10(ctx, { tiles: [] }, [], 0, 0, 220, '#38bdf8');
     }).not.toThrow();
+  });
+
+  it('renders 14x10 grid centered with uniform square cells and updated perimeter fallback without crashing', () => {
+    const ctx = createMockContext();
+
+    const tiles = [];
+    for (let r = 0; r < 10; r++) {
+      const row = [];
+      for (let c = 0; c < 14; c++) {
+        let type = 'straight';
+        if (r === 2 && c === 3) type = 'reactor';
+        else if (r === 2 && c === 10) type = 'coolant';
+        else if (r === 4 && c === 1) type = 'capacitor';
+
+        row.push({
+          row: r,
+          col: c,
+          type,
+          allocatedPower: type === 'reactor' ? 8.0 : 0.7,
+          powerFlow: true,
+          coolantFlow: true,
+          status: 'nominal',
+          empTimer: 0,
+          discharging: false,
+        });
+      }
+      tiles.push(row);
+    }
+
+    const gridData = {
+      rows: 10,
+      cols: 14,
+      tiles,
+      lastPowerMap: {
+        weapons_flak: 0.7,
+        hyperspace: 0.7,
+        coolantMap: {
+          weapons_flak: 0.7,
+          hyperspace: 0.7,
+        },
+      },
+    };
+
+    const drones = [
+      { id: 1, currentPos: { col: 3, row: 2 } },
+      { id: 2, currentPos: { col: 10, row: 2 } },
+    ];
+
+    expect(() => {
+      SpaceRenderer.renderMiniGrid10x10(ctx, gridData, drones, 0, 0, 700, '#38bdf8');
+    }).not.toThrow();
+
+    expect(ctx.fillRect).toHaveBeenCalled();
+    expect(ctx.strokeRect).toHaveBeenCalled();
+    expect(ctx.fillText).toHaveBeenCalled();
+    const fillTextCalls = ctx.fillText.mock.calls.map(c => c[0]);
+    expect(fillTextCalls).toContain('HYPER');
+    expect(fillTextCalls).toContain('R');
+    expect(fillTextCalls).toContain('C');
   });
 
   it('Phase 14 Slice 2: SpaceRenderer.render() clears explodedShips when replayActive transitions false -> true so triggerShipExplosion3D triggers during replay', () => {
@@ -948,6 +1009,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     it('exports music constants with expected playlist and defaults', () => {
       expect(Array.isArray(SPECTATOR_MUSIC_TRACKS)).toBe(true);
       expect(SPECTATOR_MUSIC_TRACKS).toEqual([
+        '/music/Ceremonial%20March%201.mp3',
+        '/music/Ceremonial%20March%202.mp3',
         '/music/Deep%20Space%20Fanfare%202.mp3',
         '/music/Deep%20Space%20Fanfare.mp3',
         '/music/Deep%20Space%20Ostinato.mp3',
@@ -957,11 +1020,21 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(MUSIC_VOLUME_STEP).toBe(0.05);
     });
 
-    it('loads the 4 songs in SPECTATOR_MUSIC_TRACKS and plays on the first opened spectator', () => {
-      const app = new SpectatorApp({ connectWebSocket: false });
+    it('fallback playlist lists every audio file in public/music (same order as /api/music)', () => {
+      const musicDir = path.join(process.cwd(), 'public', 'music');
+      const onDisk = fs.readdirSync(musicDir)
+        .filter((f) => /\.(mp3|ogg|wav|m4a|webm)$/i.test(f))
+        .sort((a, b) => a.localeCompare(b))
+        .map((f) => '/music/' + encodeURIComponent(f));
+      expect(SPECTATOR_MUSIC_TRACKS).toEqual(onDisk);
+    });
+
+    it('loads all songs in SPECTATOR_MUSIC_TRACKS and plays a random one on the first opened spectator', () => {
+      const app = new SpectatorApp({ connectWebSocket: false, random: () => 0.99 });
       expect(app.musicTracks).toEqual(SPECTATOR_MUSIC_TRACKS);
-      expect(app.currentTrackIndex).toBe(0);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[0]);
+      const last = SPECTATOR_MUSIC_TRACKS.length - 1;
+      expect(app.currentTrackIndex).toBe(last);
+      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[last]);
       expect(app.isMusicOwner).toBe(true);
       expect(app.audio.paused).toBe(false);
       expect(app.musicVolume).toBe(0.5);
@@ -969,35 +1042,51 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       app.destroy();
     });
 
-    it('cycles tracks 0 -> 1 -> 2 -> 3 -> 0 when ended event fires', () => {
-      const app = new SpectatorApp({ connectWebSocket: false });
-      expect(app.currentTrackIndex).toBe(0);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[0]);
+    it('blocks half the playlist from repeating (6 tracks -> last 3 blocked)', () => {
+      expect(getMusicRepeatWindow(0)).toBe(0);
+      expect(getMusicRepeatWindow(1)).toBe(0);
+      expect(getMusicRepeatWindow(2)).toBe(1);
+      expect(getMusicRepeatWindow(4)).toBe(2);
+      expect(getMusicRepeatWindow(6)).toBe(3);
 
-      // Fire ended event 1: 0 -> 1
-      app.audio.dispatchEvent('ended');
-      expect(app.currentTrackIndex).toBe(1);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[1]);
-      expect(app.audio.paused).toBe(false);
+      const tracks = ['a', 'b', 'c', 'd', 'e', 'f'];
+      // Recently played d, e, f -> only a, b, c are eligible
+      expect(pickNextMusicTrack(tracks, ['d', 'e', 'f'], () => 0)).toBe('a');
+      expect(pickNextMusicTrack(tracks, ['d', 'e', 'f'], () => 0.99)).toBe('c');
+      // Only the last 3 entries count: 'a' is old enough to play again
+      expect(pickNextMusicTrack(tracks, ['a', 'd', 'e', 'f'], () => 0)).toBe('a');
+      // A single-track playlist simply repeats
+      expect(pickNextMusicTrack(['solo'], ['solo'], () => 0.5)).toBe('solo');
+      expect(pickNextMusicTrack([], [], () => 0.5)).toBe(null);
+    });
 
-      // Fire ended event 2: 1 -> 2
-      app.audio.dispatchEvent('ended');
-      expect(app.currentTrackIndex).toBe(2);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[2]);
-      expect(app.audio.paused).toBe(false);
-
-      // Fire ended event 3: 2 -> 3
-      app.audio.dispatchEvent('ended');
-      expect(app.currentTrackIndex).toBe(3);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[3]);
-      expect(app.audio.paused).toBe(false);
-
-      // Fire ended event 4: 3 -> 0 (looping back)
-      app.audio.dispatchEvent('ended');
-      expect(app.currentTrackIndex).toBe(0);
-      expect(app.audio.src).toBe(SPECTATOR_MUSIC_TRACKS[0]);
-      expect(app.audio.paused).toBe(false);
-
+    it('plays tracks randomly on ended with no repeat among the last 3 and every song in the mix', () => {
+      // Deterministic pseudo-random source
+      let seed = 12345;
+      const random = () => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed / 2147483648;
+      };
+      const app = new SpectatorApp({ connectWebSocket: false, random });
+      const played = [app.audio.src];
+      for (let i = 0; i < 300; i++) {
+        app.audio.dispatchEvent('ended');
+        expect(app.audio.paused).toBe(false);
+        expect(app.musicTracks[app.currentTrackIndex]).toBe(app.audio.src);
+        played.push(app.audio.src);
+      }
+      const window = getMusicRepeatWindow(SPECTATOR_MUSIC_TRACKS.length);
+      for (let i = 1; i < played.length; i++) {
+        const recent = played.slice(Math.max(0, i - window), i);
+        expect(recent).not.toContain(played[i]);
+      }
+      for (const track of SPECTATOR_MUSIC_TRACKS) {
+        expect(played).toContain(track);
+      }
+      // Not a fixed cycle: the order of the first 6-track block differs from a later block
+      const blocks = new Set();
+      for (let i = 0; i + 6 <= played.length; i += 6) blocks.add(played.slice(i, i + 6).join('|'));
+      expect(blocks.size).toBeGreaterThan(1);
       app.destroy();
     });
 
@@ -1273,8 +1362,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(bowPort.group.userData.dir).toEqual([0, 1, 0]);
 
     // 3. Verify non-zero plume geometry parameters
-    expect(bowPort.plume.geometry.parameters.height).toBe(12);
-    expect(bowStarboard.plume.geometry.parameters.height).toBe(12);
+    expect(bowPort.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.frigate.plumeLength);
+    expect(bowStarboard.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.frigate.plumeLength);
 
     // 4. Verify 2D drawRcsThrusterPlumes angles (Math.PI Port vs 0 Starboard)
     const ship = {
@@ -1472,6 +1561,34 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(worldPoint).toBeDefined();
     expect(typeof worldPoint.x).toBe('number');
     expect(typeof worldPoint.y).toBe('number');
+  });
+
+  it('aims the helm POV camera exactly along the ship nose so the view centre is the heading', () => {
+    const canvas = createMockCanvas();
+    const renderer = new SpaceRenderer(canvas);
+    renderer.resize();
+
+    const cases = [
+      { angle: 0, pitch: 0, rollAngle: 0 },
+      { angle: 0.7, pitch: 0.3, rollAngle: 0 },
+      { angle: -2.1, pitch: -0.5, rollAngle: 0.9 },
+      { angle: 1.3, pitch: 0.2, rollAngle: Math.PI },
+    ];
+    for (const c of cases) {
+      renderer.updateHelmCamera3D({ pos: { x: 100, y: -50, z: 20 }, hullClass: 'frigate', ...c });
+      // Camera looks down its local -Z axis (matrixWorld column 2, negated).
+      const e = renderer.camera3d.matrixWorld.elements;
+      const look = { x: -e[8], y: -e[9], z: -e[10] };
+      // Ship nose in three space (physics y is negated): see updateHelmCamera3D F3.
+      const nose = {
+        x: Math.cos(c.angle) * Math.cos(c.pitch),
+        y: -Math.sin(c.angle) * Math.cos(c.pitch),
+        z: Math.sin(c.pitch),
+      };
+      expect(look.x).toBeCloseTo(nose.x, 5);
+      expect(look.y).toBeCloseTo(nose.y, 5);
+      expect(look.z).toBeCloseTo(nose.z, 5);
+    }
   });
 
   it('tilts camera up vector with -sin(roll) sign when positive rollAngle is applied in updateHelmCamera3D and updateWeaponsCamera3D', () => {
@@ -1882,7 +1999,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(exp.light).toBeDefined();
     expect(exp.light.isPointLight).toBe(true);
     expect(exp.rings).toBeDefined();
-    expect(exp.rings.length).toBe(2);
+    expect(exp.rings.length).toBeGreaterThanOrEqual(4);
+    expect(exp.maxLife).toBe(7.0);
     expect(exp.fragments.length).toBeGreaterThanOrEqual(20);
     expect(renderer.scene.children).toContain(exp.group);
 
@@ -1890,8 +2008,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     renderer.render(snapshotDestroyed, { dt: 0.016 });
     expect(renderer.explosions3D.length).toBe(1);
 
-    // 2. Advance render past maxLife (3.5s) -> cleans up from scene and explosions3D
-    for (let frame = 0; frame < 40; frame++) {
+    // 2. Advance render past maxLife (7.0s) -> cleans up from scene and explosions3D
+    for (let frame = 0; frame < 80; frame++) {
       renderer.render({ tick: 11 + frame, state: 'playing', ships: snapshotDestroyed.ships, events: [], sector: {} }, { dt: 0.1 });
     }
     expect(renderer.explosions3D.length).toBe(0);
@@ -1930,7 +2048,6 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       { type: 'asteroid_hit', pos: { x: 70, y: 80, z: 0 } },
       { type: 'asteroid_destroyed', pos: { x: 90, y: 100, z: 20 } },
       { type: 'flak_burst', pos: { x: 110, y: 120, z: 0 } },
-      { type: 'mine_detonation', pos: { x: 130, y: 140, z: 5 } },
       { type: 'collision', pos: { x: 150, y: 160, z: 0 } },
     ];
 
@@ -1982,14 +2099,14 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(mesh.engineLight).toBeDefined();
       expect(mesh.shieldQuads).toBeDefined();
 
-      // All 10 RCS thrusters on rcsPods Map and named properties with height === 12
+      // All 10 RCS thrusters on rcsPods Map and named properties with class-scaled plume height
       expect(mesh.rcsPods).toBeDefined();
       expect(mesh.rcsPods.size).toBe(10);
       for (const tid of thrusterIds) {
         const pod = mesh.rcsPods.get(tid);
         expect(pod).toBeDefined();
         expect(mesh.rcsPods[tid]).toBe(pod);
-        expect(pod.plume.geometry.parameters.height).toBe(12);
+        expect(pod.plume.geometry.parameters.height).toBe(RCS_JET_SPECS[hullClass].plumeLength);
       }
 
       // Procedural bumpMap (THREE.DataTexture) applied to hull materials
@@ -2017,9 +2134,17 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(dorsalStrobe.material).toBe(mesh.userData.navStrobeMat);
 
       // Shared turret and railgun enrichment
-      expect(mesh.turretGroup.children.length).toBeGreaterThanOrEqual(4); // collar, housing, mantlet, sensorBox, recoilGroup
-      expect(mesh.barrelRecoilGroup.children.length).toBeGreaterThanOrEqual(6); // 2 barrels, 2 shrouds, 2 muzzle collars
-      expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(7); // trunnion, rails, coils, conduits, brakes, breech
+      if (hullClass === 'dreadnought') {
+        // Yamato: the legacy ventral turret is an empty hidden group, the main gun is a fixed
+        // (child-less) group at the bow muzzle, and the visible guns are the 5 Yamato turrets.
+        expect(mesh.turretGroup.visible).toBe(false);
+        expect(mesh.userData.fixedMainGun).toBe(true);
+        expect(mesh.railgunGroup.position.x).toBeCloseTo(70, 3);
+      } else {
+        expect(mesh.turretGroup.children.length).toBeGreaterThanOrEqual(4); // collar, housing, mantlet, sensorBox, recoilGroup
+        expect(mesh.barrelRecoilGroup.children.length).toBeGreaterThanOrEqual(6); // 2 barrels, 2 shrouds, 2 muzzle collars
+        expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(7); // trunnion, rails, coils, conduits, brakes, breech
+      }
 
       // Class-specific enriched sub-mesh counts
       if (hullClass === 'corvette') {
@@ -2027,8 +2152,16 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       } else if (hullClass === 'frigate') {
         expect(mesh.userData.radarDish).toBeDefined();
       } else if (hullClass === 'dreadnought') {
-        // High complexity citadel, casemate sub-turrets, hangar pod
-        expect(mesh.hullRollGroup.children.length).toBeGreaterThan(25);
+        // Yamato: one vertex-coloured hull mesh, 5 articulated laser turrets, 30 instanced flak guns
+        const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
+        expect(hull).toBeDefined();
+        expect(hull.material.vertexColors).toBe(true);
+        expect(Object.keys(mesh.yamatoTurrets).sort()).toEqual(['laser_a1', 'laser_a2', 'laser_f1', 'laser_f2', 'laser_f3']);
+        for (const t of Object.values(mesh.yamatoTurrets)) expect(t.yawGroup.parent).toBe(mesh.hullRollGroup);
+        const flak = mesh.hullRollGroup.children.find((c) => c.isInstancedMesh);
+        expect(flak).toBeDefined();
+        expect(flak.count).toBe(30);
+        expect(mesh.userData.flakMounts.length).toBe(30);
       }
     }
 
@@ -2081,14 +2214,13 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(mesh.material.emissiveIntensity).toBeGreaterThan(0);
   });
 
-  it('Phase 11 Slice 2B: detailed multi-part debris, >= 8-spiked tether mines, and multi-section munitions derelict construct and animate cleanly', () => {
+  it('Phase 11 Slice 2B: detailed multi-part debris and multi-section munitions derelict construct and animate cleanly', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
 
     // 1. Debris Chunks (multi-part Group with girder, armor fragment, and pipe strut)
     const sector = {
       debrisChunks: [{ id: 'chunk_alpha_1', pos: { x: 50, y: 60, z: 5 }, radius: 15 }],
-      tetherMines: [{ id: 'mine_beta_1', pos: { x: -100, y: -200, z: 0 }, radius: 20 }],
     };
     renderer.syncDebrisAndMines3D(sector, {}, 0.016);
 
@@ -2097,23 +2229,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(debrisGroup.isGroup).toBe(true);
     expect(debrisGroup.children.length).toBeGreaterThanOrEqual(3);
 
-    // 2. Tether Mine with >= 8 spikes + beacon + tetherLine
-    const mineGroup = renderer.mineMeshes.get('mine_beta_1');
-    expect(mineGroup).toBeDefined();
-    expect(mineGroup.isGroup).toBe(true);
-    expect(mineGroup.userData.beacon).toBeDefined();
-    expect(mineGroup.userData.tetherLine).toBeDefined();
-
-    // Count cone spikes (geometry parameters or ConeGeometry type)
-    let spikeCount = 0;
-    mineGroup.traverse((c) => {
-      if (c.isMesh && c.geometry && (c.geometry.type === 'ConeGeometry' || c.geometry.parameters?.radius !== undefined)) {
-        spikeCount++;
-      }
-    });
-    expect(spikeCount).toBeGreaterThanOrEqual(8);
-
-    // 3. Munitions Derelict with multi-section hull, rotating ring, canister racks, and solar paddles
+    // 2. Munitions Derelict with multi-section hull, rotating ring, canister racks, and solar paddles
     const derelict = { pos: { x: 300, y: -150, z: 20 } };
     renderer.syncDerelict3D(derelict, {}, 0.05);
 
@@ -2507,8 +2623,8 @@ describe('Shield quadrant orientation', () => {
 
   it('extends port and starboard shields around dorsal (+Z) and ventral (-Z) to meet at the y = 0 midline without covering fore/aft', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const radii = { corvette: 28, frigate: 42, dreadnought: 58 };
-    for (const hc of ['corvette', 'frigate', 'dreadnought']) {
+    const radii = { corvette: 28, frigate: 42 };
+    for (const hc of ['corvette', 'frigate']) {
       const R = radii[hc];
       const mesh = renderer.createShipMesh3D(hc, 'alpha');
 
@@ -2546,6 +2662,64 @@ describe('Shield quadrant orientation', () => {
       expect(foreBox.min.z).toBeGreaterThan(-R * 0.75);
       expect(aftBox.max.z).toBeLessThan(R * 0.75);
       expect(aftBox.min.z).toBeGreaterThan(-R * 0.75);
+    }
+  });
+
+  it('builds the dreadnought shield as a capsule (radius 22, tip 74) split into port/starboard barrel+end zones and fore/aft caps', () => {
+    const renderer = new SpaceRenderer(createMockCanvas());
+    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const R = 22;
+    const seg = 74 - R;
+    const eps = 0.05;
+    const box = (key) => {
+      const geo = mesh.shieldQuads[key].surface.geometry;
+      geo.computeBoundingBox();
+      return geo.boundingBox;
+    };
+    const port = box('port');
+    const stbd = box('starboard');
+    const fore = box('fore');
+    const aft = box('aft');
+
+    // port (three +Y) and starboard (three -Y) meet at the y = 0 midline
+    expect(port.min.y).toBeGreaterThan(-eps);
+    expect(port.max.y).toBeCloseTo(R, 2);
+    expect(stbd.max.y).toBeLessThan(eps);
+    expect(stbd.min.y).toBeCloseTo(-R, 2);
+    // both wrap fully over the dorsal and ventral sides
+    expect(port.max.z).toBeCloseTo(R, 2);
+    expect(port.min.z).toBeCloseTo(-R, 2);
+    // barrel spans the straight segment, end zones reach 45 deg past it
+    expect(port.min.x).toBeLessThan(-seg);
+    expect(port.max.x).toBeGreaterThan(seg);
+    expect(port.max.x).toBeLessThanOrEqual(seg + R * Math.cos(Math.PI / 4) + eps);
+    // fore cap lies beyond the cylinder join, aft cap mirrors it
+    expect(fore.min.x).toBeGreaterThanOrEqual(seg - eps);
+    expect(fore.max.x).toBeCloseTo(seg + R, 2);
+    expect(aft.max.x).toBeLessThanOrEqual(-seg + eps);
+    expect(aft.min.x).toBeCloseTo(-seg - R, 2);
+    // fore/aft only cover 45 deg: they never wrap to the beam
+    expect(fore.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
+    expect(aft.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
+
+    // every shield vertex lies on the capsule surface
+    for (const key of ['port', 'starboard', 'fore', 'aft']) {
+      const p = mesh.shieldQuads[key].surface.geometry.attributes.position;
+      let worst = 0;
+      for (let i = 0; i < p.count; i++) {
+        const cx = Math.max(-seg, Math.min(seg, p.getX(i)));
+        const d = Math.hypot(p.getX(i) - cx, p.getY(i), p.getZ(i));
+        worst = Math.max(worst, Math.abs(d - R));
+      }
+      expect(worst < 1e-3).toBe(true);
+    }
+
+    // materials follow the same rules as the sphere patches
+    for (const q of Object.values(mesh.shieldQuads)) {
+      expect(q.surface.material.side).toBe(THREE.FrontSide);
+      expect(q.surface.material.depthWrite).toBe(false);
+      expect(q.surface.material.opacity).toBeCloseTo(0.10, 2);
+      expect(q.wire.material.opacity).toBeCloseTo(0.16, 2);
     }
   });
 });
@@ -2826,7 +3000,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     expect(enemyBlipCalls).toHaveLength(0);
   });
 
-  it('drawEngineerGrid perimeter fallback contains hyperspace at East [[1, 9], [2, 9]]', () => {
+  it('drawEngineerGrid perimeter fallback contains hyperspace at East [[1, 13], [2, 13]]', () => {
     const canvas = createMockCanvas(300, 300);
     const ctx = canvas.getContext('2d');
     const renderer = new SpaceRenderer(canvas);
@@ -3225,14 +3399,11 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
 
     assertValidDataTexture(getShieldHexSkinBitmap(), THREE.SRGBColorSpace);
     assertValidDataTexture(getPlumePlasmaSkinBitmap(), THREE.SRGBColorSpace);
+    assertValidDataTexture(getRcsGasJetBitmap(), THREE.SRGBColorSpace);
 
     const debris = getDebrisSkinBitmaps();
     assertValidDataTexture(debris.map, THREE.SRGBColorSpace);
     assertValidDataTexture(debris.bumpMap, THREE.NoColorSpace);
-
-    const mine = getMineSkinBitmaps();
-    assertValidDataTexture(mine.map, THREE.SRGBColorSpace);
-    assertValidDataTexture(mine.bumpMap, THREE.NoColorSpace);
 
     const derelictHull = getDerelictHullSkinBitmaps();
     assertValidDataTexture(derelictHull.map, THREE.SRGBColorSpace);
@@ -3320,7 +3491,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     expect(mock2d.lineTo.mock.calls.length).toBeGreaterThan(0);
   });
 
-  it('skins all starship classes, arena pylons, black holes, nebulae, debris, mines, derelict, torpedoes & explosions', () => {
+  it('skins all starship classes, arena pylons, black holes, nebulae, debris, derelict, torpedoes & explosions', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
 
     // 1. All 3 starship hull classes & teams
@@ -3371,15 +3542,17 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     renderer.syncNebulae3D([{ id: 'neb1', pos: { x: 400, y: 300, z: 0 }, radius: 180 }], 0.016);
     const neb = renderer.nebulaMeshes.get('neb1');
     const nebSpheres = neb.children.filter(c => c.isMesh && c.geometry?.type === 'SphereGeometry');
-    expect(nebSpheres.length).toBe(3);
-    for (const sph of nebSpheres) {
-      expect(sph.material.map?.isDataTexture).toBe(true);
+    expect(nebSpheres.length).toBe(0);
+    const nebSprites = neb.children.filter(c => c.isSprite);
+    expect(nebSprites.length).toBe(25);
+    for (const sp of nebSprites) {
+      expect(sp.material.map?.isDataTexture).toBe(true);
     }
 
-    // 5. Debris & Tether Mines
+    // 5. Debris
     renderer.syncDebrisAndMines3D(
       [{ id: 'deb1', pos: { x: -300, y: 100, z: 0 }, radius: 16 }],
-      [{ id: 'mine1', pos: { x: 300, y: -100, z: 0 }, radius: 18 }],
+      {},
       0.016
     );
     const debGroup = renderer.debrisMeshes.get('deb1');
@@ -3387,12 +3560,6 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       expect(part.material.map?.isDataTexture).toBe(true);
       expect(part.material.bumpMap?.isDataTexture).toBe(true);
     }
-    const mineGroup = renderer.mineMeshes.get('mine1');
-    const mineBody = mineGroup.children.find(c => c.geometry?.type === 'DodecahedronGeometry');
-    expect(mineBody.geometry.attributes.uv).toBeDefined();
-    expect(mineBody.material.map?.isDataTexture).toBe(true);
-    expect(mineBody.material.bumpMap?.isDataTexture).toBe(true);
-
     // 6. Munitions Derelict
     renderer.syncDerelict3D({ id: 'derelict_0', pos: { x: 0, y: 500, z: 0 }, active: true }, {}, 0.016);
     let derelictTexturedCount = 0;
@@ -3409,11 +3576,14 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       0.016
     );
     const torpGroup = renderer.projectileMeshes.get('torp1');
-    const torpBody = torpGroup.children.find(c => c.geometry?.type === 'CylinderGeometry');
-    expect(torpBody.material.map?.isDataTexture).toBe(true);
-    expect(torpBody.material.bumpMap?.isDataTexture).toBe(true);
-    const torpFin = torpGroup.children.find(c => c.geometry?.type === 'BoxGeometry');
-    expect(torpFin.material.map?.isDataTexture).toBe(true);
+    // Photon-torpedo energy ball (design change from the old textured missile body)
+    expect(torpGroup.userData.photonTorpedo).toBe(true);
+    expect(torpGroup.children.find(c => c.geometry?.type === 'CylinderGeometry')).toBeUndefined();
+    expect(torpGroup.children.find(c => c.geometry?.type === 'BoxGeometry')).toBeUndefined();
+    const torpFlare = torpGroup.userData.flare;
+    expect(torpFlare.material.isShaderMaterial).toBe(true);
+    expect(torpFlare.material.blending).toBe(THREE.AdditiveBlending);
+    expect(torpFlare.material.depthWrite).toBe(false);
 
     // 8. Ship explosion alloy shards
     renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
@@ -3424,5 +3594,115 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     for (const frag of plateFrags) {
       expect(frag.mesh.material.map?.isDataTexture).toBe(true);
     }
+  });
+  describe('Staged ship explosion (Phase 26 W2)', () => {
+    const stepExplosions = (renderer, seconds, step = 0.1) => {
+      const n = Math.round(seconds / step);
+      for (let i = 0; i < n; i++) renderer.syncParticles3D([], step, false);
+    };
+
+    it('fires the 9 secondaries by the climax at t=1.6s and the shock shell only after it', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      const exp = renderer.explosions3D[0];
+      expect(exp.secondaries.length).toBe(9);
+      expect(exp.shock.visible).toBe(false);
+      expect(exp.rings.length).toBe(4);
+
+      stepExplosions(renderer, 1.5);
+      expect(exp.climaxFired).toBe(false);
+      expect(exp.shock.visible).toBe(false);
+      expect(exp.rings[2].visible).toBe(false);
+
+      stepExplosions(renderer, 0.2);
+      expect(exp.climaxFired).toBe(true);
+      expect(exp.secondaries.every(s => s.fired)).toBe(true);
+      expect(exp.shock.visible).toBe(true);
+      const s17 = exp.shock.scale.x;
+      expect(s17).toBeGreaterThan(0.01);
+      stepExplosions(renderer, 0.1);
+      expect(exp.shock.scale.x).toBeGreaterThan(s17);
+    });
+
+    it('disposes per-explosion geometries/materials on expiry but never the shared debris texture', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      const debrisMap = getDebrisSkinBitmaps().map;
+      const texSpy = vi.spyOn(debrisMap, 'dispose');
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      const exp = renderer.explosions3D[0];
+      const plate = exp.fragments.find(f => f.mesh.geometry?.type === 'BoxGeometry');
+      const geoSpy = vi.spyOn(plate.mesh.geometry, 'dispose');
+      const matSpy = vi.spyOn(plate.mesh.material, 'dispose');
+      const coreMatSpy = vi.spyOn(exp.core.material, 'dispose');
+
+      stepExplosions(renderer, 7.2);
+      expect(renderer.explosions3D.length).toBe(0);
+      expect(renderer.scene.children).not.toContain(exp.group);
+      expect(geoSpy).toHaveBeenCalled();
+      expect(matSpy).toHaveBeenCalled();
+      expect(coreMatSpy).toHaveBeenCalled();
+      expect(texSpy).not.toHaveBeenCalled();
+
+      // clearEffects3D also disposes without touching the shared texture
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      const exp2 = renderer.explosions3D[0];
+      const coreMat2 = vi.spyOn(exp2.core.material, 'dispose');
+      renderer.clearEffects3D();
+      expect(coreMat2).toHaveBeenCalled();
+      expect(texSpy).not.toHaveBeenCalled();
+      texSpy.mockRestore();
+    });
+
+    it('adds camera shake that decays and never leaves the camera displaced after render()', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      const seen = [];
+      renderer.webglRenderer = {
+        render: vi.fn((scene, cam) => { seen.push(cam.position.clone()); }),
+        setClearColor: vi.fn(),
+        clear: vi.fn(),
+      };
+      vi.spyOn(renderer, 'updateCamera3D').mockImplementation(() => {});
+      renderer.camera3d.position.set(10, 20, 30);
+      const quatBefore = renderer.camera3d.quaternion.clone();
+
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 30 }, 'frigate', 'omega');
+      expect(renderer.explosionShake).toBeGreaterThan(0);
+
+      renderer.render({ tick: 5, state: 'playing', ships: {}, events: [], sector: {} }, { dt: 0.016 });
+      expect(renderer.webglRenderer.render).toHaveBeenCalledTimes(1);
+      const shaken = seen[0];
+      expect(shaken.x !== 10 || shaken.y !== 20 || shaken.z !== 30).toBe(true);
+      expect(renderer.camera3d.position.x).toBe(10);
+      expect(renderer.camera3d.position.y).toBe(20);
+      expect(renderer.camera3d.position.z).toBe(30);
+      expect(renderer.camera3d.quaternion.equals(quatBefore)).toBe(true);
+
+      // BSG replay camera skips the shake
+      vi.spyOn(renderer, 'updateBsgReplayCamera3D').mockImplementation(() => {});
+      renderer.explosionShake = 1.0;
+      renderer.render({ tick: 6, state: 'playing', ships: {}, events: [], sector: {} }, { dt: 0.016, cameraMode: 'bsg_replay' });
+      const last = seen[seen.length - 1];
+      expect(last.x).toBe(10);
+
+      // Decays over time
+      renderer.clearEffects3D();
+      renderer.explosionShake = 1.0;
+      renderer.syncParticles3D([], 1.0, false);
+      expect(renderer.explosionShake).toBeLessThan(0.1);
+    });
+
+    it('caps concurrent explosions at 4, disposing the oldest', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      renderer.triggerShipExplosion3D('s0', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      const oldest = renderer.explosions3D[0];
+      const oldestSpy = vi.spyOn(oldest.core.material, 'dispose');
+      for (let i = 1; i < 6; i++) {
+        renderer.triggerShipExplosion3D(`s${i}`, { x: i, y: 0, z: 0 }, 'frigate', 'alpha');
+      }
+      expect(renderer.explosions3D.length).toBe(4);
+      expect(renderer.explosions3D.map(e => e.id)).toEqual(['s2', 's3', 's4', 's5']);
+      expect(oldestSpy).toHaveBeenCalled();
+      expect(renderer.scene.children).not.toContain(oldest.group);
+    });
   });
 });

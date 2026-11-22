@@ -7,10 +7,54 @@
  * - AIEngineer: Zero-waste power routing, broken conduit & subsystem repair, derelict tractor resupply
  */
 
-import { calculateLeadTarget } from '../combat/weapons.js';
-import { MAX_PITCH_RAD, ARENA_RADIUS, SHIP_PACING_SCALE } from '../physics/constants.js';
-import { TOTAL_EXTERNAL_SYSTEMS, SUBSYSTEM_NODES } from '../systems/grid-10x10.js';
+import { calculateLeadTarget, DERELICT_EXPLOSION_SPEC } from '../combat/weapons.js';
+import { DERELICT_MAX_HP } from '../world/sector-generator.js';
+import { MAX_PITCH_RAD, ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS } from '../physics/constants.js';
+import {
+  GRID_ROWS,
+  GRID_COLS,
+  SUBSYSTEM_NODES,
+} from '../systems/grid-10x10.js';
+import { findBestRerouteMove, computeGridSignature, computeDefaultLayoutScore, evaluateGridRouting } from '../systems/grid-routing.js';
 import { getQuadrantForAngle } from '../combat/shields.js';
+import { isShipIntangible } from '../systems/wormhole.js';
+import { worldToBody } from '../../public/js/dreadnought-spec.js';
+
+/** Dreadnought helm: deck-toward-enemy roll hold limit (rad). */
+export const AI_DREAD_DECK_ROLL_MAX = (35 * Math.PI) / 180;
+/** Dreadnought helm: main-gun attack run range (m). */
+export const AI_DREAD_MAIN_GUN_RANGE = 2200;
+/** Main gun charge fraction at which the helm starts the attack run. */
+export const AI_DREAD_MAIN_GUN_READY_CHARGE = 0.85;
+/** Below this range a main-gun run is kept only when the nose is already near the lead; otherwise break off. */
+export const AI_DREAD_RUN_MIN_RANGE = 550;
+export const AI_DREAD_RUN_CLOSE_ALIGN_RAD = (30 * Math.PI) / 180;
+
+/**
+ * Desired roll angle (rad) that tilts the dorsal deck toward the enemy, so the
+ * dreadnought's upward-only turrets (elevation 0..90 deg in the body frame) can bear.
+ * Derivation: bodyToWorld maps dorsal (0,0,1) to (0, sin(roll), cos(roll)) in the
+ * un-rolled frame, so the deck points at (lat, vert) when roll = atan2(lat, vert).
+ *
+ * @param {{ x: number, y: number, z: number }} dirWorld - unit vector toward the enemy
+ * @param {{ angle: number, pitch?: number }} body
+ * @returns {number} roll in [-AI_DREAD_DECK_ROLL_MAX, AI_DREAD_DECK_ROLL_MAX]
+ */
+export function computeDeckRollTarget(dirWorld, body) {
+  const eb = worldToBody(dirWorld, { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: 0 });
+  const raw = Math.atan2(eb.y, Math.max(eb.z, 0));
+  const clamped = Math.max(-AI_DREAD_DECK_ROLL_MAX, Math.min(AI_DREAD_DECK_ROLL_MAX, raw));
+  // Fade out when the enemy is near the nose/keel plane so a sign flip cannot chatter the roll
+  return clamped * Math.min(1, Math.abs(eb.y) / 0.1);
+}
+
+/** Minimum seconds between AI engineer reroute moves (0.2 s while the reactor is uncooled). */
+export const AI_ENGINEER_REROUTE_INTERVAL_SEC = 0.5;
+export const AI_ENGINEER_REROUTE_URGENT_SEC = 0.2;
+
+export const COOLANT_REACTOR_CORRIDOR = new Set([
+  '2,3', '2,4', '2,5', '2,6', '2,7', '2,8', '2,9', '2,10'
+]);
 
 /**
  * Checks whether an unoccluded line-of-sight exists between two positions,
@@ -345,6 +389,80 @@ export function findTacticalShatterAsteroid(ship, enemyShip, asteroids = []) {
   return bestAsteroid;
 }
 
+/** Pulse laser engagement range used by AIWeapons (m). */
+export const AI_LASER_ENGAGE_RANGE = 1200;
+/** Heavy railgun engagement range used by AIWeapons (m). */
+export const AI_RAILGUN_ENGAGE_RANGE = 2200;
+/** Railgun slug damage to the munitions derelict (m hull HP). */
+const AI_DERELICT_RAILGUN_DAMAGE = 250;
+
+/**
+ * Finds a shot at the munitions derelict when an enemy ship is inside its
+ * blast radius and the friendly ship is safely outside it.
+ *
+ * @param {object} ship - friendly ship entity
+ * @param {object} enemyShip - opponent ship entity
+ * @param {object|null} derelict - sector.munitionsDerelict
+ * @param {Array<object>} [asteroids=[]]
+ * @param {{ laserRange?: number, railgunRange?: number }} [opts={}]
+ * @returns {{ target: object, aimPos: { x: number, y: number, z: number }, weapon: 'laser'|'railgun' } | null}
+ */
+export function findTacticalDerelictShot(ship, enemyShip, derelict, asteroids = [], opts = {}) {
+  if (!derelict || derelict.destroyed || !derelict.pos) return null;
+  if (!ship?.body?.pos || !enemyShip?.body?.pos) return null;
+  if (enemyShip.destroyed || (enemyShip.hullHp !== undefined && enemyShip.hullHp <= 0)) return null;
+  if (isShipIntangible(enemyShip)) return null;
+  if (ship.targetAvailable === false || ship.sensorsOnline === false) return null;
+
+  const laserRange = opts.laserRange ?? AI_LASER_ENGAGE_RANGE;
+  const railgunRange = opts.railgunRange ?? AI_RAILGUN_ENGAGE_RANGE;
+  const spec = DERELICT_EXPLOSION_SPEC;
+  const dPos = { x: derelict.pos.x, y: derelict.pos.y, z: derelict.pos.z ?? 0 };
+  const myPos = ship.body.pos;
+  const enemyPos = enemyShip.body.pos;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+
+  // Enemy must be inside the blast (centre distance, with a 40 m margin)
+  if (dist(enemyPos, dPos) > spec.radius - 40) return null;
+  // Friendly ship must be safely outside the blast
+  const distShipToDerelict = dist(myPos, dPos);
+  if (distShipToDerelict < spec.radius + 80) return null;
+
+  const railgunPower = ship.powerMap?.weapons_railgun ?? 0.8;
+  const laserPower = ship.powerMap?.weapons_laser ?? 0.8;
+  const railgunCharged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
+  const railgunReady = (railgunPower > 0 || railgunCharged) && !ship.weapons?.railgunJammed;
+  const hp = derelict.hp ?? derelict.maxHp ?? DERELICT_MAX_HP;
+
+  let weapon = null;
+  if (railgunReady && distShipToDerelict <= railgunRange && hp <= AI_DERELICT_RAILGUN_DAMAGE) {
+    weapon = 'railgun';
+  } else if (laserPower > 0 && distShipToDerelict <= laserRange) {
+    weapon = 'laser';
+  } else if (railgunReady && distShipToDerelict <= railgunRange) {
+    weapon = 'railgun';
+  }
+  if (!weapon) return null;
+
+  if (!hasLineOfSight(myPos, dPos, asteroids)) return null;
+
+  // Lead the derelict's slow drift for the chosen weapon's muzzle speed
+  const muzzleSpeed = weapon === 'laser'
+    ? (ship.weapons?.laserMuzzleSpeed || 600)
+    : (ship.weapons?.railgunMuzzleSpeed || 900);
+  const lead = calculateLeadTarget(
+    myPos,
+    ship.body.vel ?? { x: 0, y: 0, z: 0 },
+    dPos,
+    derelict.vel ?? { x: 0, y: 0, z: 0 },
+    muzzleSpeed
+  );
+  const leadOk = Number.isFinite(lead.x) && Number.isFinite(lead.y) && Number.isFinite(lead.z);
+  const aimPos = leadOk ? { x: lead.x, y: lead.y, z: lead.z } : dPos;
+
+  return { target: derelict, aimPos, weapon };
+}
+
 /**
  * Selects the optimal pinpoint subsystem target on the enemy ship.
  *
@@ -354,7 +472,7 @@ export function findTacticalShatterAsteroid(ship, enemyShip, asteroids = []) {
  * @returns {string} subsystem key
  */
 export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler') {
-  if (!enemyShip) return 'sas_computer';
+  if (!enemyShip) return 'weapons_flak';
 
   const myPos = ship?.body?.pos || ship?.pos;
   const enemyPos = enemyShip?.body?.pos || enemyShip?.pos;
@@ -385,8 +503,399 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     return 'weapons_laser';
   }
 
-  // 5. 'sas_computer' as fallback
-  return 'sas_computer';
+  // 5. 'weapons_flak' as fallback
+  return 'weapons_flak';
+}
+
+/**
+ * Slew rate (rad/s) of the tactical aim target. Keeps a flipping target from snapping the heading.
+ * Hazard escapes and shield-collapse responses bypass it (see AIHelm.update step 3b).
+ */
+export const AI_HELM_AIM_SLEW_RATE = 0.6;
+/** Range-band hysteresis (m): a range mode only changes once the range is this far past a band edge. */
+export const AI_HELM_RANGE_HYSTERESIS_M = 75;
+/** A tactical stance must be wanted this long before the helm adopts it (s). */
+export const AI_HELM_STANCE_HOLD_SEC = 2.0;
+/** Minimum time a presented broadside is kept before a small HP gain can change it (s). */
+export const AI_HELM_SIDE_HOLD_SEC = 4.0;
+/** How long a shield collapse keeps the helm in urgent-response mode (s). */
+export const AI_HELM_URGENT_HOLD_SEC = 2.5;
+/** Incoming enemy torpedoes within this range trigger cover-seeking (m). */
+export const AI_HELM_TORPEDO_THREAT_RANGE = 1400;
+/** Cover point distance beyond an asteroid's surface (m). Widened to clear the keep-out zone. */
+const AI_HELM_COVER_STANDOFF_M = 70;
+/** Top approach speed to a torpedo-cover point (m/s). */
+export const AI_HELM_COVER_MAX_SPEED = 45;
+/** Braking deceleration assumed for the cover approach (m/s^2, RCS reverse). */
+export const AI_HELM_COVER_BRAKE_ACCEL = 6;
+/** Distance from the cover point at which the ship counts as arrived (m). */
+export const AI_HELM_COVER_ARRIVE_M = 20;
+/** Main drive throttle cap during the cover approach. */
+const AI_HELM_COVER_MAX_THROTTLE = 0.35;
+/** Velocity error (m/s) above which the nose points along the error instead of the cover heading. */
+const AI_HELM_COVER_FLIP_DV = 30;
+
+/** Range bands [min, max] (m) per committed stance. */
+export const AI_HELM_STANCE_BANDS = {
+  brawler: [500, 900],
+  flank_weak_quad: [550, 880],
+  railgun_sniper: [1250, 1650],
+  evasive_regen: [1150, 1550],
+  laser_standoff: [1300, 1500],
+  close_in: [380, 600],
+};
+
+function dist3(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+}
+
+/**
+ * Reports which weapon classes a ship can actually fire right now.
+ * Unknown fields fall back to the same defaults evaluateTacticalSituation uses.
+ *
+ * @param {object} s - ship entity
+ * @returns {{ laser: boolean, railgun: boolean }}
+ */
+export function getWeaponReadiness(s) {
+  if (!s || s.destroyed || (s.hullHp !== undefined && s.hullHp <= 0) || s.weaponsOnline === false) {
+    return { laser: false, railgun: false };
+  }
+  const laserPower = s.powerMap?.weapons_laser ?? 0.8;
+  const laserHp = s.weapons?.laserHardware?.health ?? 100;
+  const railPower = s.powerMap?.weapons_railgun ?? 0.8;
+  const railHp = s.weapons?.railgunHardware?.health ?? 100;
+  const railCharged = (s.weapons?.chargeProgress ?? 0) >= 1.0;
+  return {
+    laser: laserPower > 0 && laserHp > 20,
+    railgun: (railPower > 0 || railCharged) && railHp > 15 && !s.weapons?.railgunJammed,
+  };
+}
+
+function getAIHelmState(ship, dt) {
+  if (!ship.aiHelmState) {
+    ship.aiHelmState = {
+      t: 0,
+      aimYaw: null,
+      aimPitch: null,
+      rangeMode: null,
+      stance: null,
+      stanceCandidate: null,
+      candidateSince: 0,
+      presentSide: null,
+      presentSince: 0,
+      shieldHp: null,
+      urgentUntil: -Infinity,
+      blastRetreat: false,
+    };
+  }
+  ship.aiHelmState.t += dt;
+  return ship.aiHelmState;
+}
+
+/**
+ * Detects a sudden shield collapse since the last helm tick (a railgun hit, for example).
+ * Gradual laser attrition does not count as urgent.
+ */
+function updateShieldUrgency(ship, state) {
+  const quads = ['fore', 'aft', 'port', 'starboard'];
+  const now = {};
+  for (const q of quads) now[q] = getEffectiveShieldHp(ship.shields, q);
+  let urgent = false;
+  if (state.shieldHp) {
+    for (const q of quads) {
+      const maxQ = ship.shields?.maxHp?.[q] || 100;
+      const drop = state.shieldHp[q] - now[q];
+      if (drop >= 0.30 * maxQ) urgent = true;
+      if (state.shieldHp[q] >= 0.25 * maxQ && now[q] <= 0) urgent = true;
+    }
+  }
+  state.shieldHp = now;
+  if (urgent) state.urgentUntil = state.t + AI_HELM_URGENT_HOLD_SEC;
+  return urgent;
+}
+
+/** Angular deceleration (rad/s²) assumed by the steering overspeed guard. */
+const AI_HELM_TURN_ACCEL = 0.6;
+/**
+ * Overspeed guard for steering onto a target. When the ship is turning toward the target faster
+ * than the braking curve sqrt(2 a |e|) allows, the command brakes it, so it stops on target instead
+ * of overshooting and swinging back. Near the target (|e| <= 0.02) the normal P-D damping is kept.
+ */
+function applyOverspeedGuard(error, rate, cmd) {
+  if (Math.abs(error) <= 0.02 || Math.sign(rate) !== Math.sign(error)) return cmd;
+  const brake = Math.sqrt(2 * AI_HELM_TURN_ACCEL * Math.abs(error));
+  const over = Math.abs(rate) - brake;
+  if (over <= 0) return cmd;
+  return Math.max(-1, Math.min(1, -Math.sign(error) * over * 2.0));
+}
+
+/** Throttle ramp (command per second) and RCS translation ramp (command per second). */
+const AI_HELM_THROTTLE_RAMP_UP = 1.2;
+const AI_HELM_THROTTLE_RAMP_DOWN = 2.0;
+const AI_HELM_RCS_RAMP = 3.0;
+
+/**
+ * Soft limit for steering commands: linear (identity) up to 0.8, then eases asymptotically to 1.0.
+ * Continuous and monotonic, so a large error saturates without a hard corner.
+ */
+function softLimitCommand(x) {
+  const a = Math.abs(x);
+  if (a <= 0.8) return x;
+  return Math.sign(x) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2));
+}
+
+/** Rate-limits a command toward its target. Starts at the target on the first use. */
+function rampCommand(state, key, target, dt, rampUp, rampDown) {
+  if (!state.cmd) state.cmd = {};
+  if (!Number.isFinite(state.cmd[key])) {
+    state.cmd[key] = target;
+    return target;
+  }
+  const prev = state.cmd[key];
+  const rate = Math.abs(target) >= Math.abs(prev) ? rampUp : rampDown;
+  const maxStep = rate * dt;
+  const next = prev + Math.max(-maxStep, Math.min(maxStep, target - prev));
+  state.cmd[key] = next;
+  return next;
+}
+
+/** Moves a committed value toward a target at a bounded rate. */
+function slewAim(state, axis, target, maxRate, dt) {
+  const key = axis === 'yaw' ? 'aimYaw' : 'aimPitch';
+  if (!Number.isFinite(state[key])) {
+    state[key] = target;
+    return target;
+  }
+  const maxStep = maxRate * dt;
+  const diff = axis === 'yaw' ? normalizeAngle(target - state[key]) : target - state[key];
+  const step = Math.max(-maxStep, Math.min(maxStep, diff));
+  state[key] = axis === 'yaw' ? normalizeAngle(state[key] + step) : state[key] + step;
+  return state[key];
+}
+
+/** Desired stance from the tactical evaluation plus enemy weapon status (tactical distancing). */
+function determineDesiredStance(tactical, ship, enemyShip) {
+  const base = tactical.stance;
+  if (base === 'evasive_regen') return base;
+  const theirs = getWeaponReadiness(enemyShip);
+  const ours = getWeaponReadiness(ship);
+  // Enemy lasers down: close in for the kill (unless we have no lasers and a railgun to snipe with)
+  if (!theirs.laser && (ours.laser || !ours.railgun)) return 'close_in';
+  // Enemy has only lasers: sit just beyond laser reach, where our railgun can still hit
+  if (theirs.laser && !theirs.railgun && ours.railgun) return 'laser_standoff';
+  return base;
+}
+
+/** Commits a stance: a new one must be wanted for a hold period, unless urgent. */
+function commitStance(state, desired, urgent) {
+  if (state.stance === null || desired === state.stance) {
+    state.stance = state.stance ?? desired;
+    state.stanceCandidate = null;
+    return state.stance;
+  }
+  if (desired === 'evasive_regen') {
+    state.stance = desired;
+    state.stanceCandidate = null;
+    return state.stance;
+  }
+  if (state.stanceCandidate !== desired) {
+    state.stanceCandidate = desired;
+    state.candidateSince = state.t;
+  }
+  const hold = urgent ? 0 : AI_HELM_STANCE_HOLD_SEC;
+  if (state.t - state.candidateSince >= hold) {
+    state.stance = desired;
+    state.stanceCandidate = null;
+  }
+  return state.stance;
+}
+
+/** Applies committed stance and range band to the tactical object (mutates it). */
+function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
+  const desired = determineDesiredStance(tactical, ship, enemyShip);
+  const committed = commitStance(state, desired, urgent);
+  const band = AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler;
+  tactical.stance = committed;
+  tactical.minRange = band[0];
+  tactical.maxRange = band[1];
+  return tactical;
+}
+
+/** Range mode with hysteresis so the helm does not flip between pursuit and hold at a band edge. */
+function resolveRangeMode(state, dist, minR, maxR) {
+  const h = AI_HELM_RANGE_HYSTERESIS_M;
+  if (state.rangeMode === null) {
+    state.rangeMode = dist > maxR ? 'pursue' : (dist < minR ? 'kite' : 'hold');
+    return state.rangeMode;
+  }
+  const m = state.rangeMode;
+  if (dist > maxR + h) state.rangeMode = 'pursue';
+  else if (dist < minR - h) state.rangeMode = 'kite';
+  else if (m === 'pursue' && dist < maxR - h) state.rangeMode = 'hold';
+  else if (m === 'kite' && dist > minR + h) state.rangeMode = 'hold';
+  return state.rangeMode;
+}
+
+function presentationAngle(side, angleToEnemy, rollState) {
+  if (side === 'aft') return angleToEnemy + Math.PI;
+  if (side === 'fore') return angleToEnemy;
+  if (side === 'starboard') return rollState === 0 ? angleToEnemy - Math.PI / 2 : angleToEnemy + Math.PI / 2;
+  return rollState === 0 ? angleToEnemy + Math.PI / 2 : angleToEnemy - Math.PI / 2;
+}
+
+/**
+ * Chooses which shield quadrant to present to the enemy, with hysteresis.
+ * A small HP change never flips the broadside; a shield collapse does, immediately.
+ */
+function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false) {
+  const hp = {
+    fore: getEffectiveShieldHp(ship.shields, 'fore'),
+    aft: getEffectiveShieldHp(ship.shields, 'aft'),
+    port: getEffectiveShieldHp(ship.shields, 'port'),
+    starboard: getEffectiveShieldHp(ship.shields, 'starboard'),
+  };
+  const maxOf = (q) => ship.shields?.maxHp?.[q] || 100;
+  const broadMax = Math.max(hp.fore, hp.port, hp.starboard);
+
+  let cand;
+  if (hp.aft > broadMax + 40 && broadMax < 35) cand = 'aft';
+  else if (!broadsideOnly && hp.fore >= hp.port && hp.fore >= hp.starboard && !foreCritical) cand = 'fore';
+  else if (hp.starboard >= hp.port) cand = 'starboard';
+  else cand = 'port';
+
+  const cur = state.presentSide;
+  if (cur === null || urgent) {
+    if (cur !== cand) {
+      state.presentSide = cand;
+      state.presentSince = state.t;
+    }
+    return state.presentSide;
+  }
+  if (cur === cand) return cur;
+
+  const curInvalid = cur === 'fore' && foreCritical;
+  const gain = hp[cand] - hp[cur];
+  const sinceSwitch = state.t - state.presentSince;
+  const bigGain = gain >= 0.25 * Math.max(maxOf(cand), maxOf(cur));
+  const modestGain = sinceSwitch >= (broadsideOnly ? AI_HELM_SIDE_HOLD_SEC * 3 : AI_HELM_SIDE_HOLD_SEC) && gain > 0.05 * Math.max(maxOf(cand), maxOf(cur));
+  if (curInvalid || bigGain || modestGain) {
+    state.presentSide = cand;
+    state.presentSince = state.t;
+  }
+  return state.presentSide;
+}
+
+/**
+ * Torpedo cover: when an enemy torpedo is closing on us, find an intact asteroid whose far side
+ * shields us from it, and return the cover point to steer for.
+ *
+ * The cover point sits outside the asteroid keep-out zone (see getAsteroidClearance).
+ *
+ * @returns {{ angle: number, pitch: number, point: object, distToPoint: number, threat: object } | null}
+ */
+export function findTorpedoCover(ship, roomState, enemyShip = null) {
+  const projectiles = roomState?.projectiles || [];
+  const asteroids = roomState?.sector?.asteroids || [];
+  if (!ship?.body?.pos || asteroids.length === 0) return null;
+  const me = ship.body.pos;
+
+  let threat = null;
+  let threatDist = Infinity;
+  for (const p of projectiles) {
+    // Lost torpedoes (in a cloud, or without a visible target) are not homing, so they are not a threat
+    if (p.destroyed || p.lost || p.shooterId === ship.id || (p.type !== 'torpedo' && !p.torpedoType)) continue;
+    const d = dist3(p.pos, me);
+    if (d > AI_HELM_TORPEDO_THREAT_RANGE) continue;
+    const vel = p.vel || { x: 0, y: 0, z: 0 };
+    const closing = vel.x * (me.x - p.pos.x) + vel.y * (me.y - p.pos.y) + (vel.z || 0) * ((me.z ?? 0) - (p.pos.z ?? 0));
+    if (closing <= 0) continue;
+    if (d < threatDist) {
+      threatDist = d;
+      threat = p;
+    }
+  }
+  if (!threat) return null;
+
+  let best = null;
+  for (const ast of asteroids) {
+    if (ast.destroyed || !ast.pos) continue;
+    const r = ast.radius || 40;
+    const ux = ast.pos.x - threat.pos.x;
+    const uy = ast.pos.y - threat.pos.y;
+    const uz = (ast.pos.z ?? 0) - (threat.pos.z ?? 0);
+    const n = Math.hypot(ux, uy, uz);
+    if (n < 1) continue;
+    const standoff = Math.max(AI_HELM_COVER_STANDOFF_M, getAsteroidClearance(ast, enemyShip) + 40);
+    const point = {
+      x: ast.pos.x + (ux / n) * (r + standoff),
+      y: ast.pos.y + (uy / n) * (r + standoff),
+      z: (ast.pos.z ?? 0) + (uz / n) * (r + standoff),
+    };
+    // The cover point must lie behind the asteroid, on the far side from the torpedo
+    if (dist3(threat.pos, point) <= n) continue;
+    const dC = dist3(point, me);
+    if (dC > 900) continue;
+    if (!best || dC < best.distToPoint) best = { point, distToPoint: dC };
+  }
+  if (!best) return null;
+
+  const dx = best.point.x - me.x;
+  const dy = best.point.y - me.y;
+  const dz = (best.point.z ?? 0) - (me.z ?? 0);
+  const horiz = Math.max(1, Math.hypot(dx, dy));
+  return {
+    angle: Math.atan2(dy, dx),
+    pitch: Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, horiz))),
+    point: best.point,
+    distToPoint: best.distToPoint,
+    threat,
+  };
+}
+
+/**
+ * Asteroid keep-out margin (m beyond the surface). Widened when the enemy can shoot the asteroid,
+ * because their shot would blast anything within ~240 m of it.
+ */
+function getAsteroidClearance(ast, enemyShip) {
+  const base = 160;
+  if (!enemyShip?.body?.pos || !ast.pos) return base;
+  const theirs = getWeaponReadiness(enemyShip);
+  const reach = theirs.railgun ? AI_RAILGUN_ENGAGE_RANGE : (theirs.laser ? AI_LASER_ENGAGE_RANGE : 0);
+  if (reach > 0 && dist3(enemyShip.body.pos, ast.pos) <= reach) return 260;
+  return base;
+}
+
+/**
+ * Retreat from an enemy ship whose reactor is in meltdown. Returns the escape heading, or null.
+ * Shields are the main factor: a weakened ship keeps a wider berth. Hysteresis via state.blastRetreat.
+ */
+function getEnemyBlastRetreat(ship, enemyShip, state) {
+  if (!enemyShip?.reactorMeltdown?.inDanger || !enemyShip.body?.pos || !ship.body?.pos) {
+    state.blastRetreat = false;
+    return null;
+  }
+  const spec = SHIP_EXPLOSION_SPECS[enemyShip.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
+  let maxRatio = 0;
+  for (const q of ['fore', 'aft', 'port', 'starboard']) {
+    const maxQ = ship.shields?.maxHp?.[q] || 100;
+    maxRatio = Math.max(maxRatio, getEffectiveShieldHp(ship.shields, q) / maxQ);
+  }
+  const margin = maxRatio < 0.5 ? 700 : 250;
+  const dist = dist3(ship.body.pos, enemyShip.body.pos);
+  if (!state.blastRetreat && dist > spec.radius + margin) return null;
+  if (state.blastRetreat && dist > spec.radius + margin + 300) {
+    state.blastRetreat = false;
+    return null;
+  }
+  state.blastRetreat = true;
+  const dx = ship.body.pos.x - enemyShip.body.pos.x;
+  const dy = ship.body.pos.y - enemyShip.body.pos.y;
+  const dz = (ship.body.pos.z ?? 0) - (enemyShip.body.pos.z ?? 0);
+  const horiz = Math.max(1, Math.hypot(dx, dy));
+  return {
+    angle: Math.atan2(dy, dx),
+    pitch: Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, horiz))),
+  };
 }
 
 export class AIHelm {
@@ -411,7 +920,7 @@ export class AIHelm {
     }
 
     if (
-      ship.hyperspace?.state === 'jumping' ||
+      isShipIntangible(ship) ||
       (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < 4.0)
     ) {
       ship.body.commandPilot({ forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0 });
@@ -428,12 +937,17 @@ export class AIHelm {
     }
 
     const body = ship.body;
+    const isDreadnought = Boolean(ship.weapons?.mainGun);
     let forward = 0;
     let strafe = 0;
     let turn = 0;
     let roll = 0;
     let pitch = 0;
     let rcsForward = 0;
+
+    const helmState = getAIHelmState(ship, dt);
+    const shieldUrgent = updateShieldUrgency(ship, helmState);
+    const urgent = shieldUrgent || helmState.t < helmState.urgentUntil;
 
     // 1. Boundary & Hazard Avoidance (Highest Priority)
     const arenaRadius = roomState?.sector?.arenaRadius || ARENA_RADIUS;
@@ -494,13 +1008,27 @@ export class AIHelm {
       }
     }
 
+    // Enemy reactor meltdown: get clear of the blast, wider when shields are weak
+    if (!emergencyNav && enemyShip) {
+      const blastRetreat = getEnemyBlastRetreat(ship, enemyShip, helmState);
+      if (blastRetreat) {
+        desiredAngle = blastRetreat.angle;
+        desiredPitch = blastRetreat.pitch;
+        forward = 1.0;
+        emergencyNav = true;
+      }
+    }
+
     // Asteroid Avoidance
     if (!emergencyNav && roomState?.sector?.asteroids) {
-      for (const ast of roomState.sector.asteroids) {
+      const avoidList = roomState.sector.asteroidFragments?.length
+        ? [...roomState.sector.asteroids, ...roomState.sector.asteroidFragments]
+        : roomState.sector.asteroids;
+      for (const ast of avoidList) {
         if (ast.destroyed) continue;
         const astPos = ast.pos || { x: ast.x, y: ast.y, z: ast.z || 0 };
         const distAst = Math.hypot(body.pos.x - astPos.x, body.pos.y - astPos.y, (body.pos.z || 0) - (astPos.z ?? 0));
-        if (distAst < (ast.radius || 40) + 160) {
+        if (distAst < (ast.radius || 40) + getAsteroidClearance(ast, enemyShip)) {
           desiredAngle = Math.atan2(body.pos.y - astPos.y, body.pos.x - astPos.x);
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((body.pos.z || 0) - (astPos.z ?? 0), Math.max(1, Math.hypot(body.pos.x - astPos.x, body.pos.y - astPos.y)))));
           forward = 0.85;
@@ -510,34 +1038,20 @@ export class AIHelm {
       }
     }
 
-    // Tether Mine Avoidance
-    if (!emergencyNav && roomState?.sector?.tetherMines) {
-      for (const mine of roomState.sector.tetherMines) {
-        if (mine.armed && !mine.destroyed) {
-          const minePos = mine.pos || { x: mine.x, y: mine.y, z: mine.z || 0 };
-          const distMine = Math.hypot(body.pos.x - minePos.x, body.pos.y - minePos.y, (body.pos.z || 0) - (minePos.z ?? 0));
-          if (distMine < (mine.triggerRadius || 150) + 110) {
-            desiredAngle = Math.atan2(body.pos.y - minePos.y, body.pos.x - minePos.x);
-            desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((body.pos.z || 0) - (minePos.z ?? 0), Math.max(1, Math.hypot(body.pos.x - minePos.x, body.pos.y - minePos.y)))));
-            forward = 0.85;
-            emergencyNav = true;
-            break;
-          }
-        }
-      }
-    }
-
     // 2. Tactical Combat Navigation (when not in emergency hazard avoidance)
     const canTargetEnemy = !emergencyNav &&
       enemyShip &&
       enemyShip.body &&
       enemyShip.hullHp > 0 &&
-      enemyShip.hyperspace?.state !== 'jumping' &&
+      !isShipIntangible(enemyShip) &&
       ship.targetAvailable !== false &&
       ship.sensorsOnline !== false;
 
     if (canTargetEnemy) {
       const tactical = evaluateTacticalSituation(ship, enemyShip, roomState);
+      // Dreadnought turns slowly: do not start the drive from rest until the nose is roughly on the
+      // steering target, otherwise it builds speed in the wrong direction and chases it in circles.
+      const dreadAligned = (target) => !isDreadnought || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
 
       const dx = enemyShip.body.pos.x - body.pos.x;
       const dy = enemyShip.body.pos.y - body.pos.y;
@@ -561,6 +1075,8 @@ export class AIHelm {
       const vTanZ = vRelZ - vClosing * uLosZ;
       const vTan = Math.hypot(vTanX, vTanY, vTanZ);
 
+      // Tactical distancing: committed stance from enemy weapon status (hysteresis, urgent overrides)
+      applyTacticalDistancing(tactical, helmState, ship, enemyShip, urgent);
       const minRange = tactical.minRange;
       const maxRange = tactical.maxRange;
       const MAX_AI_CRUISE_SPEED = 110 * SHIP_PACING_SCALE;
@@ -571,8 +1087,48 @@ export class AIHelm {
       const stbdHp = tactical.stbdHp;
       const foreShieldCritical = foreHp < 35 && (portHp > 60 || stbdHp > 60);
 
+      // Presented broadside, committed with hysteresis (replaces per-tick flipping)
+      const presentSide = choosePresentedSide(helmState, ship, foreShieldCritical, urgent, isDreadnought);
+      const presentAngle = presentationAngle(presentSide, angleToEnemy, body.rollState);
+
+      // Range mode with hysteresis (pursue / hold / kite)
+      const rangeMode = resolveRangeMode(helmState, distEnemy, minRange, maxRange);
+
+      // Torpedo cover: an asteroid between us and an incoming torpedo overrides range steering
+      const cover = findTorpedoCover(ship, roomState, enemyShip);
+
       // Stance-specific and range-maintenance steering
-      if (distEnemy > maxRange && !foreShieldCritical) {
+      if (cover) {
+        // Docking-style approach: nose on the cover point, speed along the line limited so that
+        // RCS reverse thrust alone can stop the ship at the point (no 180 degree flip needed).
+        const cd = Math.max(1, cover.distToPoint);
+        const ux = (cover.point.x - body.pos.x) / cd;
+        const uy = (cover.point.y - body.pos.y) / cd;
+        const uz = ((cover.point.z ?? 0) - (body.pos.z ?? 0)) / cd;
+        const vDes = cd <= AI_HELM_COVER_ARRIVE_M ? 0 : Math.min(AI_HELM_COVER_MAX_SPEED, Math.sqrt(2 * AI_HELM_COVER_BRAKE_ACCEL * (cd - AI_HELM_COVER_ARRIVE_M)));
+        // Velocity error toward the desired approach velocity, in world and body frames
+        const dvX = ux * vDes - body.vel.x;
+        const dvY = uy * vDes - body.vel.y;
+        const dvZ = uz * vDes - (body.vel.z || 0);
+        const dvMag = Math.hypot(dvX, dvY, dvZ);
+        const cosH = Math.cos(body.angle);
+        const sinH = Math.sin(body.angle);
+        const bodyFwd = dvX * cosH + dvY * sinH;
+        const bodyStbd = dvY * cosH - dvX * sinH; // body +Y (starboard) = (-sinH, cosH); +strafe pushes that way
+        if (dvMag > AI_HELM_COVER_FLIP_DV) {
+          // Far off the approach velocity (arrived fast or sideways): point along the error and burn
+          desiredAngle = Math.atan2(dvY, dvX);
+          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dvZ, Math.max(1, Math.hypot(dvX, dvY)))));
+        } else {
+          desiredAngle = cover.angle;
+          desiredPitch = cover.pitch;
+        }
+        const aimDiff = normalizeAngle(desiredAngle - body.angle);
+        const alignCos = Math.cos(aimDiff) * Math.cos(desiredPitch - (body.pitch || 0));
+        forward = alignCos > 0.85 && bodyFwd > 2 ? Math.min(AI_HELM_COVER_MAX_THROTTLE, bodyFwd / 60) : 0.0;
+        rcsForward = bodyFwd < -2 ? Math.max(-1, bodyFwd / 12) : 0.0;
+        strafe = Math.abs(bodyStbd) > 3 ? Math.sign(bodyStbd) * Math.min(0.8, Math.abs(bodyStbd) / 15) : 0.0;
+      } else if (rangeMode === 'pursue' && !foreShieldCritical) {
         // Pursuit / Closing
         const vRadDes = Math.min(MAX_AI_CRUISE_SPEED, 55 * SHIP_PACING_SCALE + (distEnemy - maxRange) * 0.06);
 
@@ -603,7 +1159,7 @@ export class AIHelm {
         if (currentSpeed <= 0.5) {
           desiredAngle = angleToEnemy;
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
-          forward = 0.85;
+          forward = dreadAligned(desiredAngle) ? 0.85 : 0.0;
         } else {
           desiredAngle = Math.atan2(dvY, dvX);
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dvZ, Math.max(1, Math.hypot(dvX, dvY)))));
@@ -627,11 +1183,12 @@ export class AIHelm {
           const cosH = Math.cos(heading);
           const sinH = Math.sin(heading);
           const bodyFwd = dvX * cosH + dvY * sinH;
-          const bodyRight = dvX * sinH - dvY * cosH;
+          // Body +Y (starboard) is world (-sinH, cosH); +strafe pushes that way
+          const bodyStbd = dvY * cosH - dvX * sinH;
 
           // Only strafe when heading error is small so rcsTurnAssist is not suppressed during turns
-          if (Math.abs(aimDiff) < 0.35 && Math.abs(bodyRight) > 15) {
-            strafe = Math.sign(bodyRight) * 0.8;
+          if (Math.abs(aimDiff) < 0.35 && Math.abs(bodyStbd) > 15) {
+            strafe = Math.sign(bodyStbd) * 0.8;
           }
           if (bodyFwd < -20) {
             rcsForward = -0.8;
@@ -639,7 +1196,7 @@ export class AIHelm {
             rcsForward = 0.5;
           }
         }
-      } else if (distEnemy < minRange) {
+      } else if (rangeMode === 'kite') {
         // Too Close / Kiting Back
         if (distEnemy < 500 && currentSpeed <= 0.5) {
           forward = 0.0;
@@ -647,15 +1204,7 @@ export class AIHelm {
           strafe = portHp > stbdHp ? -0.8 : 0.8;
           rcsForward = -0.8;
         } else if (tactical.stance === 'railgun_sniper' || tactical.stance === 'evasive_regen') {
-          if (aftHp > Math.max(foreHp, portHp, stbdHp) + 40 && Math.max(foreHp, portHp, stbdHp) < 35) {
-            desiredAngle = angleToEnemy + Math.PI;
-          } else if (foreHp >= portHp && foreHp >= stbdHp) {
-            desiredAngle = angleToEnemy;
-          } else if (stbdHp >= portHp) {
-            desiredAngle = (body.rollState === 0) ? angleToEnemy - Math.PI / 2 : angleToEnemy + Math.PI / 2;
-          } else {
-            desiredAngle = (body.rollState === 0) ? angleToEnemy + Math.PI / 2 : angleToEnemy - Math.PI / 2;
-          }
+          desiredAngle = presentAngle;
 
           forward = 0.0;
           rcsForward = -1.0;
@@ -668,18 +1217,10 @@ export class AIHelm {
         }
       } else {
         // Within Engagement Bracket [minRange, maxRange] or foreShieldCritical
-        if (aftHp > Math.max(foreHp, portHp, stbdHp) + 40 && Math.max(foreHp, portHp, stbdHp) < 35) {
-          desiredAngle = angleToEnemy + Math.PI;
-        } else if (foreHp >= portHp && foreHp >= stbdHp && !foreShieldCritical) {
-          desiredAngle = angleToEnemy;
-        } else if (stbdHp >= portHp) {
-          desiredAngle = (body.rollState === 0) ? angleToEnemy - Math.PI / 2 : angleToEnemy + Math.PI / 2;
-        } else {
-          desiredAngle = (body.rollState === 0) ? angleToEnemy + Math.PI / 2 : angleToEnemy - Math.PI / 2;
-        }
+        desiredAngle = presentAngle;
 
         if (currentSpeed <= 0.5) {
-          forward = distEnemy > 900 ? 0.85 : 0.35;
+          forward = dreadAligned(desiredAngle) ? (distEnemy > 900 ? 0.85 : 0.35) : 0.0;
         } else {
           if (vClosing > 35 * SHIP_PACING_SCALE) {
             rcsForward = -0.8;
@@ -700,6 +1241,48 @@ export class AIHelm {
         }
       }
 
+      // Strafe pushes along body +Y, which points partly up/down while the deck is rolled toward the
+      // enemy. The heavy hull has no use for it, and it sinks the ship out of the enemy's plane.
+      if (isDreadnought && Math.abs(Math.sin(body.rollAngle || 0)) > 0.15) {
+        strafe = 0;
+      }
+
+      // 2b. Dreadnought: fixed bow main gun needs the nose on the 900 m/s lead; otherwise the
+      // broadside above stands and the dorsal deck tilts toward the enemy so the turrets bear.
+      let dreadRollTarget = 0;
+      if (isDreadnought) {
+        const sectorRocks = roomState?.sector?.asteroids || [];
+        const liveFrags = (roomState?.sector?.asteroidFragments || []).filter((f) => f && !f.destroyed);
+        const runLos = hasLineOfSight(body.pos, enemyShip.body.pos, liveFrags.length ? [...sectorRocks, ...liveFrags] : sectorRocks);
+        // Commit to the run while the gun is ready OR charging, so the 7+ s hull turn overlaps the 4 s charge
+        const gunWanted = ship.aiMainGunReady
+          || (ship.weapons.charging && ship.weapons.chargeProgress > 0.05)
+          || (ship.weapons.chargeProgress >= AI_DREAD_MAIN_GUN_READY_CHARGE && ship.weapons.railgunCooldown <= 0);
+        let runOk = gunWanted && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && runLos;
+        const runLead = runOk ? calculateLeadTarget(
+          body.pos,
+          body.vel,
+          enemyShip.body.pos,
+          enemyShip.body.vel,
+          ship.weapons.railgunMuzzleSpeed || 900
+        ) : null;
+        if (runOk && distEnemy < AI_DREAD_RUN_MIN_RANGE) {
+          // Too close to out-turn a crossing frigate: keep the run only if already nearly lined up,
+          // otherwise break off (broadside lasers, kite out) and run again from range.
+          const al = ship.weapons.getMainGunAlignment?.(body, runLead.aimAngle, runLead.aimPitch || 0);
+          runOk = Boolean(al && al.alignErr <= AI_DREAD_RUN_CLOSE_ALIGN_RAD);
+        }
+        if (runOk) {
+          desiredAngle = runLead.aimAngle;
+          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, runLead.aimPitch || 0));
+          strafe = 0;
+          helmState.mainGunRun = true;
+        } else {
+          helmState.mainGunRun = false;
+          dreadRollTarget = computeDeckRollTarget({ x: uLosX, y: uLosY, z: uLosZ }, body);
+        }
+      }
+
       // 3. Tactical Roll Decision:
       // When the currently facing lateral shield quadrant drops below 25%
       // while the opposite lateral quadrant is > 60%, execute physical roll RCS!
@@ -709,7 +1292,18 @@ export class AIHelm {
       let facingLateral = null;
       let oppositeLateral = null;
 
-      if (Math.abs(relHitAngle) > Math.PI / 6 && Math.abs(relHitAngle) < (5 * Math.PI) / 6) {
+      if (isDreadnought) {
+        // PD roll hold on the deck-toward-enemy angle; never the 180 deg shield roll
+        const rollErr = normalizeAngle(dreadRollTarget - (body.rollAngle || 0));
+        const rollRate = body.rollOmega || 0;
+        if (Math.abs(rollErr) < 0.02 && Math.abs(rollRate) < 0.02) {
+          roll = 0;
+          if (Math.abs(rollRate) > 0.005) body.stopRoll(true);
+        } else {
+          const omegaDes = Math.max(-0.3, Math.min(0.3, 1.2 * rollErr));
+          roll = Math.max(-1, Math.min(1, (omegaDes - rollRate) * 3));
+        }
+      } else if (Math.abs(relHitAngle) > Math.PI / 6 && Math.abs(relHitAngle) < (5 * Math.PI) / 6) {
         if (relHitAngle > 0) {
           facingLateral = body.rollState === 0 ? 'starboard' : 'port';
           oppositeLateral = body.rollState === 0 ? 'port' : 'starboard';
@@ -724,9 +1318,11 @@ export class AIHelm {
         const effOpposite = getEffectiveShieldHp(ship.shields, oppositeLateral);
         const ratioFacing = effFacing / maxFacing;
         const ratioOpposite = effOpposite / maxOpposite;
-        const oppositeOnline = typeof ship.shields?.isQuadrantPowered === 'function'
-          ? ship.shields.isQuadrantPowered(oppositeLateral)
-          : (ship.shields?.power?.[oppositeLateral] ?? 1) >= 0.10;
+        const oppositeOnline = typeof ship.shields?.isQuadrantOnline === 'function'
+          ? ship.shields.isQuadrantOnline(oppositeLateral)
+          : (typeof ship.shields?.isQuadrantPowered === 'function'
+            ? ship.shields.isQuadrantPowered(oppositeLateral)
+            : (ship.shields?.power?.[oppositeLateral] ?? 1) >= 0.10);
 
         if (ratioFacing < 0.25 && ratioOpposite > 0.60 && effOpposite > effFacing && oppositeOnline) {
           roll = 1.0;
@@ -736,6 +1332,19 @@ export class AIHelm {
       } else if (Math.abs(body.rollOmega) > 0.01) {
         body.stopRoll(true);
       }
+    }
+
+    helmState.mode = urgent ? 'urgent' : (emergencyNav ? 'hazard' : (canTargetEnemy ? 'tactical' : 'none'));
+
+    // 3b. Smooth the tactical aim: the helm slews toward its target at a bounded rate, so a
+    // flipping target cannot snap the heading. Hazard escapes and shield-collapse responses
+    // snap at once (the turn controller still limits the actual rotation rate).
+    if (urgent || emergencyNav || helmState.mainGunRun) {
+      helmState.aimYaw = desiredAngle;
+      helmState.aimPitch = desiredPitch;
+    } else {
+      desiredAngle = slewAim(helmState, 'yaw', desiredAngle, AI_HELM_AIM_SLEW_RATE, dt);
+      desiredPitch = slewAim(helmState, 'pitch', desiredPitch, AI_HELM_AIM_SLEW_RATE, dt);
     }
 
     // 4. Calculate Steering PID / Rate towards desiredAngle & desiredPitch
@@ -752,20 +1361,37 @@ export class AIHelm {
     const eBodyYaw = eWorldYawEffective * cosR - pitchDiff * sinR;
     const eBodyPitch = eWorldYawEffective * sinR + pitchDiff * cosR;
 
-    const omegaYaw = body.omega || 0;
+    // P-D steering (gains unchanged). The command eases into full deflection instead of
+    // hard-clamping at 1.0, and the old on/off gates are replaced by a settled-only hand-over
+    // to SAS. Hard switches between full and zero were the source of the swerving.
+    let omegaYaw = body.omega || 0;
+    let pitchRate = body.pitchOmega ?? body.pitchRate ?? 0;
+    if (isDreadnought) {
+      // Damp in the same (ship body) frame as the errors, so a rolled hull does not couple yaw into pitch
+      const worldYawRate = omegaYaw * cosP;
+      omegaYaw = worldYawRate * cosR - pitchRate * sinR;
+      pitchRate = worldYawRate * sinR + pitchRate * cosR;
+    }
     const rawTurn = eBodyYaw * 2.5 - omegaYaw * 0.45;
-    if (Math.abs(eBodyYaw) > 0.08 || Math.abs(omegaYaw) > 0.15) {
-      turn = Math.sign(rawTurn) * Math.min(1.0, Math.abs(rawTurn));
-    } else {
-      turn = 0; // Hand over to SAS PID damping!
+    turn = applyOverspeedGuard(eBodyYaw, omegaYaw, softLimitCommand(rawTurn));
+    if (Math.abs(eBodyYaw) < 0.01 && Math.abs(omegaYaw) < 0.03) {
+      turn = 0; // Settled: hand over to SAS PID damping
     }
 
-    const pitchRate = body.pitchOmega ?? body.pitchRate ?? 0;
     const rawPitch = eBodyPitch * 2.5 - pitchRate * 0.45;
-    if (Math.abs(eBodyPitch) > 0.05 || Math.abs(pitchRate) > 0.15) {
-      pitch = Math.sign(rawPitch) * Math.min(1.0, Math.abs(rawPitch));
-    } else {
+    pitch = applyOverspeedGuard(eBodyPitch, pitchRate, softLimitCommand(rawPitch));
+    if (Math.abs(eBodyPitch) < 0.01 && Math.abs(pitchRate) < 0.03) {
       pitch = 0;
+    }
+
+    // Smooth the translation commands (throttle, strafe, RCS) outside emergencies, so a gate
+    // that flips at an alignment threshold cannot chatter the main drive or the RCS jets.
+    if (!urgent && !emergencyNav) {
+      forward = rampCommand(helmState, 'forward', forward, dt, AI_HELM_THROTTLE_RAMP_UP, AI_HELM_THROTTLE_RAMP_DOWN);
+      strafe = rampCommand(helmState, 'strafe', strafe, dt, AI_HELM_RCS_RAMP, AI_HELM_RCS_RAMP);
+      rcsForward = rampCommand(helmState, 'rcsForward', rcsForward, dt, AI_HELM_RCS_RAMP, AI_HELM_RCS_RAMP);
+    } else {
+      helmState.cmd = null;
     }
 
     // Command pilot maneuvers
@@ -800,6 +1426,9 @@ export class AIWeapons {
    * @param {number} dt - simulation timestep (s)
    */
   static update(ship, enemyShip, roomState, dt) {
+    if (ship?.weapons?.mainGun) {
+      ship.aiMainGunReady = false;
+    }
     if (
       !ship ||
       !ship.weapons ||
@@ -809,7 +1438,7 @@ export class AIWeapons {
       (roomState?.state && roomState.state !== 'playing') ||
       (enemyShip && (enemyShip.destroyed || (enemyShip.hullHp !== undefined && enemyShip.hullHp <= 0))) ||
       ship.weaponsOnline === false ||
-      ship.hyperspace?.state === 'jumping' ||
+      isShipIntangible(ship) ||
       (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < 7.0)
     ) {
       if (ship?.weapons?.charging) {
@@ -828,14 +1457,21 @@ export class AIWeapons {
     const powerMap = ship.powerMap || {};
 
     // 1. Point-Defense Flak Trigger (Immediate Threat Reaction)
-    // Detonates flak if any enemy torpedo or armed tether mine comes within 190m in 3D!
+    // Detonates flak if online and any enemy torpedo comes within effective flak radius
+    const flakStatus = typeof weapons.getFlakStatus === 'function'
+      ? weapons.getFlakStatus(powerMap)
+      : {
+        online: (weapons.flakHardware?.health ?? 100) > 0 && (powerMap.weapons_flak ?? 1) > 0 && (powerMap.coolantMap?.weapons_flak ?? 1) > 0,
+        effectiveRadius: (weapons.burstRadius ?? 200) * ((weapons.flakHardware?.health ?? 100) / 100) * (powerMap.weapons_flak ?? 1),
+      };
+    const flakTriggerDist = Math.min(flakStatus.effectiveRadius, Math.max(10, flakStatus.effectiveRadius - 10));
     let threatDetected = false;
 
-    if (roomState?.projectiles && roomState.projectiles.length > 0) {
+    if (flakStatus.online && weapons.flakCooldown <= 0 && roomState?.projectiles && roomState.projectiles.length > 0) {
       for (const p of roomState.projectiles) {
         if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType)) {
           const dist = Math.hypot(p.pos.x - body.pos.x, p.pos.y - body.pos.y, (p.pos.z ?? 0) - (body.pos.z ?? 0));
-          if (dist <= 190) {
+          if (dist <= flakTriggerDist) {
             threatDetected = true;
             break;
           }
@@ -843,32 +1479,39 @@ export class AIWeapons {
       }
     }
 
-    if (!threatDetected && roomState?.sector?.tetherMines) {
-      for (const mine of roomState.sector.tetherMines) {
-        if (mine.armed && !mine.destroyed) {
-          const dist = Math.hypot(mine.pos.x - body.pos.x, mine.pos.y - body.pos.y, (mine.pos.z ?? 0) - (body.pos.z ?? 0));
-          if (dist <= 190) {
-            threatDetected = true;
-            break;
-          }
-        }
-      }
-    }
-
-    if (threatDetected && weapons.flakCooldown <= 0 && (weapons.flakHardware?.health ?? 100) > 0) {
+    if (threatDetected && flakStatus.online && weapons.flakCooldown <= 0) {
       const flakResult = weapons.fireFlak(
         body,
         roomState.projectiles,
-        roomState.sector?.tetherMines
+        roomState?.sector?.munitionsDerelict || null,
+        { powerMap, rng: roomState?.rng || Math.random }
       );
-      if (roomState.events) {
-        roomState.events.push({
-          type: 'flak_burst',
-          shipId: ship.id,
-          pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
-          destroyedProjectiles: flakResult.destroyedProjectiles?.length || 0,
-          destroyedMines: flakResult.destroyedMines?.length || 0,
-        });
+      if (flakResult.fired !== false) {
+        const dDmg = flakResult.derelictDamage;
+        const derelictRef = roomState?.sector?.munitionsDerelict;
+        if (dDmg?.hit && derelictRef && (roomState.emitEvent || roomState.events)) {
+          const hitEv = {
+            type: 'derelict_hit',
+            derelictId: derelictRef.id,
+            pos: { x: derelictRef.pos.x, y: derelictRef.pos.y, z: derelictRef.pos.z ?? 0 },
+            hp: derelictRef.hp,
+            maxHp: derelictRef.maxHp,
+            sourceId: ship.id,
+            weapon: 'flak',
+          };
+          if (typeof roomState.emitEvent === 'function') roomState.emitEvent(hitEv);
+          else roomState.events.push(hitEv);
+        }
+        if (roomState.events) {
+          roomState.events.push({
+            type: 'flak_burst',
+            shipId: ship.id,
+            pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+            destroyedProjectiles: flakResult.destroyedProjectiles?.length || 0,
+            radius: flakResult.effectiveRadius,
+            effectiveness: flakResult.effectiveness,
+          });
+        }
       }
     }
 
@@ -878,7 +1521,7 @@ export class AIWeapons {
       !enemyShip.body ||
       enemyShip.destroyed ||
       (enemyShip.hullHp !== undefined && enemyShip.hullHp <= 0) ||
-      enemyShip.hyperspace?.state === 'jumping' ||
+      isShipIntangible(enemyShip) ||
       ship.targetAvailable === false ||
       ship.sensorsOnline === false
     ) {
@@ -920,7 +1563,9 @@ export class AIWeapons {
 
     // Check line of sight against active asteroids in 3D
     const asteroids = roomState?.sector?.asteroids || [];
-    const hasLOS = hasLineOfSight(body.pos, enemyShip.body.pos, asteroids);
+    const liveFragments = (roomState?.sector?.asteroidFragments || []).filter((f) => f && !f.destroyed);
+    const losBlockers = liveFragments.length > 0 ? [...asteroids, ...liveFragments] : asteroids;
+    const hasLOS = hasLineOfSight(body.pos, enemyShip.body.pos, losBlockers);
     let blockingAsteroid = null;
 
     if (!hasLOS) {
@@ -930,7 +1575,7 @@ export class AIWeapons {
       const lenSq = dx * dx + dy * dy + dz * dz;
       let minT = 1.0;
 
-      for (const ast of asteroids) {
+      for (const ast of losBlockers) {
         if (ast.destroyed) continue;
         const astPos = ast.pos || { x: ast.x, y: ast.y, z: ast.z || 0 };
         const astZ = astPos.z ?? 0;
@@ -955,6 +1600,9 @@ export class AIWeapons {
     const railgunPower = powerMap.weapons_railgun || 0;
     const laserPower = powerMap.weapons_laser || 0;
 
+    // Check for a derelict shot (enemy inside the munitions blast, friendly ship safely outside)
+    const derelictShot = findTacticalDerelictShot(ship, enemyShip, roomState?.sector?.munitionsDerelict || null, losBlockers);
+
     // Check for proximity shatter asteroid opportunity
     const shatterAsteroid = findTacticalShatterAsteroid(ship, enemyShip, asteroids);
 
@@ -962,8 +1610,18 @@ export class AIWeapons {
     let targetAimPitch = lead.aimPitch || 0;
     let allowLaserRailgun = hasLOS;
     let targetDist = distEnemy;
+    let specialAim = false;
 
-    if (
+    if (derelictShot) {
+      specialAim = true;
+      const dAimPos = derelictShot.aimPos;
+      const distToDerelict = Math.hypot(dAimPos.x - body.pos.x, dAimPos.y - body.pos.y, (dAimPos.z ?? 0) - (body.pos.z ?? 0));
+      targetAimAngle = Math.atan2(dAimPos.y - body.pos.y, dAimPos.x - body.pos.x);
+      targetAimPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((dAimPos.z ?? 0) - (body.pos.z ?? 0), Math.max(1, Math.hypot(dAimPos.x - body.pos.x, dAimPos.y - body.pos.y)))));
+      allowLaserRailgun = true;
+      targetDist = distToDerelict;
+      ship.aiDerelictTargetId = derelictShot.target.id ?? null;
+    } else if (
       shatterAsteroid &&
       ((railgunPower > 0 || weapons.chargeProgress >= 1.0) ||
        (laserPower > 0 && Math.hypot(
@@ -972,6 +1630,7 @@ export class AIWeapons {
           ((shatterAsteroid.pos?.z ?? shatterAsteroid.z) ?? 0) - (body.pos.z ?? 0)
         ) <= 1200 && (shatterAsteroid.hp ?? 100) <= 100))
     ) {
+      specialAim = true;
       const astPos = shatterAsteroid.pos || { x: shatterAsteroid.x, y: shatterAsteroid.y, z: shatterAsteroid.z || 0 };
       const distToAst = Math.hypot(astPos.x - body.pos.x, astPos.y - body.pos.y, (astPos.z ?? 0) - (body.pos.z ?? 0));
       targetAimAngle = Math.atan2(astPos.y - body.pos.y, astPos.x - body.pos.x);
@@ -983,6 +1642,7 @@ export class AIWeapons {
       const astPos = blockingAsteroid.pos || { x: blockingAsteroid.x, y: blockingAsteroid.y, z: blockingAsteroid.z || 0 };
       const distAst = Math.hypot(astPos.x - body.pos.x, astPos.y - body.pos.y, (astPos.z ?? 0) - (body.pos.z ?? 0));
       if (distAst <= 900 || (distAst <= 1800 && railgunPower > 0)) {
+        specialAim = true;
         targetAimAngle = Math.atan2(astPos.y - body.pos.y, astPos.x - body.pos.x);
         targetAimPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((astPos.z ?? 0) - (body.pos.z ?? 0), Math.max(1, Math.hypot(astPos.x - body.pos.x, astPos.y - body.pos.y)))));
         allowLaserRailgun = true;
@@ -1009,14 +1669,54 @@ export class AIWeapons {
       ship.weaponsState.aimAngle = targetAimAngle;
       ship.weaponsState.aimPitch = targetAimPitch;
     }
+    const isMainGunShip = Boolean(weapons.mainGun);
+    if (weapons.turrets && specialAim) {
+      // Turrets auto-track the lead target unless the aim is fresh: pin them on the special target
+      ship._aimAge = 0;
+    }
+    // Fixed main gun: aim at the railgun lead (or the special target), release only inside the cone
+    const mainAimAngle = specialAim ? targetAimAngle : railgunLead.aimAngle;
+    const mainAimPitch = specialAim ? targetAimPitch : (railgunLead.aimPitch || 0);
+    if (isMainGunShip) {
+      ship.aiMainGunReady = weapons.chargeProgress >= AI_DREAD_MAIN_GUN_READY_CHARGE && weapons.railgunCooldown <= 0;
+    }
 
     // 4. Twin Pulse Lasers (Medium Range Combat)
     const laserCoolant = powerMap?.coolantMap?.weapons_laser ?? 1.0;
     const canFireOverheated = weapons.overheated && (targetDist <= 700 || laserCoolant <= 0);
     const laserHeatOk = !weapons.overheated ? (weapons.heat < 90 || targetDist <= 700) : canFireOverheated;
 
-    if (allowLaserRailgun && targetDist <= 1200 && laserPower > 0 && laserHeatOk && weapons.cooldown <= 0) {
-      const proj = weapons.fireLaser(body, targetAimAngle, laserPower, targetAimPitch);
+    const derelictWeaponOk = (weapon) => !derelictShot || derelictShot.weapon === weapon;
+
+    if (allowLaserRailgun && targetDist <= 1200 && laserPower > 0 && laserHeatOk && weapons.cooldown <= 0 && derelictWeaponOk('laser')) {
+      if (weapons.turrets) {
+        // Dreadnought turret volley: one laser_fired per volley carrying the turret list
+        if (typeof roomState.fireLaserAndEmit === 'function' && ship.weaponsInput) {
+          roomState.fireLaserAndEmit(ship, laserPower);
+        } else {
+          const volley = weapons.fireLaserVolley(body, targetAimAngle, laserPower, targetAimPitch);
+          if (volley.projectiles.length) {
+            for (const p of volley.projectiles) {
+              if (roomState.projectiles && !roomState.projectiles.includes(p)) roomState.projectiles.push(p);
+            }
+            const ev = {
+              type: 'laser_fired',
+              shipId: ship.id,
+              pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+              aimPitch: targetAimPitch,
+              turrets: volley.projectiles.map((p) => ({
+                id: p.turretId,
+                pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 },
+                aimAngle: p.aimAngle,
+                aimPitch: p.aimPitch || 0,
+              })),
+            };
+            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(ev);
+            else if (roomState.events) roomState.events.push(ev);
+          }
+        }
+      }
+      const proj = weapons.turrets ? null : weapons.fireLaser(body, targetAimAngle, laserPower, targetAimPitch);
       if (proj) {
         if (roomState.projectiles && !roomState.projectiles.includes(proj)) {
           roomState.projectiles.push(proj);
@@ -1034,7 +1734,7 @@ export class AIWeapons {
     }
 
     // 5. Heavy Railgun (Long-Range Kinetic Piercing)
-    const canFireRailgun = allowLaserRailgun && targetDist <= 2200;
+    const canFireRailgun = allowLaserRailgun && targetDist <= 2200 && derelictWeaponOk('railgun');
 
     if (canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
       if (!weapons.charging && weapons.railgunCooldown <= 0) {
@@ -1046,7 +1746,29 @@ export class AIWeapons {
       let angleDiff = normalizeAngle(weapons.railgunAngle - targetAimAngle);
       let pitchDiff = (weapons.railgunPitch || 0) - targetAimPitch;
 
-      if (Math.abs(angleDiff) <= 0.15 && Math.abs(pitchDiff) <= 0.15) {
+      if (isMainGunShip) {
+        // Fixed gun: the ship must face the target. Release only when the aim lies inside the cone.
+        const align = weapons.getMainGunAlignment(body, mainAimAngle, mainAimPitch);
+        if (align && align.inCone) {
+          const slug = weapons.releaseRailgun(body, mainAimAngle, Math.max(0.8, railgunPower), mainAimPitch);
+          if (slug) {
+            if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
+              roomState.projectiles.push(slug);
+            }
+            const firedEv = {
+              type: 'railgun_fired',
+              shipId: ship.id,
+              pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+              railgunAngle: slug.aimAngle,
+              railgunPitch: slug.aimPitch || 0,
+              mainGun: true,
+            };
+            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
+            else if (roomState.events) roomState.events.push(firedEv);
+            ship.aiMainGunReady = false;
+          }
+        }
+      } else if (Math.abs(angleDiff) <= 0.15 && Math.abs(pitchDiff) <= 0.15) {
         const slug = weapons.releaseRailgun(body, weapons.railgunAngle, Math.max(0.8, railgunPower), weapons.railgunPitch || 0);
         if (slug) {
           if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
@@ -1072,6 +1794,7 @@ export class AIWeapons {
     const neitherInNebula = !ship.inNebula && !enemyShip.inNebula;
 
     if (
+      !derelictShot &&
       hasLOS &&
       distEnemy <= 1500 &&
       neitherInNebula &&
@@ -1100,7 +1823,7 @@ export class AIWeapons {
 
 export class AIEngineer {
   /**
-   * Updates 10x10 conduit power routing, repair drone dispatching,
+   * Updates 14x10 conduit routing (improve-only, never reverts to the default layout), repair drone dispatching,
    * idle system disconnection (zero-waste rule), and derelict cargo tractor resupply.
    *
    * @param {object} ship - friendly ship entity { id, body, grid, drones, weapons, ... }
@@ -1123,24 +1846,9 @@ export class AIEngineer {
     const grid = ship.grid;
     const drones = ship.drones;
     const body = ship.body;
+    const reactorCooled = (grid.lastPowerMap?.reactorCooled ?? ship.powerMap?.reactorCooled) ?? true;
 
-    // 1. Scan for broken conduit tiles on the 10x10 grid (sorted by proximity to Reactor (2,3) & Coolant (2,6))
-    const brokenTiles = [];
-    for (let r = 0; r < 10; r++) {
-      for (let c = 0; c < 10; c++) {
-        const tile = grid.tiles[r][c];
-        if (tile.status === 'broken') {
-          brokenTiles.push(tile);
-        }
-      }
-    }
-    brokenTiles.sort((a, b) => {
-      const distA = Math.min(Math.abs(a.row - 2) + Math.abs(a.col - 3), Math.abs(a.row - 2) + Math.abs(a.col - 6));
-      const distB = Math.min(Math.abs(b.row - 2) + Math.abs(b.col - 3), Math.abs(b.row - 2) + Math.abs(b.col - 6));
-      return distA - distB;
-    });
-
-    // 2. Scan for damaged ship subsystems (priority sorted: railgun, main drive, laser, lowest HP)
+    // 1. Scan for damaged ship subsystems (priority sorted: railgun, main drive, laser, torpedo, lowest HP)
     const damagedSubsystems = [];
     if (body.thrusters) {
       for (const [bankKey, bank] of Object.entries(body.thrusters)) {
@@ -1158,14 +1866,17 @@ export class AIEngineer {
     if (ship.weapons?.laserHardware && ship.weapons.laserHardware.health < 100) {
       damagedSubsystems.push({ key: 'weapons_laser', health: ship.weapons.laserHardware.health });
     }
-    if (ship.weapons?.stabilizerHardware && ship.weapons.stabilizerHardware.health < 100) {
-      damagedSubsystems.push({ key: 'sas_computer', health: ship.weapons.stabilizerHardware.health });
+    if (ship.weapons?.torpedoHardware && ship.weapons.torpedoHardware.health < 100) {
+      damagedSubsystems.push({ key: 'weapons_torpedo', health: ship.weapons.torpedoHardware.health });
+    }
+    if (ship.weapons?.flakHardware && ship.weapons.flakHardware.health < 100) {
+      damagedSubsystems.push({ key: 'weapons_flak', health: ship.weapons.flakHardware.health });
     }
     if (ship.hyperspace && ship.hyperspace.health < 100) {
       damagedSubsystems.push({ key: 'hyperspace', health: ship.hyperspace.health });
     }
 
-    const priorityOrder = { weapons_railgun: 1, mainDrive: 2, main_drive: 2, weapons_laser: 3 };
+    const priorityOrder = { weapons_railgun: 1, mainDrive: 2, main_drive: 2, weapons_laser: 3, weapons_torpedo: 4, weapons_flak: 5 };
     damagedSubsystems.sort((a, b) => {
       const pA = priorityOrder[a.key] || 99;
       const pB = priorityOrder[b.key] || 99;
@@ -1173,9 +1884,9 @@ export class AIEngineer {
       return a.health - b.health;
     });
 
-    const needsRepair = brokenTiles.length > 0 || damagedSubsystems.length > 0;
+    const needsRepair = damagedSubsystems.length > 0;
 
-    // 3. Dynamic Phase 13 System Boost Coordination (<= 3 systems)
+    // 2. Dynamic Phase 13 System Boost Coordination (<= 3 systems)
     const tactical = ship.aiTactical || evaluateTacticalSituation(ship, enemyShip, roomState);
     if (typeof grid.setSystemBoost === 'function' && typeof grid.clearBoosts === 'function') {
       let desiredBoosts = [];
@@ -1208,30 +1919,13 @@ export class AIEngineer {
       }
     }
 
-    // 4. Drone Management & Tasking
+    // 3. Drone Management & Tasking (Damaged Subsystems Only)
     if (drones && needsRepair) {
       // Collect currently tasked targets
-      const taskedTiles = new Set();
       const taskedSubsystems = new Set();
       for (const d of drones.drones) {
-        if (d.state !== 'idle') {
-          if (d.targetType === 'tile' && d.target) {
-            taskedTiles.add(`${d.target.row}_${d.target.col}`);
-          } else if (d.targetType === 'subsystem' && d.target) {
-            taskedSubsystems.add(d.target);
-          }
-        }
-      }
-
-      // Assign idle drones to broken tiles first
-      for (const tile of brokenTiles) {
-        const key = `${tile.row}_${tile.col}`;
-        if (!taskedTiles.has(key)) {
-          const idleDrone = drones.findFirstIdleDrone();
-          if (idleDrone) {
-            drones.assignToTile(idleDrone.id, tile.row, tile.col);
-            taskedTiles.add(key);
-          }
+        if (d.state !== 'idle' && d.targetType === 'subsystem' && d.target) {
+          taskedSubsystems.add(d.target);
         }
       }
 
@@ -1247,13 +1941,36 @@ export class AIEngineer {
       }
     }
 
-    // 5. Misaligned Tile Repair (from Ion Storm)
-    // Periodically restores misaligned rotatable pipes back to DEFAULT_GRID_LAYOUT
-    if (typeof grid.repairOneMisalignedTile === 'function') {
-      const disconnected = (grid.lastPowerMap?.powerConnectedCount ?? TOTAL_EXTERNAL_SYSTEMS) < TOTAL_EXTERNAL_SYSTEMS ||
-                           (grid.lastPowerMap?.coolantConnectedCount ?? TOTAL_EXTERNAL_SYSTEMS) < TOTAL_EXTERNAL_SYSTEMS;
-      if (disconnected || !needsRepair) {
-        grid.repairOneMisalignedTile();
+    // 5. Improve-only conduit rerouting (Ion Storm surges, rotated tiles, battle damage)
+    // Never reverts tiles to DEFAULT_GRID_LAYOUT: only applies a rotation (or adjacent pair) that
+    // strictly raises the routing score, at a human-like cadence, and only while routing is worse than
+    // the default layout would be with the same damage, or while any tile is broken / EMP'd (so the AI
+    // actively routes around battle damage). Player reroutes are never made worse; locally optimal
+    // layouts are left untouched.
+    const aiState = (ship.aiEngineerState ??= { rerouteCooldown: 0, settledSignature: null });
+    aiState.rerouteCooldown = Math.max(0, (aiState.rerouteCooldown || 0) - dt);
+    if (aiState.rerouteCooldown <= 0) {
+      const sig = computeGridSignature(grid);
+      if (sig !== aiState.settledSignature) {
+        // Intervene when routing is worse than the default layout would be with the same damage, or when
+        // the grid has broken / EMP'd tiles to route around. A healthy grid at (or above) the default
+        // layout's score is never touched. The search itself only accepts strictly-improving moves.
+        const gridDamaged = grid.tiles.some(row => row.some(t => t.status === 'broken' || t.empTimer > 0));
+        const needsReroute = gridDamaged || evaluateGridRouting(grid).score < computeDefaultLayoutScore(grid);
+        const move = needsReroute ? findBestRerouteMove(grid) : null;
+        if (move) {
+          for (const m of move.moves) {
+            grid.tiles[m.row][m.col].orientation = m.orientation;
+          }
+          ship.powerMap = grid.solvePowerFlow(ship.hull?.maxReactorPower || grid.defaultReactorCap, 0);
+          ship.shields?.updatePower?.(ship.powerMap);
+          aiState.rerouteCooldown = reactorCooled
+            ? AI_ENGINEER_REROUTE_INTERVAL_SEC
+            : AI_ENGINEER_REROUTE_URGENT_SEC;
+          aiState.settledSignature = null;
+        } else {
+          aiState.settledSignature = sig;
+        }
       }
     }
 
@@ -1262,8 +1979,8 @@ export class AIEngineer {
       const shieldFore = getEffectiveShieldHp(ship.shields, 'fore');
       if (shieldFore < 40) {
         // Find charged non-discharging capacitor
-        for (let r = 0; r < 10; r++) {
-          for (let c = 0; c < 10; c++) {
+        for (let r = 0; r < GRID_ROWS; r++) {
+          for (let c = 0; c < GRID_COLS; c++) {
             const t = grid.tiles[r][c];
             if (t.type === 'capacitor' && t.charge > 5 && !t.discharging) {
               grid.dischargeCapacitor(r, c);
@@ -1305,6 +2022,12 @@ export function runAICrewForShip(
   let helm = null;
   let weapons = null;
   let engineer = null;
+
+  // aiMainGunReady is owned by AIWeapons.update; with a human gunner it would stay true forever and
+  // keep the AI helm on nose-on runs. The helm still commits to a run while the human is charging.
+  if (!unmannedStations.weapons && ship.aiMainGunReady) {
+    ship.aiMainGunReady = false;
+  }
 
   if (unmannedStations.helm) {
     helm = AIHelm.update(ship, enemyShip, roomState, dt);

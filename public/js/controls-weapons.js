@@ -2,10 +2,152 @@
  * BROADSIDE HYPERION — Weapons Control Console
  *
  * Implements Gunner 360° Free-Look with ship motion perturbation and damageable recentering,
- * weapon mode selection (Pulse Lasers, Heavy Railgun, Homing Torpedoes, Point-Defense Flak),
- * click/tap-to-fire on the 3D space viewport, pinpoint subsystem targeting,
- * and velocity-inherited lead reticle calculation.
+ * viewport target identification with spinning acquisition pentagons, linked target weapon
+ * option boxes with universal Red/Yellow/Green range indicators, auto-tracked fire orders,
+ * and velocity-inherited lead calculation.
  */
+
+import {
+  MAX_AIM_PITCH_RAD,
+  TARGET_ACQUIRE_TIME,
+  TARGET_TYPE_LABELS,
+  FLAK_BURST_RADIUS,
+  ASTEROID_DETECT_RANGE,
+  MAX_VISIBLE_ASTEROIDS,
+  makeTargetKey,
+  getAllowedWeaponsForTarget,
+  isWeaponAllowedForTarget,
+  getWeaponMaxRange,
+  getWeaponRangeState,
+  getFlakRangeState,
+  collectTargetCandidates,
+  collectTargetOccluders,
+  findTargetOccluder,
+  TARGET_OCCLUSION_LOSS_SEC,
+  computeTargetLeadAim,
+} from './gunnery-targeting.js';
+import {
+  TARGET_BOX_GAP,
+  buildTargetBoxLayoutConfig,
+  placeTargetBox,
+  planTargetBoxRearrangement,
+  repackTargetBoxSide,
+} from './target-box-layout.js';
+
+/** Seconds an auto-closing pinned target box flashes before it is removed. */
+export const TARGET_BOX_CLOSE_FLASH_SEC = 0.36;
+
+export const GUNNER_FORWARD_SLEW = Object.freeze({
+  maxYawRate: 7.5,
+  maxPitchRate: 5.5,
+  gain: 14.0,
+  snapEps: 0.005,
+});
+
+export const GUNNER_TRACK_SLEW = Object.freeze({
+  maxYawRate: 11.0,
+  maxPitchRate: 8.0,
+  gain: 18.0,
+});
+
+export const TARGET_BOX_FLASH_DURATION = 0.42;
+export const TARGET_BOX_SHUFFLE_GAIN = 22.0;
+export const SHUFFLE_CLEARANCE_THRESHOLD_PX = 40;
+
+/**
+ * Checks whether a target lies within the 180-degree forward hemisphere arc
+ * centered on the gunner's current view direction (+/-90 deg from view center).
+ *
+ * @param {{ x: number, y: number, z?: number }|null} targetPos
+ * @param {object|null} myShip
+ * @param {number} [gunnerWorldAngle=0]
+ * @param {number} [gunnerAimPitch=0]
+ * @param {object|null} [proj=null]
+ * @returns {boolean}
+ */
+export function isTargetInGunnerViewArc(targetPos, myShip, gunnerWorldAngle = 0, gunnerAimPitch = 0, proj = null) {
+  if (
+    !targetPos ||
+    !myShip?.pos ||
+    !Number.isFinite(targetPos.x) ||
+    !Number.isFinite(targetPos.y) ||
+    !Number.isFinite(myShip.pos.x) ||
+    !Number.isFinite(myShip.pos.y)
+  ) {
+    return proj ? proj.visible !== false : true;
+  }
+
+  const dx = targetPos.x - myShip.pos.x;
+  const dy = targetPos.y - myShip.pos.y;
+  const dz = (targetPos.z || 0) - (myShip.pos.z || 0);
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1e-6) return true;
+
+  const yaw = Number.isFinite(gunnerWorldAngle) ? gunnerWorldAngle : (myShip.angle || 0);
+  const pitch = Number.isFinite(gunnerAimPitch) ? gunnerAimPitch : 0;
+  const relYaw = (((Math.atan2(dy, dx) - yaw) + Math.PI) % (Math.PI * 2) + (Math.PI * 2)) % (Math.PI * 2) - Math.PI;
+
+  const cosP = Math.cos(pitch);
+  const vx = cosP * Math.cos(yaw);
+  const vy = cosP * Math.sin(yaw);
+  const vz = Math.sin(pitch);
+  const dot3D = (dx * vx + dy * vy + dz * vz) / dist;
+
+  return Math.abs(relYaw) <= Math.PI * 0.5 + 1e-4 && dot3D >= -1e-4;
+}
+
+/**
+ * Clamps projected screen coordinates radially from the viewport center onto the
+ * inner screen perimeter when a target is inside the 180-degree gunner view arc
+ * but outside the narrower camera frustum.
+ *
+ * @param {number} screenX
+ * @param {number} screenY
+ * @param {number} [viewportWidth=1280]
+ * @param {number} [viewportHeight=720]
+ * @param {number} [pad=32]
+ * @returns {{ screenX: number, screenY: number, clamped: boolean }}
+ */
+export function clampTargetToViewportEdge(screenX, screenY, viewportWidth = 1280, viewportHeight = 720, pad = 32) {
+  const w = Math.max(pad * 2 + 10, viewportWidth || 1280);
+  const h = Math.max(pad * 2 + 10, viewportHeight || 720);
+  const minX = pad;
+  const maxX = w - pad;
+  const minY = pad;
+  const maxY = h - pad;
+
+  if (
+    Number.isFinite(screenX) &&
+    Number.isFinite(screenY) &&
+    screenX >= minX &&
+    screenX <= maxX &&
+    screenY >= minY &&
+    screenY <= maxY
+  ) {
+    return { screenX, screenY, clamped: false };
+  }
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const rx = (Number.isFinite(screenX) ? screenX : cx) - cx;
+  const ry = (Number.isFinite(screenY) ? screenY : cy) - cy;
+  const halfW = maxX - cx;
+  const halfH = maxY - cy;
+
+  if (Math.abs(rx) < 1e-5 && Math.abs(ry) < 1e-5) {
+    return { screenX: cx, screenY: minY, clamped: true };
+  }
+
+  const scaleX = Math.abs(rx) > 1e-5 ? halfW / Math.abs(rx) : Infinity;
+  const scaleY = Math.abs(ry) > 1e-5 ? halfH / Math.abs(ry) : Infinity;
+  const scale = Math.min(scaleX, scaleY);
+
+  return {
+    screenX: Math.max(minX, Math.min(maxX, cx + rx * scale)),
+    screenY: Math.max(minY, Math.min(maxY, cy + ry * scale)),
+    clamped: true,
+  };
+}
 
 /**
  * Solves quadratic intercept for ballistic velocity inheritance:
@@ -120,6 +262,7 @@ export class WeaponsController {
     this.desiredLookOffset = 0;     // Gunner intended look angle controlled by stick/keys/drag
     this.viewPerturbation = 0;      // Transient displacement caused by ship motion & rotation
     this.gunnerPitchOffset = 0;     // Vertical pitch offset [-1.35, 1.35]
+    this.viewAutoMode = null;       // null | 'forward' | 'face_enemy'
     this.isLookingDrag = false;
     this.lookDragStart = { x: 0, y: 0 };
     this.lookStickVec = { x: 0, y: 0 };
@@ -144,12 +287,27 @@ export class WeaponsController {
       },
     };
 
-    // Click/Tap to fire state
+    // Click/Tap to fire & Target Identification state
     this.isPointerFiring = false;
     this.railgunPointerCharging = false;
     this.pendingRailgunAutoFire = false;
     this.pointerDownTime = 0;
     this._prevVel = null;
+
+    this.trackedTargets = new Map();
+    // Pinned target option boxes: key -> view (see _createTargetBoxView)
+    this.openTargetBoxes = new Map();
+    this._boxRearrangePending = false;
+    this._boxLayoutSize = null;
+    this._boxCfgCache = null;
+    this._targetingOverlayCleared = false;
+    this._lastOverlaySnapshot = null;
+    this.selectedTargetKey = null;
+    this._pointerState = null;
+    this._touchState = null;
+    this._activeOrdersCache = { laserTarget: null, railgunTarget: null };
+    this._activeOrdersSignature = null;
+    this._prevServerCharging = false;
 
     this.bound = false;
     this._listeners = [];
@@ -179,8 +337,13 @@ export class WeaponsController {
       this.isLookingDrag = false;
       this.isPinchZooming = false;
       this._pinchStartDist = 0;
+      this._pointerState = null;
+      this._touchState = null;
       this._prevVel = null;
+      this.viewAutoMode = null;
+      this._syncViewModeButtons();
       this._cancelPointerFireWithoutFiring();
+      this.clearTargetingOverlay();
       this.sound?.stopRailgunCharge?.(true);
     }
   }
@@ -339,29 +502,167 @@ export class WeaponsController {
   }
 
   /**
-   * Recenters gunner view to bow heading (look angle -> 0).
+   * Resolves the current enemy ship snapshot for free-look tracking and HUD button state.
+   *
+   * @param {object|null} [myShip=this._lastShip]
+   * @returns {object|null}
    */
-  recenterView() {
-    this.desiredLookOffset = 0;
-    this.gunnerPitchOffset = 0;
-    this.aimPitch = this.getGunnerAimPitch();
-    if (typeof document !== 'undefined') {
-      const angleEl = document.getElementById('weapons-look-angle');
-      if (angleEl) angleEl.textContent = 'LOOK +000° / +00°';
+  _resolveEnemyShipForView(myShip = this._lastShip) {
+    if (this._lastEnemyShip) return this._lastEnemyShip;
+    const myTeam = myShip?.team || this.myTeam || 'alpha';
+    const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
+    return (
+      this._lastOverlaySnapshot?.ships?.[enemyTeam] ||
+      this.latestSnapshot?.ships?.[enemyTeam] ||
+      null
+    );
+  }
+
+  /**
+   * Checks whether the enemy vessel is currently visible on gunnery sensors for view tracking.
+   *
+   * @param {object|null} [myShip=this._lastShip]
+   * @param {object|null} [enemyShip=null]
+   * @returns {boolean}
+   */
+  isEnemyVisibleForTracking(myShip = this._lastShip, enemyShip = null) {
+    const ship = myShip || this._lastShip;
+    const enemy = enemyShip || this._resolveEnemyShipForView(ship);
+    if (
+      !ship ||
+      !ship.pos ||
+      ship.destroyed === true ||
+      (typeof ship.hullHp === 'number' && ship.hullHp <= 0) ||
+      ship.sensorsOnline === false ||
+      ship.targetAvailable === false ||
+      ship.hyperspace?.state === 'jumping' ||
+      ship.wormhole?.state === 'transit' ||
+      ship.targetHiddenInNebula === true ||
+      ship.enemyHidden === true ||
+      ship.enemyHiddenInNebula === true
+    ) {
+      return false;
+    }
+    if (
+      !enemy ||
+      !enemy.pos ||
+      enemy.destroyed === true ||
+      (typeof enemy.hullHp === 'number' && enemy.hullHp <= 0) ||
+      enemy.hyperspace?.state === 'jumping' ||
+      enemy.wormhole?.state === 'transit' ||
+      enemy.enemyHiddenInNebula === true
+    ) {
+      return false;
+    }
+    if (ship.targetAvailable !== true && (ship.inNebula === true || enemy.inNebula === true)) {
+      if (!(ship.inNebula === true && enemy.inNebula === true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Syncs active/disabled DOM classes for FORWARD (F) and FACE ENEMY (E) buttons.
+   *
+   * @param {object|null} [myShip=this._lastShip]
+   * @param {object|null} [enemyShip=null]
+   */
+  _syncViewModeButtons(myShip = this._lastShip, enemyShip = null) {
+    if (typeof document === 'undefined') return;
+    const btnForward = document.getElementById('btn-recenter-view');
+    if (btnForward?.classList) {
+      if (this.viewAutoMode === 'forward') btnForward.classList.add('active');
+      else btnForward.classList.remove('active');
+    }
+    const btnFaceEnemy = document.getElementById('btn-face-enemy');
+    if (btnFaceEnemy) {
+      if (btnFaceEnemy.classList) {
+        if (this.viewAutoMode === 'face_enemy') btnFaceEnemy.classList.add('active');
+        else btnFaceEnemy.classList.remove('active');
+      }
+      if (myShip) {
+        btnFaceEnemy.disabled = !this.isEnemyVisibleForTracking(myShip, enemyShip);
+      }
     }
   }
 
   /**
+   * Advances an angle or pitch scalar toward a target using rate-limited exponential smoothing.
+   *
+   * @param {number} current
+   * @param {number} target
+   * @param {number} maxRate
+   * @param {number} gain
+   * @param {number} dt
+   * @param {boolean} [wrap=false]
+   * @returns {number}
+   */
+  _stepAngleToward(current, target, maxRate, gain, dt, wrap = false) {
+    const err = wrap ? this.normalizeAngle(target - current) : (target - current);
+    const maxStep = maxRate * dt;
+    const expStep = err * (1 - Math.exp(-gain * dt));
+    const step = Math.abs(expStep) > maxStep ? Math.sign(err) * maxStep : expStep;
+    const next = current + step;
+    return wrap ? this.normalizeAngle(next) : next;
+  }
+
+  /**
+   * Smoothly turns the gunner camera back toward the ship's forward bow heading.
+   */
+  recenterView() {
+    if (
+      Math.abs(this.normalizeAngle(this.desiredLookOffset)) < GUNNER_FORWARD_SLEW.snapEps &&
+      Math.abs(this.gunnerPitchOffset) < GUNNER_FORWARD_SLEW.snapEps
+    ) {
+      this.desiredLookOffset = 0;
+      this.gunnerPitchOffset = 0;
+      this.aimPitch = this.getGunnerAimPitch();
+      this.viewAutoMode = null;
+    } else {
+      this.viewAutoMode = 'forward';
+    }
+    this._syncViewModeButtons();
+  }
+
+  /**
+   * Toggles continuous fast camera tracking onto the visible enemy ship.
+   *
+   * @param {object|null} [myShip=this._lastShip]
+   * @param {object|null} [enemyShip=null]
+   * @returns {boolean} true if tracking became active
+   */
+  toggleFaceEnemy(myShip = this._lastShip, enemyShip = null) {
+    if (this.viewAutoMode === 'face_enemy') {
+      this.viewAutoMode = null;
+      this._syncViewModeButtons(myShip, enemyShip);
+      return false;
+    }
+    if (!this.isEnemyVisibleForTracking(myShip, enemyShip)) {
+      this.viewAutoMode = null;
+      this._syncViewModeButtons(myShip, enemyShip);
+      return false;
+    }
+    this.viewAutoMode = 'face_enemy';
+    this._syncViewModeButtons(myShip, enemyShip);
+    return true;
+  }
+
+  /**
    * Updates gunner view orientation based on ship motion perturbation,
-   * look controller inputs, and damageable SAS computer stabilization decay.
+   * look controller inputs, automated view slews, and stabilizer decay.
    *
    * @param {number} dt - Frame delta in seconds (typically ~0.016s)
    * @param {object} [myShip] - Player ship state
+   * @param {object} [enemyShip] - Enemy ship state
    */
-  updateGunnerView(dt = 0.016, myShip = null) {
+  updateGunnerView(dt = 0.016, myShip = null, enemyShip = null) {
+    const ship = myShip || this._lastShip;
+    const resolvedEnemy = enemyShip || this._resolveEnemyShipForView(ship);
+
     const stabHealth = myShip?.weapons?.stabilizerHealth ?? 100;
     const stabPowered = myShip?.weapons?.stabilizerPowered ?? true;
-    const stabPower = myShip?.weapons?.stabilizerPower ?? myShip?.powerMap?.sas_computer ?? (stabPowered ? 1.0 : 0);
+    const stabPower = myShip?.weapons?.stabilizerPower ?? (stabPowered ? 1.0 : 0);
     const stabEff = Math.max(0.1, (stabHealth / 100) * (stabPower > 0 ? stabPower : 0.35));
 
     // 1. Ship Motion Perturbation (omega, roll, and linear acceleration disturbances)
@@ -388,7 +689,7 @@ export class WeaponsController {
     }
     this._prevVel = { x: curVx, y: curVy };
 
-    // 2. Look Controller Input (Thumbstick or Keyboard A/D / W/S / Arrows)
+    // 2. Look Controller Input (Thumbstick or Keyboard A/D / W/S / Arrows) or Auto View Slew
     let lookDir = this.lookStickVec.x;
     if (this.lookKeys.KeyA || this.lookKeys.ArrowLeft) lookDir -= 1;
     if (this.lookKeys.KeyD || this.lookKeys.ArrowRight) lookDir += 1;
@@ -410,6 +711,80 @@ export class WeaponsController {
     if (Math.abs(pitchDir) > 0.05) {
       this.gunnerPitchOffset = Math.max(-1.35, Math.min(1.35, this.gunnerPitchOffset + pitchDir * 1.5 * lookZoomScale * dt));
       this.aimPitch = this.getGunnerAimPitch();
+    }
+
+    const slewDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+    if (Math.abs(lookDir) > 0.05 || Math.abs(pitchDir) > 0.05) {
+      this.viewAutoMode = null;
+    } else if (this.viewAutoMode === 'forward') {
+      this.desiredLookOffset = this._stepAngleToward(
+        this.desiredLookOffset,
+        0,
+        GUNNER_FORWARD_SLEW.maxYawRate,
+        GUNNER_FORWARD_SLEW.gain,
+        slewDt,
+        true
+      );
+      this.gunnerPitchOffset = Math.max(
+        -1.35,
+        Math.min(
+          1.35,
+          this._stepAngleToward(
+            this.gunnerPitchOffset,
+            0,
+            GUNNER_FORWARD_SLEW.maxPitchRate,
+            GUNNER_FORWARD_SLEW.gain,
+            slewDt,
+            false
+          )
+        )
+      );
+      this.aimPitch = this.getGunnerAimPitch();
+      if (
+        Math.abs(this.normalizeAngle(this.desiredLookOffset)) < GUNNER_FORWARD_SLEW.snapEps &&
+        Math.abs(this.gunnerPitchOffset) < GUNNER_FORWARD_SLEW.snapEps
+      ) {
+        this.desiredLookOffset = 0;
+        this.gunnerPitchOffset = 0;
+        this.aimPitch = this.getGunnerAimPitch();
+        this.viewAutoMode = null;
+      }
+    } else if (this.viewAutoMode === 'face_enemy') {
+      if (!this.isEnemyVisibleForTracking(ship, resolvedEnemy)) {
+        this.viewAutoMode = null;
+      } else {
+        const dx = resolvedEnemy.pos.x - ship.pos.x;
+        const dy = resolvedEnemy.pos.y - ship.pos.y;
+        const dz = (resolvedEnemy.pos.z || 0) - (ship.pos.z || 0);
+        const distHoriz = Math.hypot(dx, dy);
+        const targetYaw = this.normalizeAngle(Math.atan2(dy, dx) - (ship.angle || 0));
+        const targetWorldPitch = Math.atan2(dz, Math.max(1e-3, distHoriz));
+        const targetPitch = Math.max(-1.35, Math.min(1.35, targetWorldPitch + 0.03));
+
+        this.desiredLookOffset = this._stepAngleToward(
+          this.desiredLookOffset,
+          targetYaw,
+          GUNNER_TRACK_SLEW.maxYawRate,
+          GUNNER_TRACK_SLEW.gain,
+          slewDt,
+          true
+        );
+        this.gunnerPitchOffset = Math.max(
+          -1.35,
+          Math.min(
+            1.35,
+            this._stepAngleToward(
+              this.gunnerPitchOffset,
+              targetPitch,
+              GUNNER_TRACK_SLEW.maxPitchRate,
+              GUNNER_TRACK_SLEW.gain,
+              slewDt,
+              false
+            )
+          )
+        );
+        this.aimPitch = this.getGunnerAimPitch();
+      }
     }
 
     // 3. Damageable Recentering of Perturbation
@@ -437,9 +812,10 @@ export class WeaponsController {
         angleEl.textContent = `LOOK ${yawSign}${yawDeg}° / ${pitchSign}${pitchDeg}°`;
       }
 
-      if (myShip && this._lastEnemyShip) {
-        this.updateEnemyVector(myShip, this._lastEnemyShip);
+      if (ship && resolvedEnemy) {
+        this.updateEnemyVector(ship, resolvedEnemy);
       }
+      this._syncViewModeButtons(ship, resolvedEnemy);
     }
   }
 
@@ -514,6 +890,7 @@ export class WeaponsController {
       return false;
     }
     if (ship.weaponsOnline === false) return false;
+    if (ship.wormhole?.state === 'transit') return false;
     const hs = ship.hyperspace;
     if (hs) {
       if (hs.state === 'jumping') return false;
@@ -592,13 +969,17 @@ export class WeaponsController {
 
   /**
    * Returns true if point-defense flak can be detonated.
-   * Requires weapons permitted, flak hardware intact (> 0), and flakCooldown <= 0.
+   * Requires weapons permitted, flak online/powered/cooled (> 0), hardware intact (> 0), and flakCooldown <= 0.
    *
    * @param {object} [ship=this._lastShip]
    * @returns {boolean}
    */
   canFireFlak(ship = this._lastShip) {
     if (!this.areWeaponsPermitted(ship)) return false;
+    if (ship?.weapons?.flakOnline === false) return false;
+    if (ship?.powerMap && (ship.powerMap.weapons_flak ?? 0) <= 0) return false;
+    const cMap = ship?.powerMap?.coolantMap ?? ship?.powerMap?.coolant;
+    if (cMap && (cMap.weapons_flak ?? 0) <= 0) return false;
     if (ship?.weapons?.flakHardware && (ship.weapons.flakHardware.health ?? 100) <= 0) return false;
     if (typeof ship?.weapons?.flakHealth === 'number' && ship.weapons.flakHealth <= 0) return false;
     if (ship?.weapons && (ship.weapons.flakCooldown ?? 0) > 0) return false;
@@ -700,8 +1081,9 @@ export class WeaponsController {
     this.bound = true;
 
     const canvas = document.getElementById('space-canvas');
+    const DRAG_THRESHOLD_PX = 10;
 
-    // Pointer down/up/move aiming and firing on space canvas
+    // Pointer down/up/move panning & target pentagon tapping on space canvas
     if (canvas) {
       const onMouseDown = (e) => {
         if (!this.canHandleInput()) return;
@@ -716,7 +1098,13 @@ export class WeaponsController {
         }
 
         if (e.button === 0) {
-          this.handlePointerFireStart(e.clientX, e.clientY);
+          this._pointerState = {
+            startX: e.clientX,
+            startY: e.clientY,
+            lastX: e.clientX,
+            lastY: e.clientY,
+            dragged: false,
+          };
         }
       };
 
@@ -725,10 +1113,22 @@ export class WeaponsController {
           const dx = e.clientX - this.lookDragStart.x;
           const dy = e.clientY - this.lookDragStart.y;
           this.lookDragStart = { x: e.clientX, y: e.clientY };
-          const lookZoomScale = 1 / Math.max(0.75, this.weaponsZoom || 1);
-          this.desiredLookOffset = this.normalizeAngle(this.desiredLookOffset + dx * 0.006 * lookZoomScale);
-          this.gunnerPitchOffset = Math.max(-1.35, Math.min(1.35, this.gunnerPitchOffset - dy * 0.003 * lookZoomScale));
-          this.aimPitch = this.getGunnerAimPitch();
+          this._panLookByPixels(dx, dy);
+          return;
+        }
+
+        if (this._pointerState) {
+          const totalDist = Math.hypot(e.clientX - this._pointerState.startX, e.clientY - this._pointerState.startY);
+          if (!this._pointerState.dragged && totalDist >= DRAG_THRESHOLD_PX) {
+            this._pointerState.dragged = true;
+          }
+          if (this._pointerState.dragged) {
+            const dx = e.clientX - this._pointerState.lastX;
+            const dy = e.clientY - this._pointerState.lastY;
+            this._panLookByPixels(dx, dy);
+          }
+          this._pointerState.lastX = e.clientX;
+          this._pointerState.lastY = e.clientY;
           return;
         }
 
@@ -741,7 +1141,15 @@ export class WeaponsController {
         if (e.button === 2) {
           this.isLookingDrag = false;
         } else if (e.button === 0) {
-          this.handlePointerFireEnd();
+          if (this._pointerState) {
+            const wasDragged = this._pointerState.dragged;
+            this._pointerState = null;
+            if (!wasDragged && this.canHandleInput()) {
+              this.handleCanvasTap(e.clientX, e.clientY);
+            }
+          } else {
+            this.handlePointerFireEnd();
+          }
         }
       };
 
@@ -759,7 +1167,7 @@ export class WeaponsController {
         this.adjustZoom(Math.exp(-clampedY * 0.0025));
       };
 
-      // Touch events on canvas for tablets (1-finger fire/aim, 2-finger pinch zoom)
+      // Touch events on canvas for tablets (1-finger tap pentagon / drag pan, 2-finger pinch zoom)
       const onTouchStart = (e) => {
         if (!this.canHandleInput()) return;
         if (e && typeof e.preventDefault === 'function') {
@@ -767,6 +1175,7 @@ export class WeaponsController {
         }
         const touches = e.touches;
         if (touches && touches.length >= 2) {
+          this._touchState = null;
           this._cancelPointerFireWithoutFiring();
           this.isPinchZooming = true;
           this._pinchStartDist = Math.hypot(
@@ -778,7 +1187,14 @@ export class WeaponsController {
         }
         if (!this.isPinchZooming && touches && touches.length === 1) {
           const touch = touches[0];
-          this.handlePointerFireStart(touch.clientX, touch.clientY);
+          this._touchState = {
+            startX: touch.clientX,
+            startY: touch.clientY,
+            lastX: touch.clientX,
+            lastY: touch.clientY,
+            dragged: false,
+            identifier: touch.identifier,
+          };
         }
       };
 
@@ -791,6 +1207,7 @@ export class WeaponsController {
           }
           if (touches && touches.length >= 2) {
             if (!this.isPinchZooming) {
+              this._touchState = null;
               this._cancelPointerFireWithoutFiring();
               this.isPinchZooming = true;
               this._pinchStartZoom = this.weaponsZoom;
@@ -808,11 +1225,19 @@ export class WeaponsController {
           }
           return;
         }
-        if (touches && touches.length > 0) {
+        if (touches && touches.length > 0 && this._touchState) {
           const touch = touches[0];
-          if (this.isPointerFiring || this.railgunPointerCharging) {
-            this.handlePointerFireMove(touch.clientX, touch.clientY);
+          const totalDist = Math.hypot(touch.clientX - this._touchState.startX, touch.clientY - this._touchState.startY);
+          if (!this._touchState.dragged && totalDist >= DRAG_THRESHOLD_PX) {
+            this._touchState.dragged = true;
           }
+          if (this._touchState.dragged) {
+            const dx = touch.clientX - this._touchState.lastX;
+            const dy = touch.clientY - this._touchState.lastY;
+            this._panLookByPixels(dx, dy);
+          }
+          this._touchState.lastX = touch.clientX;
+          this._touchState.lastY = touch.clientY;
         }
       };
 
@@ -825,6 +1250,30 @@ export class WeaponsController {
           this._pinchStartDist = 0;
           this._pinchStartZoom = this.weaponsZoom;
           this.isPinchZooming = remaining > 0;
+          return;
+        }
+        if (this._touchState) {
+          if (e && typeof e.preventDefault === 'function') {
+            e.preventDefault();
+          }
+          const ts = this._touchState;
+          this._touchState = null;
+          if (!ts.dragged && e?.type !== 'touchcancel' && this.canHandleInput()) {
+            const changed = e.changedTouches;
+            let tapTouch = null;
+            if (changed) {
+              for (let i = 0; i < changed.length; i++) {
+                if (changed[i].identifier === ts.identifier) {
+                  tapTouch = changed[i];
+                  break;
+                }
+              }
+              if (!tapTouch && changed.length > 0) tapTouch = changed[0];
+            }
+            const tapX = tapTouch ? tapTouch.clientX : ts.lastX;
+            const tapY = tapTouch ? tapTouch.clientY : ts.lastY;
+            this.handleCanvasTap(tapX, tapY);
+          }
           return;
         }
         if (!this.isPointerFiring && !this.railgunPointerCharging) return;
@@ -857,7 +1306,7 @@ export class WeaponsController {
       });
     }
 
-    // Keyboard weapon controls (Space, Shift, C, T, F, 1-4)
+    // Keyboard weapon controls (Space, Shift, F, E, T, X, 1-4, Escape)
     const onKeyDown = (e) => this.handleKeyDown(e);
     const onKeyUp = (e) => this.handleKeyUp(e);
 
@@ -868,8 +1317,30 @@ export class WeaponsController {
       window.removeEventListener('keyup', onKeyUp);
     });
 
-    // Weapon Selection Tabs [data-weapon-mode="laser"|"railgun"|"torpedo"|"flak"]
-    const modeButtons = document.querySelectorAll('[data-weapon-mode]');
+    // Pinned target boxes are created dynamically; each box isolates its own pointer events.
+    const targetBoxesContainer = document.getElementById('weapons-target-boxes');
+    if (targetBoxesContainer && typeof targetBoxesContainer.addEventListener === 'function') {
+      const stopContainerProp = (e) => e.stopPropagation?.();
+      targetBoxesContainer.addEventListener('mousedown', stopContainerProp);
+      targetBoxesContainer.addEventListener('touchstart', stopContainerProp);
+      this._listeners.push(() => {
+        targetBoxesContainer.removeEventListener('mousedown', stopContainerProp);
+        targetBoxesContainer.removeEventListener('touchstart', stopContainerProp);
+      });
+    }
+
+    const btnCeaseFire = document.getElementById('btn-cease-fire');
+    if (btnCeaseFire) {
+      const onCeaseFire = (e) => {
+        e.preventDefault();
+        this.cancelAllOrders();
+      };
+      btnCeaseFire.addEventListener('click', onCeaseFire);
+      this._listeners.push(() => btnCeaseFire.removeEventListener('click', onCeaseFire));
+    }
+
+    // Weapon Selection Tabs [data-weapon-mode="laser"|"railgun"|"torpedo"|"flak"] (legacy/optional)
+    const modeButtons = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('[data-weapon-mode]') : [];
     modeButtons.forEach((btn) => {
       const onModeClick = (e) => {
         e.preventDefault();
@@ -880,16 +1351,29 @@ export class WeaponsController {
       this._listeners.push(() => btn.removeEventListener('click', onModeClick));
     });
 
-    // Recenter View Button
+    // Forward / Recenter View Button & Face Enemy Toggle Button
     const btnRecenter = document.getElementById('btn-recenter-view');
     if (btnRecenter) {
       const onRecenterClick = (e) => {
         e.preventDefault();
+        e.stopPropagation?.();
         if (!this.canHandleInput()) return;
         this.recenterView();
       };
       btnRecenter.addEventListener('click', onRecenterClick);
       this._listeners.push(() => btnRecenter.removeEventListener('click', onRecenterClick));
+    }
+
+    const btnFaceEnemy = document.getElementById('btn-face-enemy');
+    if (btnFaceEnemy) {
+      const onFaceEnemyClick = (e) => {
+        e.preventDefault();
+        e.stopPropagation?.();
+        if (!this.canHandleInput()) return;
+        this.toggleFaceEnemy();
+      };
+      btnFaceEnemy.addEventListener('click', onFaceEnemyClick);
+      this._listeners.push(() => btnFaceEnemy.removeEventListener('click', onFaceEnemyClick));
     }
 
     // Weapons Look Thumbstick
@@ -898,7 +1382,7 @@ export class WeaponsController {
       this.bindLookThumbstick(lookStickZone);
     }
 
-    // Touch & HUD action buttons (legacy compatibility)
+    // Legacy HUD buttons (if present in mock test DOMs)
     const btnLaser = document.getElementById('btn-fire-laser');
     if (btnLaser) {
       const onLaserDown = (e) => {
@@ -971,7 +1455,17 @@ export class WeaponsController {
       this._listeners.push(() => btnFlak.removeEventListener('click', onFlakClick));
     }
 
-    // Subsystem Target Select removed: enemy status diagram is display-only.
+    // Dreadnought bow-align request (button is hidden for other hulls)
+    const btnBowAlign = document.getElementById('btn-request-bow-align');
+    if (btnBowAlign) {
+      const onBowAlignClick = (e) => {
+        e.preventDefault();
+        this.requestBowAlign();
+        btnBowAlign.blur?.();
+      };
+      btnBowAlign.addEventListener('click', onBowAlignClick);
+      this._listeners.push(() => btnBowAlign.removeEventListener('click', onBowAlignClick));
+    }
   }
 
   /**
@@ -980,8 +1474,15 @@ export class WeaponsController {
    * @param {HTMLElement} element
    */
   bindLookThumbstick(element) {
-    const maxRadius = 45;
+    // Knob travel follows the rendered stick base (it grows/shrinks with the
+    // responsive CSS), falling back to 45 px when no layout is available.
+    let maxRadius = 45;
     const knob = element.querySelector('.stick-knob');
+    const stickBase = element.querySelector('.stick-base');
+    const measureRadius = () => {
+      const w = stickBase?.offsetWidth || 0;
+      maxRadius = w > 0 ? w / 2 : 45;
+    };
     let touchId = null;
 
     const resetKnob = () => {
@@ -1019,7 +1520,9 @@ export class WeaponsController {
       const touch = e.changedTouches[0];
       touchId = touch.identifier;
 
-      const rect = element.getBoundingClientRect();
+      measureRadius();
+      // Centre on the stick base (the zone also holds the label below it).
+      const rect = (stickBase || element).getBoundingClientRect();
       startX = rect.left + rect.width / 2;
       startY = rect.top + rect.height / 2;
       updateStick(touch.clientX, touch.clientY, startX, startY);
@@ -1062,17 +1565,40 @@ export class WeaponsController {
   }
 
   /**
+   * Pans gunner yaw & pitch look offsets from viewport drag deltas.
+   *
+   * @param {number} dx
+   * @param {number} dy
+   */
+  _panLookByPixels(dx, dy) {
+    if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
+      this.viewAutoMode = null;
+      this._syncViewModeButtons();
+    }
+    const lookZoomScale = 1 / Math.max(0.75, this.weaponsZoom || 1);
+    this.desiredLookOffset = this.normalizeAngle(this.desiredLookOffset + dx * 0.006 * lookZoomScale);
+    this.gunnerPitchOffset = Math.max(-1.35, Math.min(1.35, this.gunnerPitchOffset - dy * 0.003 * lookZoomScale));
+    this.aimPitch = this.getGunnerAimPitch();
+  }
+
+  /**
    * Unbinds all registered DOM listeners.
    */
   destroy() {
     this.isPinchZooming = false;
     this._pinchStartDist = 0;
     this.isLookingDrag = false;
+    this._pointerState = null;
+    this._touchState = null;
     this.isPointerFiring = false;
     this.isFiringLaser = false;
     this.railgunPointerCharging = false;
     this.pendingRailgunAutoFire = false;
     this.isChargingRailgun = false;
+    this.viewAutoMode = null;
+    this._syncViewModeButtons();
+    this._lastOverlaySnapshot = null;
+    this.clearTargetingOverlay();
     this.sound?.stopRailgunCharge?.(true);
     for (const unbind of this._listeners) {
       unbind();
@@ -1137,34 +1663,41 @@ export class WeaponsController {
       return;
     }
 
-    if (e.repeat && ['ShiftLeft', 'ShiftRight', 'Space', 'KeyT', 'KeyF'].includes(e.code)) {
+    if (e.repeat && ['ShiftLeft', 'ShiftRight', 'Space', 'KeyT', 'KeyX', 'KeyF', 'KeyE'].includes(e.code)) {
       return;
     }
 
-    if (e.code === 'Digit1') {
-      e.preventDefault();
-      this.selectWeapon('laser');
-      return;
-    }
-    if (e.code === 'Digit2') {
-      e.preventDefault();
-      this.selectWeapon('railgun');
-      return;
-    }
-    if (e.code === 'Digit3') {
-      e.preventDefault();
-      this.selectWeapon('torpedo');
-      return;
-    }
-    if (e.code === 'Digit4') {
-      e.preventDefault();
-      this.selectWeapon('flak');
+    if (e.code === 'Escape') {
+      e.preventDefault?.();
+      this.clearSelectedTarget();
       return;
     }
 
-    if (e.code === 'KeyC') {
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      e.preventDefault();
+      const idx = Number(e.code.slice(5)) - 1;
+      const target = this._getSelectedTarget();
+      if (target) {
+        const allowed = getAllowedWeaponsForTarget(target.type);
+        if (idx >= 0 && idx < allowed.length) {
+          this.orderWeaponOnTarget(target, allowed[idx]);
+          return;
+        }
+      }
+      const fallback = ['laser', 'railgun', 'torpedo', 'flak'][idx];
+      if (fallback) this.selectWeapon(fallback);
+      return;
+    }
+
+    if (e.code === 'KeyF') {
       e.preventDefault();
       this.recenterView();
+      return;
+    }
+
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      this.toggleFaceEnemy();
       return;
     }
 
@@ -1172,14 +1705,22 @@ export class WeaponsController {
       this.lookKeys[e.code] = true;
     }
 
+    const selectedTarget = this._getSelectedTarget();
     if (e.code === 'Space') {
       const consoleWeapons = typeof document !== 'undefined' ? document.getElementById('console-weapons') : null;
       if (!consoleWeapons || consoleWeapons.classList.contains('active')) {
         e.preventDefault();
-        this.setLaserFiring(true);
+        if (selectedTarget && isWeaponAllowedForTarget('laser', selectedTarget.type)) {
+          this.orderWeaponOnTarget(selectedTarget, 'laser');
+        } else {
+          this.setLaserFiring(true);
+        }
       }
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      if (this.canReleaseRailgun()) {
+      if (selectedTarget && isWeaponAllowedForTarget('railgun', selectedTarget.type)) {
+        e.preventDefault();
+        this.orderWeaponOnTarget(selectedTarget, 'railgun');
+      } else if (this.canReleaseRailgun()) {
         e.preventDefault();
         this.releaseRailgun();
       } else if (!this.isChargingRailgun) {
@@ -1188,10 +1729,18 @@ export class WeaponsController {
       }
     } else if (e.code === 'KeyT') {
       e.preventDefault();
-      this.launchTorpedo();
-    } else if (e.code === 'KeyF') {
+      if (selectedTarget && isWeaponAllowedForTarget('torpedo', selectedTarget.type)) {
+        this.orderWeaponOnTarget(selectedTarget, 'torpedo');
+      } else {
+        this.launchTorpedo();
+      }
+    } else if (e.code === 'KeyX') {
       e.preventDefault();
-      this.fireFlak();
+      if (selectedTarget && isWeaponAllowedForTarget('flak', selectedTarget.type)) {
+        this.orderWeaponOnTarget(selectedTarget, 'flak');
+      } else {
+        this.fireFlak();
+      }
     }
   }
 
@@ -1204,6 +1753,7 @@ export class WeaponsController {
     }
 
     if (e.code === 'Space') {
+      if (this._activeOrdersCache?.laserTarget) return;
       const wasFiring = this.isFiringLaser || this.isPointerFiring;
       this.isPointerFiring = false;
       if (!this.canHandleInput() || !this.areWeaponsPermitted()) {
@@ -1212,6 +1762,7 @@ export class WeaponsController {
         this.setLaserFiring(false);
       }
     } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (this._activeOrdersCache?.railgunTarget) return;
       const wasCharging = this.isChargingRailgun || this.railgunPointerCharging;
       this.railgunPointerCharging = false;
       this.pendingRailgunAutoFire = false;
@@ -1447,6 +1998,89 @@ export class WeaponsController {
   }
 
   /**
+   * Returns true when the bow-align request button may send its command.
+   * Dreadnought only; same gating as other weapons actions (active, battle not ended, not destroyed).
+   *
+   * @param {object} [ship=this._lastShip]
+   * @returns {boolean}
+   */
+  canRequestBowAlign(ship = this._lastShip) {
+    if (ship?.hullClass !== 'dreadnought' || !ship.weapons?.mainGun) return false;
+    return this.canHandleInput() && this.areWeaponsPermitted(ship);
+  }
+
+  /**
+   * Asks the server to swing the bow onto the main-gun target (ship.mainGunAlignRequest, 5 s).
+   */
+  requestBowAlign() {
+    if (!this.canRequestBowAlign()) return;
+    // Carry the current aim so the server's alignment error is not measured against a stale aim.
+    this.send({
+      type: 'weapons_input',
+      requestBowAlign: true,
+      aimAngle: this.aimAngle,
+      aimPitch: this.aimPitch !== undefined ? this.aimPitch : this.getGunnerAimPitch(),
+    });
+  }
+
+  /**
+   * Updates the dreadnought-only controls: laser turret pips and count, the bow-align button,
+   * and the railgun row labels (MAIN GUN / FIXED). Other hulls get the original labels and hidden extras.
+   *
+   * @param {object} ship - Player's ship snapshot
+   * @param {object} weapons - ship.weapons (may be empty)
+   */
+  updateDreadnoughtPanel(ship, weapons) {
+    const isDreadnought = ship?.hullClass === 'dreadnought';
+
+    const strip = document.getElementById('weapons-turret-pips');
+    if (strip) {
+      if (isDreadnought) strip.classList.remove('hidden');
+      else strip.classList.add('hidden');
+    }
+
+    const turrets = isDreadnought && Array.isArray(weapons.turrets) ? weapons.turrets : [];
+    const byId = new Map(turrets.map((t) => [t?.id, t]));
+    const pips = typeof document.querySelectorAll === 'function'
+      ? document.querySelectorAll('#weapons-turret-pips .turret-pip')
+      : [];
+    for (const pip of pips || []) {
+      // Non-dreadnought hulls clear every pip state so nothing stale survives a ship switch.
+      const turret = isDreadnought ? byId.get(pip.dataset?.turretId) : undefined;
+      const state = isDreadnought ? getTurretPipState(turret) : null;
+      for (const s of TURRET_PIP_STATES) pip.classList.remove(s);
+      if (state) pip.classList.add(state);
+      if (turret?.firing) pip.classList.add('firing');
+      else pip.classList.remove('firing');
+    }
+    if (isDreadnought) {
+      let onTarget = 0;
+      for (const t of turrets) {
+        if (t?.onTarget) onTarget++;
+      }
+      const countEl = document.getElementById('turret-bearing-count');
+      if (countEl) countEl.textContent = `TURRETS ${onTarget}/5`;
+    }
+
+    const bowBtn = document.getElementById('btn-request-bow-align');
+    if (bowBtn) {
+      if (isDreadnought) bowBtn.classList.remove('hidden');
+      else bowBtn.classList.add('hidden');
+      bowBtn.disabled = !this.canRequestBowAlign(ship);
+    }
+
+    const labels = isDreadnought ? RAILGUN_ROW_MAIN_GUN : RAILGUN_ROW_DEFAULT;
+    // Only write changed labels: this runs on every 60 Hz HUD tick.
+    const setLabel = (id, text) => {
+      const el = document.getElementById(id);
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    setLabel('railgun-row-name', labels.name);
+    setLabel('railgun-row-status', labels.status);
+    setLabel('btn-railgun-charge', labels.button);
+  }
+
+  /**
    * Updates weapons HUD elements from latest ship and target snapshot.
    *
    * @param {object} ship - Player's ship snapshot
@@ -1490,6 +2124,20 @@ export class WeaponsController {
       if (wasCharging && !battleEnded) {
         this.send({ type: 'weapons_input', stopRailgunCharge: true });
       }
+    } else {
+      if (this.isFiringLaser && !this.canFireLaser(ship)) {
+        this.isFiringLaser = false;
+      }
+      if ((this.isChargingRailgun || this.railgunPointerCharging) && !this.canChargeRailgun(ship) && !this.canReleaseRailgun(ship)) {
+        this.isChargingRailgun = false;
+        this.railgunPointerCharging = false;
+        this.pendingRailgunAutoFire = false;
+        this.sound?.stopRailgunCharge?.(true);
+      }
+    }
+
+    if (this.viewAutoMode === 'face_enemy' && !this.isEnemyVisibleForTracking(ship, currentEnemyShip)) {
+      this.viewAutoMode = null;
     }
 
     if (typeof document === 'undefined') {
@@ -1507,8 +2155,9 @@ export class WeaponsController {
     const weapons = ship.weapons || {};
     const thermal = ship.thermal || {};
 
-    // 1. Enemy Vector Overlay
+    // 1. Enemy Vector Overlay & View Auto-Mode Buttons
     this.updateEnemyVector(ship, currentEnemyShip);
+    this._syncViewModeButtons(ship, currentEnemyShip);
 
     // 2. Calculate Target Lead Reticle (laser speed: 600 m/s)
     const isSensorsOffline = ship.sensorsOnline === false;
@@ -1581,7 +2230,11 @@ export class WeaponsController {
       }
     }
 
-    // 4. Railgun Charge Bar, Status, Mechanical Jam & Capacitor Charged Bypass Alerts
+    // 3b. Dreadnought turret pips, bow-align button and MAIN GUN row labels
+    this.updateDreadnoughtPanel(ship, weapons);
+    const isDreadnought = ship.hullClass === 'dreadnought';
+
+    // 4. Railgun Charge Bar, Prominent Status, Mechanical Jam & Capacitor Charged Bypass Alerts
     const chargePct = Math.min(100, Math.round((weapons.chargeProgress || 0) * 100));
     const railBar = document.getElementById('railgun-charge-bar');
     if (railBar) {
@@ -1594,11 +2247,19 @@ export class WeaponsController {
     }
 
     const railgunHasPower = (powerMap.weapons_railgun ?? 1) > 0;
-    const railgunHealthy = (weapons.railgunHealth ?? 100) > 0 && !weapons.railgunJammed;
+    const railgunIntact = (weapons.railgunHealth ?? 100) > 0 && (weapons.railgunHardware?.health ?? 100) > 0;
+    const railgunJammed = Boolean(weapons.railgunJammed);
+    const railgunHealthy = railgunIntact && !railgunJammed;
     const railgunCharged = (weapons.chargeProgress ?? 0) >= 1.0;
+    const weaponsSystemOffline = ship.weaponsOnline === false;
+    const railgunOffline = weaponsSystemOffline || !railgunHealthy || (!railgunHasPower && !railgunCharged);
+    const railgunBypass = !railgunOffline && !railgunHasPower && railgunCharged;
+    const railgunOverheated = Boolean(weapons.railgunOverheated || thermal.railgun?.overheated);
+
     const btnSelectRailgun = document.getElementById('btn-select-railgun');
     const rowRailgun = document.getElementById('weapon-row-railgun');
     const railgunSlewEl = document.getElementById('railgun-slew-status');
+    const railChargeText = document.getElementById('railgun-charge-text');
     const barrelReticle = document.getElementById('railgun-barrel-reticle');
     const reticleStatus = document.getElementById('railgun-reticle-status');
     const btnRailgun = document.getElementById('btn-railgun-charge');
@@ -1607,90 +2268,117 @@ export class WeaponsController {
       btnRailgun.disabled = !this.canChargeRailgun(ship) && !this.canReleaseRailgun(ship);
     }
 
-    if (!railgunHealthy || (!railgunHasPower && !railgunCharged)) {
-      btnSelectRailgun?.classList.add('alert-flash-red');
-      btnSelectRailgun?.classList.remove('alert-flash-yellow');
-      rowRailgun?.classList.add('alert-flash-red');
-      rowRailgun?.classList.remove('alert-flash-yellow');
+    const barrelAngle = weapons.railgunAngle ?? ship.angle ?? 0;
+    const targetAngle = this.aimAngle || this.getGunnerWorldAngle(ship);
+    const angleDiff = Math.abs(this.normalizeAngle(barrelAngle - targetAngle));
+    const isSlewing = angleDiff > 0.05;
 
-      if (reticleStatus) {
-        if (weapons.railgunJammed) {
-          reticleStatus.textContent = 'JAMMED';
-          reticleStatus.className = 'reticle-status-tag alert';
-        } else if (!railgunHealthy) {
-          reticleStatus.textContent = 'DAMAGED';
-          reticleStatus.className = 'reticle-status-tag alert';
-        } else {
-          reticleStatus.textContent = 'NO POWER';
-          reticleStatus.className = 'reticle-status-tag alert';
-        }
+    if (railgunOffline) {
+      btnSelectRailgun?.classList?.add('alert-flash-red');
+      btnSelectRailgun?.classList?.remove('alert-flash-yellow');
+      rowRailgun?.classList?.add('alert-flash-red', 'railgun-offline');
+      rowRailgun?.classList?.remove('alert-flash-yellow', 'railgun-charged');
+      railBar?.classList?.add('offline');
+
+      let badgeLabel = 'NO POWER';
+      let reticleLabel = 'NO POWER';
+      let chargeLabel = 'NO POWER';
+      if (railgunJammed) {
+        badgeLabel = 'JAMMED';
+        reticleLabel = 'JAMMED';
+        chargeLabel = 'JAMMED';
+      } else if (!railgunIntact) {
+        badgeLabel = 'OFFLINE';
+        reticleLabel = 'DAMAGED';
+        chargeLabel = 'OFFLINE';
+      } else if (weaponsSystemOffline) {
+        badgeLabel = 'OFFLINE';
+        reticleLabel = 'OFFLINE';
+        chargeLabel = 'OFFLINE';
       }
-    } else if (!railgunHasPower && railgunCharged) {
-      // Capacitor Charged Bypass!
-      btnSelectRailgun?.classList.add('alert-flash-yellow');
-      btnSelectRailgun?.classList.remove('alert-flash-red');
-      rowRailgun?.classList.add('alert-flash-yellow');
-      rowRailgun?.classList.remove('alert-flash-red');
 
+      if (railgunSlewEl) {
+        railgunSlewEl.textContent = badgeLabel;
+        setBadgeState(railgunSlewEl, ['status-badge', 'railgun-status-pill'], ['alert', 'danger', 'alert-flash-red']);
+      }
+      if (railChargeText) {
+        railChargeText.textContent = chargeLabel;
+      }
+      if (reticleStatus) {
+        reticleStatus.textContent = reticleLabel;
+        setBadgeState(reticleStatus, ['reticle-status-tag'], ['alert', 'alert-flash-red']);
+      }
+      if (barrelReticle) {
+        barrelReticle.classList?.add('jammed');
+        barrelReticle.classList?.remove('slewing');
+      }
+    } else if (railgunBypass) {
+      // Capacitor Charged Bypass!
+      btnSelectRailgun?.classList?.add('alert-flash-yellow');
+      btnSelectRailgun?.classList?.remove('alert-flash-red');
+      rowRailgun?.classList?.add('alert-flash-yellow', 'railgun-charged');
+      rowRailgun?.classList?.remove('alert-flash-red', 'railgun-offline');
+      railBar?.classList?.remove('offline');
+
+      if (railgunSlewEl) {
+        railgunSlewEl.textContent = 'CHARGED (NO PWR)';
+        setBadgeState(railgunSlewEl, ['status-badge', 'railgun-status-pill'], ['warning', 'alert-flash-yellow']);
+      }
+      if (railChargeText) {
+        railChargeText.textContent = '100% CHARGED';
+      }
       if (reticleStatus) {
         reticleStatus.textContent = 'CHARGED (NO PWR)';
-        reticleStatus.className = 'reticle-status-tag warning';
-      }
-    } else if (weapons.railgunOverheated || thermal.railgun?.overheated) {
-      btnSelectRailgun?.classList.remove('alert-flash-red', 'alert-flash-yellow');
-      rowRailgun?.classList.add('alert-flash-yellow');
-      rowRailgun?.classList.remove('alert-flash-red');
-    } else {
-      btnSelectRailgun?.classList.remove('alert-flash-red', 'alert-flash-yellow');
-      rowRailgun?.classList.remove('alert-flash-red', 'alert-flash-yellow');
-    }
-
-    if (weapons.railgunJammed) {
-      if (railgunSlewEl) {
-        railgunSlewEl.textContent = 'JAMMED';
-        railgunSlewEl.className = 'status-badge alert danger';
+        setBadgeState(reticleStatus, ['reticle-status-tag'], ['warning', 'alert-flash-yellow']);
       }
       if (barrelReticle) {
-        barrelReticle.classList.add('jammed');
-        barrelReticle.classList.remove('slewing');
-      }
-      if (reticleStatus && !(!railgunHealthy || (!railgunHasPower && !railgunCharged))) {
-        reticleStatus.textContent = 'JAMMED';
-        reticleStatus.className = 'reticle-status-tag alert';
+        barrelReticle.classList?.remove('jammed');
+        if (!isDreadnought && isSlewing) barrelReticle.classList?.add('slewing');
+        else barrelReticle.classList?.remove('slewing');
       }
     } else {
-      const barrelAngle = weapons.railgunAngle ?? ship.angle ?? 0;
-      const targetAngle = this.aimAngle || this.getGunnerWorldAngle(ship);
-      const angleDiff = Math.abs(this.normalizeAngle(barrelAngle - targetAngle));
-      const isSlewing = angleDiff > 0.05;
+      btnSelectRailgun?.classList?.remove('alert-flash-red', 'alert-flash-yellow');
+      rowRailgun?.classList?.remove('alert-flash-red', 'railgun-offline');
+      railBar?.classList?.remove('offline');
+      if (railgunOverheated) rowRailgun?.classList?.add('alert-flash-yellow');
+      else rowRailgun?.classList?.remove('alert-flash-yellow');
+      if (railgunCharged) rowRailgun?.classList?.add('railgun-charged');
+      else rowRailgun?.classList?.remove('railgun-charged');
 
-      if (railgunSlewEl) {
-        if (isSlewing) {
-          railgunSlewEl.textContent = 'SLEWING';
-          railgunSlewEl.className = 'status-badge warning';
-        } else {
-          railgunSlewEl.textContent = 'ALIGNED';
-          railgunSlewEl.className = 'status-badge nominal';
-        }
+      if (railChargeText) {
+        if (railgunCharged) railChargeText.textContent = '100% READY';
+        else if (weapons.charging) railChargeText.textContent = `CHARGING ${chargePct}%`;
+        else if ((weapons.railgunCooldown ?? 0) > 0) railChargeText.textContent = `COOL ${weapons.railgunCooldown.toFixed(1)}s`;
+        else railChargeText.textContent = `STANDBY ${chargePct}%`;
       }
 
-      if (barrelReticle) {
-        if (isSlewing) {
-          barrelReticle.classList.add('slewing');
-          barrelReticle.classList.remove('jammed');
-        } else {
-          barrelReticle.classList.remove('slewing', 'jammed');
+      if (isDreadnought) {
+        // Main gun is fixed to the bow: no traverse, so the readout shows bore alignment instead.
+        if (railgunSlewEl) {
+          railgunSlewEl.textContent = 'FIXED';
+          setBadgeState(railgunSlewEl, ['status-badge', 'railgun-status-pill'], [railgunOverheated ? 'warning' : 'nominal']);
         }
-      }
-
-      if (reticleStatus) {
-        if (!railgunHealthy || (!railgunHasPower && !railgunCharged)) {
-          // Handled above
-        } else if (!railgunHasPower && railgunCharged) {
-          // 'CHARGED (NO PWR)' handled above
-        } else {
+        if (barrelReticle) {
+          barrelReticle.classList?.remove('slewing', 'jammed');
+        }
+        if (reticleStatus) {
+          const inCone = Boolean(weapons.mainGun?.inCone);
+          reticleStatus.textContent = `${inCone ? 'ON BORESIGHT' : 'ALIGN BOW'} | ${formatMainGunError(weapons.mainGun?.alignErr)}`;
+          setBadgeState(reticleStatus, ['reticle-status-tag'], [inCone ? 'nominal' : 'warning']);
+        }
+      } else {
+        if (railgunSlewEl) {
+          railgunSlewEl.textContent = isSlewing ? 'SLEWING' : 'ALIGNED';
+          setBadgeState(railgunSlewEl, ['status-badge', 'railgun-status-pill'], [isSlewing || railgunOverheated ? 'warning' : 'nominal']);
+        }
+        if (barrelReticle) {
+          if (isSlewing) barrelReticle.classList?.add('slewing');
+          else barrelReticle.classList?.remove('slewing');
+          barrelReticle.classList?.remove('jammed');
+        }
+        if (reticleStatus) {
           reticleStatus.textContent = isSlewing ? 'SLEWING' : 'READY';
-          reticleStatus.className = `reticle-status-tag ${isSlewing ? 'warning' : 'nominal'}`;
+          setBadgeState(reticleStatus, ['reticle-status-tag'], [isSlewing ? 'warning' : 'nominal']);
         }
       }
     }
@@ -1715,7 +2403,10 @@ export class WeaponsController {
     }
 
     if (stabEl) {
-      if (!sPowered) {
+      if (sHealth <= 0) {
+        stabEl.textContent = 'STABILIZER OFFLINE';
+        stabEl.className = 'status-badge alert';
+      } else if (!sPowered) {
         stabEl.textContent = 'STABILIZER UNPOWERED';
         stabEl.className = 'status-badge alert';
       } else if (sHealth < 100) {
@@ -1728,7 +2419,7 @@ export class WeaponsController {
     }
 
     // 6. Torpedo Magazine Rack & Alerts
-    const torpOffline = (powerMap.weapons_torpedo ?? 1) <= 0;
+    const torpOffline = (powerMap.weapons_torpedo ?? 1) <= 0 || (weapons.torpedoHealth ?? 100) <= 0;
     const btnSelectTorp = document.getElementById('btn-select-torpedo');
     const rowTorp = document.getElementById('weapon-row-torpedo');
 
@@ -1790,14 +2481,72 @@ export class WeaponsController {
       btnLaunchTorpedo.disabled = !this.canLaunchTorpedo(ship);
     }
 
-    // 7. Flak Cooldown Status
+    // 7. Flak Power / Coolant / Health / Cooldown Status
+    const btnSelectFlak = document.getElementById('btn-select-flak');
+    const rowFlak = document.getElementById('weapon-row-flak');
+    const flakStatusTextEl = document.getElementById('flak-status-text');
     const btnFlak = document.getElementById('btn-fire-flak');
     const flakCdEl = document.getElementById('flak-cooldown');
     const flakCd = weapons.flakCooldown || 0;
+    const flakPower = powerMap.weapons_flak ?? 1;
+    const flakCMap = powerMap.coolantMap ?? powerMap.coolant;
+    const flakCoolant = flakCMap ? (flakCMap.weapons_flak ?? 0) : 1;
+    const flakHealth = weapons.flakHealth ?? weapons.flakHardware?.health ?? 100;
+    const flakDestroyed = flakHealth <= 0;
+    const flakUnpowered = flakPower <= 0;
+    const flakNoCoolant = flakCoolant <= 0;
+    const flakOffline = ship.weaponsOnline === false || weapons.flakOnline === false || flakDestroyed || flakUnpowered || flakNoCoolant;
+    const flakEff = !flakOffline
+      ? (typeof weapons.flakEffectiveness === 'number'
+        ? weapons.flakEffectiveness
+        : (Math.max(0, Math.min(100, flakHealth)) / 100) * flakPower)
+      : 0;
+    const flakRadius = Math.round(weapons.flakBurstRadius || (200 * flakEff));
+
+    if (flakOffline) {
+      btnSelectFlak?.classList?.add('alert-flash-red');
+      btnSelectFlak?.classList?.remove('alert-flash-yellow');
+      rowFlak?.classList?.add('alert-flash-red');
+      rowFlak?.classList?.remove('alert-flash-yellow');
+    } else if (flakHealth < 100) {
+      btnSelectFlak?.classList?.remove('alert-flash-red');
+      btnSelectFlak?.classList?.add('alert-flash-yellow');
+      rowFlak?.classList?.remove('alert-flash-red');
+      rowFlak?.classList?.add('alert-flash-yellow');
+    } else {
+      btnSelectFlak?.classList?.remove('alert-flash-red', 'alert-flash-yellow');
+      rowFlak?.classList?.remove('alert-flash-red', 'alert-flash-yellow');
+    }
+
+    if (flakStatusTextEl) {
+      if (flakDestroyed) {
+        flakStatusTextEl.textContent = 'DESTROYED (0%)';
+      } else if (flakUnpowered && flakNoCoolant) {
+        flakStatusTextEl.textContent = 'NO POWER / COOLANT';
+      } else if (flakUnpowered) {
+        flakStatusTextEl.textContent = 'NO POWER';
+      } else if (flakNoCoolant) {
+        flakStatusTextEl.textContent = 'NO COOLANT';
+      } else if (flakOffline) {
+        flakStatusTextEl.textContent = 'OFFLINE';
+      } else {
+        flakStatusTextEl.textContent = `${flakRadius}m · ${Math.round(flakEff * 100)}% EFF (HP ${Math.round(flakHealth)}%)`;
+      }
+    }
 
     if (btnFlak) {
       btnFlak.disabled = !this.canFireFlak(ship);
-      if (flakCd > 0) {
+      if (ship.weaponsOnline === false || flakDestroyed) {
+        btnFlak.textContent = 'FLAK OFFLINE';
+      } else if (flakUnpowered && flakNoCoolant) {
+        btnFlak.textContent = 'FLAK NO PWR / COL';
+      } else if (flakUnpowered) {
+        btnFlak.textContent = 'FLAK NO POWER';
+      } else if (flakNoCoolant) {
+        btnFlak.textContent = 'FLAK NO COOLANT';
+      } else if (weapons.flakOnline === false) {
+        btnFlak.textContent = 'FLAK OFFLINE';
+      } else if (flakCd > 0) {
         btnFlak.textContent = `FLAK RECHARGE (${flakCd.toFixed(1)}s)`;
       } else {
         btnFlak.textContent = 'DETONATE FLAK BURST';
@@ -1805,21 +2554,1490 @@ export class WeaponsController {
     }
 
     if (flakCdEl) {
-      if (flakCd > 0) {
-        flakCdEl.textContent = `${flakCd.toFixed(1)}s`;
-        flakCdEl.classList.remove('hidden');
+      if (ship.weaponsOnline === false || flakDestroyed) {
+        flakCdEl.textContent = 'OFFLINE';
+      } else if (flakUnpowered && flakNoCoolant) {
+        flakCdEl.textContent = 'NO PWR / COL';
+      } else if (flakUnpowered) {
+        flakCdEl.textContent = 'NO POWER';
+      } else if (flakNoCoolant) {
+        flakCdEl.textContent = 'NO COOLANT';
+      } else if (weapons.flakOnline === false) {
+        flakCdEl.textContent = 'OFFLINE';
+      } else if (flakCd > 0) {
+        flakCdEl.textContent = `RECHARGE ${flakCd.toFixed(1)}s`;
       } else {
         flakCdEl.textContent = 'READY';
       }
+      flakCdEl.classList?.remove('hidden');
     }
+
+    // 7b. Sync authoritative active fire orders & railgun charge audio cleanup
+    const serverCharging = Boolean(weapons.charging);
+    if (this._prevServerCharging && !serverCharging && !this.railgunPointerCharging) {
+      this.isChargingRailgun = false;
+      this.sound?.stopRailgunCharge?.();
+    }
+    this._prevServerCharging = serverCharging;
+
+    if (weapons.activeOrders) {
+      this._activeOrdersCache = {
+        laserTarget: weapons.activeOrders.laserTarget ? { ...weapons.activeOrders.laserTarget } : null,
+        railgunTarget: weapons.activeOrders.railgunTarget ? { ...weapons.activeOrders.railgunTarget } : null,
+      };
+    }
+    this._updateActiveOrdersHUD(ship);
+    this._refreshOpenTargetBoxInPlace(ship);
 
     // 8. Enemy vessel status diagram and damaged-systems list
     this.updateEnemyDiagram(currentEnemyShip, ship);
   }
 
   /**
-   * Redraws the top-down enemy diagram and rebuilds the damaged-systems list
-   * (the list only re-renders when its content changes).
+   * Returns current active laser and railgun target orders from ship snapshot or local cache.
+   *
+   * @param {object|null} [ship=this._lastShip]
+   * @returns {{ laserTarget: object|null, railgunTarget: object|null }}
+   */
+  _getActiveOrders(ship = this._lastShip) {
+    if (ship?.weapons?.activeOrders) {
+      return ship.weapons.activeOrders;
+    }
+    return this._activeOrdersCache || { laserTarget: null, railgunTarget: null };
+  }
+
+  /**
+   * Returns true if targetKey currently has an active laser or railgun fire order.
+   *
+   * @param {string} targetKey
+   * @param {object|null} [ship=this._lastShip]
+   * @returns {boolean}
+   */
+  _isTargetInActiveOrders(targetKey, ship = this._lastShip) {
+    const orders = this._getActiveOrders(ship);
+    const lKey = orders?.laserTarget
+      ? makeTargetKey(orders.laserTarget.type || orders.laserTarget.targetType, orders.laserTarget.id || orders.laserTarget.targetId)
+      : null;
+    const rKey = orders?.railgunTarget
+      ? makeTargetKey(orders.railgunTarget.type || orders.railgunTarget.targetType, orders.railgunTarget.id || orders.railgunTarget.targetId)
+      : null;
+    return targetKey === lKey || targetKey === rKey;
+  }
+
+  /**
+   * Returns currently selected tracked target if still active.
+   *
+   * @returns {object|null}
+   */
+  _getSelectedTarget() {
+    if (!this.selectedTargetKey) return null;
+    const view = this.openTargetBoxes.get(this.selectedTargetKey);
+    if (!view || view.closing) return null;
+    return this.trackedTargets.get(this.selectedTargetKey) || null;
+  }
+
+  /**
+   * True when `key` has a pinned box that is not mid-disappear.
+   *
+   * @param {string} key
+   * @returns {boolean}
+   */
+  _isBoxOpen(key) {
+    const view = this.openTargetBoxes.get(key);
+    return Boolean(view && !view.closing);
+  }
+
+  /**
+   * Opens (or just selects, if already open) the pinned option box of a tracked target.
+   * Boxes never follow their target: a new box is placed once by the layout module.
+   *
+   * @param {string|null} key
+   * @returns {object|null} the tracked target, or null if it is not tracked
+   */
+  selectTarget(key) {
+    const target = key ? this.trackedTargets.get(key) : null;
+    if (!target) return null;
+    this._targetingOverlayCleared = false;
+
+    let view = this.openTargetBoxes.get(key);
+    if (view && view.closing) {
+      this._removeBoxView(view);
+      view = null;
+    }
+    if (!view) {
+      view = this._createTargetBoxView(target, this._lastShip);
+      this._syncBoxView(view, target, this._lastShip);
+      this._placeNewBox(view, target);
+    }
+    this._setSelectedBox(key);
+    this._syncBoxView(view, target, this._lastShip);
+    return target;
+  }
+
+  /**
+   * Marks `key` as the selected box (keyboard target) and updates the highlight class.
+   *
+   * @param {string|null} key
+   */
+  _setSelectedBox(key) {
+    this.selectedTargetKey = key;
+    for (const view of this.openTargetBoxes.values()) {
+      const on = !view.closing && view.key === key;
+      if (view.el?.classList) {
+        if (on) view.el.classList.add('is-selected-box');
+        else view.el.classList.remove('is-selected-box');
+      }
+    }
+  }
+
+  /**
+   * Manually closes the selected pinned box (Escape). Active fire orders are untouched.
+   */
+  clearSelectedTarget() {
+    if (this.selectedTargetKey) this.closeTargetBox(this.selectedTargetKey);
+    this.selectedTargetKey = null;
+  }
+
+  /**
+   * Manually closes one pinned box immediately (no flash) without cancelling fire orders.
+   *
+   * @param {string} key
+   */
+  closeTargetBox(key) {
+    const view = this.openTargetBoxes.get(key);
+    if (!view) return;
+    this._removeBoxView(view);
+    this._runBoxRearrangement();
+  }
+
+  /**
+   * Removes every pinned box immediately (overlay cleared).
+   */
+  _removeAllTargetBoxes() {
+    for (const view of Array.from(this.openTargetBoxes.values())) {
+      this._removeBoxView(view);
+    }
+    this.openTargetBoxes.clear();
+    this.selectedTargetKey = null;
+    this._boxRearrangePending = false;
+    this._boxCfgCache = null;
+    this._boxLayoutSize = null;
+  }
+
+  /**
+   * Clears all tracked pentagons, target box UI, and canvas overlay.
+   */
+  clearTargetingOverlay() {
+    // Sensor memory is per live view: a stale cover timer must not survive drydock, replay, etc.
+    this._occlusionTimers?.clear();
+    this._wormholeDebrisKeys?.clear();
+    if (
+      this._targetingOverlayCleared &&
+      this.trackedTargets.size === 0 &&
+      this.selectedTargetKey === null &&
+      this.openTargetBoxes.size === 0
+    ) {
+      return;
+    }
+    this.trackedTargets.clear();
+    this._removeAllTargetBoxes();
+    if (typeof document !== 'undefined') {
+      const canvas = document.getElementById('weapons-target-canvas');
+      if (canvas && typeof canvas.getContext === 'function') {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform?.(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, canvas.width || 1280, canvas.height || 720);
+        }
+      }
+    }
+    this._targetingOverlayCleared = true;
+  }
+
+  /**
+   * Hit-tests tracked target pentagons against viewport client coordinates.
+   * Priority tie-breaker: torpedo > enemy > derelict > fragment > asteroid.
+   *
+   * @param {number} clientX
+   * @param {number} clientY
+   * @returns {object|null}
+   */
+  hitTestTarget(clientX, clientY) {
+    let left = 0;
+    let top = 0;
+    if (typeof document !== 'undefined') {
+      const refEl = document.getElementById('weapons-target-canvas') || document.getElementById('space-canvas');
+      if (refEl && typeof refEl.getBoundingClientRect === 'function') {
+        const r = refEl.getBoundingClientRect();
+        left = r.left || 0;
+        top = r.top || 0;
+      }
+    }
+    const x = clientX - left;
+    const y = clientY - top;
+
+    const PRIORITY = { torpedo: 5, enemy: 4, derelict: 3, fragment: 2, asteroid: 1 };
+    let best = null;
+    let bestPri = -1;
+    let bestDist = Infinity;
+
+    for (const target of this.trackedTargets.values()) {
+      if ((target.offscreenGrace || 0) > 0) continue;
+      const hitR = Math.max((target.pentagonRadius || 24) + 12, 36);
+      const dist = Math.hypot(x - target.screenX, y - target.screenY);
+      if (dist <= hitR) {
+        const pri = PRIORITY[target.type] || 0;
+        if (pri > bestPri || (pri === bestPri && dist < bestDist)) {
+          best = target;
+          bestPri = pri;
+          bestDist = dist;
+        }
+      }
+    }
+
+    return best;
+  }
+
+  /**
+   * Handles a non-drag click or tap on the viewport: opens or selects the pinned box of the
+   * tapped target pentagon. Empty-space taps do nothing.
+   *
+   * @param {number} clientX
+   * @param {number} clientY
+   * @returns {object|null} selected target or null
+   */
+  handleCanvasTap(clientX, clientY) {
+    if (!this.canHandleInput()) return null;
+    const hit = this.hitTestTarget(clientX, clientY);
+    if (hit && hit.type === 'torpedo') {
+      // Enemy torpedo triangles never open the option box: a tap aims and fires
+      // point-defense flak directly. Any box already open stays as it is.
+      this.fireFlakAtTorpedo(hit);
+      return hit;
+    }
+    if (hit) {
+      this.selectTarget(hit.key);
+      this.sound?.playConduitClick?.();
+      this.updateTargetingOverlay(0, this._lastOverlaySnapshot || this.latestSnapshot);
+      return hit;
+    }
+    // Tapping empty space keeps every pinned box open and leaves the selection alone.
+    return null;
+  }
+
+  /**
+   * Aims at an incoming enemy torpedo and fires point-defense flak at it in one step.
+   * Fires only while the torpedo is in flak range (yellow or green triangle) and flak is
+   * ready; a red (out-of-range) triangle does nothing. Unlike box orders, this does not
+   * wait for acquisition to finish, because torpedoes close fast.
+   *
+   * @param {object} target - tracked torpedo target
+   * @returns {boolean} true if the flak command was sent
+   */
+  fireFlakAtTorpedo(target) {
+    if (!target || target.type !== 'torpedo') return false;
+    if (!this.canHandleInput() || !this.areWeaponsPermitted()) return false;
+    const myShip = this._lastShip;
+    if (!this.canFireFlak(myShip)) return false;
+    const burst = myShip?.weapons?.flakBurstRadius ?? FLAK_BURST_RADIUS;
+    if (!getFlakRangeState(target.distance, 'torpedo', burst).inRange) return false;
+
+    // Flak is an instant burst, so aim straight at the torpedo (no lead).
+    const dx = (target.pos?.x ?? 0) - (myShip?.pos?.x ?? 0);
+    const dy = (target.pos?.y ?? 0) - (myShip?.pos?.y ?? 0);
+    const dz = (target.pos?.z ?? 0) - (myShip?.pos?.z ?? 0);
+    const aim = {
+      aimAngle: Math.atan2(dy, dx),
+      aimPitch: Math.max(-MAX_AIM_PITCH_RAD, Math.min(MAX_AIM_PITCH_RAD, Math.atan2(dz, Math.max(1e-5, Math.hypot(dx, dy))))),
+    };
+    this.aimAngle = aim.aimAngle;
+    this.aimPitch = aim.aimPitch;
+    this.send({
+      type: 'weapons_input',
+      fireFlak: true,
+      targetType: 'torpedo',
+      targetId: target.id,
+      aimAngle: aim.aimAngle,
+      aimPitch: aim.aimPitch,
+    });
+    // Burst sound plays from the authoritative flak_burst event for all crew stations.
+    return true;
+  }
+
+  /**
+   * Cancels a single weapon fire order ('laser' or 'railgun').
+   *
+   * @param {'laser'|'railgun'} weapon
+   */
+  cancelWeaponOrder(weapon) {
+    if (weapon === 'laser') {
+      if (this._activeOrdersCache) this._activeOrdersCache.laserTarget = null;
+      this.isFiringLaser = false;
+      this.send({ type: 'weapons_input', laserOrder: null, fireLaser: false });
+    } else if (weapon === 'railgun') {
+      if (this._activeOrdersCache) this._activeOrdersCache.railgunTarget = null;
+      this.isChargingRailgun = false;
+      this.sound?.stopRailgunCharge?.(true);
+      this.send({ type: 'weapons_input', railgunOrder: null, stopRailgunCharge: true });
+    }
+    this._updateActiveOrdersHUD(this._lastShip);
+    this._refreshOpenTargetBoxInPlace(this._lastShip);
+  }
+
+  /**
+   * Cancels all active tracked fire orders.
+   */
+  cancelAllOrders() {
+    this._activeOrdersCache = { laserTarget: null, railgunTarget: null };
+    this.isFiringLaser = false;
+    this.isChargingRailgun = false;
+    this.sound?.stopRailgunCharge?.(true);
+    this.send({
+      type: 'weapons_input',
+      laserOrder: null,
+      fireLaser: false,
+      railgunOrder: null,
+      stopRailgunCharge: true,
+    });
+    this._updateActiveOrdersHUD(this._lastShip);
+    this._refreshOpenTargetBoxInPlace(this._lastShip);
+  }
+
+  /**
+   * Issues or toggles an attack order for `weapon` against `target`.
+   * Rejects disallowed weapon-target combinations and Red (out-of-range) weapons.
+   *
+   * @param {object} target
+   * @param {'laser'|'railgun'|'torpedo'|'flak'} weapon
+   * @returns {boolean} true if command sent
+   */
+  orderWeaponOnTarget(target, weapon) {
+    if (!this.canHandleInput() || !this.areWeaponsPermitted()) return false;
+    if (!target || !target.acquired) return false;
+    if (!isWeaponAllowedForTarget(weapon, target.type)) return false;
+
+    const myShip = this._lastShip;
+    const orders = this._getActiveOrders(myShip);
+    const lKey = orders?.laserTarget
+      ? makeTargetKey(orders.laserTarget.type || orders.laserTarget.targetType, orders.laserTarget.id || orders.laserTarget.targetId)
+      : null;
+    const rKey = orders?.railgunTarget
+      ? makeTargetKey(orders.railgunTarget.type || orders.railgunTarget.targetType, orders.railgunTarget.id || orders.railgunTarget.targetId)
+      : null;
+    const isLaserActiveOnTarget = lKey === target.key;
+    const isRailgunActiveOnTarget = rKey === target.key;
+
+    if (weapon === 'laser' && isLaserActiveOnTarget) {
+      this.cancelWeaponOrder('laser');
+      return true;
+    }
+    if (weapon === 'railgun' && isRailgunActiveOnTarget) {
+      this.cancelWeaponOrder('railgun');
+      return true;
+    }
+
+    const rangeState = getWeaponRangeState(weapon, target.distance, target.type, myShip);
+    if (!rangeState.inRange) {
+      return false;
+    }
+
+    if (weapon === 'laser') {
+      if (!this.canFireLaser(myShip)) return false;
+      const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, 600, false);
+      this.aimAngle = lead.aimAngle;
+      this.aimPitch = lead.aimPitch;
+      this.isFiringLaser = true;
+      this._activeOrdersCache.laserTarget = { type: target.type, id: target.id };
+      this.send({
+        type: 'weapons_input',
+        laserOrder: { targetType: target.type, targetId: target.id },
+        fireLaser: true,
+        aimAngle: lead.aimAngle,
+        aimPitch: lead.aimPitch,
+      });
+      this._updateActiveOrdersHUD(myShip);
+      this._refreshOpenTargetBoxInPlace(myShip);
+      return true;
+    }
+
+    if (weapon === 'railgun') {
+      if (!this.canChargeRailgun(myShip) && !this.canReleaseRailgun(myShip)) return false;
+      const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, 900, true);
+      this.aimAngle = lead.aimAngle;
+      this.aimPitch = lead.aimPitch;
+      this._activeOrdersCache.railgunTarget = { type: target.type, id: target.id };
+      if ((myShip?.weapons?.chargeProgress ?? 0) < 1.0) {
+        this.isChargingRailgun = true;
+        if (myShip?.hullClass !== 'dreadnought' && !myShip?.weapons?.mainGun) {
+          this.sound?.playRailgunCharge?.();
+        }
+      }
+      this.send({
+        type: 'weapons_input',
+        railgunOrder: { targetType: target.type, targetId: target.id },
+        aimAngle: lead.aimAngle,
+        aimPitch: lead.aimPitch,
+      });
+      this._updateActiveOrdersHUD(myShip);
+      this._refreshOpenTargetBoxInPlace(myShip);
+      return true;
+    }
+
+    if (weapon === 'torpedo') {
+      if (!this.canLaunchTorpedo(myShip)) return false;
+      const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, 150, true);
+      this.aimAngle = lead.aimAngle;
+      this.aimPitch = lead.aimPitch;
+      this.send({
+        type: 'weapons_input',
+        launchTorpedo: true,
+        targetType: target.type,
+        targetId: target.id,
+        aimAngle: lead.aimAngle,
+        aimPitch: lead.aimPitch,
+      });
+      return true;
+    }
+
+    if (weapon === 'flak') {
+      if (!this.canFireFlak(myShip)) return false;
+      this.send({
+        type: 'weapons_input',
+        fireFlak: true,
+        targetType: target.type,
+        targetId: target.id,
+      });
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Advances viewport target acquisition, pentagon projection, target box layout,
+   * and 2D pentagon overlay canvas rendering. Called right after `renderer.render(...)`.
+   *
+   * @param {number} [dt=0.016]
+   * @param {object} [snapshot=this.latestSnapshot]
+   */
+  updateTargetingOverlay(dt = 0.016, snapshot = this._lastOverlaySnapshot || this.latestSnapshot) {
+    if (snapshot) this._lastOverlaySnapshot = snapshot;
+    const snap = snapshot || this._lastOverlaySnapshot || this.latestSnapshot;
+    const lobbyEl = typeof document !== 'undefined' ? document.getElementById('lobby-overlay') : null;
+    const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList?.contains('active') || lobbyEl.style?.display === 'flex'));
+
+    const myShip = snap?.ships?.[this.myTeam] || this._lastShip;
+    const blocked = Boolean(
+      !this.isActive ||
+      lobbyOpen ||
+      this._isOutcomeOverlayVisible() ||
+      !snap ||
+      snap.replayActive ||
+      ['gameover', 'game_over', 'restarting', 'lobby'].includes(snap.state) ||
+      !myShip ||
+      myShip.destroyed === true ||
+      (typeof myShip.hullHp === 'number' && myShip.hullHp <= 0) ||
+      myShip.sensorsOnline === false
+    );
+
+    if (blocked) {
+      this.clearTargetingOverlay();
+      return;
+    }
+
+    this._targetingOverlayCleared = false;
+    this._lastShip = myShip;
+    const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0.016));
+
+    const targetCanvas = typeof document !== 'undefined' ? document.getElementById('weapons-target-canvas') : null;
+    const spaceCanvas = typeof document !== 'undefined' ? document.getElementById('space-canvas') : null;
+    const rectSource = targetCanvas || spaceCanvas;
+    let viewportRect = {
+      left: 0,
+      top: 0,
+      width: this.renderer?.width || 1280,
+      height: this.renderer?.height || 720,
+    };
+    if (rectSource && typeof rectSource.getBoundingClientRect === 'function') {
+      const r = rectSource.getBoundingClientRect();
+      if ((r.width || 0) > 0 && (r.height || 0) > 0) {
+        viewportRect = r;
+      }
+    }
+    this._lastViewportRect = viewportRect;
+
+    this._noteWormholeDebrisEvents(snap, safeDt);
+    // Targets behind cover for longer than TARGET_OCCLUSION_LOSS_SEC are dropped like any other lost
+    // target (box closes as 'hidden', pentagon removed) and reacquired from scratch once in sight.
+    const candidates = this._applyOcclusionLoss(collectTargetCandidates(snap, this.myTeam), snap, myShip, safeDt);
+    const candidateByKey = new Map(candidates.map((c) => [c.key, c]));
+    const rockDetectRange = Math.max(ASTEROID_DETECT_RANGE, getWeaponMaxRange('railgun', myShip));
+
+    const nonRockVisible = [];
+    const rockVisible = [];
+    for (const cand of candidates) {
+      const proj = this.renderer?.projectWorldToScreen?.(cand.pos, cand.radius, viewportRect);
+      if (!proj || !proj.visible || !proj.inFrustum) continue;
+
+      const isRock = cand.type === 'asteroid' || cand.type === 'fragment';
+      const entry = { cand, proj };
+      if (isRock) {
+        const mustKeep = this._isBoxOpen(cand.key) || this._isTargetInActiveOrders(cand.key, myShip);
+        if (cand.distance <= rockDetectRange || mustKeep) {
+          rockVisible.push(entry);
+        }
+      } else {
+        nonRockVisible.push(entry);
+      }
+    }
+
+    rockVisible.sort((a, b) => a.cand.distance - b.cand.distance);
+    const cappedRocks = [];
+    for (const item of rockVisible) {
+      const mustKeep = this._isBoxOpen(item.cand.key) || this._isTargetInActiveOrders(item.cand.key, myShip);
+      if (cappedRocks.length < MAX_VISIBLE_ASTEROIDS || mustKeep) {
+        cappedRocks.push(item);
+      }
+    }
+
+    const visibleEntries = [...nonRockVisible, ...cappedRocks];
+    const visibleKeys = new Set();
+
+    for (const { cand, proj } of visibleEntries) {
+      visibleKeys.add(cand.key);
+      const duration = TARGET_ACQUIRE_TIME[cand.type] ?? 0.8;
+      const existing = this.trackedTargets.get(cand.key);
+
+      let acquireProgress;
+      let spinAngle;
+      if (existing) {
+        acquireProgress = Math.min(1, existing.acquireProgress + safeDt / duration);
+        if (acquireProgress < 1) {
+          spinAngle = (existing.spinAngle + safeDt * 4.2) % (Math.PI * 2);
+        } else {
+          // Settle marker smoothly to an upright orientation mod (2*PI/sides)
+          const sector = (Math.PI * 2) / getTargetMarkerSides(cand.type);
+          const rem = ((existing.spinAngle % sector) + sector) % sector;
+          const signed = rem > sector * 0.5 ? rem - sector : rem;
+          const settle = signed * Math.exp(-12 * safeDt);
+          spinAngle = Math.abs(settle) < 0.002 ? 0 : settle;
+        }
+      } else {
+        acquireProgress = Math.min(1, safeDt / duration);
+        spinAngle = safeDt * 4.2;
+      }
+
+      const acquired = acquireProgress >= 1;
+      const minR = cand.type === 'torpedo' ? 18 : 24;
+      const maxR = cand.type === 'torpedo' ? 40 : 68;
+      const pentagonRadius = Math.max(minR, Math.min(maxR, (proj.screenRadius || 16) * 1.35));
+
+      this.trackedTargets.set(cand.key, {
+        ...cand,
+        screenX: proj.screenX,
+        screenY: proj.screenY,
+        screenRadius: proj.screenRadius,
+        pentagonRadius,
+        depth: proj.depth,
+        acquireProgress,
+        acquired,
+        spinAngle,
+        offscreenGrace: 0,
+      });
+    }
+
+    for (const [key, tracked] of this.trackedTargets.entries()) {
+      if (visibleKeys.has(key)) continue;
+      if (!candidateByKey.has(key)) {
+        this.trackedTargets.delete(key);
+        continue;
+      }
+      if (this._isBoxOpen(key)) {
+        // Off-screen but still detected: keep the target (and its pinned box) alive with fresh data.
+        const cand = candidateByKey.get(key);
+        tracked.pos = cand.pos;
+        tracked.vel = cand.vel;
+        tracked.distance = cand.distance;
+        tracked.hp = cand.hp;
+        tracked.maxHp = cand.maxHp;
+        tracked.label = cand.label;
+        tracked.offscreenGrace = Math.max(0.001, (tracked.offscreenGrace || 0) + safeDt);
+        continue;
+      }
+      tracked.offscreenGrace = (tracked.offscreenGrace || 0) + safeDt;
+      if (tracked.offscreenGrace >= 0.25) {
+        this.trackedTargets.delete(key);
+      }
+    }
+
+    this._updateTargetBoxes(snap, myShip, candidateByKey, viewportRect, safeDt);
+
+    if (targetCanvas && typeof targetCanvas.getContext === 'function') {
+      const ctx = targetCanvas.getContext('2d');
+      if (ctx) {
+        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+        const w = Math.max(1, Math.round(viewportRect.width));
+        const h = Math.max(1, Math.round(viewportRect.height));
+        const pw = Math.round(w * dpr);
+        const ph = Math.round(h * dpr);
+        if (targetCanvas.width !== pw || targetCanvas.height !== ph) {
+          targetCanvas.width = pw;
+          targetCanvas.height = ph;
+        }
+        ctx.setTransform?.(dpr, 0, 0, dpr, 0, 0);
+        const visibleTargets = Array.from(this.trackedTargets.values()).filter((t) => (t.offscreenGrace || 0) === 0);
+        drawTargetingOverlay(ctx, w, h, {
+          targets: visibleTargets,
+          selectedKey: this.selectedTargetKey,
+          activeOrders: this._getActiveOrders(myShip),
+          boxLinks: this._getBoxLinks(),
+          ship: myShip,
+        });
+      }
+    }
+  }
+
+  /**
+   * Refreshes an already-open target option box from `updateHUD` without altering positioning.
+   *
+   * @param {object|null} ship
+   */
+  _refreshOpenTargetBoxInPlace(ship) {
+    for (const view of this.openTargetBoxes.values()) {
+      if (view.closing) continue;
+      const target = this.trackedTargets.get(view.key);
+      if (target) this._syncBoxView(view, target, ship);
+    }
+  }
+
+  /**
+   * Builds the state (and, when the DOM is available, the element) of one pinned target box.
+   * Without `document.createElement` only state is kept.
+   *
+   * @param {object} target
+   * @param {object|null} myShip
+   * @returns {object} view
+   */
+  _createTargetBoxView(target, myShip) {
+    const key = target.key;
+    const view = {
+      key,
+      type: target.type,
+      id: target.id,
+      el: null,
+      typeEl: null,
+      nameEl: null,
+      distEl: null,
+      hpWrap: null,
+      hpBar: null,
+      hpText: null,
+      acqEl: null,
+      acqText: null,
+      acqBar: null,
+      actionsEl: null,
+      closeBtn: null,
+      buttons: new Map(),
+      renderedSig: null,
+      side: 'right',
+      column: 0,
+      top: 0,
+      left: 0,
+      width: 0,
+      height: 0,
+      hovered: false,
+      wasInFront: this._isTargetInFront(myShip, target.pos),
+      closing: null,
+    };
+    this.openTargetBoxes.set(key, view);
+    this._boxCfgCache = null;
+
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return view;
+
+    const mk = (tag, classes, text) => {
+      const node = document.createElement(tag);
+      for (const c of classes) node.classList?.add(c);
+      if (text != null) node.textContent = text;
+      return node;
+    };
+
+    const el = mk('div', ['weapons-target-box', 'glass-card']);
+    el.setAttribute?.('role', 'dialog');
+    el.setAttribute?.('aria-label', 'Target weapon options');
+    if (el.dataset) el.dataset.targetKey = key;
+
+    const header = mk('div', ['target-box-header']);
+    view.typeEl = mk('span', ['target-box-type'], 'TARGET');
+    view.nameEl = mk('span', ['target-box-name'], 'TARGET');
+    view.distEl = mk('span', ['target-box-dist'], '0m');
+    view.closeBtn = mk('button', ['btn-close-target-box'], 'X');
+    view.closeBtn.type = 'button';
+    view.closeBtn.setAttribute?.('aria-label', 'Close target options');
+    header.appendChild(view.typeEl);
+    header.appendChild(view.nameEl);
+    header.appendChild(view.distEl);
+    header.appendChild(view.closeBtn);
+
+    view.hpWrap = mk('div', ['target-box-hp-wrap', 'hidden']);
+    const hpTrack = mk('div', ['meter-track', 'target-box-meter']);
+    view.hpBar = mk('div', ['meter-fill', 'fill-hull']);
+    hpTrack.appendChild(view.hpBar);
+    view.hpText = mk('span', ['target-box-hp-text'], '100%');
+    view.hpWrap.appendChild(hpTrack);
+    view.hpWrap.appendChild(view.hpText);
+
+    view.acqEl = mk('div', ['target-box-acq', 'hidden']);
+    view.acqText = mk('span', ['target-box-acq-text'], 'ACQUIRING TARGET...');
+    const acqTrack = mk('div', ['meter-track', 'target-box-meter']);
+    view.acqBar = mk('div', ['meter-fill', 'fill-charge']);
+    acqTrack.appendChild(view.acqBar);
+    view.acqEl.appendChild(view.acqText);
+    view.acqEl.appendChild(acqTrack);
+
+    view.actionsEl = mk('div', ['target-box-actions']);
+
+    el.appendChild(header);
+    el.appendChild(view.hpWrap);
+    el.appendChild(view.acqEl);
+    el.appendChild(view.actionsEl);
+    view.el = el;
+
+    const stop = (e) => e.stopPropagation?.();
+    el.addEventListener?.('mousedown', stop);
+    el.addEventListener?.('touchstart', stop);
+    el.addEventListener?.('pointerdown', (e) => {
+      e.stopPropagation?.();
+      if (this._isBoxOpen(key)) this._setSelectedBox(key);
+    });
+    el.addEventListener?.('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') view.hovered = true;
+    });
+    el.addEventListener?.('pointerleave', () => {
+      view.hovered = false;
+    });
+    view.closeBtn.addEventListener?.('click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      this.closeTargetBox(key);
+    });
+    return view;
+  }
+
+  /**
+   * Removes one pinned box (element and state) and schedules a rearrangement check.
+   *
+   * @param {object} view
+   */
+  _removeBoxView(view) {
+    if (!view) return;
+    const el = view.el;
+    if (el) {
+      if (typeof el.remove === 'function') el.remove();
+      else el.parentNode?.removeChild?.(el);
+    }
+    view.el = null;
+    this.openTargetBoxes.delete(view.key);
+    if (this.selectedTargetKey === view.key) this.selectedTargetKey = null;
+    this._boxCfgCache = null;
+    this._boxRearrangePending = true;
+  }
+
+  /**
+   * Starts the disappear flash of a pinned box (destroyed / hidden / behind the ship).
+   *
+   * @param {object} view
+   * @param {'destroyed'|'hidden'|'behind'} reason
+   */
+  _beginBoxClose(view, reason) {
+    if (view.closing) return;
+    view.closing = { reason, t: 0 };
+    view.hovered = false;
+    const cl = view.el?.classList;
+    if (cl) {
+      cl.remove('is-selected-box');
+      cl.add('target-box-flashing');
+      cl.add(reason === 'destroyed' ? 'target-box-flash-destroyed' : 'target-box-flash-out-of-view');
+    }
+    if (this.selectedTargetKey === view.key) this.selectedTargetKey = null;
+  }
+
+  /**
+   * True when `pos` is in the front hemisphere of the ship's nose (angle + pitch).
+   *
+   * @param {object|null} ship
+   * @param {{x:number,y:number,z:number}|null} pos
+   * @returns {boolean}
+   */
+  _isTargetInFront(ship, pos) {
+    if (!ship?.pos || !pos) return true;
+    const a = ship.angle || 0;
+    const p = ship.pitch || 0;
+    const cp = Math.cos(p);
+    const dot =
+      ((pos.x ?? 0) - (ship.pos.x ?? 0)) * Math.cos(a) * cp +
+      ((pos.y ?? 0) - (ship.pos.y ?? 0)) * Math.sin(a) * cp +
+      ((pos.z ?? 0) - (ship.pos.z ?? 0)) * Math.sin(p);
+    return dot >= 0;
+  }
+
+  /**
+   * Drops candidates whose line of sight from our ship has been blocked (by an asteroid,
+   * medium fragment or the derelict hulk) for longer than TARGET_OCCLUSION_LOSS_SEC.
+   * Each target's cover timer runs while it is blocked and resets as soon as the line clears,
+   * so a lost target stays lost until it is back in sight and then acquires from zero.
+   *
+   * @param {Array<object>} candidates
+   * @param {object} snap
+   * @param {object|null} myShip
+   * @param {number} dt
+   * @returns {Array<object>}
+   */
+  _applyOcclusionLoss(candidates, snap, myShip, dt) {
+    if (!this._occlusionTimers) this._occlusionTimers = new Map();
+    const timers = this._occlusionTimers;
+    const occluders = myShip?.pos ? collectTargetOccluders(snap) : [];
+    if (occluders.length === 0) {
+      timers.clear();
+      return candidates;
+    }
+    const seen = new Set();
+    const kept = [];
+    for (const cand of candidates) {
+      seen.add(cand.key);
+      if (findTargetOccluder(myShip.pos, cand, occluders)) {
+        const t = (timers.get(cand.key) || 0) + dt;
+        timers.set(cand.key, t);
+        if (t > TARGET_OCCLUSION_LOSS_SEC) continue;
+      } else {
+        timers.delete(cand.key);
+      }
+      kept.push(cand);
+    }
+    for (const key of timers.keys()) {
+      if (!seen.has(key)) timers.delete(key);
+    }
+    return kept;
+  }
+
+  /**
+   * Remembers asteroids and fragments currently held in a wormhole (from
+   * `debris_wormhole_enter` / `debris_wormhole_exit` events) so their boxes close as 'hidden'.
+   *
+   * @param {object} snap
+   * @param {number} dt
+   */
+  _noteWormholeDebrisEvents(snap, dt) {
+    if (!this._wormholeDebrisKeys) this._wormholeDebrisKeys = new Map();
+    const held = this._wormholeDebrisKeys;
+    for (const [key, ttl] of held) {
+      const next = ttl - dt;
+      if (next <= 0) held.delete(key);
+      else held.set(key, next);
+    }
+    const events = Array.isArray(snap?.events) ? snap.events : [];
+    for (const ev of events) {
+      if (!ev || (ev.debrisKind !== 'fragment' && ev.debrisKind !== 'asteroid')) continue;
+      const key = makeTargetKey(ev.debrisKind, ev.debrisId);
+      if (ev.type === 'debris_wormhole_enter') held.set(key, 6.0);
+      else if (ev.type === 'debris_wormhole_exit') held.delete(key);
+    }
+  }
+
+  /**
+   * Classifies why a candidate vanished: 'destroyed' (entity gone or destroyed) or 'hidden'.
+   *
+   * @param {object} view
+   * @param {object} snap
+   * @returns {'destroyed'|'hidden'}
+   */
+  _classifyBoxLoss(view, snap) {
+    // A chunk swallowed by a wormhole is removed from the sector lists like a destroyed one,
+    // but it is only out of sight and comes back at the paired well.
+    if (this._wormholeDebrisKeys?.has(view.key)) return 'hidden';
+    const sector = snap?.sector || {};
+    const sameId = (e) => e && String(e.id) === String(view.id);
+    const gone = (e) => !e || e.destroyed === true || (typeof e.hp === 'number' && e.hp <= 0);
+    if (view.type === 'enemy') {
+      const enemyTeam = this.myTeam === 'alpha' ? 'omega' : 'alpha';
+      const enemy = snap?.ships?.[enemyTeam];
+      return !enemy || enemy.destroyed === true || (typeof enemy.hullHp === 'number' && enemy.hullHp <= 0)
+        ? 'destroyed'
+        : 'hidden';
+    }
+    if (view.type === 'derelict') {
+      const d = sector.munitionsDerelict;
+      return gone(d) ? 'destroyed' : 'hidden';
+    }
+    if (view.type === 'asteroid') {
+      return gone((sector.asteroids || []).find(sameId)) ? 'destroyed' : 'hidden';
+    }
+    if (view.type === 'fragment') {
+      return gone((sector.asteroidFragments || []).find(sameId)) ? 'destroyed' : 'hidden';
+    }
+    return 'hidden';
+  }
+
+  /**
+   * Per-frame pinned box maintenance: auto-close checks, flash timers, resize repack,
+   * deferred rearrangement, and in-place DOM sync. Boxes never follow their target.
+   *
+   * @param {object} snap
+   * @param {object|null} myShip
+   * @param {Map<string, object>} candidateByKey
+   * @param {{left:number,top:number,width:number,height:number}} viewportRect
+   * @param {number} dt
+   */
+  _updateTargetBoxes(snap, myShip, candidateByKey, viewportRect, dt) {
+    if (this.openTargetBoxes.size === 0) return;
+
+    for (const view of Array.from(this.openTargetBoxes.values())) {
+      if (view.closing) {
+        view.closing.t += dt;
+        if (view.closing.t >= TARGET_BOX_CLOSE_FLASH_SEC) this._removeBoxView(view);
+        continue;
+      }
+      const cand = candidateByKey.get(view.key);
+      if (!cand) {
+        this._beginBoxClose(view, this._classifyBoxLoss(view, snap));
+        continue;
+      }
+      const inFront = this._isTargetInFront(myShip, cand.pos);
+      if (inFront) view.wasInFront = true;
+      else if (view.wasInFront) this._beginBoxClose(view, 'behind');
+    }
+
+    if (this.selectedTargetKey && !this._isBoxOpen(this.selectedTargetKey)) {
+      this.selectedTargetKey = null;
+    }
+
+    if (this.openTargetBoxes.size > 0) {
+      const w = viewportRect?.width || 0;
+      const h = viewportRect?.height || 0;
+      const last = this._boxLayoutSize;
+      if (last && (Math.abs(last.w - w) > 1 || Math.abs(last.h - h) > 1)) {
+        this._repackAllBoxes(viewportRect);
+      }
+      this._boxLayoutSize = { w, h };
+    }
+
+    if (this._boxRearrangePending) this._runBoxRearrangement(viewportRect);
+
+    for (const view of this.openTargetBoxes.values()) {
+      if (view.closing) continue;
+      const target = this.trackedTargets.get(view.key);
+      if (target) this._syncBoxView(view, target, myShip);
+    }
+  }
+
+  /**
+   * Viewport rect used for box layout when no overlay frame has run yet.
+   *
+   * @returns {{left:number,top:number,width:number,height:number}}
+   */
+  _currentViewportRect() {
+    return this._lastViewportRect || {
+      left: 0,
+      top: 0,
+      width: this.renderer?.width || 1280,
+      height: this.renderer?.height || 720,
+    };
+  }
+
+  /**
+   * Builds (and caches until the next open / removal / resize) the layout config, measuring
+   * the HUD obstacle rects once. Falls back to nominal rects when elements are not measurable.
+   *
+   * @param {{left:number,top:number,width:number,height:number}} vr
+   * @param {number} boxWidth
+   * @returns {object}
+   */
+  _getBoxLayoutCfg(vr, boxWidth) {
+    const w = vr.width || 1280;
+    const h = vr.height || 720;
+    const cache = this._boxCfgCache;
+    if (cache && cache.w === w && cache.h === h && cache.boxWidth === boxWidth) return cache.cfg;
+
+    const measure = (el) => {
+      if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+      const r = el.getBoundingClientRect();
+      if (!r || !(r.width > 0) || !(r.height > 0)) return null;
+      if (r.width >= w * 0.9 && r.height >= h * 0.9) return null;
+      return { left: r.left - (vr.left || 0), top: r.top - (vr.top || 0), width: r.width, height: r.height };
+    };
+    const hasDoc = typeof document !== 'undefined';
+    const tac = (hasDoc && measure(document.getElementById?.('weapons-enemy-vector')))
+      || { left: 16, top: 16, width: 250, height: 84 };
+    const cam = (hasDoc && measure(document.getElementById?.('weapons-look-panel')))
+      || { left: 16, top: h - 16 - 230, width: 176, height: 230 };
+    const deck = hasDoc ? measure(document.querySelector?.('.weapons-deck')) : null;
+
+    const obstacles = [tac, cam];
+    if (deck) obstacles.push(deck);
+    const cfg = buildTargetBoxLayoutConfig({
+      width: w,
+      height: h,
+      boxWidth,
+      obstacles,
+      rightAnchorX: deck ? deck.left - TARGET_BOX_GAP : undefined,
+    });
+    this._boxCfgCache = { w, h, boxWidth, cfg };
+    return cfg;
+  }
+
+  _boxWidthFor(view, vr) {
+    const measured = view?.el?.offsetWidth;
+    if (measured > 0) return measured;
+    return (vr.width || 1280) <= 1100 ? 212 : 228;
+  }
+
+  _boxHeightFor(view) {
+    const measured = view?.el?.offsetHeight || 0;
+    if (measured > 0) view.height = Math.max(view.height || 0, measured);
+    return view.height > 0 ? view.height : 100 + Math.max(1, view.buttons.size) * 52;
+  }
+
+  _boxRecords() {
+    const out = [];
+    for (const v of this.openTargetBoxes.values()) {
+      out.push({ key: v.key, side: v.side, column: v.column, top: v.top, left: v.left, height: this._boxHeightFor(v) });
+    }
+    return out;
+  }
+
+  _applyBoxPosition(view, side, column, top, left) {
+    view.side = side;
+    view.column = column;
+    view.top = top;
+    view.left = left;
+    if (view.el?.style) view.el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+  }
+
+  /**
+   * Places a freshly created box in the roomiest column (side with the most space).
+   *
+   * @param {object} view
+   * @param {object} target
+   */
+  _placeNewBox(view, target) {
+    const vr = this._currentViewportRect();
+    const container = typeof document !== 'undefined' ? document.getElementById?.('weapons-target-boxes') : null;
+    const el = view.el;
+    if (el && container && typeof container.appendChild === 'function') {
+      if (el.style) el.style.transition = 'none';
+      container.appendChild(el);
+    }
+    const height = this._boxHeightFor(view);
+    const cfg = this._getBoxLayoutCfg(vr, this._boxWidthFor(view, vr));
+    view.width = cfg.boxWidth;
+    const others = this._boxRecords().filter((r) => r.key !== view.key);
+    const preferred = (target?.screenX ?? Infinity) < cfg.width / 2 ? 'left' : 'right';
+    const p = placeTargetBox(others, height, cfg, preferred);
+    this._applyBoxPosition(view, p.side, p.column, p.top, p.left);
+    if (el?.style) {
+      void el.offsetWidth; // flush so the first position never animates
+      el.style.transition = '';
+    }
+    if (!this._boxLayoutSize) this._boxLayoutSize = { w: vr.width || 0, h: vr.height || 0 };
+  }
+
+  /**
+   * Repacks both sides after a viewport resize (the one case where boxes move without a removal).
+   */
+  _repackAllBoxes(vr) {
+    this._boxCfgCache = null;
+    const cfg = this._getBoxLayoutCfg(vr, this._boxWidthFor(this.openTargetBoxes.values().next().value, vr));
+    for (const side of ['left', 'right']) {
+      for (const m of repackTargetBoxSide(this._boxRecords(), side, cfg)) {
+        const v = this.openTargetBoxes.get(m.key);
+        if (v) this._applyBoxPosition(v, m.side, m.column, m.top, m.left);
+      }
+    }
+  }
+
+  /**
+   * Rearranges boxes only if that reduces the number of columns, and never while a box that
+   * would move is hovered by a mouse pointer (deferred and retried every frame).
+   */
+  _runBoxRearrangement(viewportRect = this._currentViewportRect()) {
+    if (!this._boxRearrangePending) return;
+    if (this.openTargetBoxes.size === 0) {
+      this._boxRearrangePending = false;
+      return;
+    }
+    // A flashing (closing) box still holds its slot; wait for its removal, which re-triggers this.
+    for (const v of this.openTargetBoxes.values()) {
+      if (v.closing) return;
+    }
+    const first = this.openTargetBoxes.values().next().value;
+    const cfg = this._getBoxLayoutCfg(viewportRect, this._boxWidthFor(first, viewportRect));
+    const plan = planTargetBoxRearrangement(this._boxRecords(), cfg);
+    if (plan.length === 0) {
+      this._boxRearrangePending = false;
+      return;
+    }
+    if (plan.some((m) => this.openTargetBoxes.get(m.key)?.hovered)) return;
+    for (const m of plan) {
+      const v = this.openTargetBoxes.get(m.key);
+      if (v) this._applyBoxPosition(v, m.side, m.column, m.top, m.left);
+    }
+    this._boxRearrangePending = false;
+  }
+
+  /**
+   * Connector descriptors for the overlay canvas: one per open box whose target is on screen.
+   *
+   * @returns {Array<{ key: string, rect: object, side: string, selected: boolean }>}
+   */
+  _getBoxLinks() {
+    const links = [];
+    for (const view of this.openTargetBoxes.values()) {
+      if (view.closing) continue;
+      const t = this.trackedTargets.get(view.key);
+      if (!t || (t.offscreenGrace || 0) > 0) continue;
+      links.push({
+        key: view.key,
+        rect: { left: view.left, top: view.top, width: view.width || 228, height: this._boxHeightFor(view) },
+        side: view.side,
+        selected: view.key === this.selectedTargetKey,
+      });
+    }
+    return links;
+  }
+
+  /**
+   * Synchronizes one pinned target option box DOM in place.
+   * Rebuilds buttons ONLY when the target or hull bow-align eligibility changes,
+   * so pointer taps never drop during 60Hz updates.
+   *
+   * @param {object} view
+   * @param {object} target
+   * @param {object|null} myShip
+   */
+  _syncBoxView(view, target, myShip) {
+    if (!view || !target || !view.el || typeof document === 'undefined') return;
+    const actionsEl = view.actionsEl;
+    if (!actionsEl) return;
+
+    const typeEl = view.typeEl;
+    if (typeEl) {
+      const label = TARGET_TYPE_LABELS[target.type] || String(target.type).toUpperCase();
+      if (typeEl.textContent !== label) typeEl.textContent = label;
+      if (typeEl.dataset) typeEl.dataset.targetType = target.type;
+    }
+
+    const nameEl = view.nameEl;
+    if (nameEl && nameEl.textContent !== target.label) {
+      nameEl.textContent = target.label;
+    }
+
+    const distEl = view.distEl;
+    if (distEl) {
+      const distText = `${Math.round(target.distance)}m`;
+      if (distEl.textContent !== distText) distEl.textContent = distText;
+    }
+
+    const hpWrap = view.hpWrap;
+    if (hpWrap) {
+      if (target.hp != null && target.maxHp > 0) {
+        hpWrap.classList.remove('hidden');
+        const hpPct = Math.max(0, Math.min(100, Math.round((target.hp / target.maxHp) * 100)));
+        if (view.hpBar) view.hpBar.style.width = `${hpPct}%`;
+        if (view.hpText) view.hpText.textContent = `${Math.round(target.hp)} / ${Math.round(target.maxHp)}`;
+      } else {
+        hpWrap.classList.add('hidden');
+      }
+    }
+
+    const acqEl = view.acqEl;
+    if (acqEl) {
+      if (!target.acquired) {
+        acqEl.classList.remove('hidden');
+        const pct = Math.max(0, Math.min(100, Math.round((target.acquireProgress || 0) * 100)));
+        if (view.acqText) view.acqText.textContent = `ACQUIRING TARGET... ${pct}%`;
+        if (view.acqBar) view.acqBar.style.width = `${pct}%`;
+      } else {
+        acqEl.classList.add('hidden');
+      }
+    }
+
+    const allowed = getAllowedWeaponsForTarget(target.type);
+    const isDreadnought = Boolean(myShip?.hullClass === 'dreadnought' || myShip?.weapons?.mainGun);
+    const showBowAlign = Boolean(isDreadnought && allowed.includes('railgun'));
+    const buildSig = `${target.key}|${allowed.join(',')}|${showBowAlign ? 'bow' : 'nobow'}`;
+
+    if (view.renderedSig !== buildSig && typeof document.createElement === 'function') {
+      view.renderedSig = buildSig;
+      view.buttons.clear();
+      actionsEl.innerHTML = '';
+
+      allowed.forEach((weapon, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'target-weapon-btn';
+        if (btn.dataset) btn.dataset.targetWeapon = weapon;
+
+        const titleRow = document.createElement('span');
+        titleRow.className = 'tw-title-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'tw-name';
+        const badgeSpan = document.createElement('span');
+        badgeSpan.className = 'tw-badge';
+        titleRow.appendChild(nameSpan);
+        titleRow.appendChild(badgeSpan);
+
+        const subSpan = document.createElement('span');
+        subSpan.className = 'tw-sub';
+
+        btn.appendChild(titleRow);
+        btn.appendChild(subSpan);
+
+        const onClick = (e) => {
+          e.preventDefault();
+          e.stopPropagation?.();
+          const current = this.trackedTargets.get(target.key) || target;
+          this.orderWeaponOnTarget(current, weapon);
+        };
+        btn.addEventListener('click', onClick);
+
+        actionsEl.appendChild(btn);
+        view.buttons.set(weapon, { btn, nameSpan, badgeSpan, subSpan, keyNum: idx + 1 });
+      });
+
+      if (showBowAlign) {
+        const alignBtn = document.createElement('button');
+        alignBtn.type = 'button';
+        alignBtn.className = 'target-weapon-btn target-bow-align-btn';
+        if (alignBtn.dataset) alignBtn.dataset.targetAction = 'bow_align';
+
+        const titleRow = document.createElement('span');
+        titleRow.className = 'tw-title-row';
+        const nameSpan = document.createElement('span');
+        nameSpan.className = 'tw-name';
+        nameSpan.textContent = 'ALIGN BOW FOR MAIN GUN';
+        const badgeSpan = document.createElement('span');
+        badgeSpan.className = 'tw-badge';
+        titleRow.appendChild(nameSpan);
+        titleRow.appendChild(badgeSpan);
+
+        const subSpan = document.createElement('span');
+        subSpan.className = 'tw-sub';
+
+        alignBtn.appendChild(titleRow);
+        alignBtn.appendChild(subSpan);
+        alignBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation?.();
+          const current = this.trackedTargets.get(target.key) || target;
+          const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, current.pos, current.vel, 900, true);
+          this.aimAngle = lead.aimAngle;
+          this.aimPitch = lead.aimPitch;
+          this.requestBowAlign();
+        });
+
+        actionsEl.appendChild(alignBtn);
+        view.buttons.set('__bow_align', { btn: alignBtn, nameSpan, badgeSpan, subSpan });
+      }
+    }
+
+    const orders = this._getActiveOrders(myShip);
+    const lKey = orders?.laserTarget
+      ? makeTargetKey(orders.laserTarget.type || orders.laserTarget.targetType, orders.laserTarget.id || orders.laserTarget.targetId)
+      : null;
+    const rKey = orders?.railgunTarget
+      ? makeTargetKey(orders.railgunTarget.type || orders.railgunTarget.targetType, orders.railgunTarget.id || orders.railgunTarget.targetId)
+      : null;
+    const powerMap = myShip?.powerMap || {};
+    const weapons = myShip?.weapons || {};
+
+    for (const weapon of allowed) {
+      const entry = view.buttons.get(weapon);
+      if (!entry) continue;
+      const { btn, nameSpan, badgeSpan, subSpan, keyNum } = entry;
+      const rangeState = getWeaponRangeState(weapon, target.distance, target.type, myShip);
+
+      btn.classList.remove(
+        'range-red', 'range-yellow', 'range-green',
+        'flak-range-red', 'flak-range-yellow', 'flak-range-green',
+        'active-order', 'is-offline'
+      );
+      btn.classList.add(`range-${rangeState.state}`);
+      if (weapon === 'flak') {
+        btn.classList.add(`flak-range-${rangeState.state}`);
+      }
+
+      const rangeBadge = rangeState.state === 'red'
+        ? 'OUT OF RANGE'
+        : (rangeState.state === 'yellow' ? 'EDGE RNG' : 'IN RANGE');
+      if (badgeSpan.textContent !== rangeBadge) badgeSpan.textContent = rangeBadge;
+
+      let title = '';
+      let sub = '';
+      let activeOrder = false;
+      let offline = false;
+      let disabled = false;
+
+      if (weapon === 'laser') {
+        activeOrder = lKey === target.key;
+        const hasPower = (powerMap.weapons_laser ?? 1) > 0;
+        const intact = (weapons.laserHealth ?? 100) > 0 && (weapons.laserHardware?.health ?? 100) > 0;
+        offline = !hasPower || !intact;
+        const ready = this.canFireLaser(myShip);
+        title = activeOrder
+          ? `[${keyNum}] STOP LASER`
+          : `[${keyNum}] ${isDreadnought ? 'LASER TURRETS' : 'PULSE LASERS'}`;
+        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        else if (activeOrder) sub = 'AUTO-TRACKING TARGET (TAP TO STOP)';
+        else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
+        else if (!hasPower) sub = 'NO POWER';
+        else if (!intact) sub = 'OFFLINE';
+        else if (!ready) sub = 'WEAPONS OFFLINE';
+        else if (weapons.overheated) sub = `OVERHEATED · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m`;
+        else sub = `AUTO-TRACK · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m`;
+        disabled = !target.acquired || (!activeOrder && (!rangeState.inRange || !ready));
+      } else if (weapon === 'railgun') {
+        activeOrder = rKey === target.key;
+        const hasPower = (powerMap.weapons_railgun ?? 1) > 0;
+        const intact = (weapons.railgunHealth ?? 100) > 0 && (weapons.railgunHardware?.health ?? 100) > 0;
+        const charged = (weapons.chargeProgress ?? 0) >= 1.0;
+        offline = !intact || (!hasPower && !charged);
+        const ready = this.canChargeRailgun(myShip) || this.canReleaseRailgun(myShip);
+        const wName = isDreadnought ? 'MAIN GUN' : 'HEAVY RAILGUN';
+        title = activeOrder ? `[${keyNum}] CANCEL ${wName}` : `[${keyNum}] ${wName}`;
+        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        else if (activeOrder) {
+          const pct = Math.round((weapons.chargeProgress || 0) * 100);
+          sub = charged
+            ? (isDreadnought ? 'CHARGED — WAITING BOW ALIGN' : 'CHARGED — SLEWING TO FIRE')
+            : `AUTO-CHARGING ${pct}% (TAP TO CANCEL)`;
+        } else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
+        else if (!intact) sub = 'OFFLINE';
+        else if (!hasPower && !charged) sub = 'NO POWER';
+        else if ((weapons.railgunCooldown ?? 0) > 0) sub = `COOLDOWN ${weapons.railgunCooldown.toFixed(1)}s`;
+        else sub = `AUTO-CHARGE & FIRE · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m`;
+        disabled = !target.acquired || (!activeOrder && (!rangeState.inRange || !ready));
+      } else if (weapon === 'torpedo') {
+        const hasPower = (powerMap.weapons_torpedo ?? 1) > 0;
+        const intact = (weapons.torpedoHealth ?? 100) > 0 && (weapons.torpedoHardware?.health ?? 100) > 0;
+        const mag = weapons.magazine ?? 0;
+        const maxMag = weapons.maxMagazine ?? 8;
+        offline = !hasPower || !intact || mag <= 0;
+        const ready = this.canLaunchTorpedo(myShip);
+        title = `[${keyNum}] LAUNCH TORPEDO`;
+        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
+        else if (mag <= 0) sub = 'MAGAZINE EMPTY';
+        else if (!hasPower) sub = 'NO POWER';
+        else if (!intact) sub = 'OFFLINE';
+        else if ((weapons.torpedoCooldown ?? 0) > 0) sub = `RELOAD ${weapons.torpedoCooldown.toFixed(1)}s`;
+        else if (!ready) sub = 'WEAPONS OFFLINE';
+        else sub = `AMMO ${mag}/${maxMag} · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m`;
+        disabled = !target.acquired || !rangeState.inRange || !ready;
+      } else if (weapon === 'flak') {
+        const hasPower = (powerMap.weapons_flak ?? 1) > 0;
+        const cMap = powerMap.coolantMap ?? powerMap.coolant;
+        const hasCoolant = cMap ? (cMap.weapons_flak ?? 0) > 0 : true;
+        const intact = (weapons.flakHardware?.health ?? 100) > 0 && (weapons.flakHealth ?? 100) > 0;
+        offline = !intact || !hasPower || !hasCoolant || weapons.flakOnline === false;
+        const ready = this.canFireFlak(myShip);
+        const effPct = Math.round((weapons.flakEffectiveness ?? (((weapons.flakHealth ?? 100) / 100) * (powerMap.weapons_flak ?? 1))) * 100);
+        title = `[${keyNum}] FIRE FLAK`;
+        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        else if (!intact) sub = 'FLAK OFFLINE';
+        else if (!hasPower && !hasCoolant) sub = 'NO POWER / COOLANT';
+        else if (!hasPower) sub = 'NO POWER';
+        else if (!hasCoolant) sub = 'NO COOLANT';
+        else if (weapons.flakOnline === false) sub = 'OFFLINE';
+        else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
+        else if ((weapons.flakCooldown ?? 0) > 0) sub = `RECHARGE ${weapons.flakCooldown.toFixed(1)}s`;
+        else if (!ready) sub = 'WEAPONS OFFLINE';
+        else sub = `DETONATE BURST (${effPct}%) · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m`;
+        disabled = !target.acquired || !rangeState.inRange || !ready;
+      }
+
+      if (activeOrder) btn.classList.add('active-order');
+      if (offline) btn.classList.add('is-offline');
+      btn.disabled = disabled;
+      if (nameSpan.textContent !== title) nameSpan.textContent = title;
+      if (subSpan.textContent !== sub) subSpan.textContent = sub;
+    }
+
+    const alignEntry = view.buttons.get('__bow_align');
+    if (alignEntry) {
+      const inCone = Boolean(weapons.mainGun?.inCone);
+      alignEntry.badgeSpan.textContent = inCone ? 'ALIGNED' : formatMainGunError(weapons.mainGun?.alignErr);
+      alignEntry.subSpan.textContent = inCone ? 'BOW WITHIN +/-2 DEG CONE' : 'ASK HELM TO POINT BOW AT TARGET';
+      alignEntry.btn.disabled = !this.canRequestBowAlign(myShip);
+    }
+
+    // Footprint may grow when buttons are (re)built; the position is NOT recomputed here.
+    this._boxHeightFor(view);
+  }
+
+  /**
+   * Renders the slim Fire Control Status HUD active-orders summary.
+   *
+   * @param {object|null} [ship=this._lastShip]
+   */
+  _updateActiveOrdersHUD(ship = this._lastShip) {
+    if (typeof document === 'undefined') return;
+    const wrap = document.getElementById('weapons-active-orders');
+    const listEl = document.getElementById('active-orders-list');
+    if (!wrap || !listEl) return;
+
+    const orders = this._getActiveOrders(ship);
+    const items = [];
+    if (orders?.laserTarget) {
+      const tType = orders.laserTarget.type || orders.laserTarget.targetType;
+      const tId = orders.laserTarget.id || orders.laserTarget.targetId;
+      const tKey = makeTargetKey(tType, tId);
+      const label = this.trackedTargets.get(tKey)?.label || TARGET_TYPE_LABELS[tType] || 'TARGET';
+      items.push({ weapon: 'laser', text: `LASER: ${label}` });
+    }
+    if (orders?.railgunTarget) {
+      const tType = orders.railgunTarget.type || orders.railgunTarget.targetType;
+      const tId = orders.railgunTarget.id || orders.railgunTarget.targetId;
+      const tKey = makeTargetKey(tType, tId);
+      const label = this.trackedTargets.get(tKey)?.label || TARGET_TYPE_LABELS[tType] || 'TARGET';
+      const wLabel = (ship?.hullClass === 'dreadnought' || ship?.weapons?.mainGun) ? 'MAIN GUN' : 'RAILGUN';
+      items.push({ weapon: 'railgun', text: `${wLabel}: ${label}` });
+    }
+
+    if (items.length === 0) {
+      wrap.classList.add('hidden');
+      if (this._activeOrdersSignature !== '') {
+        this._activeOrdersSignature = '';
+        listEl.innerHTML = '';
+      }
+      return;
+    }
+
+    wrap.classList.remove('hidden');
+    const sig = items.map((i) => `${i.weapon}:${i.text}`).join('|');
+    if (this._activeOrdersSignature !== sig && typeof document.createElement === 'function') {
+      this._activeOrdersSignature = sig;
+      listEl.innerHTML = '';
+      for (const item of items) {
+        const chip = document.createElement('div');
+        chip.className = 'active-order-chip';
+        const span = document.createElement('span');
+        span.textContent = item.text;
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'btn-stop-order';
+        stopBtn.textContent = 'STOP';
+        stopBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.cancelWeaponOrder(item.weapon);
+        });
+        chip.appendChild(span);
+        chip.appendChild(stopBtn);
+        listEl.appendChild(chip);
+      }
+    }
+  }
+
+  /**
+   * Redraws the Helm-style top-down enemy ship status SVG (shields, 10 RCS jets,
+   * stern main drive, and 4 weapon indicators) plus any legacy diagram elements if present.
    *
    * @param {object|null} enemy - Opponent ship snapshot
    * @param {object|null} [myShip=null] - Own ship snapshot for sensor/nebula checks
@@ -1828,6 +4046,122 @@ export class WeaponsController {
     if (typeof document === 'undefined') return;
     const report = buildEnemyDamageReport(enemy, myShip);
 
+    const svg = document.getElementById('enemy-ship-diagram');
+    const signalMsgEl = document.getElementById('enemy-diagram-signal-msg');
+    const hullPctEl = document.getElementById('enemy-hull-pct');
+    const hullOutlineEl = document.getElementById('enemy-hull-outline');
+    const mainDriveEl = document.getElementById('enemy-main-drive');
+    const rgLabelEl = document.getElementById('enemy-wpn-railgun-label');
+
+    if (!report.signal) {
+      svg?.classList?.add('signal-lost');
+      const label = getEnemySignalLabel(report, enemy, myShip);
+      if (signalMsgEl) {
+        signalMsgEl.textContent = label;
+        signalMsgEl.classList?.remove('hidden', 'destroyed', 'nosignal');
+        if (label === 'TARGET DESTROYED') signalMsgEl.classList?.add('destroyed');
+        else if (label === 'NO SIGNAL') signalMsgEl.classList?.add('nosignal');
+      }
+      if (hullPctEl) {
+        hullPctEl.textContent = 'HULL --%';
+        hullPctEl.classList?.remove('nominal', 'damaged', 'offline');
+        hullPctEl.classList?.add('unknown');
+      }
+      if (hullOutlineEl?.style) hullOutlineEl.style.stroke = '#64748b';
+      if (rgLabelEl && rgLabelEl.textContent !== 'RG') rgLabelEl.textContent = 'RG';
+
+      for (const quad of ENEMY_SHIELD_KEYS) {
+        const arc = document.getElementById(`enemy-shield-${quad}`);
+        if (!arc) continue;
+        if (arc.style) arc.style.stroke = '#64748b';
+        arc.classList?.remove('offline');
+        arc.setAttribute?.('data-pct', '0');
+      }
+      for (const nozzleKey of ENEMY_RCS_NOZZLE_KEYS) {
+        setSvgLightState(findEnemyRcsLight(nozzleKey), 'unknown', false);
+      }
+      for (const wKey of ENEMY_WEAPON_KEYS) {
+        setSvgLightState(document.getElementById(`enemy-wpn-${wKey}`), 'unknown', false);
+      }
+      setSvgLightState(mainDriveEl, 'unknown', false);
+    } else {
+      svg?.classList?.remove('signal-lost');
+      if (signalMsgEl) {
+        signalMsgEl.classList?.add('hidden');
+        signalMsgEl.classList?.remove('destroyed', 'nosignal');
+      }
+      if (hullPctEl) {
+        hullPctEl.textContent = `HULL ${report.hullPct}%`;
+        hullPctEl.classList?.remove('nominal', 'damaged', 'offline', 'unknown');
+        hullPctEl.classList?.add(
+          report.hullPct > 66 ? 'nominal' : (report.hullPct > 33 ? 'damaged' : 'offline')
+        );
+      }
+      if (hullOutlineEl?.style) {
+        hullOutlineEl.style.stroke = report.hullPct > 66 ? '' : (report.hullPct > 33 ? '#f59e0b' : '#ef4444');
+      }
+
+      for (const quad of ENEMY_SHIELD_KEYS) {
+        const arc = document.getElementById(`enemy-shield-${quad}`);
+        if (!arc) continue;
+        const hp = enemy?.shields?.hp?.[quad];
+        const maxHp = enemy?.shields?.maxHp?.[quad];
+        const online = enemy?.shields?.online ? enemy.shields.online[quad] !== false : true;
+        if (arc.style) arc.style.stroke = getEnemyShieldLineColor(hp, maxHp, online);
+        if (arc.classList) {
+          if (online === false) arc.classList.add('offline');
+          else arc.classList.remove('offline');
+        }
+        if (typeof arc.setAttribute === 'function') {
+          const pct = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0
+            ? Math.round(Math.min(1, Math.max(0, hp / maxHp)) * 100)
+            : 0;
+          arc.setAttribute('data-pct', String(pct));
+        }
+      }
+
+      const reactorDown = enemy?.reactorOnline === false || enemy?.powerMap?.reactorOnline === false;
+      const hs = enemy?.hyperspace || {};
+      const rcsRestricted = hs.state === 'jumping' ||
+        (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < (hs.stage1Sec ?? 4.0)) ||
+        enemy?.wormhole?.state === 'transit';
+      const rcsSystemPower = (reactorDown || rcsRestricted) ? 0 : (enemy?.powerMap?.rcs_thrusters ?? 1);
+      const hasThrusters = Boolean(enemy?.thrusters);
+      for (const nozzleKey of ENEMY_RCS_NOZZLE_KEYS) {
+        const light = findEnemyRcsLight(nozzleKey);
+        if (!light) continue;
+        const thruster = enemy?.thrusters?.[nozzleKey];
+        const status = hasThrusters
+          ? getEnemyRcsJetStatus(thruster, rcsSystemPower)
+          : (rcsSystemPower <= 0 ? 'offline' : 'nominal');
+        const firing = Boolean(status !== 'offline' && thruster && (thruster.isFiring || (thruster.throttle || 0) > 0));
+        setSvgLightState(light, status, firing);
+      }
+
+      for (const wKey of ENEMY_WEAPON_KEYS) {
+        const wEl = document.getElementById(`enemy-wpn-${wKey}`);
+        if (!wEl) continue;
+        const status = getEnemyWeaponStatus(wKey, enemy);
+        const firing = status !== 'offline' && isEnemyWeaponActive(wKey, enemy);
+        setSvgLightState(wEl, status, firing);
+      }
+      if (rgLabelEl) {
+        const rgText = enemy?.hullClass === 'dreadnought' ? 'MG' : 'RG';
+        if (rgLabelEl.textContent !== rgText) rgLabelEl.textContent = rgText;
+      }
+
+      if (mainDriveEl) {
+        const driveStatus = getEnemyMainDriveStatus(enemy);
+        const driveFiring = Boolean(
+          driveStatus !== 'offline' &&
+          enemy?.mainDrive?.isFiring === true &&
+          (enemy.mainDrive.throttle || 0) > 0.01
+        );
+        setSvgLightState(mainDriveEl, driveStatus, driveFiring);
+      }
+    }
+
+    // Legacy canvas & damage list fallback if present in older test harnesses
     const canvas = document.getElementById('enemy-diagram-canvas');
     if (canvas && typeof canvas.getContext === 'function') {
       const ctx = canvas.getContext('2d');
@@ -1857,6 +4191,227 @@ export class WeaponsController {
 }
 
 const ENEMY_SHIELD_KEYS = ['fore', 'aft', 'port', 'starboard'];
+
+export const ENEMY_SYSTEM_HEALTHY_THRESHOLD = 75;
+export const ENEMY_RCS_NOZZLE_KEYS = [
+  'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard',
+  'dorsalRoll', 'ventralRoll', 'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral',
+];
+export const ENEMY_WEAPON_KEYS = ['railgun', 'laser', 'torpedo', 'flak'];
+
+function setBadgeState(el, baseClasses, stateClasses) {
+  if (!el) return;
+  el.className = [...baseClasses, ...stateClasses].join(' ');
+  if (el.classList && typeof el.classList.remove === 'function' && typeof el.classList.add === 'function') {
+    el.classList.remove(
+      'nominal', 'warning', 'alert', 'danger',
+      'alert-flash-red', 'alert-flash-yellow'
+    );
+    el.classList.add(...stateClasses);
+  }
+}
+
+function setSvgLightState(el, status, firing = false) {
+  if (!el) return;
+  if (el.classList) {
+    el.classList.remove('nominal', 'damaged', 'offline', 'unknown', 'firing', 'destroyed');
+    el.classList.add(status);
+    if (firing && status !== 'offline' && status !== 'unknown') {
+      el.classList.add('firing');
+    }
+  }
+  if (typeof el.setAttribute === 'function') {
+    el.setAttribute('data-status', status);
+  }
+}
+
+function findEnemyRcsLight(nozzleKey) {
+  let light = document.getElementById(`enemy-rcs-${nozzleKey}`);
+  if (!light) {
+    const kebab = nozzleKey.replace(/([A-Z])/g, '-$1').toLowerCase();
+    light = document.getElementById(`enemy-rcs-${kebab}`);
+  }
+  return light;
+}
+
+/**
+ * Line colour for one enemy shield quadrant arc: green (full) -> yellow (half) -> red (empty).
+ * Unpowered quadrants are red; missing data is neutral grey.
+ *
+ * @param {number} hp
+ * @param {number} maxHp
+ * @param {boolean} [online=true]
+ * @returns {string}
+ */
+export function getEnemyShieldLineColor(hp, maxHp, online = true) {
+  if (!Number.isFinite(hp) || !Number.isFinite(maxHp) || maxHp <= 0) return '#64748b';
+  if (online === false) return '#ef4444';
+  const frac = Math.min(1, Math.max(0, hp / maxHp));
+  return `hsl(${Math.round(120 * frac)}, 85%, 55%)`;
+}
+
+/**
+ * Light status for one enemy RCS jet: 'nominal' (green), 'damaged' (yellow), or
+ * 'offline' (red: destroyed, unpowered, or the RCS system has no power).
+ *
+ * @param {object} thruster
+ * @param {number} [rcsSystemPower=1]
+ * @returns {'nominal'|'damaged'|'offline'}
+ */
+export function getEnemyRcsJetStatus(thruster, rcsSystemPower = 1) {
+  if (!thruster || !(thruster.health > 0) || thruster.powered === false || rcsSystemPower <= 0) {
+    return 'offline';
+  }
+  if (thruster.health < ENEMY_SYSTEM_HEALTHY_THRESHOLD) return 'damaged';
+  return 'nominal';
+}
+
+/**
+ * Light status for one enemy weapon system: 'nominal', 'damaged', or 'offline'.
+ *
+ * @param {'laser'|'railgun'|'torpedo'|'flak'} weaponKey
+ * @param {object|null} enemy
+ * @returns {'nominal'|'damaged'|'offline'}
+ */
+export function getEnemyWeaponStatus(weaponKey, enemy) {
+  if (!enemy) return 'offline';
+  const weaponsOnline = enemy.weaponsOnline !== false;
+  const reactorDown = enemy.reactorOnline === false || enemy.powerMap?.reactorOnline === false;
+  const w = enemy.weapons || {};
+  const pm = enemy.powerMap || {};
+  const thermal = enemy.thermal || {};
+
+  if (weaponKey === 'laser') {
+    const health = w.laserHealth ?? w.laserHardware?.health ?? 100;
+    const power = reactorDown ? 0 : (pm.weapons_laser ?? 1);
+    const overheated = Boolean(w.overheated || thermal.laser?.overheated);
+    if (!weaponsOnline || power <= 0 || !(health > 0)) return 'offline';
+    if (health < ENEMY_SYSTEM_HEALTHY_THRESHOLD || overheated) return 'damaged';
+    return 'nominal';
+  }
+
+  if (weaponKey === 'railgun') {
+    const health = w.railgunHealth ?? w.railgunHardware?.health ?? 100;
+    const jammed = Boolean(w.railgunJammed);
+    const power = reactorDown ? 0 : (pm.weapons_railgun ?? 1);
+    const charged = (w.chargeProgress ?? 0) >= 1.0;
+    const overheated = Boolean(w.railgunOverheated || thermal.railgun?.overheated);
+    if (!weaponsOnline || !(health > 0) || jammed || (power <= 0 && !charged)) return 'offline';
+    if ((power <= 0 && charged) || health < ENEMY_SYSTEM_HEALTHY_THRESHOLD || overheated) return 'damaged';
+    return 'nominal';
+  }
+
+  if (weaponKey === 'torpedo') {
+    const health = w.torpedoHealth ?? w.torpedoHardware?.health ?? 100;
+    const power = reactorDown ? 0 : (pm.weapons_torpedo ?? 1);
+    const overheated = Boolean(w.torpedoOverheated || thermal.torpedo?.overheated);
+    const empty = typeof w.magazine === 'number' && w.magazine <= 0;
+    if (!weaponsOnline || power <= 0 || !(health > 0) || empty) return 'offline';
+    if (health < ENEMY_SYSTEM_HEALTHY_THRESHOLD || overheated) return 'damaged';
+    return 'nominal';
+  }
+
+  if (weaponKey === 'flak') {
+    const health = w.flakHealth ?? w.flakHardware?.health ?? 100;
+    const power = reactorDown ? 0 : (pm.weapons_flak ?? 1);
+    const cMap = pm.coolantMap ?? pm.coolant;
+    const coolant = cMap ? (cMap.weapons_flak ?? 0) : 1;
+    if (!weaponsOnline || w.flakOnline === false || power <= 0 || coolant <= 0 || !(health > 0)) return 'offline';
+    if (health < ENEMY_SYSTEM_HEALTHY_THRESHOLD) return 'damaged';
+    return 'nominal';
+  }
+
+  return 'offline';
+}
+
+/**
+ * Returns true while an enemy weapon is actively firing or charging (for glow highlight).
+ *
+ * @param {'laser'|'railgun'|'torpedo'|'flak'} weaponKey
+ * @param {object|null} enemy
+ * @returns {boolean}
+ */
+export function isEnemyWeaponActive(weaponKey, enemy) {
+  if (!enemy || !enemy.weapons) return false;
+  const w = enemy.weapons;
+  if (weaponKey === 'laser') {
+    return (w.cooldown ?? 0) > 0 || (Array.isArray(w.turrets) && w.turrets.some((t) => Boolean(t?.firing)));
+  }
+  if (weaponKey === 'railgun') {
+    return Boolean(w.charging) || (w.chargeProgress ?? 0) >= 0.1;
+  }
+  return false;
+}
+
+/**
+ * Light status for the enemy Main Drive bar: 'nominal', 'damaged', or 'offline'.
+ *
+ * @param {object|null} enemy
+ * @returns {'nominal'|'damaged'|'offline'}
+ */
+export function getEnemyMainDriveStatus(enemy) {
+  if (!enemy) return 'offline';
+  const health = enemy.mainDrive?.health ?? 100;
+  const powered = enemy.mainDrive?.powered !== false;
+  const reactorDown = enemy.reactorOnline === false || enemy.powerMap?.reactorOnline === false;
+  const power = reactorDown ? 0 : (enemy.powerMap?.main_drive ?? 1);
+  const overheated = Boolean(enemy.mainDrive?.overheated || enemy.thermal?.mainDrive?.overheated);
+  const hs = enemy.hyperspace || {};
+  const restricted = hs.state === 'jumping' ||
+    (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < (hs.stage1Sec ?? 4.0)) ||
+    enemy.wormhole?.state === 'transit';
+  if (restricted || !powered || power <= 0 || !(health > 0)) return 'offline';
+  if (health < ENEMY_SYSTEM_HEALTHY_THRESHOLD || overheated) return 'damaged';
+  return 'nominal';
+}
+
+/**
+ * Returns the short overlay text displayed on the enemy ship diagram when signal is unavailable.
+ *
+ * @param {object|null} report
+ * @param {object|null} enemy
+ * @param {object|null} myShip
+ * @returns {string}
+ */
+export function getEnemySignalLabel(report, enemy, myShip) {
+  if (myShip?.sensorsOnline === false) return 'SENSORS OFFLINE';
+  if (enemy?.hyperspace?.state === 'jumping') return 'TARGET IN WARP';
+  if (enemy?.destroyed) return 'TARGET DESTROYED';
+  if (report?.obscured) return 'SIGNAL OBSCURED';
+  return 'NO SIGNAL';
+}
+
+const TURRET_PIP_STATES = ['on-target', 'slewing', 'below-deck', 'out-of-arc'];
+const TURRET_BELOW_DECK_ELEV = 0.02;
+const RAILGUN_ROW_DEFAULT = { name: 'HEAVY HYPERION RAILGUN', status: '900 m/s ARMOR-PIERCING', button: 'CHARGE & RELEASE RAILGUN' };
+const RAILGUN_ROW_MAIN_GUN = { name: 'MAIN GUN', status: 'FIXED BOW MOUNT', button: 'CHARGE & FIRE MAIN GUN' };
+
+/**
+ * Returns the turret pip state for one dreadnought laser turret snapshot entry.
+ * Exactly one state applies: on-target, slewing (in arc, not yet on target),
+ * below-deck (out of arc at the elevation floor), otherwise out-of-arc.
+ *
+ * @param {{ inArc?: boolean, onTarget?: boolean, elev?: number }} [turret]
+ * @returns {'on-target'|'slewing'|'below-deck'|'out-of-arc'}
+ */
+export function getTurretPipState(turret) {
+  if (!turret) return 'out-of-arc';
+  if (turret.onTarget) return 'on-target';
+  if (turret.inArc) return 'slewing';
+  if ((turret.elev ?? 0) <= TURRET_BELOW_DECK_ELEV) return 'below-deck';
+  return 'out-of-arc';
+}
+
+/**
+ * Formats a main-gun bore alignment error (radians) as "ERR 3.2°".
+ *
+ * @param {number} alignErrRad
+ * @returns {string}
+ */
+export function formatMainGunError(alignErrRad) {
+  if (!Number.isFinite(alignErrRad)) return 'ERR --.-°';
+  return `ERR ${(alignErrRad * 180 / Math.PI).toFixed(1)}°`;
+}
 
 /**
  * Builds a display-ready damage report for an enemy ship snapshot.
@@ -1921,7 +4476,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   }
 
   const systems = [];
-  if (enemy.reactorOnline === false) {
+  if (enemy.reactorOnline === false || enemy.powerMap?.reactorOnline === false) {
     systems.push({ label: 'REACTOR', status: 'offline', text: 'OFFLINE' });
   }
 
@@ -1969,13 +4524,14 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     reportSystem('RCS THRUSTERS', { overheated: rcsOverheated, unpowered: rcsUnpowered });
   }
 
-  reportSystem('PULSE LASERS', {
+  const isDreadnoughtEnemy = enemy.hullClass === 'dreadnought';
+  reportSystem(isDreadnoughtEnemy ? 'LASER TURRETS' : 'PULSE LASERS', {
     health: enemy.weapons?.laserHealth,
     overheated: Boolean(enemy.weapons?.overheated || enemy.thermal?.laser?.overheated),
     unpowered: enemy.powerMap?.weapons_laser !== undefined && enemy.powerMap.weapons_laser <= 0,
   });
 
-  reportSystem('RAILGUN', {
+  reportSystem(isDreadnoughtEnemy ? 'MAIN GUN' : 'RAILGUN', {
     health: enemy.weapons?.railgunHealth,
     jammed: Boolean(enemy.weapons?.railgunJammed),
     overheated: Boolean(enemy.weapons?.railgunOverheated || enemy.thermal?.railgun?.overheated),
@@ -1983,17 +4539,17 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   });
 
   reportSystem('TORPEDO TUBE', {
+    health: enemy.weapons?.torpedoHealth,
     overheated: Boolean(enemy.weapons?.torpedoOverheated || enemy.thermal?.torpedo?.overheated),
     unpowered: enemy.powerMap?.weapons_torpedo !== undefined && enemy.powerMap.weapons_torpedo <= 0,
   });
 
-  reportSystem('SAS / VIEW STAB', {
-    health: enemy.weapons?.stabilizerHealth,
-    unpowered: Boolean(
-      enemy.weapons?.stabilizerPowered === false ||
-      (enemy.powerMap?.sas_computer !== undefined && enemy.powerMap.sas_computer <= 0)
-    ),
-    overheated: Boolean(enemy.thermal?.sas?.overheated),
+  const enemyCMap = enemy.powerMap?.coolantMap ?? enemy.powerMap?.coolant;
+  const flakNoPower = enemy.powerMap?.weapons_flak !== undefined && enemy.powerMap.weapons_flak <= 0;
+  const flakNoCoolant = enemyCMap?.weapons_flak !== undefined && enemyCMap.weapons_flak <= 0;
+  reportSystem('FLAK CANNONS', {
+    health: enemy.weapons?.flakHealth ?? enemy.weapons?.flakHardware?.health,
+    unpowered: Boolean(enemy.weapons?.flakOnline === false || flakNoPower || flakNoCoolant),
   });
 
   for (const key of ENEMY_SHIELD_KEYS) {
@@ -2003,7 +4559,11 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
       systems.push({ label: `${key.toUpperCase()} SHIELD`, status: 'offline', text: 'COLLAPSED' });
     }
   }
-  if (enemy.thermal?.shields?.overheated) {
+  const shieldOverheatedRaw = enemy.thermal?.shields?.overheated;
+  const anyShieldOverheated = typeof shieldOverheatedRaw === 'boolean'
+    ? shieldOverheatedRaw
+    : Boolean(shieldOverheatedRaw && typeof shieldOverheatedRaw === 'object' && Object.values(shieldOverheatedRaw).some(Boolean));
+  if (anyShieldOverheated) {
     systems.push({ label: 'SHIELD EMITTERS', status: 'warning', text: 'OVERHEATED' });
   }
 
@@ -2040,10 +4600,12 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const cx = width / 2;
   const cy = height / 2;
   const baseScale = Math.min(width / 240, height / 190);
-  const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 0.98 };
+  const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 1.0 };
+  const isDreadnought = enemy?.hullClass === 'dreadnought';
   const s = (scaleByClass[enemy?.hullClass] || 0.86) * baseScale;
-  const rx = 58 * s;
-  const ry = 62 * s;
+  // Dreadnought: 140 m x 20 m hull (7:1), so the shield ellipse is long and narrow too.
+  const rx = (isDreadnought ? 24 : 58) * s;
+  const ry = (isDreadnought ? 84 : 62) * s;
 
   const strengthColor = (p, online) => {
     if (!online || p <= 0) return '#475569';
@@ -2083,21 +4645,40 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 46 * s);
-  ctx.lineTo(cx + 12 * s, cy - 15 * s);
-  ctx.lineTo(cx + 26 * s, cy + 12 * s);
-  ctx.lineTo(cx + 19 * s, cy + 38 * s);
-  ctx.lineTo(cx - 19 * s, cy + 38 * s);
-  ctx.lineTo(cx - 26 * s, cy + 12 * s);
-  ctx.lineTo(cx - 12 * s, cy - 15 * s);
+  if (isDreadnought) {
+    // Long, narrow capital hull: 140 x 20 at scale 1, pointed bow, blunt stern.
+    const half = 70 * s;
+    const hw = 10 * s;
+    ctx.moveTo(cx, cy - half);
+    ctx.lineTo(cx + hw * 0.55, cy - half * 0.82);
+    ctx.lineTo(cx + hw, cy - half * 0.55);
+    ctx.lineTo(cx + hw, cy + half * 0.78);
+    ctx.lineTo(cx + hw * 0.8, cy + half);
+    ctx.lineTo(cx - hw * 0.8, cy + half);
+    ctx.lineTo(cx - hw, cy + half * 0.78);
+    ctx.lineTo(cx - hw, cy - half * 0.55);
+    ctx.lineTo(cx - hw * 0.55, cy - half * 0.82);
+  } else {
+    ctx.moveTo(cx, cy - 46 * s);
+    ctx.lineTo(cx + 12 * s, cy - 15 * s);
+    ctx.lineTo(cx + 26 * s, cy + 12 * s);
+    ctx.lineTo(cx + 19 * s, cy + 38 * s);
+    ctx.lineTo(cx - 19 * s, cy + 38 * s);
+    ctx.lineTo(cx - 26 * s, cy + 12 * s);
+    ctx.lineTo(cx - 12 * s, cy - 15 * s);
+  }
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  // Engine glow: red if main drive damaged or offline
+  // Engine glow: red if main drive damaged, offline, or unpowered
   const driveHealth = enemy?.mainDrive?.health ?? 100;
-  ctx.fillStyle = driveHealth <= 0 ? '#ef4444' : (driveHealth < 100 ? '#f59e0b' : '#38bdf8');
-  ctx.fillRect(cx - 10 * s, cy + 38 * s, 20 * s, 5 * s);
+  const driveUnpowered = enemy?.mainDrive?.powered === false ||
+    (enemy?.powerMap?.main_drive !== undefined && enemy.powerMap.main_drive <= 0);
+  const glowY = isDreadnought ? cy + 70 * s : cy + 38 * s;
+  const glowHalfW = isDreadnought ? 7 * s : 10 * s;
+  ctx.fillStyle = (driveHealth <= 0 || driveUnpowered) ? '#ef4444' : (driveHealth < 100 ? '#f59e0b' : '#38bdf8');
+  ctx.fillRect(cx - glowHalfW, glowY, glowHalfW * 2, 5 * s);
 
   // Hull integrity readout with dark backdrop outline for legibility on narrow hulls
   ctx.font = 'bold 10px monospace';
@@ -2106,4 +4687,281 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   ctx.strokeText(`HULL ${report.hullPct}%`, cx, cy + 3);
   ctx.fillStyle = '#f8fafc';
   ctx.fillText(`HULL ${report.hullPct}%`, cx, cy + 3);
+}
+
+/**
+ * Computes the 5 corner points of a regular pentagon centered at (cx, cy).
+ *
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} radius
+ * @param {number} [rotationRad=0]
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function getPentagonVertices(cx, cy, radius, rotationRad = 0) {
+  const pts = [];
+  for (let i = 0; i < 5; i++) {
+    const a = rotationRad + (i * (Math.PI * 2)) / 5 - Math.PI / 2;
+    pts.push({
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Computes the 3 corner points of an upward-pointing equilateral triangle centered at (cx, cy).
+ * Used for incoming enemy torpedo markers.
+ *
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} radius
+ * @param {number} [rotationRad=0]
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function getTriangleVertices(cx, cy, radius, rotationRad = 0) {
+  const pts = [];
+  for (let i = 0; i < 3; i++) {
+    const a = rotationRad + (i * (Math.PI * 2)) / 3 - Math.PI / 2;
+    pts.push({
+      x: cx + Math.cos(a) * radius,
+      y: cy + Math.sin(a) * radius,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Number of sides of a target marker: torpedoes are triangles, everything else pentagons.
+ *
+ * @param {string} targetType
+ * @returns {3|5}
+ */
+export function getTargetMarkerSides(targetType) {
+  return targetType === 'torpedo' ? 3 : 5;
+}
+
+/**
+ * Returns the marker vertices for a target type (triangle for torpedoes, pentagon otherwise).
+ *
+ * @param {string} targetType
+ * @param {number} cx
+ * @param {number} cy
+ * @param {number} radius
+ * @param {number} [rotationRad=0]
+ * @returns {Array<{ x: number, y: number }>}
+ */
+export function getTargetMarkerVertices(targetType, cx, cy, radius, rotationRad = 0) {
+  return getTargetMarkerSides(targetType) === 3
+    ? getTriangleVertices(cx, cy, radius, rotationRad)
+    : getPentagonVertices(cx, cy, radius, rotationRad);
+}
+
+function getTargetPentagonColor(target, ship) {
+  if (target.type === 'torpedo') {
+    const flakState = getFlakRangeState(
+      target.distance,
+      'torpedo',
+      ship?.weapons?.flakBurstRadius ?? FLAK_BURST_RADIUS
+    );
+    if (flakState.state === 'green') return '#22c55e';
+    if (flakState.state === 'yellow') return '#eab308';
+    return '#ef4444';
+  }
+  if (target.type === 'enemy') return '#ef4444';
+  if (target.type === 'derelict') return '#34d399';
+  if (target.type === 'fragment') return '#fbbf24';
+  return '#38bdf8';
+}
+
+/**
+ * Renders spinning acquisition pentagons, locked target pentagons, range tags,
+ * active fire-order badges, and the glowing connector line to the linked option box.
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * `boxLinks` (`[{ key, rect, side, selected }]`) draws one connector per pinned box; the legacy
+ * `selectedKey` + `boxRect` pair still draws a single connector when `boxLinks` is absent.
+ *
+ * @param {{ targets?: Array<object>, selectedKey?: string|null, activeOrders?: object, boxRect?: object|null, boxLinks?: Array<object>|null, ship?: object|null }} [opts]
+ */
+export function drawTargetingOverlay(ctx, width, height, opts = {}) {
+  if (!ctx) return;
+  const { targets = [], activeOrders = null, boxRect = null, boxLinks = null, ship = null } = opts;
+  const links = Array.isArray(boxLinks)
+    ? boxLinks
+    : (opts.selectedKey && boxRect ? [{ key: opts.selectedKey, rect: boxRect, side: null, selected: true }] : []);
+  const linkKeys = new Set(links.map((l) => l.key));
+  const selectedKey = opts.selectedKey ?? links.find((l) => l.selected)?.key ?? null;
+  ctx.clearRect(0, 0, width, height);
+
+  const lKey = activeOrders?.laserTarget
+    ? makeTargetKey(
+        activeOrders.laserTarget.type || activeOrders.laserTarget.targetType,
+        activeOrders.laserTarget.id || activeOrders.laserTarget.targetId
+      )
+    : null;
+  const rKey = activeOrders?.railgunTarget
+    ? makeTargetKey(
+        activeOrders.railgunTarget.type || activeOrders.railgunTarget.targetType,
+        activeOrders.railgunTarget.id || activeOrders.railgunTarget.targetId
+      )
+    : null;
+
+  const targetByKey = new Map();
+
+  for (const target of targets) {
+    const color = getTargetPentagonColor(target, ship);
+    const isSelected = target.key === selectedKey || linkKeys.has(target.key);
+    targetByKey.set(target.key, target);
+    const isOrdered = target.key === lKey || target.key === rKey;
+
+    const acq = Math.max(0, Math.min(1, target.acquireProgress ?? (target.acquired ? 1 : 0)));
+    const baseR = target.pentagonRadius || 26;
+    const radius = target.acquired ? baseR : baseR * (1.7 - 0.7 * acq);
+    const verts = getTargetMarkerVertices(target.type, target.screenX, target.screenY, radius, target.spinAngle || 0);
+
+    ctx.save?.();
+
+    // Draw primary marker (triangle for enemy torpedoes, pentagon for everything else)
+    ctx.strokeStyle = color;
+    ctx.lineWidth = target.key === selectedKey ? 2.6 : (target.acquired ? 1.9 : 1.6);
+    if (!target.acquired && typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash([7, 4]);
+    } else if (typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash([]);
+    }
+    ctx.beginPath();
+    for (let i = 0; i < verts.length; i++) {
+      if (i === 0) ctx.moveTo(verts[i].x, verts[i].y);
+      else ctx.lineTo(verts[i].x, verts[i].y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // While acquiring: draw progress arc around center & rotating corner pips
+    if (!target.acquired) {
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(target.screenX, target.screenY, radius * 0.42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * acq);
+      ctx.stroke();
+    } else if (isSelected) {
+      // Selected outer pentagon halo
+      const outerVerts = getTargetMarkerVertices(target.type, target.screenX, target.screenY, radius + 6, target.spinAngle || 0);
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let i = 0; i < outerVerts.length; i++) {
+        if (i === 0) ctx.moveTo(outerVerts[i].x, outerVerts[i].y);
+        else ctx.lineTo(outerVerts[i].x, outerVerts[i].y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Active order indicator ring
+    if (isOrdered) {
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(target.screenX, target.screenY, radius + 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Labels & HP bar
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const textY = target.screenY + radius + 5;
+    const tag = target.acquired
+      ? `${target.label} ${Math.round(target.distance)}m`
+      : `ACQ ${Math.round(acq * 100)}%`;
+
+    ctx.strokeStyle = 'rgba(7, 11, 20, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.strokeText(tag, target.screenX, textY);
+    ctx.fillStyle = color;
+    ctx.fillText(tag, target.screenX, textY);
+
+    if (target.acquired && target.hp != null && target.maxHp > 0) {
+      const barW = Math.min(54, Math.max(30, radius * 1.3));
+      const barX = target.screenX - barW / 2;
+      const barY = textY + 13;
+      const hpPct = Math.max(0, Math.min(1, target.hp / target.maxHp));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(barX, barY, barW, 4);
+      ctx.fillStyle = hpPct > 0.5 ? '#22c55e' : (hpPct > 0.25 ? '#eab308' : '#ef4444');
+      ctx.fillRect(barX, barY, barW * hpPct, 4);
+    }
+
+    if (isOrdered) {
+      const orderTags = [];
+      if (target.key === lKey) orderTags.push('LASER');
+      if (target.key === rKey) orderTags.push((ship?.hullClass === 'dreadnought' || ship?.weapons?.mainGun) ? 'MAIN GUN' : 'RAILGUN');
+      const badgeText = orderTags.join(' + ');
+      ctx.textBaseline = 'bottom';
+      ctx.strokeStyle = 'rgba(7, 11, 20, 0.9)';
+      ctx.lineWidth = 3;
+      ctx.strokeText(badgeText, target.screenX, target.screenY - radius - 4);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(badgeText, target.screenX, target.screenY - radius - 4);
+    }
+
+    ctx.restore?.();
+  }
+
+  // Linked connector lines from each pinned box's target marker to its box (selected box brightest)
+  for (const link of links) {
+    const target = targetByKey.get(link.key);
+    const rect = link.rect;
+    if (!target || !rect || !(rect.width > 0) || !(rect.height > 0)) continue;
+    const isSel = Boolean(link.selected) || link.key === selectedKey;
+
+    let endX;
+    let endY;
+    if (link.side === 'left') {
+      endX = rect.left + rect.width;
+      endY = Math.max(rect.top + 6, Math.min(rect.top + rect.height - 6, target.screenY));
+    } else if (link.side === 'right') {
+      endX = rect.left;
+      endY = Math.max(rect.top + 6, Math.min(rect.top + rect.height - 6, target.screenY));
+    } else {
+      endX = Math.max(rect.left, Math.min(rect.left + rect.width, target.screenX));
+      endY = Math.max(rect.top, Math.min(rect.top + rect.height, target.screenY));
+    }
+    const dx = (link.side ? endX : rect.left + rect.width * 0.5) - target.screenX;
+    const dy = (link.side ? endY : rect.top + rect.height * 0.5) - target.screenY;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= 1) continue;
+
+    const r = (target.pentagonRadius || 26) + 6;
+    const startX = target.screenX + (dx / dist) * r;
+    const startY = target.screenY + (dy / dist) * r;
+    const midX = (startX + endX) * 0.5;
+
+    ctx.save?.();
+    ctx.strokeStyle = isSel ? 'rgba(56, 189, 248, 0.9)' : 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = isSel ? 2 : 1.4;
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(midX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(startX, startY, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(endX, endY, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore?.();
+  }
 }

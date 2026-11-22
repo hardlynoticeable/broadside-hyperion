@@ -8,7 +8,7 @@
  * -> 'ready'
  *
  * Includes forward-cone destination sampling with clearance verification
- * across celestial bodies, debris, singularities, mines, and enemy ships.
+ * across celestial bodies, debris, asteroid fragments, singularities, and enemy ships.
  */
 
 import { SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
@@ -37,6 +37,8 @@ export function createHyperspaceState() {
     charge: 0,
     jumpTimer: 0,
     rebootTimer: 0,
+    rebootCause: 'hyperspace',
+    pendingIonScrambleTiles: [],
     health: 100,
     maxHealth: 100,
     originPos: null,
@@ -45,6 +47,40 @@ export function createHyperspaceState() {
     warpHeadingPitch: 0,
     jumpCount: 0,
   };
+}
+
+/**
+ * Starts the staged 7s reboot caused by an Ion Nebula surge. Identical to the
+ * post-jump hyperspace reboot (same restrictions and timings), but tagged with
+ * rebootCause 'ion_surge'. Cancels any hyperspace charge. A second surge during
+ * a reboot restarts the timer and merges the scrambled tiles.
+ * Ships mid-jump are intangible and immune, so nothing happens for them.
+ *
+ * @param {object} ship
+ * @param {Array<{row:number,col:number}>} [tiles=[]] - scrambled conduit tiles
+ * @returns {boolean} true if a reboot was started/restarted
+ */
+export function beginIonSurgeReboot(ship, tiles = []) {
+  const hs = ship?.hyperspace;
+  if (!hs || hs.state === 'jumping') return false;
+
+  if (hs.state === 'charging') {
+    hs.charge = 0;
+  }
+  const pending = Array.isArray(hs.pendingIonScrambleTiles) && hs.rebootCause === 'ion_surge' && hs.state === 'rebooting'
+    ? hs.pendingIonScrambleTiles
+    : [];
+  for (const t of tiles || []) {
+    if (!t || !Number.isFinite(t.row) || !Number.isFinite(t.col)) continue;
+    if (!pending.some(p => p.row === t.row && p.col === t.col)) {
+      pending.push({ row: t.row, col: t.col });
+    }
+  }
+  hs.pendingIonScrambleTiles = pending;
+  hs.state = 'rebooting';
+  hs.rebootTimer = 0;
+  hs.rebootCause = 'ion_surge';
+  return true;
 }
 
 /**
@@ -119,8 +155,23 @@ export function getHyperspaceRestrictions(ship) {
 }
 
 /**
+ * Clearance radius of a hull: 0.45 L for sphere hulls (unchanged). Capsule hulls (dreadnought) use
+ * max(0.45 L, tipHalfLength) so the 74 m capsule tip is covered.
+ *
+ * @param {object} body - ship body ({ length, hull })
+ * @param {number} fallback - returned when the body has no length
+ * @returns {number}
+ */
+export function getHullClearanceRadius(body, fallback = 30) {
+  if (!body?.length) return fallback;
+  const base = body.length * 0.45;
+  const tip = body.hull?.hitShape === 'capsule' ? body.hull.shieldCapsule?.tipHalfLength : undefined;
+  return typeof tip === 'number' ? Math.max(base, tip) : base;
+}
+
+/**
  * Checks whether candidate 3D position is clear of arena boundaries,
- * origin position, asteroids, debris, gravity wells, mines, nebulae, derelict, and ships.
+ * origin position, asteroids, debris, asteroid fragments, gravity wells, nebulae, derelict, and ships.
  *
  * @param {{x: number, y: number, z?: number}} pos
  * @param {number} [shipRadius=30]
@@ -171,6 +222,17 @@ export function isPointEmptySpace(
       const ay = a.pos?.y ?? a.y ?? 0;
       const dist = Math.hypot(pos.x - ax, pos.y - ay, pz - az);
       if (dist < (a.radius || 0) + shipRadius + HYPERSPACE_CLEARANCE_PADDING) {
+        return false;
+      }
+    }
+  }
+
+  // 4b. Live asteroid fragment clearance
+  if (sector?.asteroidFragments) {
+    for (const f of sector.asteroidFragments) {
+      if (f.destroyed) continue;
+      const dist = Math.hypot(pos.x - (f.pos?.x ?? 0), pos.y - (f.pos?.y ?? 0), pz - (f.pos?.z ?? 0));
+      if (dist < (f.radius || 0) + shipRadius + HYPERSPACE_CLEARANCE_PADDING) {
         return false;
       }
     }
@@ -228,21 +290,7 @@ export function isPointEmptySpace(
     }
   }
 
-  // 7. Tether mines
-  if (sector?.tetherMines) {
-    for (const m of sector.tetherMines) {
-      if (m.destroyed) continue;
-      const mx = m.pos?.x ?? m.x ?? 0;
-      const my = m.pos?.y ?? m.y ?? 0;
-      const mz = m.pos?.z ?? m.z ?? 0;
-      const distMine = Math.hypot(pos.x - mx, pos.y - my, pz - mz);
-      if (distMine < (m.triggerRadius || 150) + shipRadius + HYPERSPACE_CLEARANCE_PADDING) {
-        return false;
-      }
-    }
-  }
-
-  // 8. Ion nebulae
+  // 7. Ion nebulae
   if (sector?.ionNebulae) {
     for (const nebula of sector.ionNebulae) {
       const nx = nebula.pos?.x ?? nebula.x ?? 0;
@@ -255,8 +303,8 @@ export function isPointEmptySpace(
     }
   }
 
-  // 9. Munitions derelict
-  if (sector?.munitionsDerelict) {
+  // 8. Munitions derelict
+  if (sector?.munitionsDerelict && !sector.munitionsDerelict.destroyed) {
     const derelict = sector.munitionsDerelict;
     const dx = derelict.pos?.x ?? derelict.x ?? 0;
     const dy = derelict.pos?.y ?? derelict.y ?? 0;
@@ -267,7 +315,7 @@ export function isPointEmptySpace(
     }
   }
 
-  // 10. Other living ships
+  // 9. Other living ships
   if (otherShips && otherShips.length > 0) {
     for (const s of otherShips) {
       if (!s || s.destroyed) continue;
@@ -277,7 +325,7 @@ export function isPointEmptySpace(
       const sy = sp.y ?? 0;
       const sz = sp.z ?? 0;
       const distShip = Math.hypot(pos.x - sx, pos.y - sy, pz - sz);
-      const otherRadius = s.body?.radius || (s.body?.length ? s.body.length * 0.45 : 40);
+      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 40);
       if (distShip < otherRadius + shipRadius + 350) {
         return false;
       }
@@ -335,6 +383,15 @@ function getCandidateClearanceScore(cand, shipRadius, originPos, sector, otherSh
     }
   }
 
+  // Asteroid fragment clearance margin
+  if (sector?.asteroidFragments) {
+    for (const f of sector.asteroidFragments) {
+      if (f.destroyed) continue;
+      const d = Math.hypot(cand.x - (f.pos?.x ?? 0), cand.y - (f.pos?.y ?? 0), pz - (f.pos?.z ?? 0)) - ((f.radius || 0) + shipRadius);
+      if (d < minClearance) minClearance = d;
+    }
+  }
+
   // Debris chunks clearance margin
   if (sector?.debrisFields) {
     for (const field of sector.debrisFields) {
@@ -362,25 +419,13 @@ function getCandidateClearanceScore(cand, shipRadius, originPos, sector, otherSh
     }
   }
 
-  // Tether mines clearance margin
-  if (sector?.tetherMines) {
-    for (const m of sector.tetherMines) {
-      if (m.destroyed || !m.armed) continue;
-      const mx = m.pos?.x ?? m.x ?? 0;
-      const my = m.pos?.y ?? m.y ?? 0;
-      const mz = m.pos?.z ?? m.z ?? 0;
-      const d = Math.hypot(cand.x - mx, cand.y - my, pz - mz) - ((m.triggerRadius || 150) + shipRadius);
-      if (d < minClearance) minClearance = d;
-    }
-  }
-
   // Other ships clearance margin
   if (otherShips) {
     for (const s of otherShips) {
       if (!s || s.destroyed) continue;
       const sp = s.body?.pos || s.pos;
       if (!sp) continue;
-      const otherRadius = s.body?.radius || (s.body?.length ? s.body.length * 0.45 : 40);
+      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 40);
       const d = Math.hypot(cand.x - (sp.x ?? 0), cand.y - (sp.y ?? 0), pz - (sp.z ?? 0)) - (otherRadius + shipRadius);
       if (d < minClearance) minClearance = d;
     }
@@ -403,7 +448,7 @@ export function findHyperspaceDestination(ship, sector = null, otherShips = [], 
     ? { x: ship.body.pos.x, y: ship.body.pos.y, z: ship.body.pos.z ?? 0 }
     : (ship.pos ? { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z ?? 0 } : { x: 0, y: 0, z: 0 });
 
-  const shipRadius = ship.body?.length ? ship.body.length * 0.45 : (ship.body?.radius || 30);
+  const shipRadius = ship.body?.length ? getHullClearanceRadius(ship.body, 30) : (ship.body?.radius || 30);
   const livingOtherShips = otherShips.filter(s => s && s !== ship && s.id !== ship.id);
 
   // Track closest/safest candidate scored during Pass 1–3
@@ -567,6 +612,7 @@ export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.
       hs.destinationPos = { ...dest };
       hs.state = 'rebooting';
       hs.rebootTimer = 0;
+      hs.rebootCause = 'hyperspace';
       hs.charge = 0;
       hs.jumpCount = (hs.jumpCount || 0) + 1;
       events.push('exit_hyperspace');

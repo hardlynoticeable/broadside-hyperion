@@ -19,8 +19,8 @@ import { fileURLToPath } from 'url';
 
 import { HelmController } from '../../public/js/controls-helm.js';
 import { WeaponsController, calculateLeadTarget, buildEnemyDamageReport, drawEnemyDiagram } from '../../public/js/controls-weapons.js';
-import { EngineerController, computeDualCarrierOffset, computeDualCarrierSegments, normalizeSeg, getPerimeterBoxRect, EXTERNAL_SYSTEMS, SUBSYSTEM_LABELS } from '../../public/js/controls-engineer.js';
-import { SoundSynth, BroadsideClient } from '../../public/js/main.js';
+import { EngineerController, computeDualCarrierOffset, computeDualCarrierSegments, buildReactorCoolantPolyline, normalizeSeg, getPerimeterBoxRect, getCornerDroneBoxRect, resolveDroneTargetSystemKey, getComponentHealthColor, EXTERNAL_SYSTEMS, SUBSYSTEM_LABELS } from '../../public/js/controls-engineer.js';
+import { SoundSynth, BroadsideClient, MELTDOWN_PULSE_PERIOD_SEC, resolveClaxxonStation, formatStationName } from '../../public/js/main.js';
 import { createAppServer } from '../../src/server/app.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -376,16 +376,10 @@ describe('Frontend Client Modules & Controllers', () => {
         col: 5,
       });
 
-      // Assign drone to broken tile
-      engineer.assignDroneToTile(1, 2, 8);
-      expect(messages[messages.length - 1]).toEqual({
-        type: 'engineer_input',
-        action: 'assign_drone_tile',
-        actionType: 'assign_drone_tile',
-        droneId: 1,
-        row: 2,
-        col: 8,
-      });
+      // Assign drone to broken tile (deprecated: returns false and does not dispatch)
+      const tileAssignRes = engineer.assignDroneToTile(1, 2, 8);
+      expect(tileAssignRes).toBe(false);
+      expect(messages.some(m => m.action === 'assign_drone_tile')).toBe(false);
 
       // Assign drone to damaged subsystem
       engineer.selectDrone(2);
@@ -442,7 +436,7 @@ describe('Frontend Client Modules & Controllers', () => {
       engineer.destroy();
     });
 
-    it('verifies 760x760 canvas click and touch coordinate mapping for conduit rotation and perimeter subsystems', () => {
+    it('verifies 1280x820 canvas click and touch coordinate mapping for conduit rotation and perimeter subsystems', () => {
       const messages = [];
       const engineer = new EngineerController({
         send: (msg) => messages.push(msg),
@@ -450,7 +444,7 @@ describe('Frontend Client Modules & Controllers', () => {
 
       engineer.grid = {
         tiles: Array.from({ length: 10 }, (_, r) =>
-          Array.from({ length: 10 }, (_, c) => ({
+          Array.from({ length: 14 }, (_, c) => ({
             row: r,
             col: c,
             type: 'straight',
@@ -460,17 +454,17 @@ describe('Frontend Client Modules & Controllers', () => {
         ),
       };
 
-      // Mock canvas with 760x760 buffer, rendered at 380x380 (scale = 2.0)
+      // Mock canvas with 1280x820 buffer, rendered at 640x410 (scale = 2.0)
       const mockCanvas = {
-        width: 760,
-        height: 760,
-        getBoundingClientRect: () => ({ left: 50, top: 50, width: 380, height: 380 }),
+        width: 1280,
+        height: 820,
+        getBoundingClientRect: () => ({ left: 50, top: 50, width: 640, height: 410 }),
       };
 
-      // 1. Click inside 10x10 internal grid on tile (3, 4)
-      // Cell (3, 4) center in buffer: x = 100 + 4*56 + 28 = 352, y = 100 + 3*56 + 28 = 296
-      // Client coords: clientX = 50 + 352 / 2 = 226, clientY = 50 + 296 / 2 = 198
-      engineer.handleCanvasClick({ clientX: 226, clientY: 198 }, mockCanvas);
+      // 1. Click inside 14x10 internal grid on tile (3, 4)
+      // Cell (3, 4) center in buffer: x = 234 + 4*58 + 29 = 495, y = 120 + 3*58 + 29 = 323
+      // Client coords: clientX = 50 + 495 / 2 = 297.5, clientY = 50 + 323 / 2 = 211.5
+      engineer.handleCanvasClick({ clientX: 297.5, clientY: 211.5 }, mockCanvas);
       expect(messages[messages.length - 1]).toEqual({
         type: 'engineer_input',
         action: 'rotate_tile',
@@ -479,31 +473,36 @@ describe('Frontend Client Modules & Controllers', () => {
         col: 4,
       });
 
-      // 2. Click outside grid on external perimeter system box (sas_computer on top edge: x=156..268, y=16..100)
-      // Box center: x = 212, y = 58 -> Client coords: clientX = 50 + 212/2 = 156, clientY = 50 + 58/2 = 79
-      engineer.handleCanvasClick({ clientX: 156, clientY: 79 }, mockCanvas);
-      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
-        type: 'engineer_input',
-        action: 'assign_drone_subsystem',
-        actionType: 'assign_drone_subsystem',
-        subsystemKey: 'sas_computer',
-      }));
+      // 2. Click broken internal tile (3, 4) -> does NOT send rotate_tile or assign_drone_tile
+      engineer.grid.tiles[3][4].status = 'broken';
+      const msgCountBefore = messages.length;
+      engineer.handleCanvasClick({ clientX: 297.5, clientY: 211.5 }, mockCanvas);
+      expect(messages.length).toBe(msgCountBefore);
 
-      // 3. Touch tap on main_drive (bottom edge external box)
-      // main_drive: S edge cells [[9, 6], [9, 7]], x = 436..548, y = 660..744. Center: x = 492, y = 702
-      // Client coords: clientX = 50 + 492/2 = 296, clientY = 50 + 702/2 = 401
+      // 3. Click external perimeter system box (weapons_flak on top edge: center x=350, y=61)
+      // Client coords: clientX = 50 + 350/2 = 225, clientY = 50 + 61/2 = 80.5
+      engineer.handleCanvasClick({ clientX: 225, clientY: 80.5 }, mockCanvas);
+      expect(messages[messages.length - 1]).toEqual({
+        type: 'engineer_input',
+        action: 'toggle_boost',
+        actionType: 'toggle_boost',
+        subsystemKey: 'weapons_flak',
+      });
+
+      // 4. Touch tap on main_drive (bottom edge external box: center x=872, y=759)
+      // Client coords: clientX = 50 + 872/2 = 486, clientY = 50 + 759/2 = 429.5
       const preventDefaultMock = vi.fn();
       engineer.handleCanvasTouch({
         preventDefault: preventDefaultMock,
-        touches: [{ clientX: 296, clientY: 401 }],
+        touches: [{ clientX: 486, clientY: 429.5 }],
       }, mockCanvas);
       expect(preventDefaultMock).toHaveBeenCalled();
-      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+      expect(messages[messages.length - 1]).toEqual({
         type: 'engineer_input',
-        action: 'assign_drone_subsystem',
-        actionType: 'assign_drone_subsystem',
+        action: 'toggle_boost',
+        actionType: 'toggle_boost',
         subsystemKey: 'main_drive',
-      }));
+      });
 
       engineer.destroy();
     });
@@ -561,19 +560,17 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(dual.sharedSegments.size).toBeGreaterThan(0);
     });
 
-    it('verifies updateHUD telemetry displays dual pools, connected counts, and #eng-coolant-share', () => {
+    it('verifies updateHUD safely updates HUD without error when sidebar panels are absent', () => {
       const origDoc = globalThis.document;
       const mockElements = {
-        'eng-reactor-cap': { textContent: '' },
-        'eng-connected-count': { textContent: '' },
-        'eng-power-per-node': { textContent: '' },
-        'eng-coolant-share': { textContent: '' },
         'eng-drone-bay-status': {
           textContent: '',
           classList: { remove: vi.fn(), add: vi.fn() },
         },
-        'drone-list-container': { innerHTML: '' },
-        'eng-subsystem-repair-list': null,
+        'eng-reactor-cooling': {
+          textContent: '',
+          classList: { remove: vi.fn(), add: vi.fn() },
+        },
       };
 
       globalThis.document = {
@@ -590,22 +587,248 @@ describe('Frontend Client Modules & Controllers', () => {
             totalPower: 8.0,
             totalCoolant: 8.0,
             powerConnectedCount: 11,
-            coolantConnectedCount: 11,
-            powerPerSystem: 8 / 11,
-            coolantPerSystem: 8 / 11,
+            coolantConnectedCount: 7,
             reactorOnline: true,
+            reactorCooled: true,
           },
         });
 
-        expect(mockElements['eng-reactor-cap'].textContent).toBe('8.0 PWR / 8.0 COL');
-        expect(mockElements['eng-connected-count'].textContent).toBe('P:11/11 · C:11/11');
-        expect(mockElements['eng-power-per-node'].textContent).toBe('73%');
-        expect(mockElements['eng-coolant-share'].textContent).toBe('73%');
+        expect(mockElements['eng-drone-bay-status'].textContent).toBe('DRONE BAY: STANDBY');
+        expect(mockElements['eng-reactor-cooling'].textContent).toBe('COOLED');
 
         engineer.destroy();
       } finally {
         globalThis.document = origDoc;
       }
+    });
+
+    it('verifies updateHUD updates #eng-reactor-output across nominal, pool-limited, and offline states', () => {
+      const origDoc = globalThis.document;
+      const classListStore = new Set(['nominal']);
+      const outputEl = {
+        textContent: '',
+        classList: {
+          remove: vi.fn((...cls) => cls.forEach(c => classListStore.delete(c))),
+          add: vi.fn((...cls) => cls.forEach(c => classListStore.add(c))),
+          contains: (c) => classListStore.has(c),
+        },
+      };
+
+      globalThis.document = {
+        getElementById: (id) => (id === 'eng-reactor-output' ? outputEl : null),
+        querySelectorAll: () => [],
+      };
+
+      try {
+        const engineer = new EngineerController({ send: () => {} });
+
+        // 1. Nominal state: 800% / 880%
+        engineer.updateHUD({
+          grid: { tiles: [] },
+          powerMap: {
+            reactorOnline: true,
+            reactorOutputUsed: 8.0,
+            reactorPoolCap: 8.8,
+            poolLimited: false,
+          },
+        });
+        expect(outputEl.textContent).toBe('PWR POOL: 800% / 880%');
+        expect(classListStore.has('nominal')).toBe(true);
+        expect(classListStore.has('warning')).toBe(false);
+        expect(classListStore.has('alert')).toBe(false);
+
+        // 2. Pool-limited state: 880% / 880% with poolLimited: true
+        engineer.updateHUD({
+          grid: { tiles: [] },
+          powerMap: {
+            reactorOnline: true,
+            reactorOutputUsed: 8.8,
+            reactorPoolCap: 8.8,
+            poolLimited: true,
+          },
+        });
+        expect(outputEl.textContent).toBe('PWR POOL: 880% / 880%');
+        expect(classListStore.has('warning')).toBe(true);
+        expect(classListStore.has('nominal')).toBe(false);
+        expect(classListStore.has('alert')).toBe(false);
+
+        // 3. Reactor Offline state
+        engineer.updateHUD({
+          grid: { tiles: [] },
+          powerMap: {
+            reactorOnline: false,
+            reactorOutputUsed: 0,
+            reactorPoolCap: 8.8,
+            poolLimited: false,
+          },
+        });
+        expect(outputEl.textContent).toBe('PWR POOL: OFFLINE');
+        expect(classListStore.has('alert')).toBe(true);
+        expect(classListStore.has('nominal')).toBe(false);
+        expect(classListStore.has('warning')).toBe(false);
+
+        engineer.destroy();
+      } finally {
+        globalThis.document = origDoc;
+      }
+    });
+
+    it('verifies public/index.html includes #eng-reactor-output in Engineer console header and no obsolete sidebar elements', () => {
+      const htmlPath = path.join(publicDir, 'index.html');
+      const html = fs.readFileSync(htmlPath, 'utf8');
+
+      expect(html).toContain('id="eng-reactor-output"');
+      expect(html).toContain('PWR POOL: 800% / 880%');
+      expect(html).not.toContain('id="eng-power-efficiency"');
+      expect(html).not.toContain('engineer-sidebar');
+
+      // Verify zero decorative emojis in index.html (Rule #29)
+      const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+      expect(html).not.toMatch(emojiRegex);
+    });
+
+    it('renders large 2-line-tall HP indicator dots smoothly colored green -> yellow -> red on perimeter boxes', () => {
+      expect(getComponentHealthColor(100)).toBe('#22c55e');
+      expect(getComponentHealthColor(75)).toBe('#8ec93a');
+      expect(getComponentHealthColor(50)).toBe('#facc15');
+      expect(getComponentHealthColor(25)).toBe('#f5882d');
+      expect(getComponentHealthColor(0)).toBe('#ef4444');
+      expect(getComponentHealthColor(150)).toBe('#22c55e');
+      expect(getComponentHealthColor(-10)).toBe('#ef4444');
+      expect(getComponentHealthColor(NaN)).toBe('#22c55e');
+      expect(getComponentHealthColor(undefined)).toBe('#22c55e');
+
+      const arcCalls = [];
+      const fillCalls = [];
+      const textCalls = [];
+      const stateStack = [];
+      const state = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        shadowColor: '',
+        shadowBlur: 0,
+        globalAlpha: 1,
+      };
+
+      const mockCtx = {
+        get fillStyle() { return state.fillStyle; },
+        set fillStyle(v) { state.fillStyle = v; },
+        get strokeStyle() { return state.strokeStyle; },
+        set strokeStyle(v) { state.strokeStyle = v; },
+        get lineWidth() { return state.lineWidth; },
+        set lineWidth(v) { state.lineWidth = v; },
+        get font() { return state.font; },
+        set font(v) { state.font = v; },
+        get textAlign() { return state.textAlign; },
+        set textAlign(v) { state.textAlign = v; },
+        get textBaseline() { return state.textBaseline; },
+        set textBaseline(v) { state.textBaseline = v; },
+        get shadowColor() { return state.shadowColor; },
+        set shadowColor(v) { state.shadowColor = v; },
+        get shadowBlur() { return state.shadowBlur; },
+        set shadowBlur(v) { state.shadowBlur = v; },
+        get globalAlpha() { return state.globalAlpha; },
+        set globalAlpha(v) { state.globalAlpha = v; },
+        save: vi.fn(() => stateStack.push({ ...state })),
+        restore: vi.fn(() => {
+          const prev = stateStack.pop();
+          if (prev) Object.assign(state, prev);
+        }),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        arc: vi.fn((x, y, radius, startAngle, endAngle) => {
+          arcCalls.push({ x, y, radius, startAngle, endAngle });
+        }),
+        fill: vi.fn(() => {
+          const lastArc = arcCalls[arcCalls.length - 1] || null;
+          fillCalls.push({
+            arc: lastArc,
+            fillStyle: state.fillStyle,
+            shadowColor: state.shadowColor,
+            shadowBlur: state.shadowBlur,
+          });
+        }),
+        stroke: vi.fn(),
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+        fillText: vi.fn((text, x, y) => {
+          textCalls.push({
+            text,
+            x,
+            y,
+            fillStyle: state.fillStyle,
+            font: state.font,
+            textAlign: state.textAlign,
+            textBaseline: state.textBaseline,
+          });
+        }),
+      };
+
+      const engineer = new EngineerController({ send: () => {} });
+      engineer._animTime = 0.25;
+      engineer.ship = {
+        shields: {
+          subsystemHealth: { fore: 100, aft: 50, port: 0, starboard: 75 },
+        },
+        weapons: {
+          stabilizerHealth: 80,
+          torpedoHealth: 100,
+          laserHealth: 25,
+          railgunHealth: 60,
+        },
+        mainDrive: { health: 40 },
+        thrusters: { bowPort: { health: 100 } },
+        hyperspace: { health: 10 },
+      };
+      engineer.powerMap = {};
+      engineer.drones = [];
+
+      engineer.drawPerimeterSystems(mockCtx);
+
+      // Zero legacy "HP xx%" badge strings
+      expect(textCalls.some(c => String(c.text).startsWith('HP '))).toBe(false);
+
+      // One circular HP dot for each of the 11 external perimeter systems
+      expect(arcCalls).toHaveLength(11);
+      expect(fillCalls).toHaveLength(11);
+
+      for (let i = 0; i < EXTERNAL_SYSTEMS.length; i++) {
+        const sys = EXTERNAL_SYSTEMS[i];
+        const box = getPerimeterBoxRect(sys);
+        const isWE = sys.side === 'W' || sys.side === 'E';
+        const hp = engineer.getComponentHealth(sys.key);
+        const expectedColor = getComponentHealthColor(hp);
+        const dot = arcCalls[i];
+        const fill = fillCalls[i];
+
+        expect(dot.radius).toBe(isWE ? 21 : 17);
+        expect(dot.x - dot.radius).toBeGreaterThanOrEqual(box.x);
+        expect(dot.x + dot.radius).toBeLessThanOrEqual(box.x + box.width);
+        expect(dot.y - dot.radius).toBeGreaterThanOrEqual(box.y);
+        expect(dot.y + dot.radius).toBeLessThan(box.y + (isWE ? 55 : 49));
+        expect(fill.fillStyle).toBe(expectedColor);
+
+        if (hp < 100) {
+          expect(fill.shadowBlur).toBeGreaterThan(0);
+        } else {
+          expect(fill.shadowBlur).toBe(0);
+        }
+
+        const pctCall = textCalls.find(
+          c => c.text === `${hp}%` && c.x === dot.x && c.y === dot.y
+        );
+        expect(pctCall).toBeDefined();
+        expect(pctCall.fillStyle).toBe('#0b1120');
+        expect(pctCall.textAlign).toBe('center');
+        expect(pctCall.textBaseline).toBe('middle');
+      }
+
+      engineer.destroy();
     });
   });
 
@@ -894,6 +1117,15 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(mockElements['pregame-banner-text'].textContent).toContain('UNS HYPERION [HELM] READY');
         expect(mockElements['btn-bridge-launch'].textContent).toBe('LAUNCH MATCH');
 
+        client.station = 'weapons';
+        client.updatePreGameBanner({ state: 'lobby' });
+        expect(mockElements['pregame-banner-text'].textContent).toContain('UNS HYPERION [GUNNERY] READY');
+
+        client.station = 'engineer';
+        client.updatePreGameBanner({ state: 'lobby' });
+        expect(mockElements['pregame-banner-text'].textContent).toContain('UNS HYPERION [ENGINEERING] READY');
+        client.station = 'helm';
+
         // In 'playing'
         client.updatePreGameBanner({ state: 'playing' });
         expect(mockElements['pregame-station-banner'].classList.contains('hidden')).toBe(true);
@@ -903,6 +1135,10 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(mockElements['pregame-station-banner'].classList.contains('hidden')).toBe(false);
         expect(mockElements['pregame-banner-text'].textContent).toContain('MATCH COMPLETE — UNS HYPERION VICTORY');
         expect(mockElements['btn-bridge-launch'].textContent).toBe('START NEW MATCH');
+
+        // In 'gameover' with a tie: banner must not name a victor
+        client.updatePreGameBanner({ state: 'gameover', winner: 'tie' });
+        expect(mockElements['pregame-banner-text'].textContent).toBe('MATCH COMPLETE — TIE');
 
         client.destroy();
       } finally {
@@ -1034,6 +1270,16 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(app.elVictorSubtitle.textContent).toBe('TEAM OMEGA VICTORY');
       expect(app.elVictorBanner.classList.contains('victor-alpha')).toBe(false);
       expect(app.elVictorBanner.classList.contains('victor-omega')).toBe(true);
+
+      // 5b. Tie: status label and victor overlay show TIE with no team class
+      app.updateMatchStatus({ state: 'gameover', winner: 'tie', replayActive: false, replayComplete: true });
+      expect(mockStatusLabel.textContent).toBe('MATCH CONCLUDED — TIE');
+      app.updateVictorOverlay({ winner: 'tie', state: 'gameover', replayActive: false, replayComplete: true });
+      expect(app.elVictorOverlay.classList.contains('hidden')).toBe(false);
+      expect(app.elVictorTitle.textContent).toBe('TIE');
+      expect(app.elVictorSubtitle.textContent).toBe('MUTUAL DESTRUCTION — NO SURVIVORS');
+      expect(app.elVictorBanner.classList.contains('victor-alpha')).toBe(false);
+      expect(app.elVictorBanner.classList.contains('victor-omega')).toBe(false);
 
       // 6. Reset / No winner hides overlay
       app.updateVictorOverlay({ winner: null, state: 'lobby' });
@@ -1229,35 +1475,42 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(html).toContain('id="enemy-edge-indicator"');
       expect(html).toContain('id="enemy-edge-dist"');
 
-      // Weapons console overhauled
+      // Weapons console overhauled (target identification pentagons & linked weapon option box)
+      expect(html).toContain('id="weapons-target-canvas"');
+      expect(html).toContain('id="weapons-target-boxes"');
+      expect(html).not.toContain('id="weapons-target-box"');
+      expect(html).not.toContain('id="weapons-target-actions"');
+      expect(html).toContain('id="weapons-active-orders"');
+      expect(html).toContain('id="btn-cease-fire"');
       expect(html).toContain('id="weapons-reticle-overlay"');
       expect(html).toContain('id="railgun-barrel-reticle"');
       expect(html).toContain('id="weapons-look-panel"');
       expect(html).toContain('id="weapons-look-stick-zone"');
       expect(html).toContain('id="btn-recenter-view"');
-      expect(html).toContain('id="btn-select-laser"');
-      expect(html).toContain('id="btn-select-railgun"');
-      expect(html).toContain('id="btn-select-torpedo"');
-      expect(html).toContain('id="btn-select-flak"');
+      expect(html).toContain('FORWARD (F)');
+      expect(html).toContain('id="btn-face-enemy"');
+      expect(html).toContain('FACE ENEMY (E)');
+      expect(html).not.toContain('id="btn-select-laser"');
+      expect(html).not.toContain('id="btn-select-railgun"');
+      expect(html).not.toContain('id="btn-select-torpedo"');
+      expect(html).not.toContain('id="btn-select-flak"');
       expect(html).toContain('id="railgun-slew-status"');
       expect(html).toContain('id="stabilizer-status"');
 
-      // Top-down enemy status diagram & optical zoom readout replace subsystem select
+      // Helm-style top-down enemy status SVG diagram, panel-less Fire Control HUD & optical zoom readout replace canvas/subsystem select
       expect(html).not.toContain('id="subsystem-target-select"');
-      expect(html).toContain('id="enemy-diagram-canvas"');
-      expect(html).toContain('id="enemy-damage-list"');
+      expect(html).not.toContain('id="enemy-diagram-canvas"');
+      expect(html).not.toContain('id="enemy-damage-list"');
+      expect(html).not.toContain('ORD-01');
+      expect(html).toContain('id="enemy-ship-diagram"');
       expect(html).toContain('id="weapons-zoom-readout"');
-
-      // Engineer SAS button updated
-      expect(html).toContain('data-subsystem="sas_computer"');
-      expect(html).toContain('SAS / VIEW STAB');
 
       // CSS rules
       const cssPath = path.join(publicDir, 'css/style.css');
       const css = fs.readFileSync(cssPath, 'utf8');
 
       expect(css).toContain('touch-action: none');
-      expect(css).toContain('.enemy-diagram-canvas');
+      expect(css).toContain('.enemy-ship-diagram');
       expect(css).toContain('.weapons-zoom-readout');
 
       expect(css).toMatch(/\.pip-slot\s*\{[^}]*background:\s*transparent\s*!important/);
@@ -1268,10 +1521,19 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(css).toContain('@media (max-height: 650px)');
     });
 
-    it('verifies WeaponsController 360° free-look, motion perturbation decay, weapon modes, and click/tap firing', () => {
+    it('verifies WeaponsController 360° free-look, motion perturbation decay, and target-pentagon fire orders', () => {
       const messages = [];
       const mockRenderer = {
-        screenToWorldOnPlane: vi.fn((cx, cy) => ({ x: 700, y: 100 })),
+        width: 1280,
+        height: 720,
+        projectWorldToScreen: vi.fn((pos) => ({
+          visible: true,
+          inFrustum: true,
+          screenX: 640,
+          screenY: 360,
+          screenRadius: 30,
+          depth: Math.hypot(pos.x, pos.y, pos.z || 0),
+        })),
       };
 
       const weapons = new WeaponsController({
@@ -1280,26 +1542,23 @@ describe('Frontend Client Modules & Controllers', () => {
         myTeam: 'alpha',
       });
 
-      // 1. Mode switching
-      weapons.selectWeapon('railgun');
-      expect(weapons.selectedWeapon).toBe('railgun');
-      weapons.selectWeapon('torpedo');
-      expect(weapons.selectedWeapon).toBe('torpedo');
-      weapons.selectWeapon('flak');
-      expect(weapons.selectedWeapon).toBe('flak');
-      weapons.selectWeapon('laser');
-      expect(weapons.selectedWeapon).toBe('laser');
-
-      // 2. Free look panning via stick & recentering
+      // 1. Free look panning via stick & smooth Forward slew
       weapons.lookStickVec = { x: 1.0, y: 0 };
       weapons.updateGunnerView(0.1, { omega: 0, weapons: { stabilizerHealth: 100 } });
       expect(weapons.desiredLookOffset).toBeGreaterThan(0);
       expect(weapons.getGunnerWorldAngle({ angle: 0 })).toBeCloseTo(weapons.gunnerLookOffset, 2);
 
+      weapons.lookStickVec = { x: 0, y: 0 };
       weapons.recenterView();
+      expect(weapons.viewAutoMode).toBe('forward');
+      expect(weapons.desiredLookOffset).toBeGreaterThan(0); // turns smoothly, not instantly
+      for (let i = 0; i < 30; i++) {
+        weapons.updateGunnerView(1 / 60, { omega: 0, weapons: { stabilizerHealth: 100 } });
+      }
       expect(weapons.desiredLookOffset).toBe(0);
+      expect(weapons.viewAutoMode).toBeNull();
 
-      // 3. Ship rotation perturbation decays faster with healthy stabilizer than damaged stabilizer
+      // 2. Ship rotation perturbation decays faster with healthy stabilizer than damaged stabilizer
       const wHealthy = new WeaponsController();
       wHealthy.updateGunnerView(0.1, { omega: 1.5, weapons: { stabilizerHealth: 100 } });
       const pertHealthyJolt = Math.abs(wHealthy.viewPerturbation);
@@ -1316,96 +1575,123 @@ describe('Frontend Client Modules & Controllers', () => {
 
       expect(pertHealthyRemaining).toBeLessThan(pertDamagedRemaining);
 
-      // 4. Click/Tap-to-fire on space canvas routing through screenToWorldOnPlane
-      weapons.latestSnapshot = {
+      // 3. Target acquisition, pentagon tap selection, and auto-tracked weapon orders
+      const snap = {
+        state: 'playing',
         ships: {
-          alpha: { pos: { x: 100, y: 100 } },
+          alpha: {
+            id: 'alpha',
+            pos: { x: 0, y: 0, z: 0 },
+            vel: { x: 0, y: 0, z: 0 },
+            sensorsOnline: true,
+            targetAvailable: true,
+            weaponsOnline: true,
+            powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1 },
+            weapons: { magazine: 4, flakCooldown: 0, chargeProgress: 0 },
+          },
+          omega: {
+            id: 'omega',
+            name: 'KRS VANGUARD',
+            pos: { x: 900, y: 0, z: 0 },
+            vel: { x: 0, y: 0, z: 0 },
+            hullHp: 1000,
+            maxHullHp: 1000,
+          },
         },
+        sector: { asteroids: [], asteroidFragments: [], ionNebulae: [] },
+        projectiles: [],
       };
+      weapons.latestSnapshot = snap;
+      for (let i = 0; i < 10; i++) weapons.updateTargetingOverlay(0.1, snap);
 
-      // Laser firing
-      weapons.selectWeapon('laser');
-      weapons.handlePointerFireStart(600, 300);
-      expect(mockRenderer.screenToWorldOnPlane).toHaveBeenCalled();
-      const lastLaserMsg = messages[messages.length - 1];
-      expect(lastLaserMsg.type).toBe('weapons_input');
-      expect(lastLaserMsg.fireLaser).toBe(true);
-      expect(lastLaserMsg.aimAngle).toBeCloseTo(0, 1);
+      const hit = weapons.handleCanvasTap(640, 360);
+      expect(hit).toBeDefined();
+      expect(hit.key).toBe('enemy:omega');
+      expect(weapons.selectedTargetKey).toBe('enemy:omega');
 
-      weapons.handlePointerFireEnd();
-      expect(messages[messages.length - 1].fireLaser).toBe(false);
+      // Laser order toggle on/off
+      expect(weapons.orderWeaponOnTarget(hit, 'laser')).toBe(true);
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'weapons_input',
+        laserOrder: { targetType: 'enemy', targetId: 'omega' },
+        fireLaser: true,
+      }));
+      expect(weapons.orderWeaponOnTarget(hit, 'laser')).toBe(true);
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'weapons_input',
+        laserOrder: null,
+        fireLaser: false,
+      }));
 
-      // Railgun firing
-      weapons.selectWeapon('railgun');
-      weapons.handlePointerFireStart(600, 300);
-      expect(messages[messages.length - 1].startRailgunCharge).toBe(true);
+      // Railgun order
+      expect(weapons.orderWeaponOnTarget(hit, 'railgun')).toBe(true);
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'weapons_input',
+        railgunOrder: { targetType: 'enemy', targetId: 'omega' },
+      }));
 
-      weapons.handlePointerFireEnd();
-      expect(messages[messages.length - 1].releaseRailgun).toBe(true);
+      // Torpedo launch on target
+      expect(weapons.orderWeaponOnTarget(hit, 'torpedo')).toBe(true);
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'weapons_input',
+        launchTorpedo: true,
+        targetType: 'enemy',
+        targetId: 'omega',
+      }));
 
-      // Torpedo firing
-      weapons.selectWeapon('torpedo');
-      weapons.handlePointerFireStart(600, 300);
-      expect(messages[messages.length - 1].launchTorpedo).toBe(true);
+      // Tapping empty space keeps the pinned box open and the selection unchanged
+      weapons.handleCanvasTap(100, 100);
+      expect(weapons.selectedTargetKey).toBe('enemy:omega');
+      expect(weapons.openTargetBoxes.has('enemy:omega')).toBe(true);
 
-      // Flak firing
-      weapons.selectWeapon('flak');
-      weapons.handlePointerFireStart(600, 300);
-      expect(messages[messages.length - 1].fireFlak).toBe(true);
+      // Escape closes the selected box
+      weapons.handleKeyDown({ code: 'Escape', preventDefault: () => {} });
+      expect(weapons.selectedTargetKey).toBeNull();
+      expect(weapons.openTargetBoxes.has('enemy:omega')).toBe(false);
 
       weapons.destroy();
     });
 
-    it('verifies EngineerController updateHUD displays live hardware health badges on subsystem repair targets', () => {
-      const mockBtns = [
-        { dataset: { subsystem: 'main_drive' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-        { dataset: { subsystem: 'rcs_thrusters' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-        { dataset: { subsystem: 'sas_computer' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-        { dataset: { subsystem: 'shields_fore' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-        { dataset: { subsystem: 'weapons_laser' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-        { dataset: { subsystem: 'weapons_railgun' }, querySelector: () => null, appendChild: vi.fn(), classList: { add: vi.fn() } },
-      ];
-
-      const origDoc = globalThis.document;
-      globalThis.document = {
-        getElementById: () => null,
-        querySelectorAll: (sel) => (sel === '.btn-repair-target' ? mockBtns : []),
-        createElement: (tag) => ({ className: '', textContent: '' }),
+    it('verifies getComponentHealth and engineer.getComponentHealth report live hardware health across all 11 subsystems', () => {
+      const mockShip = {
+        mainDrive: { health: 70 },
+        weapons: {
+          railgunHealth: 15,
+          stabilizerHealth: 45,
+          flakHealth: 45,
+          laserHealth: 90,
+          torpedoHealth: 85,
+        },
+        thrusters: {
+          bowPort: { health: 60 },
+          bowStarboard: { health: 80 },
+        },
+        shields: {
+          subsystemHealth: { fore: 85, aft: 75, port: 65, starboard: 55 },
+        },
+        hyperspace: { health: 40 },
       };
 
-      try {
-        const engineer = new EngineerController({ send: () => {} });
-        engineer.updateHUD({
-          mainDrive: { health: 70 },
-          weapons: { railgunHealth: 15, stabilizerHealth: 45, laserHealth: 90 },
-          thrusters: {
-            bowPort: { health: 60 },
-            bowStarboard: { health: 80 },
-          },
-          shields: {
-            subsystemHealth: { fore: 85 },
-          },
-        });
+      const engineer = new EngineerController({ send: () => {} });
+      engineer.ship = mockShip;
 
-        // Each mock button had appendChild called with a created badge
-        expect(mockBtns[0].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '70%' }));
-        expect(mockBtns[1].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '70%' })); // (60+80)/2
-        expect(mockBtns[2].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '45%' }));
-        expect(mockBtns[3].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '85%' }));
-        expect(mockBtns[4].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '90%' }));
-        expect(mockBtns[5].appendChild).toHaveBeenCalledWith(expect.objectContaining({ textContent: '15%' }));
+      expect(engineer.getComponentHealth('main_drive')).toBe(70);
+      expect(engineer.getComponentHealth('rcs_thrusters')).toBe(60); // min of thrusters
+      expect(engineer.getComponentHealth('weapons_flak')).toBe(45);
+      expect(engineer.getComponentHealth('shields_fore')).toBe(85);
+      expect(engineer.getComponentHealth('shields_aft')).toBe(75);
+      expect(engineer.getComponentHealth('shields_port')).toBe(65);
+      expect(engineer.getComponentHealth('shields_starboard')).toBe(55);
+      expect(engineer.getComponentHealth('weapons_laser')).toBe(90);
+      expect(engineer.getComponentHealth('weapons_railgun')).toBe(15);
+      expect(engineer.getComponentHealth('weapons_torpedo')).toBe(85);
+      expect(engineer.getComponentHealth('hyperspace')).toBe(40);
 
-        // Verify object-shaped shields.maxHp computes percentage cleanly without NaN
-        engineer.updateHUD({
-          mainDrive: { health: 100 },
-          shields: { hp: { fore: 100 }, maxHp: { fore: 200 } },
-        });
-        expect(mockBtns[3].appendChild).toHaveBeenLastCalledWith(expect.objectContaining({ textContent: '50%' }));
+      // Verify object-shaped shields.maxHp computes percentage cleanly without NaN
+      mockShip.shields = { hp: { fore: 100 }, maxHp: { fore: 200 } };
+      expect(engineer.getComponentHealth('shields_fore')).toBe(50);
 
-        engineer.destroy();
-      } finally {
-        globalThis.document = origDoc;
-      }
+      engineer.destroy();
     });
 
     it('verifies WeaponsController updateHUD merges snapshot without clobbering sector and does not double-tick updateGunnerView', () => {
@@ -1468,10 +1754,15 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(css).toMatch(/\.helm-pip-panel\s*\{[^}]*right:\s*16px/);
       expect(css).toMatch(/\.helm-pip-panel\s*\{[^}]*flex-direction:\s*row/);
 
-      // 2. .rcs-panel moved to left column below telemetry-panel
-      expect(css).toMatch(/\.rcs-panel\s*\{[^}]*top:\s*216px/);
+      // 2. .rcs-panel sits at the top of the left column (telemetry card replaced by the centre flight HUD)
+      expect(css).toMatch(/\.rcs-panel\s*\{[^}]*top:\s*16px/);
       expect(css).toMatch(/\.rcs-panel\s*\{[^}]*left:\s*16px/);
       expect(css).not.toMatch(/\.rcs-panel\s*\{[^}]*right:\s*16px/);
+
+      // 2b. Transparent flight HUD: boresight dot (128px down the canvas) at the view centre
+      expect(css).toMatch(/\.helm-flight-hud\s*\{[^}]*top:\s*calc\(50% - 128px\)/);
+      expect(css).toMatch(/\.helm-flight-hud\s*\{[^}]*left:\s*50%/);
+      expect(css).toMatch(/\.helm-flight-hud\s*\{[^}]*pointer-events:\s*none/);
 
       // 3. .helm-minimap-card positioned at bottom: 196px; right: 16px (above stick-right-zone at bottom: 28px..178px)
       expect(css).toMatch(/\.helm-minimap-card\s*\{[^}]*bottom:\s*196px/);
@@ -1536,7 +1827,7 @@ describe('Frontend Client Modules & Controllers', () => {
     });
 
     describe('Phase 10 Slice 3: Helm Pitch & Throttle, Weapons 3D Aim, 3D Elevation & HUD', () => {
-      it('verifies DOM elements for throttle panel, telemetry, and 10 RCS pills exist in index.html and style.css', () => {
+      it('verifies DOM elements for throttle panel, telemetry, and 10 RCS lights exist in index.html and style.css', () => {
         const htmlPath = path.join(publicDir, 'index.html');
         const html = fs.readFileSync(htmlPath, 'utf8');
 
@@ -1551,7 +1842,7 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(html).toContain('id="helm-pitch"');
         expect(html).toContain('id="helm-alt"');
 
-        // All 10 RCS nozzle pills
+        // All 10 RCS nozzle lights (SVG circles in the top-down diagram)
         expect(html).toContain('id="rcs-bowPort"');
         expect(html).toContain('id="rcs-bowStarboard"');
         expect(html).toContain('id="rcs-sternPort"');
@@ -2448,173 +2739,39 @@ describe('Frontend Client Modules & Controllers', () => {
         }
       });
 
-      it('verifies Engineer renderDroneCards preserves DOM node identity across updates, renders disabled RECALLING button, and dispatches recall', () => {
-        const cardsMap = new Map();
-        const mockContainer = {
-          innerHTML: '',
-          _children: [],
-          appendChild(child) {
-            this._children.push(child);
-            if (child.dataset?.droneId) cardsMap.set(child.dataset.droneId, child);
-            return child;
-          },
-          querySelector(sel) {
-            const match = sel.match(/\[data-drone-id="(\d+)"\]/);
-            if (match) return cardsMap.get(match[1]) || null;
-            if (sel === '.empty-drones') return this._children.find(c => c.className?.includes('empty-drones')) || null;
-            return null;
-          },
-          querySelectorAll(sel) {
-            if (sel.includes('.drone-card')) return Array.from(cardsMap.values());
-            return [];
-          },
-        };
+      it('verifies getCornerDroneBoxRect(0..3) exact Bottom-Left -> Bottom-Right -> Top-Left -> Top-Right placement', () => {
+        const bl = getCornerDroneBoxRect(0, 1280, 820);
+        expect(bl).toEqual({ x: 22, y: 708, width: 204, height: 104, corner: 'BL' });
 
-        const origDoc = globalThis.document;
-        globalThis.document = {
-          getElementById: (id) => (id === 'drone-list-container' ? mockContainer : null),
-          querySelectorAll: (sel) => {
-            if (sel.includes('.drone-card')) return Array.from(cardsMap.values());
-            return [];
-          },
-          createElement: (tag) => {
-            const classes = new Set();
-            const node = {
-              tagName: tag.toUpperCase(),
-              type: '',
-              dataset: {},
-              textContent: '',
-              disabled: false,
-              style: {},
-              _children: [],
-              classList: {
-                add: (...cs) => cs.forEach(c => classes.add(c)),
-                remove: (...cs) => cs.forEach(c => classes.delete(c)),
-                contains: (c) => classes.has(c),
-              },
-              get className() { return Array.from(classes).join(' '); },
-              set className(val) {
-                classes.clear();
-                val.split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
-              },
-              appendChild(child) {
-                this._children.push(child);
-                return child;
-              },
-              querySelector(sel) {
-                if (sel === '.drone-title' || sel === '.drone-id') return this._children.find(c => c.className?.includes('drone-id') || c.className?.includes('drone-title')) || null;
-                if (sel === '.drone-status-pill' || sel === '.drone-status-tag') return this._children.find(c => c.className?.includes('drone-status')) || null;
-                if (sel === '.drone-target-label' || sel === '.d-val') {
-                  for (const ch of this._children) {
-                    if (ch.className?.includes('d-val') || ch.className?.includes('drone-target-label')) return ch;
-                    const found = ch.querySelector?.(sel);
-                    if (found) return found;
-                  }
-                }
-                if (sel === '.drone-card-actions') return this._children.find(c => c.className?.includes('drone-card-actions')) || null;
-                if (sel === '.btn-recall-drone') {
-                  for (const ch of this._children) {
-                    if (ch.className?.includes('btn-recall-drone')) return ch;
-                    const found = ch.querySelector?.(sel);
-                    if (found) return found;
-                  }
-                }
-                return null;
-              },
-            };
-            return node;
-          },
-        };
+        const br = getCornerDroneBoxRect(1, 1280, 820);
+        expect(br).toEqual({ x: 1054, y: 708, width: 204, height: 104, corner: 'BR' });
 
-        const messages = [];
-        try {
-          const engineer = new EngineerController({ send: (m) => messages.push(m) });
+        const tl = getCornerDroneBoxRect(2, 1280, 820);
+        expect(tl).toEqual({ x: 22, y: 8, width: 204, height: 104, corner: 'TL' });
 
-          // Initial render with drone in moving state
-          engineer.drones = [
-            { id: 1, state: 'moving', targetType: 'tile', target: { row: 5, col: 5 }, stalled: false },
-          ];
-          engineer.renderDroneCards();
-
-          const card1 = mockContainer.querySelector('.drone-card[data-drone-id="1"]');
-          expect(card1).toBeDefined();
-          const initialBtn = card1.querySelector('.btn-recall-drone');
-          expect(initialBtn).toBeDefined();
-          expect(initialBtn.textContent).toBe('RECALL');
-          expect(initialBtn.disabled).toBe(false);
-
-          // Update with drone in returning state (persisting same DOM node identity)
-          engineer.drones = [
-            { id: 1, state: 'returning', targetType: null, target: null, stalled: false },
-          ];
-          engineer.renderDroneCards();
-
-          const secondBtn = card1.querySelector('.btn-recall-drone');
-          expect(secondBtn).toBe(initialBtn); // Node identity strictly preserved!
-          expect(secondBtn.textContent).toBe('RECALLING');
-          expect(secondBtn.disabled).toBe(true);
-          expect(secondBtn.classList.contains('recalling')).toBe(true);
-
-          // Transition back to repairing state
-          engineer.drones = [
-            { id: 1, state: 'repairing', targetType: 'subsystem', target: 'weapons_laser', stalled: false },
-          ];
-          engineer.renderDroneCards();
-          expect(secondBtn.textContent).toBe('RECALL');
-          expect(secondBtn.disabled).toBe(false);
-
-          // Call recallDrone(1)
-          engineer.recallDrone(1);
-          expect(messages[messages.length - 1]).toEqual(
-            expect.objectContaining({
-              action: 'recall_drone',
-              droneId: 1,
-            })
-          );
-
-          engineer.destroy();
-        } finally {
-          globalThis.document = origDoc;
-        }
+        const tr = getCornerDroneBoxRect(3, 1280, 820);
+        expect(tr).toEqual({ x: 1054, y: 8, width: 204, height: 104, corner: 'TR' });
       });
 
-      it('verifies Phase 13 Slice 4: public/index.html includes PWR-03 boost panel and all 10 perimeter buttons with zero decorative emojis', () => {
-        const htmlPath = path.join(publicDir, 'index.html');
-        const html = fs.readFileSync(htmlPath, 'utf8');
+      it('verifies clicking RECALL rect on an active corner drone box dispatches recall_drone', () => {
+        const messages = [];
+        const engineer = new EngineerController({ send: (m) => messages.push(m) });
+        engineer.drones = [
+          { id: 1, state: 'repairing', targetType: 'subsystem', target: 'weapons_railgun', stalled: false },
+        ];
 
-        // Check grid tip mentions BOOST and 120%
-        expect(html).toContain('grid-controls-tip');
-        expect(html).toMatch(/BOOST.*120%/i);
+        // Corner 0 is at x: 22, y: 708, width: 204, height: 104
+        // RECALL button rect: btnX = box.x + 12 = 34, btnY = box.y + box.height - 30 = 782, btnW = 180, btnH = 22
+        // Click at x: 100, y: 790
+        engineer.handlePointerDown(100, 790);
+        expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+          type: 'engineer_input',
+          action: 'recall_drone',
+          actionType: 'recall_drone',
+          droneId: 1,
+        }));
 
-        // Check PWR-03 card presence
-        expect(html).toContain('id="eng-system-boost-panel"');
-        expect(html).toContain('PWR-03');
-        expect(html).toContain('SYSTEM POWER & BOOST');
-        expect(html).toContain('id="eng-system-boost-list"');
-
-        // Extract PWR-03 panel HTML for emoji inspection
-        const panelStart = html.indexOf('id="eng-system-boost-panel"');
-        const panelEnd = html.indexOf('<!-- Repair Drone Fleet Cards -->', panelStart);
-        expect(panelStart).toBeGreaterThan(0);
-        expect(panelEnd).toBeGreaterThan(panelStart);
-        const panelHtml = html.substring(panelStart, panelEnd);
-
-        // Verify zero decorative emojis in PWR-03 panel (Rule #29)
-        const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
-        expect(panelHtml).not.toMatch(emojiRegex);
-
-        // Verify all 10 perimeter subsystems are pre-populated with exact matching labels
-        for (const sys of EXTERNAL_SYSTEMS) {
-          const rowRegex = new RegExp(`class="system-boost-row"[^>]*data-subsystem="${sys.key}"`);
-          expect(html).toMatch(rowRegex);
-
-          const btnRegex = new RegExp(`class="btn-boost-system"[^>]*data-subsystem="${sys.key}"[^>]*>BOOST<\\/button>`);
-          expect(html).toMatch(btnRegex);
-
-          const expectedLabel = SUBSYSTEM_LABELS[sys.key];
-          expect(expectedLabel).toBeDefined();
-          expect(panelHtml).toContain(expectedLabel);
-        }
+        engineer.destroy();
       });
 
       it('verifies Phase 13 Slice 4: EngineerController.toggleSystemBoost sends toggle_boost action and plays sound', () => {
@@ -2650,240 +2807,40 @@ describe('Frontend Client Modules & Controllers', () => {
         engineer.destroy();
       });
 
-      it('verifies Phase 13 Slice 4: renderSystemBoostList updates rows to 120% / BOOST ON / .boosted and preserves DOM node identity', () => {
-        const origDoc = globalThis.document;
+      it('verifies pointer drag-and-drop from corner drone box onto perimeter component box dispatches assign_drone_subsystem, while dropping onto internal grid tiles does NOT dispatch assign_drone_tile', () => {
+        const messages = [];
+        const engineer = new EngineerController({ send: (m) => messages.push(m) });
+        engineer.drones = [
+          { id: 1, state: 'idle', targetType: null, target: null, stalled: false },
+        ];
 
-        function createMockNode(tag) {
-          const classes = new Set();
-          const attributes = {};
-          const node = {
-            tagName: tag.toUpperCase(),
-            type: tag === 'button' ? 'button' : '',
-            dataset: {},
-            textContent: '',
-            disabled: false,
-            style: {},
-            _children: [],
-            classList: {
-              add: (...cs) => cs.forEach(c => classes.add(c)),
-              remove: (...cs) => cs.forEach(c => classes.delete(c)),
-              contains: (c) => classes.has(c),
-            },
-            get className() { return Array.from(classes).join(' '); },
-            set className(val) {
-              classes.clear();
-              (val || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c));
-            },
-            setAttribute(name, val) {
-              attributes[name] = String(val);
-            },
-            getAttribute(name) {
-              return attributes[name] ?? null;
-            },
-            appendChild(child) {
-              this._children.push(child);
-              return child;
-            },
-            get children() {
-              return this._children;
-            },
-            querySelector(sel) {
-              if (sel.startsWith('.system-boost-row[data-subsystem="')) {
-                const key = sel.match(/data-subsystem="([^"]+)"/)?.[1];
-                return this._children.find(c => c.dataset?.subsystem === key) || null;
-              }
-              if (sel === '.sys-boost-name') {
-                for (const ch of this._children) {
-                  if (ch.className?.includes('sys-boost-name')) return ch;
-                  const found = ch.querySelector?.(sel);
-                  if (found) return found;
-                }
-              }
-              if (sel === '.sys-pwr-val') {
-                for (const ch of this._children) {
-                  if (ch.className?.includes('sys-pwr-val')) return ch;
-                  const found = ch.querySelector?.(sel);
-                  if (found) return found;
-                }
-              }
-              if (sel === '.sys-col-val') {
-                for (const ch of this._children) {
-                  if (ch.className?.includes('sys-col-val')) return ch;
-                  const found = ch.querySelector?.(sel);
-                  if (found) return found;
-                }
-              }
-              if (sel === '.btn-boost-system') {
-                for (const ch of this._children) {
-                  if (ch.className?.includes('btn-boost-system')) return ch;
-                  const found = ch.querySelector?.(sel);
-                  if (found) return found;
-                }
-              }
-              return null;
-            },
-          };
-          return node;
-        }
+        // 1. Drag from Corner 0 (BL: x=50, y=750) onto weapons_flak perimeter box (center x=350, y=61)
+        engineer.handlePointerDown(50, 750);
+        expect(engineer.draggedDrone).not.toBeNull();
+        engineer.handlePointerMove(150, 400); // drag > 8px
+        expect(engineer.draggedDrone.isDragging).toBe(true);
+        engineer.handlePointerMove(350, 61);
+        expect(engineer.hoveredSubsystemKey).toBe('weapons_flak');
+        engineer.handlePointerUp(350, 61);
 
-        const mockBoostContainer = createMockNode('div');
-        mockBoostContainer.id = 'eng-system-boost-list';
+        expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+          type: 'engineer_input',
+          action: 'assign_drone_subsystem',
+          actionType: 'assign_drone_subsystem',
+          droneId: 1,
+          subsystemKey: 'weapons_flak',
+        }));
 
-        // Pre-populate container matching public/index.html structure
-        for (const sys of EXTERNAL_SYSTEMS) {
-          const row = createMockNode('div');
-          row.className = 'system-boost-row';
-          row.dataset.subsystem = sys.key;
+        // 2. Drag onto internal grid tile (3, 4) (x=495, y=323): does NOT assign
+        messages.length = 0;
+        engineer.handlePointerDown(50, 750);
+        engineer.handlePointerMove(200, 500);
+        engineer.handlePointerMove(495, 323);
+        engineer.handlePointerUp(495, 323);
+        expect(messages.some(m => m.action === 'assign_drone_tile')).toBe(false);
+        expect(messages.some(m => m.action === 'assign_drone_subsystem')).toBe(false);
 
-          const meta = createMockNode('div');
-          meta.className = 'sys-boost-meta';
-
-          const name = createMockNode('span');
-          name.className = 'sys-boost-name';
-          name.textContent = SUBSYSTEM_LABELS[sys.key];
-
-          const readouts = createMockNode('span');
-          readouts.className = 'sys-boost-readouts';
-
-          const pwrVal = createMockNode('span');
-          pwrVal.className = 'sys-pwr-val';
-          pwrVal.textContent = 'P:73%';
-
-          const colVal = createMockNode('span');
-          colVal.className = 'sys-col-val';
-          colVal.textContent = 'C:73%';
-
-          readouts.appendChild(pwrVal);
-          readouts.appendChild(colVal);
-          meta.appendChild(name);
-          meta.appendChild(readouts);
-
-          const btn = createMockNode('button');
-          btn.className = 'btn-boost-system';
-          btn.dataset.subsystem = sys.key;
-          btn.setAttribute('aria-pressed', 'false');
-          btn.textContent = 'BOOST';
-
-          row.appendChild(meta);
-          row.appendChild(btn);
-          mockBoostContainer.appendChild(row);
-        }
-
-        globalThis.document = {
-          getElementById(id) {
-            if (id === 'eng-system-boost-list') return mockBoostContainer;
-            return null;
-          },
-          querySelectorAll(sel) {
-            return [];
-          },
-          createElement(tag) {
-            return createMockNode(tag);
-          },
-        };
-
-        try {
-          const engineer = new EngineerController({ send: () => {} });
-
-          // Capture initial button references
-          const laserRow = mockBoostContainer.querySelector('.system-boost-row[data-subsystem="weapons_laser"]');
-          expect(laserRow).toBeDefined();
-          const initialLaserBtn = laserRow.querySelector('.btn-boost-system');
-          expect(initialLaserBtn).toBeDefined();
-          expect(initialLaserBtn.textContent).toBe('BOOST');
-          expect(initialLaserBtn.getAttribute('aria-pressed')).toBe('false');
-
-          const foreRow = mockBoostContainer.querySelector('.system-boost-row[data-subsystem="shields_fore"]');
-          expect(foreRow).toBeDefined();
-          const initialForeBtn = foreRow.querySelector('.btn-boost-system');
-          expect(initialForeBtn).toBeDefined();
-
-          // 1. Tick 1: Boost weapons_laser to 120%
-          engineer.updateHUD({
-            grid: {
-              boostedSystems: ['weapons_laser'],
-            },
-            powerMap: {
-              weapons_laser: 1.2,
-              shields_fore: 8 / 11,
-              coolantMap: {
-                weapons_laser: 1.2,
-                shields_fore: 8 / 11,
-              },
-            },
-          });
-
-          // Verify laser row is boosted
-          expect(laserRow.classList.contains('boosted')).toBe(true);
-          expect(initialLaserBtn.textContent).toBe('BOOST ON');
-          expect(initialLaserBtn.getAttribute('aria-pressed')).toBe('true');
-          expect(initialLaserBtn.classList.contains('active')).toBe(true);
-
-          const laserPwr = laserRow.querySelector('.sys-pwr-val');
-          expect(laserPwr.textContent).toBe('P:120%');
-          expect(laserPwr.classList.contains('boosted')).toBe(true);
-
-          const laserCol = laserRow.querySelector('.sys-col-val');
-          expect(laserCol.textContent).toBe('C:120%');
-          expect(laserCol.classList.contains('boosted')).toBe(true);
-
-          // Verify shields_fore is nominal (unboosted 80%)
-          expect(foreRow.classList.contains('boosted')).toBe(false);
-          expect(initialForeBtn.textContent).toBe('BOOST');
-          expect(initialForeBtn.getAttribute('aria-pressed')).toBe('false');
-
-          // 2. Tick 2: Boost shields_fore as well
-          engineer.updateHUD({
-            grid: {
-              boostedSystems: ['weapons_laser', 'shields_fore'],
-            },
-            powerMap: {
-              weapons_laser: 1.2,
-              shields_fore: 1.2,
-              coolantMap: {
-                weapons_laser: 1.2,
-                shields_fore: 1.2,
-              },
-            },
-          });
-
-          // Check strict DOM node identity preservation across ticks!
-          const secondLaserBtn = laserRow.querySelector('.btn-boost-system');
-          expect(secondLaserBtn).toBe(initialLaserBtn);
-          const secondForeBtn = foreRow.querySelector('.btn-boost-system');
-          expect(secondForeBtn).toBe(initialForeBtn);
-
-          expect(foreRow.classList.contains('boosted')).toBe(true);
-          expect(initialForeBtn.textContent).toBe('BOOST ON');
-          expect(initialForeBtn.getAttribute('aria-pressed')).toBe('true');
-
-          // 3. Tick 3: Turn boost off for weapons_laser
-          engineer.updateHUD({
-            grid: {
-              boostedSystems: ['shields_fore'],
-            },
-            powerMap: {
-              weapons_laser: 8 / 11,
-              shields_fore: 1.2,
-              coolantMap: {
-                weapons_laser: 8 / 11,
-                shields_fore: 1.2,
-              },
-            },
-          });
-
-          const thirdLaserBtn = laserRow.querySelector('.btn-boost-system');
-          expect(thirdLaserBtn).toBe(initialLaserBtn);
-          expect(initialLaserBtn.textContent).toBe('BOOST');
-          expect(initialLaserBtn.getAttribute('aria-pressed')).toBe('false');
-          expect(laserRow.classList.contains('boosted')).toBe(false);
-          expect(laserPwr.textContent).toBe('P:73%');
-          expect(laserPwr.classList.contains('nominal')).toBe(true);
-
-          engineer.destroy();
-        } finally {
-          globalThis.document = origDoc;
-        }
+        engineer.destroy();
       });
 
       it('verifies Phase 13 Slice 4: drawPerimeterSystems renders boosted 1.20 values and amber indicators cleanly without throwing', () => {
@@ -2896,15 +2853,22 @@ describe('Frontend Client Modules & Controllers', () => {
           textAlign: '',
           textBaseline: '',
           lineWidth: 1,
+          shadowColor: '',
+          shadowBlur: 0,
+          globalAlpha: 1,
           get fillStyle() { return fillStyles[fillStyles.length - 1] || ''; },
           set fillStyle(val) { fillStyles.push(val); },
           get strokeStyle() { return strokeStyles[strokeStyles.length - 1] || ''; },
           set strokeStyle(val) { strokeStyles.push(val); },
+          save: vi.fn(),
+          restore: vi.fn(),
           fillRect: vi.fn(),
           strokeRect: vi.fn(),
           beginPath: vi.fn(),
           moveTo: vi.fn(),
           lineTo: vi.fn(),
+          arc: vi.fn(),
+          fill: vi.fn(),
           stroke: vi.fn(),
           fillText: vi.fn((text, x, y) => {
             textCalls.push({ text, x, y });
@@ -2918,36 +2882,34 @@ describe('Frontend Client Modules & Controllers', () => {
         engineer.powerMap = {
           weapons_laser: 1.2,
           shields_fore: 1.2,
-          sas_computer: 0,
+          weapons_flak: 0,
+          powerSides: { weapons_laser: 2, shields_fore: 2, weapons_flak: 0 },
+          coolantSides: { weapons_laser: 1, shields_fore: 1, weapons_flak: 0 },
           coolantMap: {
             weapons_laser: 1.2,
             shields_fore: 1.2,
-            sas_computer: 0,
+            weapons_flak: 0,
           },
         };
 
         expect(() => engineer.drawPerimeterSystems(mockCtx)).not.toThrow();
 
-        // Check BOOST text tag rendered
+        // Check BOOST text tag rendered for boosted systems with 2+ sides
         const boostTags = textCalls.filter(c => c.text === 'BOOST');
         expect(boostTags.length).toBe(2);
 
-        // Check 120% power and coolant text rendered
-        const pwr120 = textCalls.filter(c => c.text === 'PWR 120%');
-        expect(pwr120.length).toBe(2);
-
-        const col120 = textCalls.filter(c => c.text === 'COL 120%');
-        expect(col120.length).toBe(2);
+        // Check 120% power text rendered
+        const pct120 = textCalls.filter(c => c.text === '120%');
+        expect(pct120.length).toBeGreaterThanOrEqual(2);
 
         // Check amber overcharge colors used
         expect(fillStyles).toContain('#f59e0b');
-        expect(fillStyles).toContain('#fbbf24');
         expect(strokeStyles).toContain('#f59e0b');
 
         engineer.destroy();
       });
 
-      it('verifies Phase 13 Slice 4: WeaponsController.updateGunnerView scales stabilizer efficiency up to 1.2 when sas_computer is boosted', () => {
+      it('verifies WeaponsController.updateGunnerView scales stabilizer efficiency via stabilizerPower and defaults omitted stabilizerPower to nominal 1.0', () => {
         const weapons = new WeaponsController({ send: () => {} });
 
         // Nominal 1.0 power
@@ -2971,14 +2933,14 @@ describe('Frontend Client Modules & Controllers', () => {
         // Boosted recentering should damp down closer to 0 than nominal
         expect(boostedPerturbation).toBeLessThan(nominalPerturbation);
 
-        // Also test fallback to ship.powerMap.sas_computer
+        // Omitting stabilizerPower defaults SAS/stabilizer to nominal 1.0 regardless of weapons_flak power
         weapons.viewPerturbation = 1.0;
         weapons.updateGunnerView(0.05, {
           omega: 0,
           rollOmega: 0,
-          powerMap: { sas_computer: 1.2 },
+          powerMap: { weapons_flak: 0 },
         });
-        expect(weapons.viewPerturbation).toBeCloseTo(boostedPerturbation, 4);
+        expect(weapons.viewPerturbation).toBeCloseTo(nominalPerturbation, 4);
 
         weapons.destroy();
       });
@@ -3021,8 +2983,7 @@ describe('Express Server Static Asset Delivery', () => {
     const res = await fetchGet(serverPort, '/');
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('BROADSIDE HYPERION');
-    expect(res.body).toContain('width="760" height="760"');
-    expect(res.body).toContain('id="eng-coolant-share"');
+    expect(res.body).toContain('width="1280" height="820"');
     expect(res.body).toContain('CAPACITOR BATTERIES (+2.0 POOL SURGE)');
   });
 
@@ -3043,13 +3004,18 @@ describe('Express Server Static Asset Delivery', () => {
     expect(res.statusCode).toBe(200);
     const data = JSON.parse(res.body);
     expect(Array.isArray(data.tracks)).toBe(true);
-    expect(data.tracks.length).toBe(4);
-    expect(data.tracks).toEqual([
+    // Must list exactly the audio files in public/music (sorted), so adding a track needs no test change
+    const expectedTracks = fs.readdirSync(path.join(publicDir, 'music'))
+      .filter(f => /\.(mp3|ogg|wav|m4a|webm)$/i.test(f))
+      .sort((a, b) => a.localeCompare(b))
+      .map(f => '/music/' + encodeURIComponent(f));
+    expect(data.tracks).toEqual(expectedTracks);
+    expect(data.tracks).toEqual(expect.arrayContaining([
       '/music/Deep%20Space%20Fanfare%202.mp3',
       '/music/Deep%20Space%20Fanfare.mp3',
       '/music/Deep%20Space%20Ostinato.mp3',
       '/music/Deep%20Space%20Pulse.mp3',
-    ]);
+    ]));
     for (const trackUrl of data.tracks) {
       const trackRes = await fetchGet(serverPort, trackUrl);
       expect(trackRes.statusCode).toBe(200);
@@ -3099,7 +3065,8 @@ describe('Express Server Static Asset Delivery', () => {
       const res = await fetchGet(serverPort, '/css/style.css');
       expect(res.statusCode).toBe(200);
       expect(res.body).toContain('#engineer-grid-canvas');
-      expect(res.body).toContain('aspect-ratio: 1 / 1');
+      expect(res.body).toContain('aspect-ratio: 1280 / 820');
+      expect(res.body).toContain('body.engineer-mode:not(.replay-mode) #space-canvas');
     }
   });
 
@@ -3429,7 +3396,30 @@ describe('Express Server Static Asset Delivery', () => {
         };
         client.handleSnapshot(drawSnapshot);
         expect(overlay.classList.contains('outcome-draw')).toBe(true);
-        expect(mockElements['battle-outcome-title'].textContent).toBe('Draw');
+        expect(mockElements['battle-outcome-title'].textContent).toBe('Tie');
+
+        // 3b. Mutual destruction reports winner 'tie': neither team is victorious nor destroyed
+        const tieSnapshot = {
+          state: 'gameover',
+          winner: 'tie',
+          replayActive: false,
+          replayComplete: true,
+        };
+        client.team = 'alpha';
+        client.handleSnapshot(tieSnapshot);
+        expect(overlay.classList.contains('hidden')).toBe(false);
+        expect(overlay.classList.contains('outcome-draw')).toBe(true);
+        expect(overlay.classList.contains('outcome-victorious')).toBe(false);
+        expect(overlay.classList.contains('outcome-destroyed')).toBe(false);
+        expect(mockElements['battle-outcome-title'].textContent).toBe('Tie');
+        expect(mockElements['battle-outcome-subtitle'].textContent).toBe('MUTUAL DESTRUCTION — NO COMBAT SURVIVORS');
+
+        client.team = 'omega';
+        client.handleSnapshot(tieSnapshot);
+        expect(overlay.classList.contains('outcome-draw')).toBe(true);
+        expect(overlay.classList.contains('outcome-destroyed')).toBe(false);
+        expect(mockElements['battle-outcome-title'].textContent).toBe('Tie');
+        client.team = 'alpha';
 
         // 4. Returning to 'playing' hides outcome overlay and replay banner
         client.handleSnapshot({ state: 'playing', replayActive: false });
@@ -3603,6 +3593,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         laserHealth: 60,
         railgunHealth: 85,
         railgunJammed: true,
+        flakHealth: 0,
         stabilizerHealth: 0,
         stabilizerPowered: false,
         torpedoOverheated: true,
@@ -3628,10 +3619,11 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
     expect(byLabel['REACTOR']).toMatchObject({ status: 'offline', text: 'OFFLINE' });
     expect(byLabel['MAIN DRIVE']).toMatchObject({ status: 'offline', text: 'OVERHEATED 40%' });
     expect(byLabel['RCS THRUSTERS']).toMatchObject({ status: 'offline', text: '1/4 DOWN' });
-    expect(byLabel['PULSE LASERS']).toMatchObject({ status: 'offline', text: 'UNPOWERED 60%' });
-    expect(byLabel['RAILGUN']).toMatchObject({ status: 'offline', text: 'JAMMED 85%' });
+    // Dreadnought enemy: laser and railgun rows are named LASER TURRETS and MAIN GUN (WI-8)
+    expect(byLabel['LASER TURRETS']).toMatchObject({ status: 'offline', text: 'UNPOWERED 60%' });
+    expect(byLabel['MAIN GUN']).toMatchObject({ status: 'offline', text: 'JAMMED 85%' });
     expect(byLabel['TORPEDO TUBE']).toMatchObject({ status: 'warning', text: 'OVERHEATED' });
-    expect(byLabel['SAS / VIEW STAB']).toMatchObject({ status: 'offline', text: 'OFFLINE' });
+    expect(byLabel['FLAK CANNONS']).toMatchObject({ status: 'offline', text: 'OFFLINE' });
     expect(byLabel['AFT SHIELD']).toMatchObject({ status: 'offline', text: 'COLLAPSED' });
     expect(byLabel['STARBOARD SHIELD']).toMatchObject({ status: 'offline', text: 'UNPOWERED' });
     expect(byLabel['SHIELD EMITTERS']).toMatchObject({ status: 'warning', text: 'OVERHEATED' });
@@ -3756,29 +3748,28 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(deltaAt4x).toBeCloseTo(deltaAt1x / 4, 4);
       weapons.lookKeys.KeyD = false;
 
-      // 2. Two-finger pinch cancels accidental 1-finger railgun charge WITHOUT discharging railgun
+      // 2. Two-finger pinch cancels 1-finger touch state cleanly without firing weapons, and scales zoom
       weapons.setZoom(1.0);
       sent.length = 0;
 
       // Finger 1 lands briefly before Finger 2
       handlers['canvas:touchstart']({
-        touches: [{ clientX: 400, clientY: 360 }],
+        touches: [{ clientX: 400, clientY: 360, identifier: 1 }],
         preventDefault: vi.fn(),
       });
-      expect(weapons.railgunPointerCharging).toBe(true);
-      expect(sent.some((m) => m.startRailgunCharge === true)).toBe(true);
+      expect(weapons._touchState).toBeTruthy();
 
-      // Finger 2 lands -> starts 100px pinch, cancels railgun charge without releaseRailgun
+      // Finger 2 lands -> starts 100px pinch, clears _touchState with zero accidental shots
       handlers['canvas:touchstart']({
         touches: [
-          { clientX: 400, clientY: 360 },
-          { clientX: 500, clientY: 360 },
+          { clientX: 400, clientY: 360, identifier: 1 },
+          { clientX: 500, clientY: 360, identifier: 2 },
         ],
         preventDefault: vi.fn(),
       });
       expect(weapons.isPinchZooming).toBe(true);
-      expect(weapons.railgunPointerCharging).toBe(false);
-      expect(sent.some((m) => m.releaseRailgun === true)).toBe(false);
+      expect(weapons._touchState).toBeNull();
+      expect(sent).toHaveLength(0);
 
       // Spread fingers to 250px -> 2.5x zoom
       handlers['canvas:touchmove']({
@@ -3800,7 +3791,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       });
       expect(weapons.weaponsZoom).toBeCloseTo(1.0, 2);
 
-      // Lift 1st finger, then 2nd finger -> stays safe with zero accidental railgun release
+      // Lift 1st finger, then 2nd finger -> stays safe with zero accidental firing
       handlers['win:touchend']({
         touches: [{ clientX: 400, clientY: 360 }],
         preventDefault: vi.fn(),
@@ -3812,25 +3803,27 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         preventDefault: vi.fn(),
       });
       expect(weapons.isPinchZooming).toBe(false);
-      expect(sent.some((m) => m.releaseRailgun === true)).toBe(false);
+      expect(sent).toHaveLength(0);
 
-      // 3. Laser 1-finger interrupted by pinch stops laser without leaving firing stuck on
-      weapons.selectWeapon('laser');
-      sent.length = 0;
+      // 3. 1-finger drag >= 10px pans gunner view instead of firing or tapping
+      weapons.desiredLookOffset = 0;
       handlers['canvas:touchstart']({
-        touches: [{ clientX: 400, clientY: 360 }],
+        touches: [{ clientX: 400, clientY: 360, identifier: 3 }],
         preventDefault: vi.fn(),
       });
-      expect(weapons.isPointerFiring).toBe(true);
-      handlers['canvas:touchstart']({
-        touches: [
-          { clientX: 400, clientY: 360 },
-          { clientX: 500, clientY: 360 },
-        ],
+      handlers['canvas:touchmove']({
+        touches: [{ clientX: 480, clientY: 340, identifier: 3 }],
         preventDefault: vi.fn(),
       });
-      expect(weapons.isPointerFiring).toBe(false);
-      expect(sent.some((m) => m.fireLaser === false)).toBe(true);
+      expect(weapons._touchState.dragged).toBe(true);
+      expect(weapons.desiredLookOffset).not.toBe(0);
+      handlers['win:touchend']({
+        touches: [],
+        changedTouches: [{ clientX: 480, clientY: 340, identifier: 3 }],
+        preventDefault: vi.fn(),
+      });
+      expect(weapons._touchState).toBeNull();
+      expect(sent).toHaveLength(0);
 
       weapons.destroy();
     } finally {
@@ -3938,7 +3931,8 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         })
       );
 
-      // Frame 3: Engineer live -> cameraMode: 'engineer_pov' (subject to Stage-0 external view blackout)
+      // Frame 3: Engineer live -> 3D scene render is skipped to optimize 60FPS dedicated canvas
+      mockRender.mockClear();
       client.station = 'engineer';
       client.currentSnapshot = {
         state: 'playing',
@@ -3956,10 +3950,31 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       };
       const cb3 = rafQueue.shift();
       cb3(48);
+      expect(mockRender).not.toHaveBeenCalled();
+
+      // Frame 4: Engineer during replay -> renders with bsg_replay
+      client.currentSnapshot = {
+        state: 'gameover',
+        replayActive: true,
+        replayProgress: 0.8,
+        replayFrame: {
+          frameIndex: 5,
+          tick: 200,
+          ships: {
+            alpha: { team: 'alpha', pos: { x: 0, y: 0, z: 0 } },
+            omega: { team: 'omega', pos: { x: 500, y: 0, z: 0 } },
+          },
+          events: [],
+          destroyedAsteroidIds: [],
+        },
+        sector: { asteroids: [] },
+      };
+      const cb4 = rafQueue.shift();
+      cb4(64);
       expect(mockRender).toHaveBeenLastCalledWith(
-        client.currentSnapshot,
+        expect.any(Object),
         expect.objectContaining({
-          cameraMode: 'engineer_pov',
+          cameraMode: 'bsg_replay',
         })
       );
 
@@ -4002,21 +4017,11 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(turnBurnIdx).toBeGreaterThan(0);
       expect(hyperBtnIdx).toBeGreaterThan(turnBurnIdx);
 
-      // 4. Engineer Station initial counts and 11th subsystem
-      expect(html).toContain('id="eng-connected-count"');
-      expect(html).toContain('P:11/11 · C:11/11');
-      expect(html).toContain('id="eng-power-per-node"');
-      expect(html).toContain('id="eng-coolant-share"');
-      expect(html).toContain('73%');
-
-      // System boost row for hyperspace
-      expect(html).toMatch(/class="system-boost-row"[^>]*data-subsystem="hyperspace"/);
-      expect(html).toMatch(/class="btn-boost-system"[^>]*data-subsystem="hyperspace"/);
-      expect(html).toContain('HYPERSPACE');
-
-      // Hardware repair target button for hyperspace inside #eng-repair-targets
-      expect(html).toContain('id="eng-repair-targets"');
-      expect(html).toMatch(/class="btn-repair-target"[^>]*data-subsystem="hyperspace"[^>]*>HYPER<\/button>/);
+      // 4. Engineer Station 14x10 matrix canvas and cooling pill
+      expect(html).toContain('id="engineer-grid-canvas"');
+      expect(html).toContain('width="1280" height="820"');
+      expect(html).toContain('id="eng-reactor-cooling"');
+      expect(html).toContain('COOLED');
 
       // Verify zero decorative emojis in index.html (Rule #29)
       const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
@@ -4059,7 +4064,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(css).not.toMatch(emojiRegex);
     });
 
-    it('verifies EngineerController EXTERNAL_SYSTEMS includes hyperspace with East anchor and renders 11 rows cleanly', () => {
+    it('verifies EngineerController EXTERNAL_SYSTEMS includes hyperspace with East anchor and bounding box calculation', () => {
       // 1. Check EXTERNAL_SYSTEMS definition
       expect(EXTERNAL_SYSTEMS).toHaveLength(11);
 
@@ -4070,8 +4075,8 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         label: 'HYPERSPACE',
         short: 'HYPER',
         side: 'E',
-        cells: [[1, 9], [2, 9]],
-        droneAnchor: { row: 1.5, col: 9 },
+        cells: [[1, 13], [2, 13]],
+        droneAnchor: { row: 1.5, col: 13 },
       });
 
       // Verify hyperspace is situated right before shields_starboard
@@ -4083,52 +4088,22 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(SUBSYSTEM_LABELS.hyperspace).toBe('HYPERSPACE DRIVE');
 
       // 3. Check perimeter box bounding rectangle for hyperspace
-      const box = getPerimeterBoxRect(hyperSys, 100, 100, 56, 84);
+      const box = getPerimeterBoxRect(hyperSys);
       expect(box).toEqual({
-        x: 100 + 10 * 56, // 660
-        y: 100 + 1 * 56,  // 156
-        width: 84,
-        height: 112,
+        x: 234 + 14 * 58 + 8, // 1054
+        y: 120 + 2.0 * 58 - 58, // 178
+        width: 204,
+        height: 116,
       });
 
-      // 4. Test EngineerController repair target badge update for hyperspace
-      const origDoc = globalThis.document;
-      const hyperRepairBtn = {
-        dataset: { subsystem: 'hyperspace' },
-        querySelector: vi.fn(),
-        appendChild: vi.fn(),
+      // 4. Check getComponentHealth calculates hyperspace health cleanly
+      const controller = new EngineerController({ send: () => {} });
+      controller.ship = {
+        hyperspace: { health: 45 },
       };
-      const badgeEl = { className: '', textContent: '' };
-      hyperRepairBtn.querySelector.mockReturnValue(badgeEl);
-
-      globalThis.document = {
-        getElementById: () => null,
-        querySelectorAll: (sel) => sel === '.btn-repair-target' ? [hyperRepairBtn] : [],
-      };
-
-      try {
-        const engineer = new EngineerController({ send: () => {} });
-        engineer.updateHUD({
-          grid: { tiles: [] },
-          drones: [],
-          powerMap: {
-            powerConnectedCount: 11,
-            coolantConnectedCount: 11,
-            reactorOnline: true,
-          },
-          hyperspace: { health: 45 },
-          ship: {
-            hyperspace: { health: 45 },
-          },
-        });
-
-        expect(badgeEl.textContent).toBe('45%');
-        expect(badgeEl.className).toBe('health-badge warning');
-
-        engineer.destroy();
-      } finally {
-        globalThis.document = origDoc;
-      }
+      const health = controller.getComponentHealth('hyperspace');
+      expect(health).toBe(45);
+      controller.destroy();
     });
   });
 
@@ -5167,7 +5142,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
           hullHp: 1000,
           destroyed: false,
           weaponsOnline: true,
-          powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1 },
+          powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1, weapons_flak: 1, coolantMap: { weapons_flak: 1 } },
           weapons: {
             laserHardware: { health: 100 },
             railgunHardware: { health: 100 },
@@ -5260,7 +5235,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
         const baseShip = {
           weaponsOnline: true,
-          powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1 },
+          powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1, weapons_flak: 1, coolantMap: { weapons_flak: 1 } },
           weapons: {
             laserHardware: { health: 100 },
             railgunHardware: { health: 100 },
@@ -5313,6 +5288,10 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
         // 5. Flak guards
         expect(weapons.canFireFlak(baseShip)).toBe(true);
+        expect(weapons.canFireFlak({ ...baseShip, powerMap: { ...baseShip.powerMap, weapons_flak: 0 } })).toBe(false);
+        expect(weapons.canFireFlak({ ...baseShip, powerMap: { ...baseShip.powerMap, coolantMap: { weapons_flak: 0 } } })).toBe(false);
+        expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakOnline: false } })).toBe(false);
+        expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakHealth: 0 } })).toBe(false);
         expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakHardware: { health: 0 } } })).toBe(false);
         expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakCooldown: 1.5 } })).toBe(false);
 
@@ -5393,7 +5372,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         expect(weapons2.isChargingRailgun).toBe(false);
         expect(soundSpy.stopRailgunCharge).toHaveBeenCalledWith(true);
 
-        // 7. Suppresses repeated inputs across ShiftLeft, ShiftRight, Space, KeyT, KeyF on live controller
+        // 7. Suppresses repeated inputs across ShiftLeft, ShiftRight, Space, KeyT, KeyX, KeyF, KeyE on live controller
         weapons2.latestSnapshot = { state: 'playing', replayActive: false };
         weapons2._lastShip = {
           weaponsOnline: true,
@@ -5424,22 +5403,30 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         const laserSpy = vi.spyOn(weapons2, 'setLaserFiring');
         const torpSpy = vi.spyOn(weapons2, 'launchTorpedo');
         const flakSpy = vi.spyOn(weapons2, 'fireFlak');
+        const recenterSpy = vi.spyOn(weapons2, 'recenterView');
+        const faceSpy = vi.spyOn(weapons2, 'toggleFaceEnemy');
 
         weapons2.handleKeyDown({ code: 'ShiftLeft', repeat: true, preventDefault: vi.fn() });
         weapons2.handleKeyDown({ code: 'ShiftRight', repeat: true, preventDefault: vi.fn() });
         weapons2.handleKeyDown({ code: 'Space', repeat: true, preventDefault: vi.fn() });
         weapons2.handleKeyDown({ code: 'KeyT', repeat: true, preventDefault: vi.fn() });
+        weapons2.handleKeyDown({ code: 'KeyX', repeat: true, preventDefault: vi.fn() });
         weapons2.handleKeyDown({ code: 'KeyF', repeat: true, preventDefault: vi.fn() });
+        weapons2.handleKeyDown({ code: 'KeyE', repeat: true, preventDefault: vi.fn() });
 
         expect(soundSpy.playRailgunCharge).not.toHaveBeenCalled();
         expect(laserSpy).not.toHaveBeenCalled();
         expect(torpSpy).not.toHaveBeenCalled();
         expect(flakSpy).not.toHaveBeenCalled();
+        expect(recenterSpy).not.toHaveBeenCalled();
+        expect(faceSpy).not.toHaveBeenCalled();
         expect(messages.length).toBe(0);
 
         laserSpy.mockRestore();
         torpSpy.mockRestore();
         flakSpy.mockRestore();
+        recenterSpy.mockRestore();
+        faceSpy.mockRestore();
 
         weapons2.destroy();
       });
@@ -5756,6 +5743,901 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         }
         eng.destroy();
       });
+    });
+  });
+
+  describe('Phase 23 Slice 3: Reactor Cooling Lost & 10-Second Meltdown Client UI/Audio', () => {
+    it('verifies public/index.html & public/css/style.css markup, status rows, and zero emojis', () => {
+      const htmlPath = path.join(publicDir, 'index.html');
+      const html = fs.readFileSync(htmlPath, 'utf8');
+
+      // 1. #reactor-meltdown-border fixed overlay inside <body>
+      expect(html).toContain('id="reactor-meltdown-border"');
+      expect(html).toContain('class="reactor-meltdown-border hidden"');
+
+      // 2. #reactor-meltdown-banner inside #top-hud-bar .hud-center
+      expect(html).toContain('id="reactor-meltdown-banner"');
+      expect(html).toContain('class="alert-banner meltdown-banner hidden"');
+      expect(html).toContain('id="reactor-meltdown-banner-text"');
+      expect(html).toContain('REACTOR COOLING LOST — MELTDOWN IN 10.0s');
+
+      // 3. #eng-reactor-cooling status row inside PWR-02
+      expect(html).toContain('id="eng-reactor-cooling"');
+      expect(html).toContain('REACTOR COOLING:');
+      expect(html).toContain('COOLED');
+
+      // Verify zero decorative emojis in index.html (Rule #29)
+      const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
+      expect(html).not.toMatch(emojiRegex);
+
+      const cssPath = path.join(publicDir, 'css', 'style.css');
+      const css = fs.readFileSync(cssPath, 'utf8');
+
+      // 4. CSS selectors and properties
+      expect(css).toContain('.reactor-meltdown-border');
+      expect(css).toContain('--meltdown-pulse');
+      expect(css).toContain('.meltdown-banner');
+      expect(css).toContain('.reactor-cooling-ok');
+      expect(css).toContain('.reactor-cooling-warn');
+      expect(css).toContain('.reactor-cooling-danger');
+
+      // Verify zero decorative emojis in style.css
+      expect(css).not.toMatch(emojiRegex);
+    });
+
+    it('verifies SoundSynth playReactorClaxxon, stopReactorClaxxon, and stopAllLoops lifecycle', () => {
+      const sound = new SoundSynth();
+
+      // Headless / null-safe execution
+      expect(sound.playReactorClaxxon()).toBe(false);
+      expect(sound.stopReactorClaxxon()).toBe(false);
+      expect(() => sound.stopAllLoops()).not.toThrow();
+
+      // With mock AudioContext
+      const mockAudioNodes = [];
+      const createParam = () => ({
+        value: 0,
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+        linearRampToValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn(),
+      });
+
+      const mockCtx = {
+        currentTime: 2.5,
+        sampleRate: 44100,
+        createOscillator: () => {
+          const osc = {
+            type: 'sine',
+            frequency: createParam(),
+            connect: vi.fn(),
+            disconnect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+          };
+          mockAudioNodes.push(osc);
+          return osc;
+        },
+        createGain: () => {
+          const gain = {
+            gain: createParam(),
+            connect: vi.fn(),
+            disconnect: vi.fn(),
+          };
+          mockAudioNodes.push(gain);
+          return gain;
+        },
+        destination: {},
+      };
+
+      sound.ctx = mockCtx;
+
+      // When muted, does not play
+      sound.muted = true;
+      expect(sound.playReactorClaxxon()).toBe(false);
+      sound.muted = false;
+
+      // Play claxxon
+      const played = sound.playReactorClaxxon();
+      expect(played).toBe(true);
+      expect(sound.reactorClaxxonNodes).not.toBeNull();
+      expect(mockAudioNodes.length).toBeGreaterThanOrEqual(3); // 2 oscs + 1 gain
+
+      const firstHandle = sound.reactorClaxxonNodes;
+      expect(firstHandle.osc1.start).toHaveBeenCalled();
+      expect(firstHandle.osc2.start).toHaveBeenCalled();
+
+      // Calling playReactorClaxxon again stops previous nodes and replaces handle
+      const playedSecond = sound.playReactorClaxxon();
+      expect(playedSecond).toBe(true);
+      expect(sound.reactorClaxxonNodes).not.toBe(firstHandle);
+
+      // stopAllLoops stops claxxon
+      sound.stopAllLoops();
+      expect(sound.reactorClaxxonNodes).toBeNull();
+    });
+
+    it('verifies resolveClaxxonStation hierarchy (helm -> weapons -> engineer) and fallback', () => {
+      expect(MELTDOWN_PULSE_PERIOD_SEC).toBe(1.0);
+
+      // Helm priority
+      const crewAll = [
+        { id: 'p1', team: 'alpha', station: 'weapons' },
+        { id: 'p2', team: 'alpha', station: 'helm' },
+        { id: 'p3', team: 'alpha', station: 'engineer' },
+      ];
+      expect(resolveClaxxonStation(crewAll, 'alpha')).toBe('helm');
+
+      // Weapons priority when helm unmanned
+      const crewNoHelm = [
+        { id: 'p1', team: 'alpha', station: 'weapons' },
+        { id: 'p3', team: 'alpha', station: 'engineer' },
+      ];
+      expect(resolveClaxxonStation(crewNoHelm, 'alpha')).toBe('weapons');
+
+      // Engineer when only engineer is manned
+      const crewEngineerOnly = [
+        { id: 'p3', team: 'alpha', station: 'engineer' },
+      ];
+      expect(resolveClaxxonStation(crewEngineerOnly, 'alpha')).toBe('engineer');
+
+      // Spectators and other teams ignored
+      const otherTeamOnly = [
+        { id: 'p4', team: 'omega', station: 'helm' },
+        { id: 'p5', team: 'alpha', station: 'helm', isSpectator: true },
+      ];
+      expect(resolveClaxxonStation(otherTeamOnly, 'alpha')).toBeNull();
+      expect(resolveClaxxonStation(otherTeamOnly, 'alpha', 'weapons')).toBe('weapons');
+
+      // Invalid / empty list
+      expect(resolveClaxxonStation([], 'alpha')).toBeNull();
+      expect(resolveClaxxonStation(null, 'alpha', 'helm')).toBe('helm');
+    });
+
+    it('verifies BroadsideClient displays red border/banner to all stations, but routes claxxon audio exclusively to designated station', () => {
+      const origDoc = globalThis.document;
+      const elements = {};
+
+      const createMockEl = (id) => {
+        const classSet = new Set(['hidden']);
+        const styleMap = new Map();
+        return {
+          id,
+          classList: {
+            add: (c) => classSet.add(c),
+            remove: (c) => classSet.delete(c),
+            contains: (c) => classSet.has(c),
+          },
+          style: {
+            setProperty: (prop, val) => styleMap.set(prop, String(val)),
+            getPropertyValue: (prop) => styleMap.get(prop) || '',
+          },
+          textContent: '',
+        };
+      };
+
+      try {
+        globalThis.document = {
+          getElementById: (id) => {
+            if (!elements[id]) {
+              elements[id] = createMockEl(id);
+            }
+            return elements[id];
+          },
+          querySelectorAll: () => [],
+        };
+
+        const soundSpyHelm = { playReactorClaxxon: vi.fn(), stopReactorClaxxon: vi.fn(), stopAllLoops: vi.fn() };
+        const soundSpyWpn = { playReactorClaxxon: vi.fn(), stopReactorClaxxon: vi.fn(), stopAllLoops: vi.fn() };
+        const soundSpyEng = { playReactorClaxxon: vi.fn(), stopReactorClaxxon: vi.fn(), stopAllLoops: vi.fn() };
+
+        const clientHelm = new BroadsideClient({ autoStartLoop: false });
+        clientHelm.sound = soundSpyHelm;
+        clientHelm.team = 'alpha';
+        clientHelm.station = 'helm';
+
+        const clientWpn = new BroadsideClient({ autoStartLoop: false });
+        clientWpn.sound = soundSpyWpn;
+        clientWpn.team = 'alpha';
+        clientWpn.station = 'weapons';
+
+        const clientEng = new BroadsideClient({ autoStartLoop: false });
+        clientEng.sound = soundSpyEng;
+        clientEng.team = 'alpha';
+        clientEng.station = 'engineer';
+
+        const dangerSnapshot = {
+          state: 'playing',
+          replayActive: false,
+          players: [
+            { id: 'u1', team: 'alpha', station: 'helm' },
+            { id: 'u2', team: 'alpha', station: 'weapons' },
+            { id: 'u3', team: 'alpha', station: 'engineer' },
+          ],
+          ships: {
+            alpha: {
+              id: 'alpha',
+              hullHp: 900,
+              destroyed: false,
+              claxxonStation: 'helm',
+              reactorMeltdown: {
+                inDanger: true,
+                timer: 2.3,
+                remaining: 7.7,
+              },
+            },
+            omega: { id: 'omega', hullHp: 1000, destroyed: false },
+          },
+        };
+
+        // 1. All stations on team Alpha see border & banner
+        clientHelm.updateReactorMeltdownUI(dangerSnapshot, 1000);
+        const borderEl = elements['reactor-meltdown-border'];
+        const bannerEl = elements['reactor-meltdown-banner'];
+        const bannerTextEl = elements['reactor-meltdown-banner-text'];
+
+        expect(borderEl.classList.contains('hidden')).toBe(false);
+        expect(borderEl.classList.contains('active')).toBe(true);
+        expect(bannerEl.classList.contains('hidden')).toBe(false);
+        expect(bannerEl.classList.contains('active')).toBe(true);
+        expect(bannerTextEl.textContent).toBe('REACTOR COOLING LOST — MELTDOWN IN 7.7s');
+        expect(borderEl.style.getPropertyValue('--meltdown-pulse')).toBe('1.000');
+
+        // Helm was manned -> clientHelm plays claxxon
+        expect(soundSpyHelm.playReactorClaxxon).toHaveBeenCalledTimes(1);
+
+        // Weapons and Engineer clients run updateReactorMeltdownUI
+        clientWpn.updateReactorMeltdownUI(dangerSnapshot, 1000);
+        clientEng.updateReactorMeltdownUI(dangerSnapshot, 1000);
+
+        // Neither weapons nor engineer should play claxxon when helm is manned
+        expect(soundSpyWpn.playReactorClaxxon).not.toHaveBeenCalled();
+        expect(soundSpyEng.playReactorClaxxon).not.toHaveBeenCalled();
+        expect(soundSpyWpn.stopReactorClaxxon).toHaveBeenCalled();
+        expect(soundSpyEng.stopReactorClaxxon).toHaveBeenCalled();
+
+        // 2. Pulse modulation across RAF animation loop
+        clientHelm.updateReactorMeltdownPulse(1250); // +0.25s elapsed (phase = 0.25)
+        const pulseVal = parseFloat(borderEl.style.getPropertyValue('--meltdown-pulse'));
+        expect(pulseVal).toBeGreaterThan(0.3);
+        expect(pulseVal).toBeLessThan(1.0);
+
+        // 3. Helm unmanned -> Weapons becomes claxxon owner
+        soundSpyHelm.playReactorClaxxon.mockClear();
+        soundSpyWpn.playReactorClaxxon.mockClear();
+        soundSpyEng.playReactorClaxxon.mockClear();
+
+        const dangerSnapshotNoHelm = {
+          ...dangerSnapshot,
+          players: [
+            { id: 'u2', team: 'alpha', station: 'weapons' },
+            { id: 'u3', team: 'alpha', station: 'engineer' },
+          ],
+          ships: {
+            ...dangerSnapshot.ships,
+            alpha: {
+              ...dangerSnapshot.ships.alpha,
+              claxxonStation: 'weapons',
+              reactorMeltdown: {
+                inDanger: true,
+                timer: 3.1, // Next beat
+                remaining: 6.9,
+              },
+            },
+          },
+        };
+
+        clientWpn.updateReactorMeltdownUI(dangerSnapshotNoHelm, 2000);
+        expect(soundSpyWpn.playReactorClaxxon).toHaveBeenCalledTimes(1);
+
+        clientEng.updateReactorMeltdownUI(dangerSnapshotNoHelm, 2000);
+        expect(soundSpyEng.playReactorClaxxon).not.toHaveBeenCalled();
+
+        // 4. Coolant restored (inDanger: false) -> UI hidden and claxxon stopped
+        const safeSnapshot = {
+          ...dangerSnapshot,
+          ships: {
+            ...dangerSnapshot.ships,
+            alpha: {
+              ...dangerSnapshot.ships.alpha,
+              reactorMeltdown: {
+                inDanger: false,
+                timer: 0,
+                remaining: 10.0,
+              },
+            },
+          },
+        };
+
+        clientHelm.updateReactorMeltdownUI(safeSnapshot);
+        expect(borderEl.classList.contains('hidden')).toBe(true);
+        expect(bannerEl.classList.contains('hidden')).toBe(true);
+        expect(borderEl.style.getPropertyValue('--meltdown-pulse')).toBe('0');
+        expect(soundSpyHelm.stopReactorClaxxon).toHaveBeenCalled();
+
+        // 5. Destruction or replay halts meltdown alerts
+        clientHelm.updateReactorMeltdownUI(dangerSnapshot, 3000);
+        expect(borderEl.classList.contains('hidden')).toBe(false);
+
+        const destroyedSnapshot = {
+          ...dangerSnapshot,
+          ships: {
+            ...dangerSnapshot.ships,
+            alpha: { ...dangerSnapshot.ships.alpha, destroyed: true, hullHp: 0 },
+          },
+        };
+        clientHelm.updateReactorMeltdownUI(destroyedSnapshot);
+        expect(borderEl.classList.contains('hidden')).toBe(true);
+
+        // 6. Outcome overlay mentions REACTOR CORE MELTDOWN with CATASTROPHIC HULL COLLAPSE prefix
+        const titleEl = createMockEl('battle-outcome-title');
+        const subtitleEl = createMockEl('battle-outcome-subtitle');
+        const overlayEl = createMockEl('battle-outcome-overlay');
+        elements['battle-outcome-title'] = titleEl;
+        elements['battle-outcome-subtitle'] = subtitleEl;
+        elements['battle-outcome-overlay'] = overlayEl;
+
+        const meltdownLossSnapshot = {
+          state: 'gameover',
+          winner: 'omega',
+          ships: {
+            alpha: {
+              id: 'alpha',
+              hullHp: 0,
+              destroyed: true,
+              reactorMeltdown: { exploded: true },
+            },
+            omega: { id: 'omega', hullHp: 800, destroyed: false },
+          },
+        };
+        clientHelm.updateBattleOutcomeOverlay(meltdownLossSnapshot);
+        expect(subtitleEl.textContent).toContain('CATASTROPHIC HULL COLLAPSE');
+        expect(subtitleEl.textContent).toContain('REACTOR CORE MELTDOWN');
+
+        clientHelm.destroy();
+        clientWpn.destroy();
+        clientEng.destroy();
+      } finally {
+        globalThis.document = origDoc;
+      }
+    });
+
+    it('verifies EngineerController builds coolant-to-reactor polyline, renders reactor states, and updates HUD', () => {
+      // 1. buildReactorCoolantPolyline helper
+      const pathArrayCells = {
+        cells: [[2, 6], [2, 5], [2, 4], [2, 3]],
+      };
+      const poly1 = buildReactorCoolantPolyline(pathArrayCells, 10, 20, 40);
+      expect(poly1).toHaveLength(4);
+      expect(poly1[0]).toEqual({ x: 10 + 6 * 40 + 20, y: 20 + 2 * 40 + 20 });
+      expect(poly1[3]).toEqual({ x: 10 + 3 * 40 + 20, y: 20 + 2 * 40 + 20 });
+
+      const pathObjectCells = {
+        cells: [{ row: 2, col: 6 }, { row: 2, col: 5 }, { row: 2, col: 4 }, { row: 2, col: 3 }],
+      };
+      const poly2 = buildReactorCoolantPolyline(pathObjectCells, 0, 0, 50);
+      expect(poly2).toHaveLength(4);
+      expect(poly2[0]).toEqual({ x: 6 * 50 + 25, y: 2 * 50 + 25 });
+
+      expect(buildReactorCoolantPolyline(null)).toBeNull();
+      expect(buildReactorCoolantPolyline({ cells: [[2, 6]] })).toBeNull();
+
+      // 2. computeDualCarrierSegments includes reactorCoolantPath
+      const dualRes = computeDualCarrierSegments({}, {}, {
+        reactorCoolantPath: pathArrayCells,
+        gridOffsetX: 0,
+        gridOffsetY: 0,
+        tileSize: 40,
+      });
+      expect(dualRes.coolantPolylines).toHaveLength(1);
+      expect(dualRes.coolantPolylines[0]).toHaveLength(4);
+
+      // 3. EngineerController canvas drawing for reactor tile
+      const eng = new EngineerController({ send: () => {} });
+      const fillTextSpy = vi.fn();
+      const strokeSpy = vi.fn();
+      const arcSpy = vi.fn();
+      const mockCanvasCtx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        beginPath: vi.fn(),
+        arc: arcSpy,
+        fill: vi.fn(),
+        stroke: strokeSpy,
+        fillText: fillTextSpy,
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+      };
+
+      // State A: Cooled reactor tile
+      eng.ship = {
+        id: 'alpha',
+        reactorMeltdown: { inDanger: false },
+      };
+      eng.powerMap = { reactorCooled: true };
+      eng.drawTile(mockCanvasCtx, { type: 'reactor' }, 100, 100, 50);
+      expect(fillTextSpy).toHaveBeenCalledWith('REACTOR', expect.any(Number), expect.any(Number));
+
+      // State B: Danger countdown
+      fillTextSpy.mockClear();
+      eng.ship = {
+        id: 'alpha',
+        reactorMeltdown: { inDanger: true, remaining: 8.4 },
+      };
+      eng.drawTile(mockCanvasCtx, { type: 'reactor' }, 100, 100, 50);
+      expect(fillTextSpy).toHaveBeenCalledWith('8.4s', expect.any(Number), expect.any(Number));
+
+      // State C: Disconnected / Warning (reactorCooled: false)
+      fillTextSpy.mockClear();
+      eng.ship = {
+        id: 'alpha',
+        reactorMeltdown: { inDanger: false },
+      };
+      eng.powerMap = { reactorCooled: false };
+      eng.drawTile(mockCanvasCtx, { type: 'reactor' }, 100, 100, 50);
+      expect(fillTextSpy).toHaveBeenCalledWith('NO COOL', expect.any(Number), expect.any(Number));
+
+      // 4. updateHUD status element (#eng-reactor-cooling)
+      const origDoc = globalThis.document;
+      try {
+        const coolingClassSet = new Set();
+        const coolingEl = {
+          id: 'eng-reactor-cooling',
+          classList: {
+            add: (c) => coolingClassSet.add(c),
+            remove: (...cls) => cls.forEach(c => coolingClassSet.delete(c)),
+            contains: (c) => coolingClassSet.has(c),
+          },
+          textContent: '',
+        };
+
+        globalThis.document = {
+          getElementById: (id) => (id === 'eng-reactor-cooling' ? coolingEl : null),
+          querySelectorAll: () => [],
+        };
+
+        // Meltdown danger
+        eng.updateHUD({
+          reactorMeltdown: { inDanger: true, remaining: 5.2 },
+          powerMap: { reactorCooled: false },
+        });
+        expect(coolingEl.textContent).toBe('MELTDOWN 5.2s');
+        expect(coolingEl.classList.contains('reactor-cooling-danger')).toBe(true);
+
+        // Warning (no coolant path)
+        eng.updateHUD({
+          reactorMeltdown: { inDanger: false },
+          powerMap: { reactorCooled: false },
+        });
+        expect(coolingEl.textContent).toBe('NO COOLANT PATH');
+        expect(coolingEl.classList.contains('reactor-cooling-warn')).toBe(true);
+
+        // Nominal Cooled
+        eng.updateHUD({
+          reactorMeltdown: { inDanger: false },
+          powerMap: { reactorCooled: true },
+        });
+        expect(coolingEl.textContent).toBe('COOLED');
+        expect(coolingEl.classList.contains('reactor-cooling-ok')).toBe(true);
+      } finally {
+        globalThis.document = origDoc;
+      }
+
+      eng.destroy();
+    });
+
+    it('hides #enemy-edge-indicator in engineer-mode CSS and when switching to engineer station', () => {
+      const css = fs.readFileSync(path.join(publicDir, 'css', 'style.css'), 'utf8');
+      expect(css).toContain('body.engineer-mode #enemy-edge-indicator');
+
+      const origDoc = globalThis.document;
+      try {
+        const bodyClasses = new Set();
+        const indClasses = new Set();
+        const indEl = {
+          id: 'enemy-edge-indicator',
+          style: { display: 'flex' },
+          classList: {
+            add: (c) => indClasses.add(c),
+            remove: (c) => indClasses.delete(c),
+            contains: (c) => indClasses.has(c),
+          },
+        };
+        globalThis.document = {
+          body: {
+            classList: {
+              toggle: (c, force) => {
+                if (force) bodyClasses.add(c);
+                else bodyClasses.delete(c);
+              },
+            },
+          },
+          getElementById: (id) => (id === 'enemy-edge-indicator' ? indEl : null),
+          querySelectorAll: () => [],
+        };
+
+        const client = new BroadsideClient({ autoConnect: false, bindDOM: false });
+        client.switchStation('engineer', false);
+        expect(bodyClasses.has('engineer-mode')).toBe(true);
+        expect(indEl.classList.contains('hidden')).toBe(true);
+        expect(indEl.style.display).toBe('none');
+      } finally {
+        globalThis.document = origDoc;
+      }
+    });
+
+    it('resolves AI/backend drone target aliases (mainDrive, bowDorsal) on perimeter boxes and corner drone cards', () => {
+      expect(resolveDroneTargetSystemKey('mainDrive')).toBe('main_drive');
+      expect(resolveDroneTargetSystemKey('bowDorsal')).toBe('rcs_thrusters');
+      expect(resolveDroneTargetSystemKey('dorsalRoll')).toBe('rcs_thrusters');
+      expect(resolveDroneTargetSystemKey('shields_fore')).toBe('shields_fore');
+
+      const eng = new EngineerController(vi.fn());
+      const fillTextSpy = vi.fn();
+      const mockCanvasCtx = {
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        arc: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+        fillText: fillTextSpy,
+        setLineDash: vi.fn(),
+      };
+
+      eng.ship = {
+        id: 'alpha',
+        powerMap: { systems: {} },
+        drones: [
+          { id: 0, state: 'repairing', targetType: 'subsystem', target: 'mainDrive', progress: 0.5 },
+          { id: 1, state: 'moving', targetType: 'subsystem', target: 'bowDorsal', progress: 0.2 },
+        ],
+      };
+      eng.powerMap = { systems: {} };
+      eng.drones = eng.ship.drones;
+
+      eng.drawPerimeterSystems(mockCanvasCtx);
+      const renderedLabels = fillTextSpy.mock.calls.map(c => c[0]);
+      expect(renderedLabels).toContain('REPAIRING');
+      expect(renderedLabels).toContain('DRONE INBOUND');
+
+      fillTextSpy.mockClear();
+      eng.drawCornerDroneBoxes(mockCanvasCtx);
+      const droneCardLabels = fillTextSpy.mock.calls.map(c => c[0]);
+      expect(droneCardLabels).toContain('TARGET: DRIVE');
+      expect(droneCardLabels).toContain('TARGET: RCS');
+
+      eng.destroy();
+    });
+
+    it('renders the reactor node and power flow dots in red (#ef4444)', () => {
+      const eng = new EngineerController(vi.fn());
+      const fillStyles = [];
+      const strokeStyles = [];
+      const mockCanvasCtx = {
+        get fillStyle() { return fillStyles[fillStyles.length - 1] || ''; },
+        set fillStyle(val) { fillStyles.push(val); },
+        get strokeStyle() { return strokeStyles[strokeStyles.length - 1] || ''; },
+        set strokeStyle(val) { strokeStyles.push(val); },
+        shadowColor: '',
+        shadowBlur: 0,
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        fillText: vi.fn(),
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+      };
+
+      eng.ship = { id: 'alpha', reactorMeltdown: { inDanger: false } };
+      eng.powerMap = { reactorCooled: true };
+      eng.drawTile(mockCanvasCtx, { type: 'reactor' }, 100, 100, 58);
+
+      expect(fillStyles.some(c => typeof c === 'string' && c.startsWith('rgba(220, 38, 38,'))).toBe(true);
+      expect(strokeStyles).toContain('#ef4444');
+
+      fillStyles.length = 0;
+      const powerPoly = [{ x: 100, y: 100 }, { x: 200, y: 100 }];
+      const coolantPoly = [{ x: 100, y: 200 }, { x: 200, y: 200 }];
+      eng.drawCirculationDots(mockCanvasCtx, [powerPoly], [coolantPoly], new Set(), new Map(), 1.0);
+
+      expect(fillStyles).toContain('#ef4444');
+      expect(fillStyles).toContain('#22c55e');
+      expect(fillStyles).not.toContain('#38bdf8');
+
+      eng.destroy();
+    });
+
+    it('renders the Power Conduit Matrix directly on the background without outer panel or black canvas boxes', () => {
+      const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+      expect(html).toContain('id="engineer-grid-container" class="grid-canvas-container"');
+      expect(html).not.toContain('id="engineer-grid-container" class="grid-canvas-container glass-card"');
+      expect(html).toContain('<div class="grid-header">');
+      expect(html).not.toContain('card-header grid-header');
+      expect(html).toContain('PWR-01');
+      expect(html).toContain('14x10 POWER CONDUIT MATRIX');
+      expect(html).toContain('id="eng-drone-bay-status"');
+      expect(html).toContain('id="eng-reactor-cooling"');
+      expect(html).toContain('id="engineer-grid-canvas"');
+
+      const css = fs.readFileSync(path.join(publicDir, 'css', 'style.css'), 'utf8');
+      expect(css).toMatch(/\.grid-canvas-container\s*\{[^}]*background:\s*transparent[^}]*border:\s*none/s);
+      expect(css).toMatch(/\.grid-header\s*\{[^}]*background:\s*transparent[^}]*border:\s*none/s);
+      expect(css).toMatch(/#engineer-grid-canvas\s*\{[^}]*border:\s*none[^}]*background:\s*transparent/s);
+
+      const eng = new EngineerController(vi.fn());
+      const clearRectSpy = vi.fn();
+      const fillRectCalls = [];
+      const mockCtx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        shadowColor: '',
+        shadowBlur: 0,
+        globalAlpha: 1,
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        arc: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        fillText: vi.fn(),
+        clearRect: clearRectSpy,
+        fillRect: (x, y, w, h) => fillRectCalls.push({ x, y, w, h, fillStyle: mockCtx.fillStyle }),
+        strokeRect: vi.fn(),
+        setLineDash: vi.fn(),
+        translate: vi.fn(),
+      };
+
+      const origDoc = globalThis.document;
+      try {
+        globalThis.document = {
+          getElementById: (id) => (id === 'engineer-grid-canvas' ? { width: 1280, height: 820, getContext: () => mockCtx } : null),
+          querySelectorAll: () => [],
+        };
+        eng.grid = { tiles: Array.from({ length: 10 }, () => Array.from({ length: 14 }, () => null)) };
+        eng.drones = [];
+        eng.powerMap = {};
+        eng.coolantMap = {};
+        eng.renderCanvas();
+      } finally {
+        globalThis.document = origDoc;
+      }
+
+      expect(clearRectSpy).toHaveBeenCalledWith(0, 0, 1280, 820);
+      expect(fillRectCalls.some(c => c.w === 1280 && c.h === 820)).toBe(false);
+      eng.destroy();
+    });
+
+    it('aligns top and bottom perimeter component boxes flush with their 2 grid columns and colors connected tiles medium blue (#3b82f6) vs dark grey (#334155)', () => {
+      const northAndSouth = EXTERNAL_SYSTEMS.filter(s => s.side === 'N' || s.side === 'S');
+      expect(northAndSouth).toHaveLength(5);
+
+      for (const sys of northAndSouth) {
+        const box = getPerimeterBoxRect(sys);
+        const minCol = Math.min(sys.cells[0][1], sys.cells[1][1]);
+        const maxCol = Math.max(sys.cells[0][1], sys.cells[1][1]);
+        expect(box.width).toBe(116); // exact 2 * TILE_SIZE (58)
+        expect(box.x).toBe(234 + minCol * 58);
+        expect(box.x + box.width).toBe(234 + (maxCol + 1) * 58);
+      }
+
+      const eng = new EngineerController(vi.fn());
+      const strokeStyles = [];
+      const mockCtx = {
+        fillStyle: '',
+        get strokeStyle() { return strokeStyles[strokeStyles.length - 1] || ''; },
+        set strokeStyle(val) { strokeStyles.push(val); },
+        lineWidth: 1,
+        beginPath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        stroke: vi.fn(),
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+      };
+
+      // Disconnected conduit tile -> dark grey (#334155), never teal (#38bdf8)
+      eng.drawTile(mockCtx, { type: 'straight', orientation: 0, powerFlow: false, coolantFlow: false, allocatedPower: 0 }, 0, 0, 58);
+      expect(strokeStyles).toContain('#334155');
+      expect(strokeStyles).not.toContain('#38bdf8');
+      expect(strokeStyles).not.toContain('#3b82f6');
+
+      // Connected powered conduit tile -> medium blue (#3b82f6), never teal (#38bdf8)
+      strokeStyles.length = 0;
+      eng.drawTile(mockCtx, { type: 'straight', orientation: 0, powerFlow: true, coolantFlow: false, allocatedPower: 0.7 }, 0, 0, 58);
+      expect(strokeStyles).toContain('#3b82f6');
+      expect(strokeStyles).not.toContain('#38bdf8');
+
+      eng.destroy();
+    });
+
+    it('drawPerimeterSystems renders POOL LIMITED for pool-throttled boosts, POOL STARVED for 0%-power connected systems, and BOOST when at 120%', () => {
+      const renderForScenario = (scenario) => {
+        const textCalls = [];
+        const strokeStyles = [];
+        const fillStyles = [];
+        const mockCtx = {
+          font: '',
+          textAlign: '',
+          textBaseline: '',
+          lineWidth: 1,
+          shadowColor: '',
+          shadowBlur: 0,
+          globalAlpha: 1,
+          get fillStyle() { return fillStyles[fillStyles.length - 1] || ''; },
+          set fillStyle(val) { fillStyles.push(val); },
+          get strokeStyle() { return strokeStyles[strokeStyles.length - 1] || ''; },
+          set strokeStyle(val) { strokeStyles.push(val); },
+          save: vi.fn(),
+          restore: vi.fn(),
+          beginPath: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          arc: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillRect: vi.fn(),
+          strokeRect: vi.fn(),
+          fillText: vi.fn((text, x, y) => {
+            textCalls.push({ text, x, y, fillStyle: mockCtx.fillStyle });
+          }),
+        };
+
+        const eng = new EngineerController(vi.fn());
+        eng.grid = { boostedSystems: scenario.boostedSystems };
+        eng.powerMap = scenario.powerMap;
+        eng.coolantMap = scenario.powerMap.coolantMap || {};
+        eng.drawPerimeterSystems(mockCtx);
+        eng.destroy();
+        return { textCalls, strokeStyles, fillStyles };
+      };
+
+      // 1. Boosted 2+ sides at full 120% -> BOOST (#f59e0b)
+      const fullBoost = renderForScenario({
+        boostedSystems: ['weapons_laser'],
+        powerMap: {
+          reactorOnline: true,
+          poolLimited: true,
+          weapons_laser: 1.2,
+          powerCaps: { weapons_laser: 1.2 },
+          powerSides: { weapons_laser: 2 },
+          coolantSides: { weapons_laser: 2 },
+          coolantMap: { weapons_laser: 1.2 },
+        },
+      });
+      expect(fullBoost.textCalls.some(c => c.text === 'BOOST' && c.fillStyle === '#f59e0b')).toBe(true);
+      expect(fullBoost.textCalls.some(c => c.text === 'POOL LIMITED')).toBe(false);
+      expect(fullBoost.strokeStyles).toContain('#f59e0b');
+
+      // 2. Boosted 2+ sides throttled by reactor pool (< 1.2) -> POOL LIMITED (#fb923c)
+      const throttled = renderForScenario({
+        boostedSystems: ['weapons_laser'],
+        powerMap: {
+          reactorOnline: true,
+          poolLimited: true,
+          weapons_laser: 0.88,
+          powerCaps: { weapons_laser: 1.2 },
+          powerSides: { weapons_laser: 3 },
+          coolantSides: { weapons_laser: 2 },
+          coolantMap: { weapons_laser: 1.2 },
+        },
+      });
+      expect(throttled.textCalls.some(c => c.text === 'POOL LIMITED' && c.fillStyle === '#fb923c')).toBe(true);
+      expect(throttled.textCalls.some(c => c.text === 'BOOST')).toBe(false);
+      expect(throttled.strokeStyles).toContain('#fb923c');
+
+      // 3. Connected unboosted system starved to 0% by reactor pool -> POOL STARVED (#f87171)
+      const starved = renderForScenario({
+        boostedSystems: ['weapons_laser'],
+        powerMap: {
+          reactorOnline: true,
+          poolLimited: true,
+          weapons_laser: 1.1,
+          weapons_flak: 0,
+          powerCaps: { weapons_laser: 1.2, weapons_flak: 1.0 },
+          powerSides: { weapons_laser: 3, weapons_flak: 3 },
+          coolantSides: { weapons_laser: 2, weapons_flak: 2 },
+          coolantMap: { weapons_laser: 1.2, weapons_flak: 1.0 },
+        },
+      });
+      expect(starved.textCalls.some(c => c.text === 'POOL STARVED' && c.fillStyle === '#f87171')).toBe(true);
+
+      // 4. Single-side boosted system -> NEED 2 SIDES
+      const oneSide = renderForScenario({
+        boostedSystems: ['weapons_railgun'],
+        powerMap: {
+          reactorOnline: true,
+          poolLimited: true,
+          weapons_railgun: 0.7,
+          powerCaps: { weapons_railgun: 0.7 },
+          powerSides: { weapons_railgun: 1 },
+          coolantSides: { weapons_railgun: 1 },
+          coolantMap: { weapons_railgun: 0.7 },
+        },
+      });
+      expect(oneSide.textCalls.some(c => c.text === 'NEED 2 SIDES')).toBe(true);
+      expect(oneSide.textCalls.some(c => c.text === 'POOL LIMITED')).toBe(false);
+
+      // 5. Reactor offline -> neither POOL LIMITED nor POOL STARVED
+      const offline = renderForScenario({
+        boostedSystems: ['weapons_laser'],
+        powerMap: {
+          reactorOnline: false,
+          poolLimited: false,
+          weapons_laser: 0,
+          weapons_flak: 0,
+          powerCaps: { weapons_laser: 0, weapons_flak: 0 },
+          powerSides: { weapons_laser: 3, weapons_flak: 3 },
+          coolantSides: { weapons_laser: 2, weapons_flak: 2 },
+          coolantMap: { weapons_laser: 1.2, weapons_flak: 1.0 },
+        },
+      });
+      expect(offline.textCalls.some(c => c.text === 'POOL LIMITED')).toBe(false);
+      expect(offline.textCalls.some(c => c.text === 'POOL STARVED')).toBe(false);
+    });
+  });
+
+  describe('Station display names (Helm, Gunnery, Engineering)', () => {
+    it('renders HELM, GUNNERY, and ENGINEERING station tabs, slots, console labels, and module labels in public/index.html', () => {
+      const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+
+      // Header tabs
+      expect(html).toContain('<span class="tab-code">HLM</span>');
+      expect(html).toContain('<span class="tab-title">HELM</span>');
+      expect(html).toContain('<span class="tab-code">GUN</span>');
+      expect(html).toContain('<span class="tab-title">GUNNERY</span>');
+      expect(html).toContain('<span class="tab-code">ENG</span>');
+      expect(html).toContain('<span class="tab-title">ENGINEERING</span>');
+      expect(html).not.toContain('<span class="tab-code">WPN</span>');
+      expect(html).not.toContain('<span class="tab-title">WEAPONS</span>');
+      expect(html).not.toContain('<span class="tab-title">ENGINEER</span>');
+
+      // Console section aria-labels
+      expect(html).toContain('aria-label="Helm Station Console"');
+      expect(html).toContain('aria-label="Gunnery Station Console"');
+      expect(html).toContain('aria-label="Engineering Station Console"');
+
+      // Lobby slots & drydock module labels for both teams
+      expect(html.match(/<span class="slot-role">HELM<\/span>/g)).toHaveLength(2);
+      expect(html.match(/<span class="slot-role">GUNNERY<\/span>/g)).toHaveLength(2);
+      expect(html.match(/<span class="slot-role">ENGINEERING<\/span>/g)).toHaveLength(2);
+      expect(html).not.toContain('<span class="slot-role">WEAPONS</span>');
+      expect(html).not.toContain('<span class="slot-role">ENGINEER</span>');
+
+      expect(html).toContain('<label for="alpha-mod-weapons">GUNNERY MODULE:</label>');
+      expect(html).toContain('<label for="alpha-mod-engineer">ENGINEERING MODULE:</label>');
+      expect(html).toContain('<label for="omega-mod-weapons">GUNNERY MODULE:</label>');
+      expect(html).toContain('<label for="omega-mod-engineer">ENGINEERING MODULE:</label>');
+    });
+
+    it('maps internal station keys to user-facing names via formatStationName', () => {
+      expect(formatStationName('helm')).toBe('HELM');
+      expect(formatStationName('weapons')).toBe('GUNNERY');
+      expect(formatStationName('engineer')).toBe('ENGINEERING');
+      expect(formatStationName('WEAPONS')).toBe('GUNNERY');
+      expect(formatStationName('ENGINEER')).toBe('ENGINEERING');
     });
   });
 });

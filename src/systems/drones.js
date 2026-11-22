@@ -107,10 +107,16 @@ export class DroneManager {
 
     let targetPos = null;
     let targetKey = subsystemKey;
-    if (['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard', 'dorsalRoll', 'ventralRoll'].includes(subsystemKey)) {
+    if ([
+      'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard',
+      'dorsalRoll', 'ventralRoll',
+      'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral',
+    ].includes(subsystemKey)) {
       targetKey = 'rcs_thrusters';
     } else if (subsystemKey === 'mainDrive') {
       targetKey = 'main_drive';
+    } else if (subsystemKey === 'flak') {
+      targetKey = 'weapons_flak';
     }
 
     if (grid && grid.subsystemLocations && grid.subsystemLocations[targetKey]) {

@@ -24,6 +24,9 @@
 </head>
 <body class="theme-dark">
 
+  <!-- REACTOR MELTDOWN FULL-SCREEN PULSING BORDER OVERLAY -->
+  <div id="reactor-meltdown-border" class="reactor-meltdown-border hidden" aria-hidden="true"></div>
+
   <!-- TOP HEADER HUD BAR -->
   <header id="top-hud-bar" class="hud-bar">
     <div class="hud-section hud-left">
@@ -62,9 +65,21 @@
         <span class="alert-pulse"></span>
         <span id="hyperspace-banner-text" class="alert-text"></span>
       </div>
+      <div id="wormhole-transit-banner" class="alert-banner wormhole-banner hidden" role="status">
+        <span class="alert-pulse"></span>
+        <span id="wormhole-banner-text" class="alert-text"></span>
+      </div>
       <div id="dampening-field-banner" class="alert-banner dampening-banner hidden" role="status">
         <span class="alert-pulse"></span>
         <span id="dampening-banner-text" class="alert-text">DAMPENING FIELD — THRUST &amp; SPIN DAMPENED</span>
+      </div>
+      <div id="ion-surge-banner" class="alert-banner ion-surge-banner hidden" role="status">
+        <span class="alert-pulse"></span>
+        <span id="ion-surge-banner-text" class="alert-text"></span>
+      </div>
+      <div id="reactor-meltdown-banner" class="alert-banner meltdown-banner hidden" role="alert">
+        <span class="alert-pulse"></span>
+        <span id="reactor-meltdown-banner-text" class="alert-text">REACTOR COOLING LOST — MELTDOWN IN 10.0s</span>
       </div>
     </div>
 
@@ -76,12 +91,12 @@
           <span class="tab-title">HELM</span>
         </button>
         <button id="btn-station-weapons" class="station-tab-btn" data-station="weapons" type="button">
-          <span class="tab-code">WPN</span>
-          <span class="tab-title">WEAPONS</span>
+          <span class="tab-code">GUN</span>
+          <span class="tab-title">GUNNERY</span>
         </button>
         <button id="btn-station-engineer" class="station-tab-btn" data-station="engineer" type="button">
           <span class="tab-code">ENG</span>
-          <span class="tab-title">ENGINEER</span>
+          <span class="tab-title">ENGINEERING</span>
         </button>
       </nav>
       <div class="hud-actions">
@@ -149,44 +164,34 @@
     <section id="console-helm" class="station-console active" aria-label="Helm Station Console">
       <div class="console-hud helm-hud">
         <!-- Helm Arena Mini-Map Radar Card -->
-        <div id="helm-minimap-card" class="helm-minimap-card glass-card">
-          <div class="card-header">
-            <span class="panel-tag">RAD-01</span>
-            <span class="panel-title">SECTOR RADAR</span>
-          </div>
+        <div id="helm-minimap-card" class="helm-minimap-card">
           <div class="minimap-body">
-            <canvas id="helm-minimap-canvas" width="160" height="160"></canvas>
+            <canvas id="helm-minimap-canvas" width="240" height="240" aria-label="Sector radar"></canvas>
           </div>
         </div>
 
-        <!-- Helm Engine Throttle Panel -->
-        <div id="helm-throttle-panel" class="hud-panel glass-card">
-          <div class="card-header">
-            <span class="panel-tag">THR-01</span>
-            <span class="panel-title">MAIN THROTTLE</span>
-            <span id="helm-throttle-value" class="panel-val">0%</span>
-          </div>
+        <!-- Helm Engine Throttle (panel-less HUD overlay) -->
+        <div id="helm-throttle-panel" class="hud-panel">
           <div class="throttle-body">
             <input id="helm-throttle-slider" type="range" min="0" max="100" step="1" value="0" aria-label="Main Engine Throttle" />
+            <span id="helm-throttle-value" class="panel-val">0%</span>
             <div class="throttle-btn-row">
               <button id="btn-throttle-zero" class="btn-throttle" type="button">CUT</button>
               <button id="btn-throttle-max" class="btn-throttle" type="button">MAX</button>
             </div>
-            <div class="throttle-hint">[- CTRL / + SHF]</div>
           </div>
         </div>
 
         <!-- Helm Multi-Angle Vessel PiP Panel -->
         <div id="helm-pip-panel" class="helm-pip-panel">
-          <div class="pip-slot" data-pip="dorsal"><span class="pip-label">DORSAL</span></div>
-          <div class="pip-slot" data-pip="side"><span class="pip-label">PORT</span></div>
-          <div class="pip-slot" data-pip="stern"><span class="pip-label">STERN</span></div>
+          <div class="pip-slot" data-pip="dorsal" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge dorsal view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">DORSAL</span></div>
+          <div class="pip-slot" data-pip="side" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge port view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">PORT</span></div>
+          <div class="pip-slot" data-pip="stern" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge stern view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">STERN</span></div>
         </div>
 
         <!-- Helm Enemy Vector HUD Overlay -->
-        <div id="helm-enemy-vector" class="enemy-vector-card glass-card">
+        <div id="helm-enemy-vector" class="enemy-vector-card">
           <div class="enemy-vector-head">
-            <span class="panel-tag">TAC-01</span>
             <span id="helm-enemy-status" class="enemy-vector-status">TRACKING</span>
           </div>
           <div class="enemy-vector-body">
@@ -200,89 +205,68 @@
           </div>
         </div>
 
-        <!-- Telemetry Gauges -->
-        <div class="telemetry-panel telemetry-top-left glass-card">
-          <div class="card-header">
-            <span class="panel-tag">SYS-01</span>
-            <span class="panel-title">KINEMATIC TELEMETRY</span>
+        <!-- Flight HUD (fighter-style, transparent) -->
+        <div id="helm-flight-hud" class="helm-flight-hud" aria-label="Flight HUD">
+          <canvas id="helm-hud-canvas" width="440" height="220"></canvas>
+          <div class="hud-readout hud-heading-box"><span id="helm-heading">000.0°</span></div>
+          <div class="hud-col hud-col-left">
+            <div class="hud-row hud-boxed"><span class="hud-label">VEL</span><span id="helm-speed" class="hud-val">0.0 m/s</span></div>
+            <div class="hud-row"><span class="hud-label">THR</span><span id="helm-throttle" class="hud-val">0%</span></div>
+            <div class="hud-row"><span class="hud-label">&omega;</span><span id="helm-omega" class="hud-val">0.000 rad/s</span></div>
           </div>
-          <div class="telemetry-row">
-            <span class="t-label">VELOCITY:</span>
-            <span id="helm-speed" class="t-val">0.0 m/s</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">HEADING:</span>
-            <span id="helm-heading" class="t-val">000.0°</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">ANG VEL (&omega;):</span>
-            <span id="helm-omega" class="t-val">0.000 rad/s</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">ROLL (&phi; / &omega;x):</span>
-            <span id="helm-roll-telemetry" class="t-val">0.0° (0.00 rad/s)</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">PITCH:</span>
-            <span id="helm-pitch" class="t-val">+0.0°</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">ELEV Z:</span>
-            <span id="helm-alt" class="t-val">+0m</span>
-          </div>
-          <div class="telemetry-row">
-            <span class="t-label">THROTTLE:</span>
-            <span id="helm-throttle" class="t-val">0%</span>
+          <div class="hud-col hud-col-right">
+            <div class="hud-row hud-boxed"><span class="hud-label">ELEV</span><span id="helm-alt" class="hud-val">+0m</span></div>
+            <div class="hud-row"><span class="hud-label">PITCH</span><span id="helm-pitch" class="hud-val">+0.0°</span></div>
+            <div class="hud-row"><span class="hud-label">ROLL</span><span id="helm-roll-telemetry" class="hud-val">0.0° (0.00 rad/s)</span></div>
           </div>
         </div>
 
-        <!-- 10 RCS Thrusters Status Grid -->
-        <div class="telemetry-panel rcs-panel glass-card">
-          <div class="card-header">
-            <span class="panel-tag">SYS-02</span>
-            <span class="panel-title">RCS THRUSTER NOZZLES</span>
-          </div>
-          <div class="rcs-grid">
-            <div id="rcs-bowPort" class="rcs-pill nominal" data-nozzle="bowPort">
-              <span class="rcs-name">BOW-PORT</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-bowStarboard" class="rcs-pill nominal" data-nozzle="bowStarboard">
-              <span class="rcs-name">BOW-STBD</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-sternPort" class="rcs-pill nominal" data-nozzle="sternPort">
-              <span class="rcs-name">STERN-PORT</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-sternStarboard" class="rcs-pill nominal" data-nozzle="sternStarboard">
-              <span class="rcs-name">STERN-STBD</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-dorsalRoll" class="rcs-pill nominal" data-nozzle="dorsalRoll">
-              <span class="rcs-name">DORSAL-ROLL</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-ventralRoll" class="rcs-pill nominal" data-nozzle="ventralRoll">
-              <span class="rcs-name">VENTRAL-ROLL</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-bow-dorsal" class="rcs-pill nominal" data-nozzle="bowDorsal">
-              <span class="rcs-name">BOW-DORS</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-bow-ventral" class="rcs-pill nominal" data-nozzle="bowVentral">
-              <span class="rcs-name">BOW-VENT</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-stern-dorsal" class="rcs-pill nominal" data-nozzle="sternDorsal">
-              <span class="rcs-name">STERN-DORS</span>
-              <span class="rcs-state">100%</span>
-            </div>
-            <div id="rcs-stern-ventral" class="rcs-pill nominal" data-nozzle="sternVentral">
-              <span class="rcs-name">STERN-VENT</span>
-              <span class="rcs-state">100%</span>
-            </div>
+        <!-- Dreadnought main-gun alignment cue (hidden unless the bow gun needs the ship turned) -->
+        <div id="main-gun-align-banner" class="alert-banner main-gun-align-banner hidden" role="status">
+          <span class="alert-pulse"></span>
+          <span id="main-gun-align-text" class="alert-text"></span>
+        </div>
+
+        <!-- RCS Thruster Status: top-down ship diagram (nose up) -->
+        <div class="rcs-panel" aria-label="RCS thruster and shield status">
+          <svg id="rcs-ship-diagram" class="rcs-ship-diagram" viewBox="0 0 240 290" role="img" aria-label="Top-down RCS jet and shield status diagram">
+            <!-- Shield outline: 4 quadrant arcs of one ellipse (centre 120,145; rx 108; ry 134), nose up -->
+            <path id="helm-shield-fore" class="helm-shield-arc" data-quadrant="fore" d="M 50.6 42.4 A 108 134 0 0 1 189.4 42.4"/>
+            <path id="helm-shield-starboard" class="helm-shield-arc" data-quadrant="starboard" d="M 202.7 58.9 A 108 134 0 0 1 202.7 231.1"/>
+            <path id="helm-shield-aft" class="helm-shield-arc" data-quadrant="aft" d="M 189.4 247.6 A 108 134 0 0 1 50.6 247.6"/>
+            <path id="helm-shield-port" class="helm-shield-arc" data-quadrant="port" d="M 37.3 231.1 A 108 134 0 0 1 37.3 58.9"/>
+            <g transform="translate(10,14)">
+            <polygon class="rcs-hull" points="110,14 132,36 148,62 152,140 152,200 140,238 80,238 68,200 68,140 72,62 88,36"/>
+            <line class="rcs-hull-line" x1="110" y1="30" x2="110" y2="226"/>
+            <!-- Lateral nozzle marks -->
+            <line class="rcs-nozzle" x1="72" y1="62" x2="62" y2="62"/>
+            <line class="rcs-nozzle" x1="148" y1="62" x2="158" y2="62"/>
+            <line class="rcs-nozzle" x1="68" y1="206" x2="58" y2="206"/>
+            <line class="rcs-nozzle" x1="152" y1="206" x2="162" y2="206"/>
+            <circle id="rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="72" cy="62" r="6"><title>Bow Port</title></circle>
+            <circle id="rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="148" cy="62" r="6"><title>Bow Starboard</title></circle>
+            <circle id="rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="68" cy="206" r="6"><title>Stern Port</title></circle>
+            <circle id="rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="152" cy="206" r="6"><title>Stern Starboard</title></circle>
+            <!-- Pitch jets (centreline, bow and stern) -->
+            <circle id="rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="50" r="5"><title>Bow Dorsal</title></circle>
+            <circle id="rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="50" r="5"><title>Bow Ventral</title></circle>
+            <text class="rcs-label" x="101" y="66" text-anchor="middle">D</text>
+            <text class="rcs-label" x="119" y="66" text-anchor="middle">V</text>
+            <circle id="rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="218" r="5"><title>Stern Dorsal</title></circle>
+            <circle id="rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="218" r="5"><title>Stern Ventral</title></circle>
+            <text class="rcs-label" x="101" y="234" text-anchor="middle">D</text>
+            <text class="rcs-label" x="119" y="234" text-anchor="middle">V</text>
+            <!-- Roll jets (amidships) -->
+            <circle id="rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="94" cy="130" r="5"><title>Dorsal Roll</title></circle>
+            <circle id="rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="126" cy="130" r="5"><title>Ventral Roll</title></circle>
+            <text class="rcs-label" x="94" y="146" text-anchor="middle">R+</text>
+            <text class="rcs-label" x="126" y="146" text-anchor="middle">R-</text>
+          </g>
+          </svg>
+          <div class="rcs-legend">
+            <span class="rcs-legend-item"><i class="rcs-dot nominal"></i>OK</span>
+            <span class="rcs-legend-item"><i class="rcs-dot damaged"></i>DMG</span>
+            <span class="rcs-legend-item"><i class="rcs-dot offline"></i>OFF</span>
           </div>
         </div>
 
@@ -349,9 +333,15 @@
       </div>
     </section>
 
-    <!-- 2. WEAPONS CONSOLE -->
-    <section id="console-weapons" class="station-console" aria-label="Weapons Station Console">
+    <!-- 2. GUNNERY CONSOLE -->
+    <section id="console-weapons" class="station-console" aria-label="Gunnery Station Console">
       <div class="console-hud weapons-hud">
+        <!-- Viewport Target Identification & Pentagon Overlay -->
+        <canvas id="weapons-target-canvas" class="weapons-target-canvas" aria-hidden="true"></canvas>
+
+        <!-- Pinned Target Weapon Option Boxes (created dynamically, anchored left/right) -->
+        <div id="weapons-target-boxes" class="weapons-target-boxes" aria-label="Pinned target weapon option boxes"></div>
+
         <!-- Center Gunner Reticle Overlay -->
         <div id="weapons-reticle-overlay" class="weapons-reticle-overlay">
           <div class="gunner-aim-reticle"></div>
@@ -378,64 +368,66 @@
           </div>
         </div>
 
-        <!-- Weapons View Look Controller (Bottom-Left) -->
-        <div id="weapons-look-panel" class="weapons-look-panel glass-card">
-          <div class="card-header">
-            <span class="panel-tag">CAM-01</span>
-            <span class="panel-title">GUNNER FREE-LOOK</span>
-          </div>
+        <!-- Panel-less Weapons View Look Controller (Bottom-Left) -->
+        <div id="weapons-look-panel" class="weapons-look-panel" aria-label="Gunner free-look controls">
           <div class="look-controls-body">
             <div id="weapons-look-stick-zone" class="virtual-stick-zone stick-weapons-look" aria-label="Gunner View Look Stick">
               <div class="stick-base">
                 <div class="stick-crosshair"></div>
                 <div id="weapons-look-stick-knob" class="stick-knob"></div>
               </div>
-              <span class="stick-label">VIEW PAN (A/D | W/S or &uarr;/&darr; Pitch)</span>
+              <span class="stick-label">VIEW PAN (DRAG / A-D / W-S)</span>
             </div>
             <div class="look-actions">
               <span id="weapons-look-angle" class="look-angle-readout">LOOK +000° / +00°</span>
               <span id="weapons-zoom-readout" class="weapons-zoom-readout">ZOOM 1.0x</span>
-              <button id="btn-recenter-view" class="btn-recenter" type="button">RECENTER [C]</button>
+              <button id="btn-recenter-view" class="btn-recenter" type="button">FORWARD (F)</button>
+              <button id="btn-face-enemy" class="btn-recenter btn-face-enemy" type="button">FACE ENEMY (E)</button>
             </div>
           </div>
         </div>
 
-        <!-- Weapon Systems Compact Side Deck (Right Docked) -->
-        <div class="weapons-deck glass-card">
-          <div class="card-header">
-            <span class="panel-tag">ORD-01</span>
-            <span class="panel-title">BALLISTIC & ENERGY BATTERIES</span>
+        <!-- Panel-less Fire Control Status HUD (Right Docked) -->
+        <div class="weapons-deck" aria-label="Fire control HUD">
+          <div class="fire-control-hint">TAP TARGET PENTAGON TO ENGAGE</div>
+
+          <!-- Active Fire Orders Summary -->
+          <div id="weapons-active-orders" class="weapons-active-orders hidden">
+            <div id="active-orders-list" class="active-orders-list"></div>
+            <button id="btn-cease-fire" class="btn-cease-fire" type="button">CEASE FIRE</button>
           </div>
 
-          <!-- Weapon Mode Selector Buttons [1-4] -->
-          <div class="weapon-mode-selector">
-            <button id="btn-select-laser" class="btn-weapon-mode active" data-weapon-mode="laser" type="button">
-              <span class="mode-key">[1]</span> LASER
-            </button>
-            <button id="btn-select-railgun" class="btn-weapon-mode" data-weapon-mode="railgun" type="button">
-              <span class="mode-key">[2]</span> RAILGUN
-            </button>
-            <button id="btn-select-torpedo" class="btn-weapon-mode" data-weapon-mode="torpedo" type="button">
-              <span class="mode-key">[3]</span> TORP
-            </button>
-            <button id="btn-select-flak" class="btn-weapon-mode" data-weapon-mode="flak" type="button">
-              <span class="mode-key">[4]</span> FLAK
-            </button>
-          </div>
-
-          <!-- Hardware Status Badges (Railgun Slew & Stabilizer) -->
-          <div class="hardware-status-row">
-            <div class="status-badge-item">
-              <span class="badge-tag">RAILGUN:</span>
-              <span id="railgun-slew-status" class="status-badge nominal">ALIGNED</span>
+          <!-- Prominent Heavy Railgun / Main Gun Status HUD -->
+          <div id="weapon-row-railgun" class="weapon-row railgun-status-hud">
+            <div class="railgun-status-header">
+              <div class="railgun-title-group">
+                <span id="railgun-row-name" class="w-name railgun-name">HEAVY HYPERION RAILGUN</span>
+                <span id="railgun-row-status" class="w-status railgun-sub">900 m/s ARMOR-PIERCING</span>
+              </div>
+              <span id="railgun-slew-status" class="status-badge railgun-status-pill nominal">ALIGNED</span>
             </div>
+            <div class="railgun-charge-meta">
+              <span class="railgun-charge-label">CAPACITOR</span>
+              <span id="railgun-charge-text" class="railgun-charge-val">STANDBY 0%</span>
+            </div>
+            <div class="meter-track railgun-meter-track">
+              <div id="railgun-charge-bar" class="meter-fill fill-charge" style="width: 0%;">
+                <div id="railgun-charge-fill" class="meter-subfill"></div>
+              </div>
+            </div>
+            <!-- Dreadnought only: the fixed main gun needs the bow turned onto the target -->
+            <button id="btn-request-bow-align" class="btn-tactical bow-align-btn hidden" type="button">REQUEST BOW ALIGN</button>
+          </div>
+
+          <!-- Stabilizer Status Badge -->
+          <div class="hardware-status-row">
             <div class="status-badge-item">
               <span class="badge-tag">STABILIZER:</span>
               <span id="stabilizer-status" class="status-badge nominal">100% NOMINAL</span>
             </div>
           </div>
 
-          <!-- Pulse Lasers Heat & Firing -->
+          <!-- Pulse Lasers Heat & Turrets Telemetry -->
           <div id="weapon-row-laser" class="weapon-row">
             <div class="weapon-info">
               <span class="w-name">TWIN PULSE LASERS</span>
@@ -446,21 +438,17 @@
                 <div id="laser-heat-fill" class="meter-subfill"></div>
               </div>
             </div>
-            <button id="btn-fire-laser" class="btn-fire laser-btn" type="button">FIRE PULSE LASER</button>
-          </div>
-
-          <!-- Heavy Railgun Charge -->
-          <div id="weapon-row-railgun" class="weapon-row">
-            <div class="weapon-info">
-              <span class="w-name">HEAVY HYPERION RAILGUN</span>
-              <span class="w-status">900 m/s ARMOR-PIERCING</span>
-            </div>
-            <div class="meter-track">
-              <div id="railgun-charge-bar" class="meter-fill fill-charge" style="width: 0%;">
-                <div id="railgun-charge-fill" class="meter-subfill"></div>
+            <!-- Dreadnought laser turret bearings (hidden for every other hull) -->
+            <div id="weapons-turret-pips" class="turret-strip hidden" aria-label="Laser turret bearings">
+              <div class="turret-pip-row">
+                <span class="turret-pip" data-turret-id="laser_f1">F1</span>
+                <span class="turret-pip" data-turret-id="laser_f2">F2</span>
+                <span class="turret-pip" data-turret-id="laser_f3">F3</span>
+                <span class="turret-pip" data-turret-id="laser_a1">A1</span>
+                <span class="turret-pip" data-turret-id="laser_a2">A2</span>
               </div>
+              <span id="turret-bearing-count" class="turret-count">TURRETS 0/5</span>
             </div>
-            <button id="btn-railgun-charge" class="btn-fire railgun-btn" type="button">CHARGE & RELEASE RAILGUN</button>
           </div>
 
           <!-- Homing Torpedo Magazine Rack -->
@@ -472,231 +460,121 @@
             <div id="torpedo-rack-display" class="torpedo-rack">
               <!-- Dynamically populated torpedo icons -->
             </div>
-            <select id="torpedo-mode-select" class="torpedo-mode-select hidden">
-              <option value="standard" selected>STANDARD</option>
-            </select>
-            <button id="btn-launch-torpedo" class="btn-fire torp-btn" type="button">LAUNCH TORPEDO</button>
           </div>
 
-          <!-- Point-Defense Flak Burst -->
+          <!-- Point-Defense Flak Status -->
           <div id="weapon-row-flak" class="weapon-row flak-row">
             <div class="weapon-info">
               <span class="w-name">POINT-DEFENSE FLAK</span>
-              <span class="w-status">200m CONCUSSIVE SHIELD</span>
+              <span id="flak-status-text" class="w-status">200m CONCUSSIVE SHIELD</span>
             </div>
-            <div id="flak-cooldown" class="flak-cooldown-text hidden">READY</div>
-            <button id="btn-fire-flak" class="btn-tactical flak-btn" type="button">DETONATE FLAK BURST</button>
+            <div id="flak-cooldown" class="flak-cooldown-text">READY</div>
           </div>
 
-          <!-- Enemy Vessel Status: top-down diagram, shield strength, damaged systems -->
-          <div class="enemy-diagram-block">
-            <div class="target-select-label">ENEMY VESSEL STATUS</div>
-            <canvas id="enemy-diagram-canvas" class="enemy-diagram-canvas" width="240" height="190" aria-label="Top-down enemy ship diagram with shield strength"></canvas>
-            <ul id="enemy-damage-list" class="enemy-damage-list" aria-live="polite"></ul>
+          <!-- Enemy Vessel Status: Helm-style top-down SVG diagram with shields, RCS jets, main drive & weapons -->
+          <div class="enemy-diagram-block" aria-label="Enemy vessel status">
+            <div class="enemy-diagram-header">
+              <span class="target-select-label">ENEMY VESSEL STATUS</span>
+              <span id="enemy-hull-pct" class="enemy-hull-pct">HULL --%</span>
+            </div>
+            <svg id="enemy-ship-diagram" class="rcs-ship-diagram enemy-ship-diagram" viewBox="0 0 240 290" role="img" aria-label="Top-down enemy ship shield, thruster, and weapon status diagram">
+              <!-- Shield outline: 4 quadrant arcs matching Helm (centre 120,145; rx 108; ry 134), nose up -->
+              <path id="enemy-shield-fore" class="helm-shield-arc enemy-shield-arc" data-quadrant="fore" d="M 50.6 42.4 A 108 134 0 0 1 189.4 42.4"/>
+              <path id="enemy-shield-starboard" class="helm-shield-arc enemy-shield-arc" data-quadrant="starboard" d="M 202.7 58.9 A 108 134 0 0 1 202.7 231.1"/>
+              <path id="enemy-shield-aft" class="helm-shield-arc enemy-shield-arc" data-quadrant="aft" d="M 189.4 247.6 A 108 134 0 0 1 50.6 247.6"/>
+              <path id="enemy-shield-port" class="helm-shield-arc enemy-shield-arc" data-quadrant="port" d="M 37.3 231.1 A 108 134 0 0 1 37.3 58.9"/>
+              <g transform="translate(10,14)">
+                <polygon id="enemy-hull-outline" class="rcs-hull enemy-rcs-hull" points="110,14 132,36 148,62 152,140 152,200 140,238 80,238 68,200 68,140 72,62 88,36"/>
+                <line class="rcs-hull-line" x1="110" y1="30" x2="110" y2="226"/>
+                <!-- Lateral RCS nozzle marks -->
+                <line class="rcs-nozzle" x1="72" y1="62" x2="62" y2="62"/>
+                <line class="rcs-nozzle" x1="148" y1="62" x2="158" y2="62"/>
+                <line class="rcs-nozzle" x1="68" y1="206" x2="58" y2="206"/>
+                <line class="rcs-nozzle" x1="152" y1="206" x2="162" y2="206"/>
+                <!-- Lateral RCS jets -->
+                <circle id="enemy-rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="72" cy="62" r="6"><title>Enemy Bow Port RCS</title></circle>
+                <circle id="enemy-rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="148" cy="62" r="6"><title>Enemy Bow Starboard RCS</title></circle>
+                <circle id="enemy-rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="68" cy="206" r="6"><title>Enemy Stern Port RCS</title></circle>
+                <circle id="enemy-rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="152" cy="206" r="6"><title>Enemy Stern Starboard RCS</title></circle>
+                <!-- Bow pitch RCS jets -->
+                <circle id="enemy-rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="46" r="5"><title>Enemy Bow Dorsal RCS</title></circle>
+                <circle id="enemy-rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="46" r="5"><title>Enemy Bow Ventral RCS</title></circle>
+                <text class="rcs-label" x="101" y="60" text-anchor="middle">D</text>
+                <text class="rcs-label" x="119" y="60" text-anchor="middle">V</text>
+                <!-- Enemy Weapon Status Indicators (rounded squares, same OK/DMG/OFF/firing semantics) -->
+                <rect id="enemy-wpn-railgun" class="rcs-light enemy-weapon-light nominal" data-weapon="railgun" x="86.5" y="76.5" width="11" height="11" rx="2"><title>Enemy Railgun</title></rect>
+                <text id="enemy-wpn-railgun-label" class="rcs-label enemy-weapon-label" x="92" y="97" text-anchor="middle">RG</text>
+                <rect id="enemy-wpn-laser" class="rcs-light enemy-weapon-light nominal" data-weapon="laser" x="122.5" y="76.5" width="11" height="11" rx="2"><title>Enemy Pulse Lasers</title></rect>
+                <text id="enemy-wpn-laser-label" class="rcs-label enemy-weapon-label" x="128" y="97" text-anchor="middle">LAS</text>
+                <rect id="enemy-wpn-torpedo" class="rcs-light enemy-weapon-light nominal" data-weapon="torpedo" x="86.5" y="108.5" width="11" height="11" rx="2"><title>Enemy Torpedo Tube</title></rect>
+                <text id="enemy-wpn-torpedo-label" class="rcs-label enemy-weapon-label" x="92" y="129" text-anchor="middle">TRP</text>
+                <rect id="enemy-wpn-flak" class="rcs-light enemy-weapon-light nominal" data-weapon="flak" x="122.5" y="108.5" width="11" height="11" rx="2"><title>Enemy Flak</title></rect>
+                <text id="enemy-wpn-flak-label" class="rcs-label enemy-weapon-label" x="128" y="129" text-anchor="middle">FLK</text>
+                <!-- Roll RCS jets -->
+                <circle id="enemy-rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="94" cy="152" r="5"><title>Enemy Dorsal Roll RCS</title></circle>
+                <circle id="enemy-rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="126" cy="152" r="5"><title>Enemy Ventral Roll RCS</title></circle>
+                <text class="rcs-label" x="94" y="167" text-anchor="middle">R+</text>
+                <text class="rcs-label" x="126" y="167" text-anchor="middle">R-</text>
+                <!-- Stern pitch RCS jets -->
+                <circle id="enemy-rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="206" r="5"><title>Enemy Stern Dorsal RCS</title></circle>
+                <circle id="enemy-rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="206" r="5"><title>Enemy Stern Ventral RCS</title></circle>
+                <text class="rcs-label" x="101" y="221" text-anchor="middle">D</text>
+                <text class="rcs-label" x="119" y="221" text-anchor="middle">V</text>
+                <!-- Stern Main Drive status bar -->
+                <rect id="enemy-main-drive" class="rcs-light enemy-drive-light nominal" x="96" y="234" width="28" height="6" rx="2"><title>Enemy Main Drive</title></rect>
+              </g>
+              <text id="enemy-diagram-signal-msg" class="enemy-diagram-signal-msg hidden" x="120" y="148" text-anchor="middle">NO SIGNAL</text>
+            </svg>
+            <div class="rcs-legend">
+              <span class="rcs-legend-item"><i class="rcs-dot nominal"></i>OK</span>
+              <span class="rcs-legend-item"><i class="rcs-dot damaged"></i>DMG</span>
+              <span class="rcs-legend-item"><i class="rcs-dot offline"></i>OFF</span>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 3. ENGINEER CONSOLE -->
-    <section id="console-engineer" class="station-console" aria-label="Engineer Station Console">
+    <!-- 3. ENGINEERING CONSOLE -->
+    <section id="console-engineer" class="station-console" aria-label="Engineering Station Console">
       <div class="engineer-hud">
-        <!-- Center Interactive 10x10 Conduit Grid Canvas -->
-        <div id="engineer-grid-container" class="grid-canvas-container glass-card">
-          <div class="card-header grid-header">
+        <!-- Center Interactive 14x10 Conduit Grid Canvas -->
+        <div id="engineer-grid-container" class="grid-canvas-container">
+          <div class="grid-header">
             <div class="header-left">
               <span class="panel-tag">PWR-01</span>
-              <span class="panel-title">10x10 POWER CONDUIT MATRIX</span>
+              <span class="panel-title">14x10 POWER CONDUIT MATRIX</span>
             </div>
             <div class="header-right">
               <span id="eng-drone-bay-status" class="status-pill nominal">DRONE BAY: ACTIVE</span>
+              <div class="header-cooling-pill">
+                <span class="reactor-cooling-label">REACTOR COOLING:</span>
+                <span id="eng-reactor-cooling" class="status-pill reactor-cooling-ok">COOLED</span>
+              </div>
+              <span id="eng-reactor-output" class="status-pill nominal">PWR POOL: 800% / 880%</span>
             </div>
           </div>
           <div class="canvas-wrap">
-            <canvas id="engineer-grid-canvas" width="760" height="760"></canvas>
-          </div>
-          <div class="grid-controls-tip">
-            <span>Click / tap conduit to rotate 90° clockwise · Reactor & Coolant never cross · Disconnecting systems boosts remaining share up to 100% · Use BOOST toggles for up to 120% output</span>
+            <canvas id="engineer-grid-canvas" width="1280" height="820"></canvas>
           </div>
         </div>
-
-        <!-- Engineering Side Telemetry & Drone Management -->
-        <aside class="engineer-sidebar">
-          <!-- Reactor Zero-Waste Power Pool Card -->
-          <div class="engineer-telemetry glass-card">
-            <div class="card-header">
-              <span class="panel-tag">PWR-02</span>
-              <span class="panel-title">REACTOR DISTRIBUTION</span>
-            </div>
-            <div class="telemetry-row">
-              <span class="t-label">RESOURCE POOLS:</span>
-              <span id="eng-reactor-cap" class="t-val highlight-cyan">8.0 PWR / 8.0 COL</span>
-            </div>
-            <div class="telemetry-row">
-              <span class="t-label">CONNECTED SYSTEMS:</span>
-              <span id="eng-connected-count" class="t-val highlight-amber">P:11/11 · C:11/11</span>
-            </div>
-            <div class="telemetry-row">
-              <span class="t-label">POWER SHARE / NODE:</span>
-              <span id="eng-power-per-node" class="t-val highlight-cyan">73%</span>
-            </div>
-            <div class="telemetry-row">
-              <span class="t-label">COOLANT SHARE:</span>
-              <span id="eng-coolant-share" class="t-val highlight-green">73%</span>
-            </div>
-          </div>
-
-          <!-- System Power & Boost Overcharge Panel -->
-          <div id="eng-system-boost-panel" class="system-boost-panel glass-card">
-            <div class="card-header">
-              <span class="panel-tag">PWR-03</span>
-              <span class="panel-title">SYSTEM POWER & BOOST</span>
-            </div>
-            <div id="eng-system-boost-list" class="system-boost-list">
-              <div class="system-boost-row" data-subsystem="sas_computer">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">SAS COMPUTER</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="sas_computer" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="shields_fore">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">FORE SHIELDS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="shields_fore" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="rcs_thrusters">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">RCS THRUSTERS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="rcs_thrusters" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="shields_aft">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">AFT SHIELDS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="shields_aft" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="main_drive">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">MAIN DRIVE</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="main_drive" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="weapons_torpedo">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">TORPEDO TUBES</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="weapons_torpedo" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="shields_port">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">PORT SHIELDS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="shields_port" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="weapons_laser">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">PULSE LASERS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="weapons_laser" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="hyperspace">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">HYPERSPACE DRIVE</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="hyperspace" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="shields_starboard">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">STARBOARD SHIELDS</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="shields_starboard" type="button" aria-pressed="false">BOOST</button>
-              </div>
-              <div class="system-boost-row" data-subsystem="weapons_railgun">
-                <div class="sys-boost-meta">
-                  <span class="sys-boost-name">RAILGUN</span>
-                  <span class="sys-boost-readouts">
-                    <span class="sys-pwr-val">P:73%</span>
-                    <span class="sys-col-val">C:73%</span>
-                  </span>
-                </div>
-                <button class="btn-boost-system" data-subsystem="weapons_railgun" type="button" aria-pressed="false">BOOST</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Repair Drone Fleet Cards -->
-          <div class="drone-deck glass-card">
-            <div class="card-header">
-              <span class="panel-tag">ENG-03</span>
-              <span class="panel-title">REPAIR DRONE FLEET</span>
-            </div>
-            <div id="drone-list-container" class="drone-cards-list">
-              <!-- Dynamically populated drone status cards -->
-            </div>
-          </div>
-
-          <!-- Subsystem Hardware Repair Target Buttons -->
-          <div id="eng-repair-targets" class="subsystem-repairs glass-card">
-            <div class="card-header">
-              <span class="panel-tag">ENG-04</span>
-              <span class="panel-title">HARDWARE REPAIR TARGETS</span>
-            </div>
-            <div id="eng-subsystem-repair-list" class="repair-btn-list">
-              <button class="btn-repair-target" data-subsystem="main_drive" type="button">MAIN DRIVE</button>
-              <button class="btn-repair-target" data-subsystem="rcs_thrusters" type="button">RCS THRUSTERS</button>
-              <button class="btn-repair-target" data-subsystem="sas_computer" type="button">SAS / VIEW STAB</button>
-              <button class="btn-repair-target" data-subsystem="shields_fore" type="button">FORE SHIELDS</button>
-              <button class="btn-repair-target" data-subsystem="weapons_laser" type="button">PULSE LASERS</button>
-              <button class="btn-repair-target" data-subsystem="weapons_railgun" type="button">RAILGUN</button>
-              <button class="btn-repair-target" data-subsystem="hyperspace" type="button">HYPER</button>
-            </div>
-          </div>
-        </aside>
       </div>
     </section>
   </main>
+
+  <!-- STATION TAKEOVER CONSENT PROMPT & REQUEST BANNER (non-modal) -->
+  <div id="takeover-prompt" class="takeover-prompt hidden" role="alertdialog" aria-live="assertive" aria-labelledby="takeover-prompt-text">
+    <div id="takeover-prompt-text" class="takeover-text"></div>
+    <div id="takeover-prompt-countdown" class="takeover-countdown"></div>
+    <div class="takeover-actions">
+      <button id="btn-takeover-accept" class="btn btn-primary" type="button" tabindex="-1">ACCEPT</button>
+      <button id="btn-takeover-decline" class="btn btn-secondary" type="button" tabindex="-1">DECLINE</button>
+    </div>
+  </div>
+  <div id="station-request-banner" class="station-request-banner hidden" aria-live="polite">
+    <span id="station-request-text" class="takeover-text"></span>
+    <button id="btn-station-request-cancel" class="btn btn-secondary hidden" type="button" tabindex="-1">CANCEL</button>
+  </div>
 
   <!-- LOBBY & DRYDOCK MODAL OVERLAY -->
   <div id="lobby-overlay" class="modal-overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
@@ -739,11 +617,11 @@
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
             <button class="btn-station-slot" data-team="alpha" data-station="weapons" type="button">
-              <span class="slot-role">WEAPONS</span>
+              <span class="slot-role">GUNNERY</span>
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
             <button class="btn-station-slot" data-team="alpha" data-station="engineer" type="button">
-              <span class="slot-role">ENGINEER</span>
+              <span class="slot-role">ENGINEERING</span>
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
           </div>
@@ -755,7 +633,7 @@
               <select id="alpha-hull-select" class="select-box">
                 <option value="corvette">CORVETTE (FAST / 600 HP)</option>
                 <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
-                <option value="dreadnought">DREADNOUGHT (HEAVY / 1800 HP)</option>
+                <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
               </select>
             </div>
             <div class="drydock-row">
@@ -767,7 +645,7 @@
               </select>
             </div>
             <div class="drydock-row">
-              <label for="alpha-mod-weapons">WEAPONS MODULE:</label>
+              <label for="alpha-mod-weapons">GUNNERY MODULE:</label>
               <select id="alpha-mod-weapons" class="select-box">
                 <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
                 <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
@@ -775,7 +653,7 @@
               </select>
             </div>
             <div class="drydock-row">
-              <label for="alpha-mod-engineer">ENGINEER MODULE:</label>
+              <label for="alpha-mod-engineer">ENGINEERING MODULE:</label>
               <select id="alpha-mod-engineer" class="select-box">
                 <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
                 <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
@@ -799,11 +677,11 @@
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
             <button class="btn-station-slot" data-team="omega" data-station="weapons" type="button">
-              <span class="slot-role">WEAPONS</span>
+              <span class="slot-role">GUNNERY</span>
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
             <button class="btn-station-slot" data-team="omega" data-station="engineer" type="button">
-              <span class="slot-role">ENGINEER</span>
+              <span class="slot-role">ENGINEERING</span>
               <span class="slot-occupant">UNASSIGNED (AI)</span>
             </button>
           </div>
@@ -815,7 +693,7 @@
               <select id="omega-hull-select" class="select-box">
                 <option value="corvette">CORVETTE (FAST / 600 HP)</option>
                 <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
-                <option value="dreadnought">DREADNOUGHT (HEAVY / 1800 HP)</option>
+                <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
               </select>
             </div>
             <div class="drydock-row">
@@ -827,7 +705,7 @@
               </select>
             </div>
             <div class="drydock-row">
-              <label for="omega-mod-weapons">WEAPONS MODULE:</label>
+              <label for="omega-mod-weapons">GUNNERY MODULE:</label>
               <select id="omega-mod-weapons" class="select-box">
                 <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
                 <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
@@ -835,7 +713,7 @@
               </select>
             </div>
             <div class="drydock-row">
-              <label for="omega-mod-engineer">ENGINEER MODULE:</label>
+              <label for="omega-mod-engineer">ENGINEERING MODULE:</label>
               <select id="omega-mod-engineer" class="select-box">
                 <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
                 <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>

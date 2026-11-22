@@ -1,38 +1,40 @@
-/**
- * BROADSIDE HYPERION — 10x10 Engineer Conduit Grid (Dual-Resource Dual-Path Architecture)
+﻿/**
+ * BROADSIDE HYPERION â€” 10x10 Engineer Conduit Grid (Dual-Resource Dual-Path Architecture)
  *
  * Implements a strictly 10x10 rectangular matrix (100 tiles, rows 0..9, cols 0..9)
  * managing independent Power and Coolant distribution from internal source nodes
  * (Reactor at (2,3), Coolant at (2,6)) to 11 perimeter external starship subsystems
  * via BFS shortest-path graph traversals with dynamic baseline power/coolant redistribution
- * (8/11 ≈ 72.7% full-load share, 100% share when <= 8 systems connected).
+ * (8/11 â‰ˆ 72.7% full-load share, 100% share when <= 8 systems connected).
  */
 
 export const GRID_ROWS = 10;
-export const GRID_COLS = 10;
+export const GRID_COLS = 14;
 
 export const TOTAL_EXTERNAL_SYSTEMS = 11;
 export const BASELINE_SHARE_RATIO = 0.8;
-export const BASE_RESOURCE_POOL = 8.0;
+export const SIDE_SUPPLY_RATIO = 0.70;
+export const BASE_RESOURCE_POOL = Math.round((TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
 export const CAPACITOR_SURGE_POOL = 2.0;
 export const BOOST_TARGET_RATIO = 1.2;
 export const NOMINAL_CAP_RATIO = 1.0;
+export const REACTOR_MELTDOWN_SEC = 10.0;
 
 /**
- * Exact 11 perimeter systems situated around the outside of the 10x10 border.
+ * Exact 11 perimeter systems situated around the outside of the 14x10 border.
  */
 export const EXTERNAL_SYSTEMS = [
-  { key: 'sas_computer', label: 'SAS COMPUTER', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
-  { key: 'shields_fore', label: 'SHIELD FORE', side: 'N', cells: [[0, 4], [0, 5]], droneAnchor: { row: 0, col: 4.5 } },
-  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
+  { key: 'weapons_flak', label: 'FLAK CANNONS', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'shields_fore', label: 'SHIELD FORE', side: 'N', cells: [[0, 6], [0, 7]], droneAnchor: { row: 0, col: 6.5 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', side: 'N', cells: [[0, 11], [0, 12]], droneAnchor: { row: 0, col: 11.5 } },
   { key: 'shields_aft', label: 'SHIELD AFT', side: 'S', cells: [[9, 2], [9, 3]], droneAnchor: { row: 9, col: 2.5 } },
-  { key: 'main_drive', label: 'MAIN DRIVE', side: 'S', cells: [[9, 6], [9, 7]], droneAnchor: { row: 9, col: 6.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', side: 'S', cells: [[9, 10], [9, 11]], droneAnchor: { row: 9, col: 10.5 } },
   { key: 'weapons_torpedo', label: 'WPN TORPEDO', side: 'W', cells: [[1, 0], [2, 0]], droneAnchor: { row: 1.5, col: 0 } },
   { key: 'shields_port', label: 'SHIELD PORT', side: 'W', cells: [[4, 0], [5, 0]], droneAnchor: { row: 4.5, col: 0 } },
   { key: 'weapons_laser', label: 'WPN LASER', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
-  { key: 'hyperspace', label: 'HYPERSPACE', side: 'E', cells: [[1, 9], [2, 9]], droneAnchor: { row: 1.5, col: 9 } },
-  { key: 'shields_starboard', label: 'SHIELD STBD', side: 'E', cells: [[4, 9], [5, 9]], droneAnchor: { row: 4.5, col: 9 } },
-  { key: 'weapons_railgun', label: 'WPN RAILGUN', side: 'E', cells: [[7, 9], [8, 9]], droneAnchor: { row: 7.5, col: 9 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
+  { key: 'shields_starboard', label: 'SHIELD STBD', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
+  { key: 'weapons_railgun', label: 'WPN RAILGUN', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
 ];
 
 export const SUBSYSTEM_NODES = EXTERNAL_SYSTEMS.map(s => s.key);
@@ -45,9 +47,9 @@ export const CONDUIT_TYPES = [
 ];
 
 export const HULL_REACTOR_CAPS = {
-  corvette: 8.0,
-  frigate: 8.0,
-  dreadnought: 8.0,
+  corvette: BASE_RESOURCE_POOL,
+  frigate: BASE_RESOURCE_POOL,
+  dreadnought: BASE_RESOURCE_POOL,
 };
 
 export const PORT_DIRECTIONS = ['N', 'E', 'S', 'W'];
@@ -67,20 +69,22 @@ export const DIR_OFFSETS = {
 };
 
 /**
- * Verified 10x10 default matrix from blueprint.
- * Both Reactor (2,3) and Coolant (2,6) reach 11/11 external systems on turn 0 without crossing each other.
+ * Verified 14x10 (10 rows x 14 cols) default matrix matching the 14x10 conduit diagram.
+ * Reactor (2,3) and Coolant (2,10) both reach 11/11 external systems on turn 0. The upside-down T at (9,3) joins the
+ * bottom row, which also gives the reactor a west cooling route ((9,3) -> column 1 -> (3,2) -> (2,2) -> reactor W port)
+ * in addition to the direct row-2 bridge and the north/south bypasses.
  */
 export const DEFAULT_GRID_LAYOUT = [
-  ['E3', 'S0', 'S0', 'T0', 'T1', 'T2', 'S0', 'E0', 'T1', 'E2'],
-  ['E1', 'T2', 'T0', 'S1', 'E3', 'E0', 'S1', 'T3', 'T2', 'E0'],
-  ['E3', 'E0', 'T3', 'REC', 'E2', 'E1', 'COL', 'T2', 'S0', 'S0'],
-  ['E1', 'T1', 'S1', 'E3', 'S0', 'S0', 'E0', 'S1', 'T3', 'E2'],
-  ['E3', 'X',  'E0', 'S0', 'S0', 'S0', 'S0', 'E3', 'X',  'E0'],
-  ['E1', 'T2', 'E0', 'E0', 'T0', 'T2', 'E3', 'E3', 'T1', 'T3'],
-  ['S0', 'X',  'E2', 'T3', 'S0', 'S0', 'T1', 'E0', 'X',  'S0'],
-  ['T1', 'X',  'E0', 'T1', 'T2', 'T0', 'S0', 'S0', 'S0', 'E3'],
-  ['E2', 'X',  'E0', 'E1', 'S0', 'S0', 'T3', 'S1', 'X',  'E1'],
-  ['E0', 'T1', 'T1', 'S1', 'E3', 'E0', 'S1', 'T1', 'T3', 'E3'],
+  ['E3', 'S0', 'T2', 'T0', 'T1', 'T2', 'S0', 'T0', 'T1', 'T1', 'T2', 'E0', 'T1', 'E2'],
+  ['E1', 'T2', 'E0', 'T1', 'E3', 'E0', 'S1', 'E3', 'E3', 'E2', 'E0', 'T3', 'T2', 'E0'],
+  ['E3', 'E0', 'X',  'REC', 'S1', 'S1', 'S1', 'S1', 'S1', 'S1', 'COL', 'X',  'T2', 'S0'],
+  ['E1', 'T1', 'T3', 'E0', 'T1', 'T1', 'E0', 'S1', 'S1', 'E2', 'S0',  'S1', 'T3', 'E2'],
+  ['E3', 'X',  'E0', 'S0', 'S1', 'S0', 'S0', 'E3', 'X',  'S1', 'S0',  'E3', 'X',  'T0'],
+  ['E1', 'T2', 'E0', 'E0', 'T1', 'T2', 'E3', 'E3', 'T1', 'T3', 'T2',  'E3', 'T1', 'T3'],
+  ['S0', 'X',  'E2', 'T3', 'E1', 'T0', 'T1', 'E0', 'S0', 'X',  'T1',  'E0', 'X',  'S0'],
+  ['T1', 'X',  'T3', 'T1', 'S0', 'T0', 'S0', 'S0', 'S0', 'E0', 'S0',  'S0', 'S0', 'E3'],
+  ['E2', 'X',  'E0', 'E1', 'T0', 'S0', 'T3', 'T1', 'X',  'S1', 'T3',  'E2', 'X',  'T1'],
+  ['E2', 'T0', 'T1', 'T3', 'T3', 'T2', 'S1', 'E1', 'E3', 'S0', 'T1',  'S0', 'E0', 'E3'],
 ];
 
 /**
@@ -147,6 +151,65 @@ export function getTilePorts(tile) {
 }
 
 /**
+ * Rounds a floating-point value to 9 decimal places to eliminate IEEE 754 precision artifacts.
+ * @param {number} val
+ * @returns {number}
+ */
+export function cleanFloat(val) {
+  if (typeof val !== 'number' || Number.isNaN(val)) return 0;
+  const res = Math.round(val * 1e9) / 1e9;
+  return Object.is(res, -0) ? 0 : res;
+}
+
+/**
+ * Water-fills a finite resource budget across an array of items with individual caps.
+ *
+ * @param {Array<{ key: string, cap: number }>} items - Array of items with individual capacity limits
+ * @param {number} budget - Resource budget to distribute
+ * @param {Object<string, number>} outAllocations - Allocation object mutated in place
+ * @returns {number} Unused remaining budget (cleanFloat)
+ */
+export function waterFillGroup(items, budget, outAllocations) {
+  if (!items || items.length === 0) {
+    return Math.max(0, cleanFloat(budget));
+  }
+  const active = items.filter(it => it && it.cap > 0);
+  if (active.length === 0 || budget <= 0) {
+    for (const it of items) {
+      if (outAllocations && it && it.key && outAllocations[it.key] === undefined) {
+        outAllocations[it.key] = 0;
+      }
+    }
+    return Math.max(0, cleanFloat(budget));
+  }
+
+  const totalDemand = active.reduce((s, it) => s + it.cap, 0);
+  if (totalDemand <= budget + 1e-9) {
+    for (const it of active) {
+      outAllocations[it.key] = cleanFloat(it.cap);
+    }
+    return Math.max(0, cleanFloat(budget - totalDemand));
+  }
+
+  const sorted = [...active].sort((a, b) => a.cap - b.cap);
+  let remBudget = budget;
+  for (let i = 0; i < sorted.length; i++) {
+    const remCount = sorted.length - i;
+    const evenShare = remBudget / remCount;
+    if (sorted[i].cap <= evenShare + 1e-12) {
+      outAllocations[sorted[i].key] = cleanFloat(sorted[i].cap);
+      remBudget = Math.max(0, remBudget - sorted[i].cap);
+    } else {
+      for (let j = i; j < sorted.length; j++) {
+        outAllocations[sorted[j].key] = Math.min(cleanFloat(sorted[j].cap), cleanFloat(evenShare));
+      }
+      return 0;
+    }
+  }
+  return Math.max(0, cleanFloat(remBudget));
+}
+
+/**
  * Pure allocation helper to distribute a finite resource pool across connected perimeter systems,
  * prioritizing boosted systems up to boostTarget (1.20) and distributing remaining pool among unboosted systems.
  * Disconnected systems receive 0 and do not consume pool budget.
@@ -156,6 +219,7 @@ export function getTilePorts(tile) {
  * @param {Set<string>|Array<string>|null} boostedSystems - Boosted subsystem keys
  * @param {number} [boostTarget=BOOST_TARGET_RATIO] - Target allocation for boosted systems (1.2)
  * @param {number} [nominalCap=NOMINAL_CAP_RATIO] - Maximum nominal cap for unboosted systems (1.0)
+ * @param {Object<string, number>|null} [systemCaps=null] - Optional per-system capacity caps
  * @returns {{
  *   allocations: Object<string, number>,
  *   boostedShare: number,
@@ -169,7 +233,8 @@ export function allocateResourcePool(
   totalPool,
   boostedSystems,
   boostTarget = BOOST_TARGET_RATIO,
-  nominalCap = NOMINAL_CAP_RATIO
+  nominalCap = NOMINAL_CAP_RATIO,
+  systemCaps = null
 ) {
   const isConnected = (key) => Boolean(reachedSet && reachedSet.has(key));
   const isBoosted = (key) => {
@@ -218,19 +283,155 @@ export function allocateResourcePool(
     if (!isConnected(key)) {
       allocations[key] = 0;
     } else if (isBoosted(key)) {
-      allocations[key] = boostedShare;
+      const cap = (systemCaps && typeof systemCaps[key] === 'number') ? systemCaps[key] : boostedShare;
+      allocations[key] = cleanFloat(Math.min(cap, boostedShare));
     } else {
-      allocations[key] = unboostedShare;
+      const cap = (systemCaps && typeof systemCaps[key] === 'number') ? systemCaps[key] : unboostedShare;
+      allocations[key] = cleanFloat(Math.min(cap, unboostedShare));
     }
   }
 
   return {
     allocations,
-    boostedShare,
-    unboostedShare,
+    boostedShare: cleanFloat(boostedShare),
+    unboostedShare: cleanFloat(unboostedShare),
     boostedConnectedCount: b,
     unboostedConnectedCount: u,
   };
+}
+
+/**
+ * Allocates power or coolant based on the number of conduit connection sides per subsystem.
+ * Single-side connection: 0.70 (SIDE_SUPPLY_RATIO), even if boosted.
+ * Two or more sides: 1.20 (BOOST_TARGET_RATIO) if boosted or surging on 2+ sides, else 1.00 (NOMINAL_CAP_RATIO).
+ *
+ * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4)
+ * @param {Set<string>|Array<string>|null} boostedSystems - Set or array of boosted system keys
+ * @param {number} [surgeCount=0] - Number of surging capacitors
+ * @returns {object} Map of systemKey -> allocated ratio
+ */
+export function allocateSideSupply(sideCounts, boostedSystems, surgeCount = 0) {
+  const isBoosted = (key) => {
+    if (!boostedSystems) return false;
+    if (boostedSystems instanceof Set || typeof boostedSystems.has === 'function') {
+      return boostedSystems.has(key);
+    }
+    if (Array.isArray(boostedSystems)) {
+      return boostedSystems.includes(key);
+    }
+    return false;
+  };
+
+  const allocations = {};
+  for (const sysKey of SUBSYSTEM_NODES) {
+    const sides = sideCounts?.[sysKey] || 0;
+    if (sides <= 0) {
+      allocations[sysKey] = 0;
+      continue;
+    }
+    const effectiveSides = sides + (surgeCount || 0);
+    if (effectiveSides === 1) {
+      allocations[sysKey] = SIDE_SUPPLY_RATIO;
+    } else if (effectiveSides >= 2) {
+      const boosted = isBoosted(sysKey);
+      allocations[sysKey] = (boosted || (surgeCount > 0 && sides >= 2)) ? BOOST_TARGET_RATIO : NOMINAL_CAP_RATIO;
+    } else {
+      allocations[sysKey] = 0;
+    }
+  }
+
+  Object.defineProperty(allocations, 'allocations', {
+    value: allocations,
+    enumerable: false,
+    configurable: true,
+  });
+
+  return allocations;
+}
+
+/**
+ * Allocates reactor power from a finite output pool using priority water-filling.
+ * Boosted subsystems have strict priority over unboosted subsystems up to their per-side caps.
+ *
+ * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4)
+ * @param {number} totalPool - Available reactor pool limit (e.g. 8.8)
+ * @param {Set<string>|Array<string>|null} boostedSystems - Set or array of boosted system keys
+ * @param {number} [surgeCount=0] - Number of surging capacitors
+ * @returns {object} Subsystem power allocations with attached metadata
+ */
+export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCount = 0) {
+  const powerCaps = allocateSideSupply(sideCounts, boostedSystems, surgeCount);
+  const allocations = {};
+  for (const k of SUBSYSTEM_NODES) {
+    allocations[k] = 0;
+  }
+
+  const pool = typeof totalPool === 'number' ? totalPool : 0;
+
+  if (pool > 0) {
+    const isBoosted = (key) => {
+      if (!boostedSystems) return false;
+      if (boostedSystems instanceof Set || typeof boostedSystems.has === 'function') {
+        return boostedSystems.has(key);
+      }
+      if (Array.isArray(boostedSystems)) {
+        return boostedSystems.includes(key);
+      }
+      return false;
+    };
+
+    const boostedItems = [];
+    const unboostedItems = [];
+
+    for (const key of SUBSYSTEM_NODES) {
+      const cap = powerCaps[key] || 0;
+      if (cap > 0) {
+        if (isBoosted(key)) {
+          boostedItems.push({ key, cap });
+        } else {
+          unboostedItems.push({ key, cap });
+        }
+      }
+    }
+
+    const remAfterBoost = waterFillGroup(boostedItems, pool, allocations);
+    waterFillGroup(unboostedItems, remAfterBoost, allocations);
+  }
+
+  const poolCap = cleanFloat(Math.max(0, pool));
+  const rawOutputUsed = cleanFloat(SUBSYSTEM_NODES.reduce((s, k) => s + (allocations[k] || 0), 0));
+  const reactorOutputUsed = (rawOutputUsed > poolCap && rawOutputUsed - poolCap <= 1e-7) ? poolCap : rawOutputUsed;
+  const poolRemaining = cleanFloat(Math.max(0, poolCap - reactorOutputUsed));
+
+  Object.defineProperties(allocations, {
+    allocations: {
+      value: allocations,
+      enumerable: false,
+      configurable: true,
+    },
+    powerCaps: {
+      value: powerCaps,
+      enumerable: false,
+      configurable: true,
+    },
+    reactorPoolCap: {
+      value: poolCap,
+      enumerable: false,
+      configurable: true,
+    },
+    reactorOutputUsed: {
+      value: reactorOutputUsed,
+      enumerable: false,
+      configurable: true,
+    },
+    reactorPoolRemaining: {
+      value: poolRemaining,
+      enumerable: false,
+      configurable: true,
+    },
+  });
+
+  return allocations;
 }
 
 export class ConduitGrid10x10 {
@@ -241,10 +442,10 @@ export class ConduitGrid10x10 {
   constructor(hullClass = 'frigate', drydockModules = {}) {
     this.hullClass = hullClass;
     this.drydockModules = { ...drydockModules };
-    this.defaultReactorCap = BASE_RESOURCE_POOL;
+    this.defaultReactorCap = HULL_REACTOR_CAPS[hullClass] ?? BASE_RESOURCE_POOL;
 
     this.reactorPos = { row: 2, col: 3 };
-    this.coolantPos = { row: 2, col: 6 };
+    this.coolantPos = { row: 2, col: 10 };
 
     this.subsystemLocations = {};
     for (const sys of EXTERNAL_SYSTEMS) {
@@ -375,10 +576,11 @@ export class ConduitGrid10x10 {
     const tile = this.getTile(row, col);
     if (!tile || tile.type !== 'capacitor') return false;
     if (tile.status === 'broken' || tile.empTimer > 0) return false;
-    if (tile.charge <= 0 && !tile.discharging) return false;
+    if (tile.discharging || (tile.charge || 0) <= 0) return false;
 
+    const maxCharge = tile.maxCharge || 20;
     tile.discharging = true;
-    tile.dischargeTimer = 12.0;
+    tile.dischargeTimer = cleanFloat(12.0 * Math.min(1, tile.charge / maxCharge));
     return true;
   }
 
@@ -548,74 +750,220 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * Traces resource flow from sourcePos using BFS, never visiting forbiddenPos.
+   * Traces resource flow from sourcePos using independent BFS per open side, never visiting forbiddenPos.
    * Discovers reached external systems and reconstructs shortest path cells.
    *
    * @param {{ row: number, col: number }} sourcePos
    * @param {{ row: number, col: number }} forbiddenPos
-   * @returns {{ reached: Set<string>, reachableTiles: Set<string>, paths: object }}
+   * @returns {{ sideReached: object, sideCounts: object, reached: Set<string>, reachableTiles: Set<string>, paths: object }}
    */
   traceResourcePaths(sourcePos, forbiddenPos) {
+    const sideReached = {
+      N: new Set(),
+      E: new Set(),
+      S: new Set(),
+      W: new Set(),
+    };
     const reached = new Set();
     const reachableTiles = new Set();
     const paths = {};
 
     const startTile = this.getTile(sourcePos.row, sourcePos.col);
     if (!startTile || startTile.status !== 'nominal' || (startTile.empTimer && startTile.empTimer > 0)) {
-      return { reached, reachableTiles, paths };
+      const sideCounts = {};
+      for (const key of SUBSYSTEM_NODES) {
+        sideCounts[key] = 0;
+      }
+      return { sideReached, sideCounts, reached, reachableTiles, paths };
     }
 
-    const queue = [{ row: sourcePos.row, col: sourcePos.col }];
-    const visited = new Set([`${sourcePos.row},${sourcePos.col}`]);
-    const parentMap = new Map(); // key -> { row, col }
+    // startTile is nominal and not EMP'd
+    reachableTiles.add(`${sourcePos.row},${sourcePos.col}`);
+    const startPorts = this.getTilePorts(startTile);
 
-    while (queue.length > 0) {
-      const curr = queue.shift();
-      const currKey = `${curr.row},${curr.col}`;
-      reachableTiles.add(currKey);
+    for (const dir of PORT_DIRECTIONS) {
+      if (!startPorts.includes(dir)) continue;
 
-      const tile = this.getTile(curr.row, curr.col);
-      const ports = this.getTilePorts(tile);
+      const offset = DIR_OFFSETS[dir];
+      const startNr = sourcePos.row + offset.dr;
+      const startNc = sourcePos.col + offset.dc;
 
-      // Check perimeter external border connections
-      for (const sys of EXTERNAL_SYSTEMS) {
-        if (!reached.has(sys.key) && ports.includes(sys.side)) {
-          const isBorderCell = sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col);
-          if (isBorderCell) {
-            reached.add(sys.key);
+      if (startNr < 0 || startNr >= GRID_ROWS || startNc < 0 || startNc >= GRID_COLS) continue;
+      if (forbiddenPos && startNr === forbiddenPos.row && startNc === forbiddenPos.col) continue;
 
-            // Reconstruct path from sourcePos to this border exit cell
-            const pathCells = [];
-            let trace = { row: curr.row, col: curr.col };
-            while (trace) {
-              pathCells.push({ row: trace.row, col: trace.col });
-              trace = parentMap.get(`${trace.row},${trace.col}`);
+      const firstNbr = this.getTile(startNr, startNc);
+      if (!firstNbr || firstNbr.status !== 'nominal' || (firstNbr.empTimer && firstNbr.empTimer > 0)) {
+        continue;
+      }
+      const firstPorts = this.getTilePorts(firstNbr);
+      if (!firstPorts.includes(OPPOSITE_DIR[dir])) {
+        continue;
+      }
+
+      // Pre-seed visited with sourcePos so paths cannot re-enter sourcePos to leak out another side
+      const visited = new Set([
+        `${sourcePos.row},${sourcePos.col}`,
+        `${startNr},${startNc}`,
+      ]);
+      const parentMap = new Map();
+      parentMap.set(`${startNr},${startNc}`, { row: sourcePos.row, col: sourcePos.col });
+      const queue = [{ row: startNr, col: startNc }];
+
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        const currKey = `${curr.row},${curr.col}`;
+        reachableTiles.add(currKey);
+
+        const tile = this.getTile(curr.row, curr.col);
+        const ports = this.getTilePorts(tile);
+
+        // Check perimeter external border connections
+        for (const sys of EXTERNAL_SYSTEMS) {
+          if (ports.includes(sys.side)) {
+            const isBorderCell = sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col);
+            if (isBorderCell) {
+              sideReached[dir].add(sys.key);
+              reached.add(sys.key);
+
+              // Reconstruct path from sourcePos to this border exit cell
+              const pathCells = [];
+              let trace = { row: curr.row, col: curr.col };
+              while (trace) {
+                pathCells.push({ row: trace.row, col: trace.col });
+                trace = parentMap.get(`${trace.row},${trace.col}`);
+              }
+              pathCells.reverse();
+
+              if (!paths[sys.key] || pathCells.length < paths[sys.key].cells.length) {
+                paths[sys.key] = {
+                  cells: pathCells,
+                  exitDir: sys.side,
+                  entryRow: curr.row,
+                  entryCol: curr.col,
+                };
+              }
             }
-            pathCells.reverse();
+          }
+        }
 
-            paths[sys.key] = {
-              cells: pathCells,
-              exitDir: sys.side,
-              entryRow: curr.row,
-              entryCol: curr.col,
-            };
+        // Explore neighbors through open matching ports
+        for (const nextDir of ports) {
+          const nextOffset = DIR_OFFSETS[nextDir];
+          const nr = curr.row + nextOffset.dr;
+          const nc = curr.col + nextOffset.dc;
+
+          if (nr < 0 || nr >= GRID_ROWS || nc < 0 || nc >= GRID_COLS) continue;
+          if (forbiddenPos && nr === forbiddenPos.row && nc === forbiddenPos.col) continue;
+
+          const nbrKey = `${nr},${nc}`;
+          if (visited.has(nbrKey)) continue;
+
+          const nbrTile = this.getTile(nr, nc);
+          if (!nbrTile || nbrTile.status !== 'nominal' || (nbrTile.empTimer && nbrTile.empTimer > 0)) {
+            continue;
+          }
+
+          const nbrPorts = this.getTilePorts(nbrTile);
+          if (nbrPorts.includes(OPPOSITE_DIR[nextDir])) {
+            visited.add(nbrKey);
+            parentMap.set(nbrKey, { row: curr.row, col: curr.col });
+            queue.push({ row: nr, col: nc });
           }
         }
       }
+    }
 
-      // Explore neighbors through open matching ports
+    const sideCounts = {};
+    for (const key of SUBSYSTEM_NODES) {
+      let count = 0;
+      for (const dir of PORT_DIRECTIONS) {
+        if (sideReached[dir].has(key)) {
+          count++;
+        }
+      }
+      sideCounts[key] = count;
+    }
+
+    return { sideReached, sideCounts, reached, reachableTiles, paths };
+  }
+
+  /**
+   * Traces BFS reachability from Coolant (2,10) to Reactor (2,3).
+   * Coolant can enter via any open reactor port (N, E, S, W) via shortest BFS path
+   * (or via an explicit reactorTile.coolantPort override if configured).
+   * Coolant cannot pass through the reactor to other tiles.
+   *
+   * @returns {{ connected: boolean, path: { cells: Array<[number, number]> } | null }}
+   */
+  traceCoolantToReactor() {
+    const cRow = this.coolantPos.r !== undefined ? this.coolantPos.r : this.coolantPos.row;
+    const cCol = this.coolantPos.c !== undefined ? this.coolantPos.c : this.coolantPos.col;
+    const rRow = this.reactorPos.r !== undefined ? this.reactorPos.r : this.reactorPos.row;
+    const rCol = this.reactorPos.c !== undefined ? this.reactorPos.c : this.reactorPos.col;
+
+    const coolantTile = this.getTile(cRow, cCol);
+    const reactorTile = this.getTile(rRow, rCol);
+
+    if (
+      !coolantTile ||
+      coolantTile.status !== 'nominal' ||
+      (coolantTile.empTimer && coolantTile.empTimer > 0) ||
+      !reactorTile ||
+      reactorTile.status !== 'nominal' ||
+      (reactorTile.empTimer && reactorTile.empTimer > 0)
+    ) {
+      return { connected: false, path: null };
+    }
+
+    const queue = [{ row: cRow, col: cCol }];
+    const visited = new Set([`${cRow},${cCol}`]);
+    const parentMap = new Map(); // key `${r},${c}` -> { row, col }
+
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      const tile = this.getTile(curr.row, curr.col);
+      const ports = this.getTilePorts(tile);
+
       for (const dir of ports) {
         const offset = DIR_OFFSETS[dir];
         const nr = curr.row + offset.dr;
         const nc = curr.col + offset.dc;
 
         if (nr < 0 || nr >= GRID_ROWS || nc < 0 || nc >= GRID_COLS) continue;
-        if (nr === forbiddenPos.row && nc === forbiddenPos.col) continue;
+
+        // Check if neighbor is the reactor
+        if (nr === rRow && nc === rCol) {
+          const reactorPorts = this.getTilePorts(reactorTile);
+          const entryPort = OPPOSITE_DIR[dir];
+          const portAllowed = !reactorTile.coolantPort || entryPort === reactorTile.coolantPort;
+          if (portAllowed && reactorPorts.includes(entryPort)) {
+            parentMap.set(`${nr},${nc}`, { row: curr.row, col: curr.col });
+
+            const cells = [];
+            let trace = { row: nr, col: nc };
+            while (trace) {
+              const cell = [trace.row, trace.col];
+              Object.defineProperties(cell, {
+                row: { value: trace.row, enumerable: false },
+                col: { value: trace.col, enumerable: false },
+              });
+              cells.push(cell);
+              trace = parentMap.get(`${trace.row},${trace.col}`);
+            }
+            cells.reverse();
+            return { connected: true, path: { cells } };
+          }
+          continue;
+        }
 
         const nbrKey = `${nr},${nc}`;
         if (visited.has(nbrKey)) continue;
 
         const nbrTile = this.getTile(nr, nc);
+        if (!nbrTile || nbrTile.status !== 'nominal' || (nbrTile.empTimer && nbrTile.empTimer > 0)) {
+          continue;
+        }
+
         const nbrPorts = this.getTilePorts(nbrTile);
         if (nbrPorts.includes(OPPOSITE_DIR[dir])) {
           visited.add(nbrKey);
@@ -625,19 +973,20 @@ export class ConduitGrid10x10 {
       }
     }
 
-    return { reached, reachableTiles, paths };
+    return { connected: false, path: null };
   }
 
   /**
-   * Solves power and coolant flow via dual BFS path tracing and dynamic baseline redistribution.
-   * @param {number} [poolOverride] - Overriding total power pool
-   * @param {number} [dt=0.0166] - Simulation delta time in seconds
+   * Solves power and coolant flow via dual BFS path tracing and dynamic side-supply allocation.
+   * @param {number|null} [poolOverride=null] - Overriding total power pool
+   * @param {number} [dt=0] - Simulation delta time in seconds
    * @returns {object} Power and coolant distribution snapshot
    */
-  solvePowerFlow(poolOverride, dt = 0.0166) {
+  solvePowerFlow(poolOverride = null, dt = 0) {
     const delta = typeof dt === 'number' ? dt : 0;
 
     // 1. Advance timers & discharge capacitors
+    const capRechargeDt = new Map();
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const tile = this.tiles[r][c];
@@ -645,9 +994,14 @@ export class ConduitGrid10x10 {
           tile.empTimer = Math.max(0, tile.empTimer - delta);
         }
         if (tile.type === 'capacitor' && tile.discharging) {
-          tile.dischargeTimer = Math.max(0, tile.dischargeTimer - delta);
+          const prevTimer = tile.dischargeTimer || 0;
+          tile.dischargeTimer = Math.max(0, prevTimer - delta);
+          const maxCharge = tile.maxCharge || 20;
+          tile.charge = cleanFloat(Math.max(0, maxCharge * (tile.dischargeTimer / 12.0)));
           if (tile.dischargeTimer <= 0) {
             tile.discharging = false;
+            tile.charge = 0;
+            capRechargeDt.set(tile, Math.max(0, delta - prevTimer));
           }
         }
       }
@@ -667,14 +1021,26 @@ export class ConduitGrid10x10 {
     // 3. Trace Resource Paths
     const powerRes = reactorOnline
       ? this.traceResourcePaths(this.reactorPos, this.coolantPos)
-      : { reached: new Set(), reachableTiles: new Set(), paths: {} };
+      : {
+          sideReached: { N: new Set(), E: new Set(), S: new Set(), W: new Set() },
+          sideCounts: SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {}),
+          reached: new Set(),
+          reachableTiles: new Set(),
+          paths: {},
+        };
 
     const coolantRes = coolantOnline
       ? this.traceResourcePaths(this.coolantPos, this.reactorPos)
-      : { reached: new Set(), reachableTiles: new Set(), paths: {} };
+      : {
+          sideReached: { N: new Set(), E: new Set(), S: new Set(), W: new Set() },
+          sideCounts: SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {}),
+          reached: new Set(),
+          reachableTiles: new Set(),
+          paths: {},
+        };
 
     // 4. Update discharging capacitors boost & recharge idle capacitors
-    let capacitorSurge = 0;
+    let capacitorSurgingCount = 0;
     if (reactorOnline) {
       for (let r = 0; r < GRID_ROWS; r++) {
         for (let c = 0; c < GRID_COLS; c++) {
@@ -682,82 +1048,103 @@ export class ConduitGrid10x10 {
           if (tile.type === 'capacitor') {
             const isReachable = powerRes.reachableTiles.has(`${r},${c}`);
             if (tile.discharging && tile.status === 'nominal' && tile.empTimer <= 0 && isReachable) {
-              capacitorSurge += CAPACITOR_SURGE_POOL;
+              capacitorSurgingCount++;
             } else if (!tile.discharging && tile.status === 'nominal' && tile.empTimer <= 0 && isReachable) {
-              tile.charge = Math.min(tile.maxCharge || 20, (tile.charge || 0) + (delta > 0 ? 5 * delta : 0));
+              const effDt = capRechargeDt.has(tile) ? capRechargeDt.get(tile) : delta;
+              tile.charge = Math.min(tile.maxCharge || 20, (tile.charge || 0) + (effDt > 0 ? 5 * effDt : 0));
             }
           }
         }
       }
     }
 
-    // 5. Total Resource Pools
-    const basePower = (typeof poolOverride === 'number')
-      ? poolOverride
-      : BASE_RESOURCE_POOL;
-    const totalPower = reactorOnline ? (basePower + capacitorSurge) : 0;
-    const totalCoolant = coolantOnline ? BASE_RESOURCE_POOL : 0;
+    // 5. Side-Supply & Pool Allocation
+    const basePool = (poolOverride !== null && poolOverride !== undefined)
+      ? Math.max(0, Number(poolOverride) || 0)
+      : (this.defaultReactorCap ?? BASE_RESOURCE_POOL);
 
-    // 6. Independent Power & Coolant Allocation with Boost Redistribution
-    const k = powerRes.reached.size;
-    const m = coolantRes.reached.size;
+    const isReactorDisabled = !reactorOnline || poolOverride === 0 || basePool <= 0;
+    const effectiveReactorPool = isReactorDisabled ? 0 : cleanFloat(basePool + capacitorSurgingCount * CAPACITOR_SURGE_POOL);
 
-    const powerAlloc = allocateResourcePool(
-      powerRes.reached,
-      totalPower,
-      this.boostedSystems
-    );
-    const coolantAlloc = allocateResourcePool(
-      coolantRes.reached,
-      totalCoolant,
-      this.boostedSystems
-    );
+    const zeroMap = SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {});
 
-    const powerPerSystem = (powerAlloc.unboostedConnectedCount > 0)
-      ? powerAlloc.unboostedShare
-      : powerAlloc.boostedShare;
+    const powerAlloc = isReactorDisabled
+      ? zeroMap
+      : allocatePowerPool(powerRes.sideCounts, effectiveReactorPool, this.boostedSystems, capacitorSurgingCount);
 
-    const coolantPerSystem = (coolantAlloc.unboostedConnectedCount > 0)
-      ? coolantAlloc.unboostedShare
-      : coolantAlloc.boostedShare;
+    const coolantAlloc = !coolantOnline
+      ? zeroMap
+      : allocateSideSupply(coolantRes.sideCounts, this.boostedSystems, 0);
 
+    let totalPower = 0;
+    let totalCoolant = 0;
     const powerMap = {};
     const coolantMap = {};
 
     for (const sysKey of SUBSYSTEM_NODES) {
-      powerMap[sysKey] = powerAlloc.allocations[sysKey];
-      coolantMap[sysKey] = coolantAlloc.allocations[sysKey];
+      const p = cleanFloat(powerAlloc[sysKey] || 0);
+      const c = cleanFloat(coolantAlloc[sysKey] || 0);
+      powerMap[sysKey] = p;
+      coolantMap[sysKey] = c;
+      totalPower += p;
+      totalCoolant += c;
     }
 
-    // Metadata properties
-    powerMap.totalPower = totalPower;
-    powerMap.totalCoolant = totalCoolant;
-    powerMap.powerConnectedCount = k;
-    powerMap.connectedCount = k; // backwards compatibility
-    powerMap.coolantConnectedCount = m;
-    powerMap.powerPerSystem = powerPerSystem;
-    powerMap.coolantPerSystem = coolantPerSystem;
-    powerMap.reactorOnline = reactorOnline;
-    powerMap.coolantOnline = coolantOnline;
+    const rawTotalPower = cleanFloat(totalPower);
+    totalPower = (!isReactorDisabled && rawTotalPower > effectiveReactorPool && rawTotalPower - effectiveReactorPool <= 1e-7)
+      ? effectiveReactorPool
+      : rawTotalPower;
+    totalCoolant = cleanFloat(totalCoolant);
+
+    const powerConnectedCount = powerRes.reached.size;
+    const coolantConnectedCount = coolantRes.reached.size;
+
+    const powerPerSystem = powerConnectedCount > 0 ? cleanFloat(totalPower / powerConnectedCount) : 0;
+    const coolantPerSystem = coolantConnectedCount > 0 ? cleanFloat(totalCoolant / coolantConnectedCount) : 0;
+
+    // Populate powerMap
     powerMap.coolantMap = coolantMap;
     powerMap.coolant = coolantMap; // backwards compatibility
+    powerMap.powerSides = powerRes.sideCounts;
+    powerMap.coolantSides = coolantRes.sideCounts;
+    powerMap.powerSideReached = powerRes.sideReached;
+    powerMap.coolantSideReached = coolantRes.sideReached;
+    powerMap.powerConnectedCount = powerConnectedCount;
+    powerMap.connectedCount = powerConnectedCount; // backwards compatibility
+    powerMap.coolantConnectedCount = coolantConnectedCount;
+    powerMap.powerPerSystem = powerPerSystem;
+    powerMap.coolantPerSystem = coolantPerSystem;
+    powerMap.totalPower = totalPower;
+    powerMap.totalCoolant = totalCoolant;
+    powerMap.reactorOnline = reactorOnline;
+    powerMap.coolantOnline = coolantOnline;
+
+    const reactorCoolant = this.traceCoolantToReactor();
+    powerMap.reactorCooled = reactorCoolant.connected;
+    powerMap.reactorCoolantPath = reactorCoolant.path;
+
     powerMap.powerPaths = powerRes.paths;
     powerMap.coolantPaths = coolantRes.paths;
-
     powerMap.boostedSystems = Array.from(this.boostedSystems);
-    powerMap.boostedPowerPerSystem = powerAlloc.boostedShare;
-    powerMap.boostedCoolantPerSystem = coolantAlloc.boostedShare;
-    powerMap.unboostedPowerPerSystem = powerAlloc.unboostedShare;
-    powerMap.unboostedCoolantPerSystem = coolantAlloc.unboostedShare;
+    powerMap.capacitorSurgingCount = capacitorSurgingCount;
 
-    // 7. Update tile flow indicators
+    powerMap.reactorBasePool = isReactorDisabled ? 0 : cleanFloat(basePool);
+    powerMap.reactorPoolCap = effectiveReactorPool;
+    powerMap.reactorOutputUsed = totalPower;
+    powerMap.reactorPoolRemaining = Math.max(0, cleanFloat(effectiveReactorPool - totalPower));
+    powerMap.powerCaps = powerAlloc.powerCaps || { ...zeroMap };
+    powerMap.poolLimited = !isReactorDisabled &&
+      totalPower >= effectiveReactorPool - 1e-6 &&
+      SUBSYSTEM_NODES.some(k => (powerMap[k] || 0) < ((powerMap.powerCaps?.[k] || 0) - 1e-6));
+
+    // 6. Update tile flow indicators
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const tile = this.tiles[r][c];
         const tileKey = `${r},${c}`;
         tile.powerFlow = powerRes.reachableTiles.has(tileKey);
         tile.coolantFlow = coolantRes.reachableTiles.has(tileKey);
-        tile.allocatedPower = tile.powerFlow ? (powerMap.powerPerSystem || powerAlloc.boostedShare) : 0;
+        tile.allocatedPower = tile.powerFlow ? powerPerSystem : 0;
       }
     }
 
@@ -798,3 +1185,5 @@ export class ConduitGrid10x10 {
     };
   }
 }
+
+export const ConduitGrid = ConduitGrid10x10;

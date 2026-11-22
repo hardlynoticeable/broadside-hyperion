@@ -14,6 +14,7 @@ import {
   MAX_SPIN_RATE,
   clampAngularVelocity,
 } from './constants.js';
+import { shipHitNormal } from './hull-shape.js';
 
 export { clampAngularVelocity };
 
@@ -84,6 +85,13 @@ export class RigidBody {
     this.maxManualYawRate = options.maxManualYawRate ?? this.hull.maxManualYawRate ?? 0.72;
     this.maxManualPitchRate = options.maxManualPitchRate ?? this.hull.maxManualPitchRate ?? 0.60;
     this.maxManualRollRate = options.maxManualRollRate ?? this.hull.maxManualRollRate ?? 1.08;
+
+    // Optional per-hull auto-orient angular rate caps (rad/s); null falls back to global pacing cap
+    this.maxAutoOrientYawRate = options.maxAutoOrientYawRate ?? this.hull.maxAutoOrientYawRate ?? null;
+    this.maxAutoOrientPitchRate = options.maxAutoOrientPitchRate ?? this.hull.maxAutoOrientPitchRate ?? null;
+
+    // Optional hull flag: stack engine gimbal torque on top of full RCS during manual steering
+    this.stackGimbalTorque = Boolean(options.stackGimbalTorque ?? this.hull.stackGimbalTorque);
 
     // Physical roll properties
     this.rollInertia = options.rollInertia ?? this.hull.rollMomentOfInertia ?? ((1 / 6) * this.mass * this.width * this.width);
@@ -156,6 +164,7 @@ export class RigidBody {
     // Commanded manual pilot inputs for engine gimbal awareness
     this.commandedTurn = 0;
     this.commandedPitch = 0;
+    this.commandedStrafe = 0;
     this.rcsForward = 0;
     this.manualRcsForwardCommanded = false;
 
@@ -238,6 +247,7 @@ export class RigidBody {
     this.manualRcsForwardCommanded = Math.abs(rcsForward) > 0.001;
     this.commandedTurn = turn;
     this.commandedPitch = pitch;
+    this.commandedStrafe = strafe;
 
     // Turn-and-burn is cancelled by any steering, translation, roll or thrust input,
     // or if something else took over auto-orientation.
@@ -572,6 +582,14 @@ export class RigidBody {
   }
 
   /**
+   * Shield quadrant struck at a world point. Sphere hulls use (point - centre);
+   * capsule hulls use the capsule surface normal (point - closest axis point).
+   */
+  getQuadrantForWorldPoint(p) {
+    return this.getEffectiveQuadrant(shipHitNormal(this, p));
+  }
+
+  /**
    * Maps an incoming world hit angle or 3D unit/direction vector to effective quadrant
    * ('fore', 'starboard', 'aft', 'port').
    * Accounts for 180° roll inversion: when rolled, Port and Starboard swap in world space.
@@ -662,6 +680,13 @@ export class RigidBody {
     const mainDriveIsPowered = mainDriveScale > 0;
     const sasIsPowered = sasScale > 0;
 
+    if (
+      this.turnAndBurn &&
+      (!mainDriveIsPowered || this.mainDrive.health <= 0 || !this.mainDrive.powered || !sasIsPowered || !rcsIsPowered)
+    ) {
+      this.cancelTurnAndBurn();
+    }
+
     // Coolant map support (defaults to 1.0 if navContext or entry omitted)
     const coolantMap = navContext?.coolantMap || {};
     const mainCoolant = coolantMap.main_drive !== undefined ? coolantMap.main_drive : 1.0;
@@ -724,6 +749,18 @@ export class RigidBody {
     let tauPitchDesired = null;
 
     const tauNominalRef = 0.8 * this.length * effectiveRcsThrust;
+    const tauRcsAvail = tauNominalRef * rcsScale;
+    const mainDriveActive =
+      this.mainDrive.health > 0 &&
+      this.mainDrive.powered &&
+      mainDriveIsPowered &&
+      this.mainDrive.throttle > 0;
+    const F_main = mainDriveActive
+      ? this.mainDrive.throttle * effectiveMainThrust * mainDriveScale * mainThermalEff
+      : 0;
+    const tauGimbalMax = mainDriveActive
+      ? 0.5 * this.length * F_main * Math.sin(MAX_GIMBAL_RAD)
+      : 0;
 
     // SAS PID integral windup fix: reset integral when manual command active or angular rate negligible
     if (this.manualTurnCommanded || Math.abs(this.omega) <= 1e-4) {
@@ -744,12 +781,16 @@ export class RigidBody {
         while (angleErr > Math.PI) angleErr -= 2 * Math.PI;
         while (angleErr < -Math.PI) angleErr += 2 * Math.PI;
 
-        const alphaAvail = (0.8 * this.length * effectiveRcsThrust * rcsScale) / this.inertia;
+        const alphaAvail = (tauRcsAvail + tauGimbalMax) / this.inertia;
         const absErr = Math.abs(angleErr);
         const signErr = Math.sign(angleErr);
-        const omegaDes = absErr < 0.12
+        const maxAutoYaw = this.maxAutoOrientYawRate !== null
+          ? Math.min(MAX_SPIN_RATE, this.maxAutoOrientYawRate)
+          : Math.min(MAX_SPIN_RATE, 3.5 * SHIP_PACING_SCALE);
+        const rawOmegaDes = absErr < 0.12
           ? (4.5 * SHIP_PACING_SCALE * angleErr)
-          : signErr * Math.min(Math.min(MAX_SPIN_RATE, 3.5 * SHIP_PACING_SCALE), Math.sqrt(2 * 0.55 * Math.max(0.01, alphaAvail) * absErr));
+          : signErr * Math.min(maxAutoYaw, Math.sqrt(2 * 0.55 * Math.max(0.01, alphaAvail) * absErr));
+        const omegaDes = Math.max(-maxAutoYaw, Math.min(maxAutoYaw, rawOmegaDes));
 
         const alphaDesired = 8.0 * (omegaDes - this.omega);
         tauDesiredWorldYaw = this.inertia * alphaDesired;
@@ -779,12 +820,16 @@ export class RigidBody {
       if (targetPitch !== null) {
         const clampedTargetPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, targetPitch));
         const pitchErr = clampedTargetPitch - this.pitch;
-        const alphaPitchAvail = (0.8 * this.length * effectiveRcsThrust * rcsScale) / this.pitchInertia;
+        const alphaPitchAvail = (tauRcsAvail + tauGimbalMax) / this.pitchInertia;
         const absErr = Math.abs(pitchErr);
         const signErr = Math.sign(pitchErr);
-        const pitchOmegaDes = absErr < 0.12
+        const maxAutoPitch = this.maxAutoOrientPitchRate !== null
+          ? Math.min(MAX_SPIN_RATE, this.maxAutoOrientPitchRate)
+          : Math.min(MAX_SPIN_RATE, 3.0 * SHIP_PACING_SCALE);
+        const rawPitchOmegaDes = absErr < 0.12
           ? (4.5 * SHIP_PACING_SCALE * pitchErr)
-          : signErr * Math.min(Math.min(MAX_SPIN_RATE, 3.0 * SHIP_PACING_SCALE), Math.sqrt(2 * 0.55 * Math.max(0.01, alphaPitchAvail) * absErr));
+          : signErr * Math.min(maxAutoPitch, Math.sqrt(2 * 0.55 * Math.max(0.01, alphaPitchAvail) * absErr));
+        const pitchOmegaDes = Math.max(-maxAutoPitch, Math.min(maxAutoPitch, rawPitchOmegaDes));
 
         const alphaDesired = 8.0 * (pitchOmegaDes - this.pitchOmega);
         tauPitchDesiredWorld = this.pitchInertia * alphaDesired;
@@ -843,15 +888,9 @@ export class RigidBody {
     // 1. Main Drive & Engine Gimbal (Thrust vectoring at stern mount rx = -0.5 * length)
     let tauGimbalYaw = 0;
     let tauGimbalPitch = 0;
-    const mainDriveActive =
-      this.mainDrive.health > 0 &&
-      this.mainDrive.powered &&
-      mainDriveIsPowered &&
-      this.mainDrive.throttle > 0;
 
     if (mainDriveActive) {
       this.mainDrive.isFiring = true;
-      const F_main = this.mainDrive.throttle * effectiveMainThrust * mainDriveScale * mainThermalEff;
 
       // Deflect gimbalYaw and gimbalPitch clamped strictly to [-MAX_GIMBAL_RAD, +MAX_GIMBAL_RAD]
       const gimbalYaw = Math.max(-MAX_GIMBAL_RAD, Math.min(MAX_GIMBAL_RAD, steerYaw * MAX_GIMBAL_RAD));
@@ -876,16 +915,23 @@ export class RigidBody {
       this.mainDrive.isFiring = false;
       this.mainDrive.gimbalYaw = 0;
       this.mainDrive.gimbalPitch = 0;
+      if (!mainDriveIsPowered || this.mainDrive.health <= 0 || !this.mainDrive.powered) {
+        this.mainDrive.throttle = 0;
+      }
     }
 
     // 2. Manual RCS Firings (Yaw / Lateral) & Gimbal Cooperation
     let rcsTurnAssist = 1.0;
-    if (this.mainDrive.isFiring && Math.abs(tauGimbalYaw) > 1e-4) {
+    if (!this.stackGimbalTorque && this.mainDrive.isFiring && Math.abs(tauGimbalYaw) > 1e-4) {
       const tauNominalAct = tauNominalRef * rcsScale;
       rcsTurnAssist = tauNominalAct > 0
         ? Math.max(0, 1.0 - Math.abs(tauGimbalYaw) / tauNominalAct)
         : 1.0;
     }
+
+    const govYaw = this.manualTurnCommanded
+      ? getManualRateGovernorFactor(this.commandedTurn, omegaBody, this.maxManualYawRate)
+      : 1.0;
 
     for (const bankKey of rcsBanks) {
       const bank = this.thrusters[bankKey];
@@ -895,9 +941,20 @@ export class RigidBody {
         bank.isFiring = true;
         const healthFactor = Math.max(0, Math.min(1, bank.health / 100));
         let firingThrottle = bank.throttle;
-        if (this.manualTurnCommanded && !this.manualStrafeCommanded) {
-          const govYaw = getManualRateGovernorFactor(this.commandedTurn, omegaBody, this.maxManualYawRate);
-          firingThrottle = bank.throttle * govYaw * rcsTurnAssist;
+        if (this.manualTurnCommanded) {
+          if (!this.manualStrafeCommanded) {
+            firingThrottle = bank.throttle * govYaw * rcsTurnAssist;
+          } else {
+            const strafePart =
+              (this.commandedStrafe > 0 && (bankKey === 'bowPort' || bankKey === 'sternPort')) ? this.commandedStrafe :
+              (this.commandedStrafe < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternStarboard')) ? -this.commandedStrafe :
+              0;
+            const turnPart =
+              (this.commandedTurn > 0 && (bankKey === 'bowPort' || bankKey === 'sternStarboard')) ? this.commandedTurn :
+              (this.commandedTurn < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternPort')) ? -this.commandedTurn :
+              0;
+            firingThrottle = Math.min(1, Math.max(0, strafePart + turnPart * govYaw * rcsTurnAssist));
+          }
         }
         const F = firingThrottle * effectiveRcsThrust * healthFactor * rcsScale;
         const fx = F * mount.fx;
@@ -906,6 +963,8 @@ export class RigidBody {
         netLocalForce.y += fy;
         const tau = mount.rx * fy - mount.ry * fx;
         netTorque += tau;
+      } else {
+        bank.isFiring = false;
       }
     }
 
@@ -924,7 +983,7 @@ export class RigidBody {
 
     // 2b. Manual Pitch RCS Firings & Gimbal Cooperation
     let rcsPitchAssist = 1.0;
-    if (this.mainDrive.isFiring && Math.abs(tauGimbalPitch) > 1e-4) {
+    if (!this.stackGimbalTorque && this.mainDrive.isFiring && Math.abs(tauGimbalPitch) > 1e-4) {
       const tauPitchNominalAct = tauNominalRef * rcsScale;
       rcsPitchAssist = tauPitchNominalAct > 0
         ? Math.max(0, 1.0 - Math.abs(tauGimbalPitch) / tauPitchNominalAct)
@@ -947,6 +1006,8 @@ export class RigidBody {
         const fz = F * (mount.fz || 0);
         netLocalForce.z += fz;
         netPitchTorque += mount.rx * fz;
+      } else {
+        bank.isFiring = false;
       }
     }
 

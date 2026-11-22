@@ -5,6 +5,8 @@ import {
   applyRailgunImpact,
   applyTorpedoImpact,
   damageAsteroid,
+  applyShipExplosionBlast,
+  dist3D,
   RAILGUN_MAX_SLEW_RATE,
   RAILGUN_JAM_THRESHOLD,
   TORPEDO_MUZZLE_SPEED,
@@ -12,9 +14,16 @@ import {
   TORPEDO_COOLDOWN_SEC,
   TORPEDO_LIFETIME_SEC,
 } from '../../src/combat/weapons.js';
-import { ShieldSystem, MIN_SHIELD_POWER, SHIELD_RECHARGE_PERCENT_PER_SEC, DEFAULT_QUADRANT_SUBSYSTEMS } from '../../src/combat/shields.js';
+import {
+  ShieldSystem,
+  MIN_SHIELD_POWER,
+  MIN_SHIELD_COOLANT,
+  SHIELD_RECHARGE_PERCENT_PER_SEC,
+  SHIELD_DISCHARGE_PERCENT_PER_SEC,
+  DEFAULT_QUADRANT_SUBSYSTEMS,
+} from '../../src/combat/shields.js';
 import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
-import { ARENA_RADIUS, SHIP_PACING_SCALE } from '../../src/physics/constants.js';
+import { ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS } from '../../src/physics/constants.js';
 
 describe('Combat Systems: Weapons & Shields', () => {
   describe('calculateLeadTarget (Quadratic Intercept)', () => {
@@ -273,18 +282,24 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetWeapons.railgunHardware.health).toBe(100);
       expect(targetWeapons.stabilizerHardware.health).toBe(100);
       expect(targetWeapons.laserHardware.health).toBe(100);
+      expect(targetWeapons.flakHardware.health).toBe(100);
 
       // 1. Damage railgunHardware
       const slugRailgun = { damage: 250, pos: { x: 100, y: 0 }, targetedSubsystem: 'weapons_railgun' };
       applyRailgunImpact(slugRailgun, targetShip, targetShields, targetGrid, Math.random, targetWeapons);
       expect(targetWeapons.railgunHardware.health).toBe(45); // 100 - 55 = 45
 
-      // 2. Damage stabilizerHardware
+      // 2. Damage flakHardware
+      const slugFlak = { damage: 250, pos: { x: 100, y: 0 }, targetedSubsystem: 'weapons_flak' };
+      applyRailgunImpact(slugFlak, targetShip, targetShields, targetGrid, Math.random, targetWeapons);
+      expect(targetWeapons.flakHardware.health).toBe(45);
+
+      // 3. Damage stabilizerHardware (legacy pinpoint key fallback)
       const slugSAS = { damage: 250, pos: { x: 100, y: 0 }, targetedSubsystem: 'sas_computer' };
       applyRailgunImpact(slugSAS, targetShip, targetShields, targetGrid, Math.random, targetWeapons);
       expect(targetWeapons.stabilizerHardware.health).toBe(45);
 
-      // 3. Damage laserHardware
+      // 4. Damage laserHardware
       const slugLaser = { damage: 250, pos: { x: 100, y: 0 }, targetedSubsystem: 'weapons_laser' };
       applyRailgunImpact(slugLaser, targetShip, targetShields, targetGrid, Math.random, targetWeapons);
       expect(targetWeapons.laserHardware.health).toBe(45);
@@ -428,9 +443,9 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       expect(torp.lockBroken).toBe(true);
 
-      // Now torpedo maintains straight ballistic flight
+      // A lost torpedo no longer homes. With a zero wander draw it flies straight.
       const vyBefore = torp.vel.y;
-      weapons.updateProjectiles([torp], 0.1, [target], [], nebulae, []);
+      weapons.updateProjectiles([torp], 0.1, [target], [], nebulae, [], () => 0.5);
       expect(torp.vel.y).toBeCloseTo(vyBefore, 3);
     });
 
@@ -473,7 +488,7 @@ describe('Combat Systems: Weapons & Shields', () => {
   });
 
   describe('Point-Defense Flak Cannon', () => {
-    it('destroys enemy torpedoes and active tether mines within 200m radius', () => {
+    it('destroys enemy torpedoes within 200m radius at 100% power/coolant/health', () => {
       const weapons = new WeaponSystem('frigate');
       const ship = { id: 'my_ship', pos: { x: 0, y: 0 } };
 
@@ -486,25 +501,115 @@ describe('Combat Systems: Weapons & Shields', () => {
         { id: 'p3', shooterId: 'enemy', type: 'torpedo', pos: { x: 350, y: 0 }, destroyed: false },
       ];
 
-      const tetherMines = [
-        // Armed mine in range (SHOULD be destroyed)
-        { id: 'm1', armed: true, destroyed: false, pos: { x: -80, y: 70 } },
-        // Armed mine far away (should NOT be destroyed)
-        { id: 'm2', armed: true, destroyed: false, pos: { x: -300, y: 0 } },
-      ];
+      const res = weapons.fireFlak(ship, projectiles);
 
-      const res = weapons.fireFlak(ship, projectiles, tetherMines);
-
+      expect(res.fired).toBe(true);
       expect(res.destroyedProjectiles.length).toBe(1);
       expect(res.destroyedProjectiles[0].id).toBe('p2');
       expect(projectiles[1].destroyed).toBe(true);
       expect(projectiles[0].destroyed).toBe(false);
       expect(projectiles[2].destroyed).toBe(false);
+    });
 
-      expect(res.destroyedMines.length).toBe(1);
-      expect(res.destroyedMines[0].id).toBe('m1');
-      expect(tetherMines[0].destroyed).toBe(true);
-      expect(tetherMines[1].destroyed).toBe(false);
+    it('refuses to fire when without power, without coolant, or at 0% health', () => {
+      const ship = { id: 'my_ship', pos: { x: 0, y: 0, z: 0 } };
+      const derelict = { id: 'd1', pos: { x: 50, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+
+      // 1. Zero power
+      const wNoPwr = new WeaponSystem('frigate');
+      const t1 = { id: 't1', shooterId: 'enemy', type: 'torpedo', pos: { x: 50, y: 0, z: 0 }, destroyed: false };
+      const resNoPwr = wNoPwr.fireFlak(ship, [t1], derelict, { power: 0, coolant: 1 });
+      expect(resNoPwr.fired).toBe(false);
+      expect(wNoPwr.flakCooldown).toBe(0);
+      expect(t1.destroyed).toBe(false);
+      expect(derelict.hp).toBe(300);
+
+      // 2. Zero coolant
+      const wNoCol = new WeaponSystem('frigate');
+      const resNoCol = wNoCol.fireFlak(ship, [t1], derelict, { power: 1, coolant: 0 });
+      expect(resNoCol.fired).toBe(false);
+      expect(wNoCol.flakCooldown).toBe(0);
+      expect(t1.destroyed).toBe(false);
+      expect(derelict.hp).toBe(300);
+
+      // 3. Zero health
+      const wBroken = new WeaponSystem('frigate');
+      wBroken.flakHardware.health = 0;
+      const resBroken = wBroken.fireFlak(ship, [t1], derelict, { power: 1, coolant: 1 });
+      expect(resBroken.fired).toBe(false);
+      expect(wBroken.flakCooldown).toBe(0);
+      expect(t1.destroyed).toBe(false);
+      expect(derelict.hp).toBe(300);
+    });
+
+    it('scales effective radius, torpedo intercept chance, and derelict damage by health% and power%', () => {
+      const ship = { id: 'my_ship', pos: { x: 0, y: 0, z: 0 } };
+
+      // 50% health, 100% power -> radius 100m, chance 0.5, derelict damage 30
+      const wHalf = new WeaponSystem('frigate');
+      wHalf.flakHardware.health = 50;
+      const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 120, y: 0, z: 0 }, destroyed: false };
+      const nearTorpMiss = { id: 'near_m', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
+      const derelict1 = { id: 'd1', pos: { x: 120, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const resMiss = wHalf.fireFlak(ship, [farTorp, nearTorpMiss], derelict1, {
+        power: 1.0,
+        coolant: 1.0,
+        rng: () => 0.51, // >= 0.5 -> misses
+      });
+      expect(resMiss.fired).toBe(true);
+      expect(resMiss.effectiveRadius).toBeCloseTo(100, 5);
+      expect(resMiss.interceptChance).toBeCloseTo(0.5, 5);
+      expect(farTorp.destroyed).toBe(false);
+      expect(nearTorpMiss.destroyed).toBe(false);
+      expect(derelict1.hp).toBe(270); // 120 <= 100 + 50, took 30 damage
+
+      wHalf.flakCooldown = 0;
+      const nearTorpHit = { id: 'near_h', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
+      const resHit = wHalf.fireFlak(ship, [nearTorpHit], null, {
+        power: 1.0,
+        coolant: 1.0,
+        rng: () => 0.49, // < 0.5 -> destroys
+      });
+      expect(resHit.destroyedProjectiles).toHaveLength(1);
+      expect(nearTorpHit.destroyed).toBe(true);
+
+      // 70% power, 100% health -> radius 140m, chance 0.7, derelict damage 42
+      const wSingleSide = new WeaponSystem('frigate');
+      const d2 = { id: 'd2', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const r70 = wSingleSide.fireFlak(ship, [], d2, { power: 0.7, coolant: 1.0 });
+      expect(r70.effectiveRadius).toBeCloseTo(140, 5);
+      expect(r70.interceptChance).toBeCloseTo(0.7, 5);
+      expect(d2.hp).toBeCloseTo(258, 5);
+
+      // 120% boost, 100% health -> radius 240m, chance capped at 1.0, derelict damage 72
+      const wBoost = new WeaponSystem('frigate');
+      const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 230, y: 0, z: 0 }, destroyed: false };
+      const d3 = { id: 'd3', pos: { x: 200, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const r120 = wBoost.fireFlak(ship, [boostTorp], d3, { power: 1.2, coolant: 1.0 });
+      expect(r120.effectiveRadius).toBeCloseTo(240, 5);
+      expect(r120.interceptChance).toBe(1.0);
+      expect(boostTorp.destroyed).toBe(true);
+      expect(d3.hp).toBeCloseTo(228, 5);
+
+      // Combined: 50% health + 120% boost -> effectiveness 0.6 -> radius 120m, chance 0.6, derelict damage 36
+      const wCombined = new WeaponSystem('frigate');
+      wCombined.flakHardware.health = 50;
+      const d4 = { id: 'd4', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const rCombo = wCombined.fireFlak(ship, [], d4, { power: 1.2, coolant: 1.0 });
+      expect(rCombo.effectiveRadius).toBeCloseTo(120, 5);
+      expect(rCombo.interceptChance).toBeCloseTo(0.6, 5);
+      expect(d4.hp).toBeCloseTo(264, 5);
+    });
+
+    it('scales flakCooldown recovery with coolantMap.weapons_flak thermal efficiency', () => {
+      const w = new WeaponSystem('frigate');
+      w.flakCooldown = 2.0;
+      w.update(1.0, { coolantMap: { weapons_flak: 0 } }); // eff = 0.4
+      expect(w.flakCooldown).toBeCloseTo(1.6, 5);
+
+      w.flakCooldown = 2.0;
+      w.update(1.0, { coolantMap: { weapons_flak: 1.2 } }); // eff = 1.12
+      expect(w.flakCooldown).toBeCloseTo(0.88, 5);
     });
   });
 
@@ -558,6 +663,8 @@ describe('Combat Systems: Weapons & Shields', () => {
       s.setSystemOnline(false);
       expect(s.systemOnline).toBe(false);
       expect(s.isQuadrantPowered('fore')).toBe(false);
+      expect(s.isQuadrantOnline('fore')).toBe(false);
+      expect(s.isQuadrantDischarging('fore')).toBe(false);
       expect(s.getEffectiveHp('fore')).toBe(0);
 
       s.hp.fore = 50;
@@ -565,15 +672,22 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(snap.systemOnline).toBe(false);
       expect(s.hp.fore).toBe(50); // Unchanged because system is offline!
 
+      // Also preserves HP without discharging at 0 power and 0 coolant when systemOnline === false
+      s.recharge(1.0, { shields_fore: 0, coolantMap: { shields_fore: 0 } });
+      expect(s.hp.fore).toBe(50);
+      expect(s.isQuadrantOnline('fore')).toBe(false);
+
       // Absorb damage when offline deals 0 absorption and 100% overflow
       const res = s.absorbDamage(50, 0, 0, 0);
       expect(res.powered).toBe(false);
+      expect(res.active).toBe(false);
       expect(res.absorbed).toBe(0);
       expect(res.overflow).toBe(50);
 
       // Re-enabling system restores powered state
       s.setSystemOnline(true);
       expect(s.isQuadrantPowered('fore')).toBe(true);
+      expect(s.isQuadrantOnline('fore')).toBe(true);
       expect(s.getEffectiveHp('fore')).toBe(50);
     });
 
@@ -608,7 +722,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       });
 
       expect(Number.isFinite(shields.hp.fore)).toBe(true);
-      expect(shields.hp.fore).toBeGreaterThan(20);
+      // NaN coolant sanitizes to 0 (< MIN_SHIELD_COOLANT), discharging 5% maxHp/sec (20 - 5 = 15)
+      expect(shields.coolant.fore).toBe(0);
+      expect(shields.hp.fore).toBeCloseTo(20 - 100 * SHIELD_DISCHARGE_PERCENT_PER_SEC, 4);
     });
 
     it('WeaponSystem.update(dt, powerMap) uses powerMap.coolantMap instead of hardcoded 1.0 default', () => {
@@ -704,44 +820,100 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetCorvette.hullHp).toBe(600 - 240); // 360
     });
 
-    it('does not regenerate and has no effect when shield power is below 10% (< MIN_SHIELD_POWER)', () => {
-      const s = new ShieldSystem(100);
-      s.hp.fore = 50;
+    it('discharges at 5% per second when missing power or coolant while remaining active until depleted', () => {
+      expect(MIN_SHIELD_POWER).toBe(0.1);
+      expect(MIN_SHIELD_COOLANT).toBe(0.1);
+      expect(SHIELD_DISCHARGE_PERCENT_PER_SEC).toBe(0.05);
 
-      // Update power to 0.09 (< 0.10)
-      s.updatePower({ shields_fore: 0.09 });
+      const s = new ShieldSystem(100);
+      s.hp = { fore: 50, aft: 50, port: 50, starboard: 50 };
+
+      // 1. Missing power only (< 0.10): discharges 5%/s (5 HP/s) while staying online & absorbing hits
+      //    Missing coolant only (< 0.10): also discharges 5%/s
+      //    Missing both: still discharges at 5%/s (not 10%/s)
+      const snap1 = s.recharge(1.0, {
+        shields_fore: 0.09,
+        shields_aft: 1.0,
+        shields_port: 0.0,
+        shields_starboard: 1.0,
+        coolantMap: {
+          shields_fore: 1.0,
+          shields_aft: 0.05,
+          shields_port: 0.0,
+          shields_starboard: 1.0,
+        },
+      });
+      expect(s.hp.fore).toBeCloseTo(45, 5);
+      expect(s.hp.aft).toBeCloseTo(45, 5);
+      expect(s.hp.port).toBeCloseTo(45, 5);
+      expect(s.hp.starboard).toBeCloseTo(51, 5); // Both supplied -> +1%/s regen
+
       expect(s.isQuadrantPowered('fore')).toBe(false);
+      expect(s.isQuadrantCooled('aft')).toBe(false);
+      expect(s.isQuadrantSupplied('fore')).toBe(false);
+      expect(s.isQuadrantDischarging('fore')).toBe(true);
+      expect(s.isQuadrantDischarging('aft')).toBe(true);
+      expect(s.isQuadrantDischarging('port')).toBe(true);
+      expect(s.isQuadrantDischarging('starboard')).toBe(false);
+      expect(s.isQuadrantOnline('fore')).toBe(true);
+      expect(s.isQuadrantOnline('aft')).toBe(true);
+      expect(s.isQuadrantOnline('port')).toBe(true);
+      expect(snap1.discharging.fore).toBe(true);
+      expect(snap1.online.fore).toBe(true);
+      expect(s.getEffectiveHp('fore')).toBeCloseTo(45, 5);
+
+      // Discharging shield still absorbs incoming hits while hp > 0
+      const res = s.absorbDamage(30, 0, 0, 0);
+      expect(res.active).toBe(true);
+      expect(res.powered).toBe(false);
+      expect(res.absorbed).toBe(30);
+      expect(res.overflow).toBe(0);
+      expect(res.shieldDepleted).toBe(false);
+      expect(s.hp.fore).toBeCloseTo(15, 5);
+
+      // Drain remaining HP past 0 -> clamps at 0 and flips online/discharging to false
+      s.recharge(5.0, {
+        shields_fore: 0.09,
+        shields_aft: 1.0,
+        shields_port: 0.0,
+        shields_starboard: 1.0,
+        coolantMap: {
+          shields_fore: 1.0,
+          shields_aft: 0.05,
+          shields_port: 0.0,
+          shields_starboard: 1.0,
+        },
+      });
+      expect(s.hp.fore).toBe(0);
+      expect(s.isQuadrantOnline('fore')).toBe(false);
+      expect(s.isQuadrantDischarging('fore')).toBe(false);
       expect(s.getEffectiveHp('fore')).toBe(0);
 
-      // recharge with power < 0.1 does not increase HP
-      s.recharge(1.0, { shields_fore: 0.09 });
-      expect(s.hp.fore).toBe(50);
+      // Empty unpowered shield absorbs 0 and passes 100% overflow
+      const emptyRes = s.absorbDamage(20, 0, 0, 0);
+      expect(emptyRes.absorbed).toBe(0);
+      expect(emptyRes.overflow).toBe(20);
+      expect(emptyRes.shieldDepleted).toBe(true);
 
-      // absorbDamage with unpowered shield absorbs 0, 100% overflows, and leaves stored HP intact
-      const res = s.absorbDamage(30, 0, 0, 0);
-      expect(res.powered).toBe(false);
-      expect(res.absorbed).toBe(0);
-      expect(res.overflow).toBe(30);
-      expect(res.shieldDepleted).toBe(true);
-      expect(s.hp.fore).toBe(50); // Stored HP untouched
-
-      // When power is restored to >= 10% (0.8), shield becomes active with preserved HP
-      s.updatePower({ shields_fore: 0.8 });
+      // Restoring both power and coolant stops discharge and resumes regeneration
+      s.recharge(1.0, {
+        shields_fore: 0.8,
+        coolantMap: { shields_fore: 1.0 },
+      });
       expect(s.isQuadrantPowered('fore')).toBe(true);
-      expect(s.getEffectiveHp('fore')).toBe(50);
-
-      const activeRes = s.absorbDamage(20, 0, 0, 0);
-      expect(activeRes.powered).toBe(true);
-      expect(activeRes.absorbed).toBe(20);
-      expect(activeRes.overflow).toBe(0);
-      expect(s.hp.fore).toBe(30);
+      expect(s.isQuadrantCooled('fore')).toBe(true);
+      expect(s.isQuadrantSupplied('fore')).toBe(true);
+      expect(s.isQuadrantDischarging('fore')).toBe(false);
+      expect(s.isQuadrantOnline('fore')).toBe(true);
+      expect(s.hp.fore).toBeCloseTo(0.8, 5);
     });
 
-    it('bypasses unpowered shields (< 10% power) for Railgun and Torpedo impacts dealing 100% hull overflow', () => {
-      // 1. Railgun vs unpowered Frigate shield
+    it('absorbs Railgun and Torpedo impacts while discharging (> 0 HP), then bypasses once drained or system offline', () => {
+      // 1. Railgun vs discharging Frigate shield with remaining HP -> absorbs remaining HP and collapses to 0
       const frigateShields = new ShieldSystem('frigate');
-      frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff
+      frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff, still holds 200 HP
       expect(frigateShields.isQuadrantPowered('fore')).toBe(false);
+      expect(frigateShields.isQuadrantOnline('fore')).toBe(true);
       expect(frigateShields.hp.fore).toBe(200);
 
       const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1000 };
@@ -749,26 +921,44 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       const railRes = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
       expect(railRes.powered).toBe(false);
-      expect(railRes.absorbed).toBe(0);
-      expect(railRes.overflow).toBe(250);
-      expect(targetFrigate.hullHp).toBe(750); // Full 250 damage to hull!
-      expect(frigateShields.hp.fore).toBe(200); // Shield HP preserved, not drained by unpowered hit
+      expect(railRes.absorbed).toBe(200);
+      expect(railRes.overflow).toBe(50);
+      expect(targetFrigate.hullHp).toBe(950);
+      expect(frigateShields.hp.fore).toBe(0);
+      expect(frigateShields.isQuadrantOnline('fore')).toBe(false);
 
-      // 2. Torpedo vs unpowered Dreadnought shield
+      // Second Railgun after shield drained to 0 -> 100% hull overflow
+      const railResEmpty = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
+      expect(railResEmpty.absorbed).toBe(0);
+      expect(railResEmpty.overflow).toBe(250);
+      expect(targetFrigate.hullHp).toBe(700);
+
+      // 2. Torpedo vs discharging Dreadnought shield with remaining HP, vs systemOnline === false
       const dreadShields = new ShieldSystem('dreadnought');
-      dreadShields.updatePower({ shields_fore: 0.0 }); // 0% power
+      dreadShields.updatePower({ shields_fore: 0.0 }); // 0% power, still holds 260 HP
       expect(dreadShields.isQuadrantPowered('fore')).toBe(false);
-      expect(dreadShields.hp.fore).toBe(260);
+      expect(dreadShields.isQuadrantOnline('fore')).toBe(true);
 
       const targetDread = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 2000 };
       const torp = { damage: 150, torpedoType: 'emp_torpedoes', pos: { x: 80, y: 0 } };
 
       const torpRes = applyTorpedoImpact(torp, targetDread, dreadShields, null);
       expect(torpRes.powered).toBe(false);
-      expect(torpRes.absorbed).toBe(0);
-      expect(torpRes.overflow).toBe(150);
-      expect(targetDread.hullHp).toBe(1850); // Full 150 damage directly to hull!
-      expect(dreadShields.hp.fore).toBe(260); // Shield HP preserved
+      expect(torpRes.absorbed).toBe(150);
+      expect(torpRes.overflow).toBe(0);
+      expect(targetDread.hullHp).toBe(2000);
+      expect(dreadShields.hp.fore).toBe(0);
+
+      // System offline (hyperspace/ion reboot) bypasses even with stored HP
+      dreadShields.hp.aft = 260;
+      dreadShields.setSystemOnline(false);
+      expect(dreadShields.isQuadrantOnline('aft')).toBe(false);
+      const aftTorp = { damage: 150, torpedoType: 'emp_torpedoes', pos: { x: -80, y: 0 } };
+      const offlineRes = applyTorpedoImpact(aftTorp, targetDread, dreadShields, null);
+      expect(offlineRes.absorbed).toBe(0);
+      expect(offlineRes.overflow).toBe(150);
+      expect(targetDread.hullHp).toBe(1850);
+      expect(dreadShields.hp.aft).toBe(260);
     });
 
     it('treats shields at exactly 10% power (MIN_SHIELD_POWER = 0.1) as powered and active', () => {
@@ -1144,28 +1334,28 @@ describe('Combat Systems: Weapons & Shields', () => {
       weapons.update(0.5, zeroCoolantMap);
       expect(weapons.torpedoCooldown).toBeGreaterThan(0.7); // recovered much less than 0.5s
 
-      // 3. Shield quadrant overheat without coolant
+      // 3. Shield quadrant overheat with low coolant (0.2 >= MIN_SHIELD_COOLANT) and discharge at 0 coolant
       const shields = new ShieldSystem('frigate');
       shields.hp.fore = 50; // Damaged, actively regenerating
-      const shieldZeroCoolant = {
+      const shieldLowCoolant = {
         shields_fore: 1.0,
-        coolantMap: { shields_fore: 0 },
+        coolantMap: { shields_fore: 0.2 },
       };
 
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 50; i++) {
         shields.hp.fore = 50; // keep actively regenerating
-        shields.recharge(dt, shieldZeroCoolant);
+        shields.recharge(dt, shieldLowCoolant);
       }
       expect(shields.heat.fore).toBe(100);
       expect(shields.overheated.fore).toBe(true);
 
       // Overheated shield regenerates at 0.25x rate
       shields.hp.fore = 50;
-      shields.recharge(1.0, shieldZeroCoolant);
+      shields.recharge(1.0, shieldLowCoolant);
       const overheatedRegen = shields.hp.fore - 50;
       // Nominal regen at 100% power and full coolant: 200 * 0.01 * 1.0 = 2.0 HP/s
-      // Overheated (0.25x) and coolantEff = 0.4: 200 * 0.01 * 0.4 * 0.25 = 0.2 HP/s
-      expect(overheatedRegen).toBeCloseTo(0.2, 2);
+      // Overheated (0.25x) and coolantEff = 0.4 + 0.6 * 0.2 = 0.52 -> 200 * 0.01 * 0.52 * 0.25 = 0.26 HP/s
+      expect(overheatedRegen).toBeCloseTo(0.26, 2);
 
       // Cool shield down below 75 heat
       const shieldFullCoolant = { shields_fore: 0, coolantMap: { shields_fore: 1.0 } };
@@ -1174,6 +1364,11 @@ describe('Combat Systems: Weapons & Shields', () => {
       }
       expect(shields.heat.fore).toBeLessThanOrEqual(75);
       expect(shields.overheated.fore).toBe(false);
+
+      // At 0 coolant (< MIN_SHIELD_COOLANT), shield discharges at 5%/s (10 HP/s on Frigate) instead of regenerating
+      shields.hp.fore = 50;
+      shields.recharge(1.0, { shields_fore: 1.0, coolantMap: { shields_fore: 0 } });
+      expect(shields.hp.fore).toBeCloseTo(40, 4);
     });
 
     it('keeps projectiles active at 4000m and culls them past the expanded ARENA_RADIUS (5250m)', () => {
@@ -1328,6 +1523,346 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(boostedTorp.speed).toBe(150);
       expect(boostedTorp.damage).toBe(480);
       expect(boostedTorp.turnRate).toBeCloseTo(2.4 * SHIP_PACING_SCALE, 4);
+    });
+  });
+
+  describe('Phase 25 Slice 1: Ship Explosion Blast & Mutual Destruction', () => {
+    it('defines SHIP_EXPLOSION_SPECS for corvette, frigate, and dreadnought hull classes', () => {
+      expect(SHIP_EXPLOSION_SPECS).toBeDefined();
+      expect(SHIP_EXPLOSION_SPECS.corvette).toEqual({
+        radius: 450,
+        maxDamage: 450,
+        impulse: 120000,
+      });
+      expect(SHIP_EXPLOSION_SPECS.frigate).toEqual({
+        radius: 600,
+        maxDamage: 700,
+        impulse: 200000,
+      });
+      expect(SHIP_EXPLOSION_SPECS.dreadnought).toEqual({
+        radius: 800,
+        maxDamage: 1100,
+        impulse: 320000,
+      });
+    });
+
+    it('returns empty results safely when exploding ship or blast position is missing', () => {
+      const empty1 = applyShipExplosionBlast(null);
+      expect(empty1).toEqual({
+        damagedShip: null,
+        damagedAsteroids: [],
+        damagedFragments: [],
+        pushedDebrisCount: 0,
+        pushedDerelict: false,
+        derelictDestroyed: false,
+      });
+
+      const empty2 = applyShipExplosionBlast({});
+      expect(empty2.damagedShip).toBeNull();
+      expect(empty2.damagedAsteroids).toEqual([]);
+      expect(empty2.pushedDebrisCount).toBe(0);
+      expect(empty2.pushedDerelict).toBe(false);
+    });
+
+    it('applies falloff-scaled shield-first damage + radial impulse to nearby opposing ship inside radius and zero outside radius', () => {
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'frigate',
+        body: { pos: { x: 0, y: 0, z: 0 } },
+      };
+
+      // Target ship is at (300, 0, 0), facing East (angle = 0, rollState = 0).
+      // Blast comes from West -> hitVec is (-300, 0, 0) -> quadrant is 'aft'.
+      const targetShields = new ShieldSystem('frigate');
+      targetShields.hp.aft = 150;
+
+      const otherShipInside = {
+        id: 'omega',
+        hullClass: 'frigate',
+        hullHp: 1000,
+        shields: targetShields,
+        body: {
+          pos: { x: 300, y: 0, z: 0 },
+          vel: { x: 0, y: 0, z: 0 },
+          angle: 0,
+          rollState: 0,
+          length: 60,
+          mass: 1800,
+          armor: 40,
+          hullHp: 1000,
+          omega: 0,
+        },
+      };
+
+      // Frigate spec: radius = 600, maxDamage = 700, impulse = 200000
+      // centerDist = 300, shipRadius = 60 * 0.4 = 24 -> effectiveDist = 276
+      // falloff = 1 - 276 / 600 = 0.54
+      // rawDamage = 700 * 0.54 = 378
+      // aft shield absorbs 150 -> overflow = 228
+      // hullDamage = Math.max(0, 228 - 40 * 0.25) = 228 - 10 = 218
+      // dv = (200000 * 0.54) / 1800 = 60 m/s eastward (+X)
+      const resInside = applyShipExplosionBlast(explodingShip, {
+        otherShip: otherShipInside,
+        rng: () => 0.5,
+      });
+
+      expect(resInside.damagedShip).not.toBeNull();
+      expect(resInside.damagedShip.shipId).toBe('omega');
+      expect(resInside.damagedShip.quadrant).toBe('aft');
+      expect(resInside.damagedShip.rawDamage).toBeCloseTo(378, 2);
+      expect(resInside.damagedShip.shieldAbsorbed).toBeCloseTo(150, 2);
+      expect(resInside.damagedShip.hullDamage).toBeCloseTo(218, 2);
+      expect(resInside.damagedShip.falloff).toBeCloseTo(0.54, 4);
+
+      expect(otherShipInside.hullHp).toBeCloseTo(1000 - 218, 2);
+      expect(otherShipInside.body.hullHp).toBeCloseTo(1000 - 218, 2);
+      expect(targetShields.hp.aft).toBe(0);
+
+      // Verify linear impulse pushed outward (+X)
+      expect(otherShipInside.body.vel.x).toBeCloseTo(60, 2);
+      expect(otherShipInside.body.vel.y).toBeCloseTo(0, 2);
+
+      // Now verify opposing ship outside blast radius takes zero damage
+      const otherShipOutside = {
+        id: 'omega2',
+        hullClass: 'frigate',
+        hullHp: 1000,
+        shields: new ShieldSystem('frigate'),
+        body: {
+          pos: { x: 700, y: 0, z: 0 },
+          vel: { x: 0, y: 0, z: 0 },
+          angle: 0,
+          length: 60,
+          mass: 1800,
+          armor: 40,
+          hullHp: 1000,
+        },
+      };
+
+      const resOutside = applyShipExplosionBlast(explodingShip, {
+        otherShip: otherShipOutside,
+      });
+
+      expect(resOutside.damagedShip).toBeNull();
+      expect(otherShipOutside.hullHp).toBe(1000);
+      expect(otherShipOutside.body.vel.x).toBe(0);
+      expect(otherShipOutside.shields.hp.aft).toBe(200);
+    });
+
+    it('damages ship directly when shields are absent', () => {
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'corvette', // radius = 450, maxDamage = 450, impulse = 120000
+        pos: { x: 0, y: 0, z: 0 },
+      };
+
+      const otherShipNoShields = {
+        id: 'omega',
+        hullHp: 500,
+        body: {
+          pos: { x: 200, y: 0, z: 0 },
+          vel: { x: 0, y: 0, z: 0 },
+          length: 40, // shipRadius = 16
+          mass: 1000,
+          armor: 20,
+          hullHp: 500,
+        },
+      };
+
+      // effectiveDist = 200 - 16 = 184
+      // falloff = 1 - 184 / 450 = 266 / 450 ~= 0.59111
+      // rawDamage = 450 * (266 / 450) = 266
+      // hullDamage = Math.max(0, 266 - 20 * 0.25) = 261
+      const res = applyShipExplosionBlast(explodingShip, {
+        otherShip: otherShipNoShields,
+      });
+
+      expect(res.damagedShip).not.toBeNull();
+      expect(res.damagedShip.shieldAbsorbed).toBe(0);
+      expect(res.damagedShip.rawDamage).toBeCloseTo(266, 2);
+      expect(res.damagedShip.hullDamage).toBeCloseTo(261, 2);
+      expect(otherShipNoShields.hullHp).toBeCloseTo(239, 2);
+      expect(otherShipNoShields.body.hullHp).toBeCloseTo(239, 2);
+    });
+
+    it('skips same ship, dead ships, and hyperspace jumping ships', () => {
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'frigate',
+        body: { pos: { x: 0, y: 0, z: 0 } },
+      };
+
+      // Same ship
+      const sameShip = {
+        id: 'alpha',
+        hullHp: 800,
+        body: { pos: { x: 100, y: 0, z: 0 } },
+      };
+      expect(applyShipExplosionBlast(explodingShip, { otherShip: sameShip }).damagedShip).toBeNull();
+
+      // Dead ship (destroyed = true)
+      const destroyedShip = {
+        id: 'omega_dead',
+        destroyed: true,
+        hullHp: 500,
+        body: { pos: { x: 100, y: 0, z: 0 } },
+      };
+      expect(applyShipExplosionBlast(explodingShip, { otherShip: destroyedShip }).damagedShip).toBeNull();
+
+      // Dead ship (hullHp <= 0)
+      const zeroHpShip = {
+        id: 'omega_zero',
+        hullHp: 0,
+        body: { pos: { x: 100, y: 0, z: 0 }, hullHp: 0 },
+      };
+      expect(applyShipExplosionBlast(explodingShip, { otherShip: zeroHpShip }).damagedShip).toBeNull();
+
+      // Jumping ship
+      const jumpingShip = {
+        id: 'omega_jumping',
+        hullHp: 800,
+        hyperspace: { state: 'jumping' },
+        body: { pos: { x: 100, y: 0, z: 0 } },
+      };
+      expect(applyShipExplosionBlast(explodingShip, { otherShip: jumpingShip }).damagedShip).toBeNull();
+    });
+
+    it('damages and shatters nearby asteroids, spawning dynamic debris chunks with outward velocity', () => {
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'dreadnought', // radius = 800, maxDamage = 1100, impulse = 320000
+        pos: { x: 0, y: 0, z: 0 },
+      };
+
+      const closeAsteroid = {
+        id: 'ast_close',
+        pos: { x: 200, y: 0, z: 0 },
+        radius: 60,
+        hp: 150,
+        maxHp: 200,
+        destroyed: false,
+      };
+
+      const farAsteroid = {
+        id: 'ast_far',
+        pos: { x: 1200, y: 0, z: 0 },
+        radius: 80,
+        hp: 300,
+        maxHp: 300,
+        destroyed: false,
+      };
+
+      const dynamicDebrisChunks = [];
+      const res = applyShipExplosionBlast(explodingShip, {
+        asteroids: [closeAsteroid, farAsteroid],
+        dynamicDebrisChunks,
+        rng: () => 0.5,
+        maxDynamicChunks: 10,
+      });
+
+      // Close asteroid: effectiveDist = 200 - 60 = 140 < 800
+      // falloff = 1 - 140 / 800 = 0.825
+      // damage = 1100 * 0.825 = 907.5 > 150 hp -> shattered
+      expect(closeAsteroid.destroyed).toBe(true);
+      expect(closeAsteroid.hp).toBe(0);
+      expect(res.damagedAsteroids).toHaveLength(1);
+      expect(res.damagedAsteroids[0].asteroidId).toBe('ast_close');
+      expect(res.damagedAsteroids[0].destroyed).toBe(true);
+      expect(res.damagedAsteroids[0].damage).toBeCloseTo(907.5, 1);
+
+      // Far asteroid unaffected
+      expect(farAsteroid.destroyed).toBe(false);
+      expect(farAsteroid.hp).toBe(300);
+
+      // Dynamic debris chunks were spawned and pushed outward (+X)
+      expect(dynamicDebrisChunks.length).toBeGreaterThan(0);
+      for (const chunk of dynamicDebrisChunks) {
+        expect(chunk.vel.x).toBeGreaterThan(0);
+      }
+    });
+
+    it('scatters debris chunks with radial impulse and pushes munitions derelict', () => {
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'frigate', // radius = 600, impulse = 200000
+        pos: { x: 0, y: 0, z: 0 },
+      };
+
+      const fieldChunk = {
+        id: 'chunk_1',
+        pos: { x: 200, y: 0, z: 0 },
+        vel: { x: 0, y: 0, z: 0 },
+        mass: 300,
+        omega: 0,
+      };
+
+      const outsideChunk = {
+        id: 'chunk_outside',
+        pos: { x: 800, y: 0, z: 0 },
+        vel: { x: 0, y: 0, z: 0 },
+        mass: 300,
+        omega: 0,
+      };
+
+      const derelict = {
+        id: 'derelict_alpha',
+        pos: { x: 300, y: 0, z: 0 },
+        vel: { x: 0, y: 0, z: 0 },
+        progressByShip: { alpha: 45, omega: 12 },
+      };
+
+      const res = applyShipExplosionBlast(explodingShip, {
+        debrisFields: [{ debrisChunks: [fieldChunk, outsideChunk] }],
+        munitionsDerelict: derelict,
+        rng: () => 0.5,
+      });
+
+      // fieldChunk within radius gets pushed outward (+X)
+      expect(res.pushedDebrisCount).toBe(1);
+      expect(fieldChunk.vel.x).toBeGreaterThan(0);
+      expect(outsideChunk.vel.x).toBe(0);
+
+      // Munitions derelict pushed and progress reset
+      expect(res.pushedDerelict).toBe(true);
+      expect(derelict.vel.x).toBeGreaterThan(0);
+      expect(derelict.progressByShip).toEqual({});
+    });
+
+    it('handles 3D Euclidean distances and vertical elevation offsets', () => {
+      const p1 = { x: 100, y: 200, z: 300 };
+      const p2 = { x: 100, y: 200, z: 600 };
+      expect(dist3D(p1, p2)).toBeCloseTo(300, 4);
+
+      const explodingShip = {
+        id: 'alpha',
+        hullClass: 'dreadnought', // radius = 800, maxDamage = 1100, impulse = 320000
+        pos: { x: 0, y: 0, z: 0 },
+      };
+
+      // Target ship is purely above the explosion on Z axis at z = 400
+      const targetShip = {
+        id: 'omega',
+        hullHp: 1000,
+        shields: new ShieldSystem('frigate'),
+        body: {
+          pos: { x: 0, y: 0, z: 400 },
+          vel: { x: 0, y: 0, z: 0 },
+          length: 60, // shipRadius = 24 -> effectiveDist = 376
+          mass: 1800,
+          armor: 40,
+          hullHp: 1000,
+        },
+      };
+
+      const res = applyShipExplosionBlast(explodingShip, {
+        otherShip: targetShip,
+      });
+
+      expect(res.damagedShip).not.toBeNull();
+      // Impulse should push along +Z
+      expect(targetShip.body.vel.z).toBeGreaterThan(0);
+      expect(targetShip.body.vel.x).toBe(0);
+      expect(targetShip.body.vel.y).toBe(0);
     });
   });
 });

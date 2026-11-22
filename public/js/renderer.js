@@ -10,7 +10,7 @@
  *   - 4-Quadrant 3D Geodesic Hex Shields with WireframeGeometry lattice
  *   - 3D Polyhedral tumbling asteroids with flat shading, dark craters & crystal ore veins
  *   - 3D Singularities with black event horizon, glowing photon ring, tilted accretion disk & relativistic polar jets
- *   - Volumetric-style ion storm nebulae, tumbling debris chunks, spiked tether mines & orbital munitions derelict
+ *   - Volumetric-style ion storm nebulae, tumbling debris chunks & orbital munitions derelict
  * - WebGLRenderer in real browser environments with ACESFilmicToneMapping & high performance
  * - 3D-projected fallback rendering onto 2D canvas context for test/headless environments
  * - Static Helper: renderMiniGrid10x10 for Engineer & Spectator PiP Overlays
@@ -33,17 +33,117 @@ import {
   getRadiatorSkinBitmaps,
   getShieldHexSkinBitmap,
   getPlumePlasmaSkinBitmap,
+  getRcsGasJetBitmap,
   getDebrisSkinBitmaps,
-  getMineSkinBitmaps,
   getDerelictHullSkinBitmaps,
   getSolarPanelSkinBitmaps,
   getHazardStripeSkinBitmaps,
   getAccretionDiskSkinBitmap,
-  getNebulaCloudSkinBitmap,
-  getTorpedoSkinBitmaps,
+  getFractureInteriorSkinBitmaps,
+  getDustPuffSpriteBitmap,
+  getNebulaPuffSpriteBitmaps,
+  getNebulaFlashSpriteBitmap,
+  getShipLiverySkinBitmaps,
 } from './textures.js';
+import {
+  buildShipHullGeometry,
+  sampleShipHull,
+  sampleShipHullPointAtZFrac,
+  sampleShipHullZAtY,
+  getTaperedBlockGeometry,
+} from './ship-hull.js';
+import {
+  buildAsteroidShape,
+  asteroidRadialScale,
+  asteroidEulerAt,
+  computeFractureCells,
+  assignFractureCell,
+} from './asteroid-fracture.js';
 
-export const BSG_HULL_RADII = { corvette: 40, frigate: 60, dreadnought: 90 };
+import { YAMATO_MODEL } from './yamato-model-data.js';
+import { WaveMotionFx } from './wave-motion-fx.js';
+import { CosmicBackdrop } from './cosmic-backdrop.js';
+import {
+  getYamatoHullGeometry,
+  sampleYamatoHull,
+  sampleYamatoWidthAtZ,
+  sampleYamatoDeckZAtY,
+  buildYamatoTurrets,
+  buildYamatoFlak,
+  applyYamatoTurretPoses,
+  getCapsuleShieldGeometries,
+} from './yamato-mesh.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_SHIELD_CAPSULE } from './dreadnought-spec.js';
+
+/** Dreadnought (Yamato) ship-local dimensions: length / beam / height in metres. */
+const DREADNOUGHT_DIMS = { L: YAMATO_MODEL.length, W: 20, H: 22 };
+
+/**
+ * POV eye offsets (ship-local x forward, z up) for the Helm and Weapons cameras.
+ * The eyes sit on each ship's command deck and inside its shield: dreadnought on the Yamato
+ * bridge tower forward face (inside the 22 m capsule), frigate on the bridge-island glass,
+ * corvette in the nose cockpit canopy.
+ * @param {string} hullClass
+ * @returns {{ helm: { x: number, z: number }, weapons: { x: number, z: number } }}
+ */
+export function getPovEyeOffsets(hullClass) {
+  if (hullClass === 'dreadnought') return { helm: { x: -6.5, z: 19.5 }, weapons: { x: -9, z: 20.8 } };
+  if (hullClass === 'corvette') return { helm: { x: 16.8, z: 2.6 }, weapons: { x: 16.0, z: 3.2 } };
+  return { helm: { x: -1.6, z: 10.3 }, weapons: { x: -2.4, z: 11.2 } };
+}
+
+export const BSG_HULL_RADII ={ corvette: 40, frigate: 60, dreadnought: 90 };
+
+export const RCS_JET_SPECS = {
+  corvette:    { nozzleScale: 0.62, plumeLength: 6.5,  outerRadius: 1.45, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  frigate:     { nozzleScale: 0.82, plumeLength: 8.5,  outerRadius: 1.85, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  dreadnought: { nozzleScale: 1.15, plumeLength: 12.0, outerRadius: 2.40, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+};
+const RCS_PLUME_OUTER_OPACITY = 0.11;
+const RCS_PLUME_CORE_OPACITY = 0.19;
+
+function orientGeometryAlongDir(geo, dir) {
+  const [dx, dy, dz] = dir;
+  if (dx === 0 && dy === 1 && dz === 0) return geo;
+  if (dx === 0 && dy === -1 && dz === 0) return geo.rotateZ(Math.PI);
+  if (dx === 0 && dy === 0 && dz === 1) return geo.rotateX(Math.PI / 2);
+  if (dx === 0 && dy === 0 && dz === -1) return geo.rotateX(-Math.PI / 2);
+  const q = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(dx, dy, dz).normalize()
+  );
+  return geo.applyQuaternion(q);
+}
+
+function createRcsPlumeConeGeo(radius, height, dir) {
+  const geo = new THREE.ConeGeometry(radius, height, 16, 2, true);
+  geo.rotateX(Math.PI);             // apex (point) at y = -h/2, wide open rim at y = +h/2
+  geo.translate(0, height / 2, 0);  // apex at (0, 0, 0), wide open rim at (0, +h, 0)
+  orientGeometryAlongDir(geo, dir); // apex stays at (0, 0, 0), expands outward along +dir
+  return geo;
+}
+
+function getEffectiveMainThrottle(ship) {
+  const md = ship?.mainDrive;
+  if (
+    !md ||
+    md.isFiring === false ||
+    md.powered === false ||
+    (md.health !== undefined && md.health <= 0) ||
+    (ship?.powerMap?.main_drive !== undefined && ship.powerMap.main_drive <= 0)
+  ) {
+    return 0;
+  }
+  return md.throttle || (md.isFiring ? 1.0 : 0);
+}
+
+function isRcsPlumeActive(ship, th) {
+  if (!th) return false;
+  if (ship?.powerMap?.rcs_thrusters !== undefined && ship.powerMap.rcs_thrusters <= 0) return false;
+  if (th.isFiring === false || th.powered === false) return false;
+  if (th.health !== undefined && th.health <= 0) return false;
+  return Boolean(th.isFiring || (th.throttle && th.throttle > 0));
+}
 
 /**
  * Evaluates whether external optical viewport blackout is active (<4.0s during hyperspace exit reboot).
@@ -72,6 +172,344 @@ export function hashStr(str) {
   return h >>> 0;
 }
 
+// --- PHOTON-TORPEDO ENERGY BALL (Gotcha #64) ---
+
+export const PHOTON_FLARE_SIZE = 46;
+const PHOTON_TRAIL_LENGTH = 28;
+const PHOTON_TRAIL_RADIUS = 4;
+const PHOTON_PULSE_AMPLITUDE = 0.1;
+const PHOTON_PULSE_RATE = Math.PI * 2 * 5;
+export const PHOTON_TORPEDO_STYLES = {
+  standard: { key: 'standard', tint: 0xff4d1a, size: 1.0 },
+  heavy_torpedoes: { key: 'heavy_torpedoes', tint: 0xff1f3d, size: 1.35 },
+  emp_torpedoes: { key: 'emp_torpedoes', tint: 0x4da6ff, size: 1.0 },
+  swarm_missiles: { key: 'swarm_missiles', tint: 0xffb020, size: 0.75 },
+};
+const _photonScratchQ1 = new THREE.Quaternion();
+const _photonScratchQ2 = new THREE.Quaternion();
+const _PHOTON_AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+export const PHOTON_FLARE_VERTEX_SHADER = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+// Strict GLSL ES 1.00: no tanh/round/in/out, every float literal has a decimal point.
+export const PHOTON_FLARE_FRAGMENT_SHADER = `
+  precision highp float;
+  uniform float uTime;
+  uniform vec3 uTint;
+  uniform float uSeed;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    float edge = 1.0 - smoothstep(0.8, 1.0, r);
+    float theta = atan(p.y, p.x);
+    float core = exp(-r * 18.0);
+    float glow = exp(-r * 5.0);
+    float rays = 0.0;
+    for (int i = 0; i < 11; i++) {
+      float fi = float(i);
+      float h = fract(sin(fi * 12.9898 + uSeed * 78.233) * 43758.5453);
+      float h2 = fract(sin(fi * 39.3468 + uSeed * 11.135) * 24634.6345);
+      float a = fi * 0.5712 + h * 0.35 + uTime * (0.25 + 0.2 * h2);
+      float d = abs(mod(theta - a + 3.14159265, 6.2831853) - 3.14159265);
+      float flick = 0.65 + 0.35 * sin(uTime * (38.0 + 26.0 * h2) + fi * 3.1 + uSeed * 6.0);
+      float len = (0.3 + 0.6 * h) * flick;
+      float ray = exp(-d * (46.0 + 40.0 * h2)) * (1.0 - smoothstep(0.0, len, r));
+      rays += ray * (0.55 + 0.45 * h);
+    }
+    float streak = exp(-abs(p.y) * 38.0) * exp(-abs(p.x) * 2.2) * 0.35;
+    float v = (core * 2.2 + glow * 0.9 + rays * 0.9 * exp(-r * 1.2) + streak) * edge;
+    vec3 col = mix(uTint, vec3(1.0), clamp(core * 1.6 + glow * 0.25 + rays * 0.15, 0.0, 1.0));
+    gl_FragColor = vec4(col * v, clamp(v, 0.0, 1.0) * edge);
+  }
+`;
+
+function createPhotonFlareMaterial(tint) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uTint: { value: new THREE.Color(tint) },
+      uSeed: { value: (tint % 997) / 997 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: PHOTON_FLARE_VERTEX_SHADER,
+    fragmentShader: PHOTON_FLARE_FRAGMENT_SHADER,
+  });
+}
+
+// --- ION NEBULA SURGE HELPERS ---
+
+const NEBULA_WHITE_CYAN = new THREE.Color(0xe0f7ff);
+
+/**
+ * Surge warning factor 0..1 rising over the last surgeWarningSec before the next surge.
+ * @param {object} neb nebula snapshot entry
+ * @returns {number}
+ */
+export function getNebulaSurgeWarning(neb) {
+  if (!neb || typeof neb.surgeTimer !== 'number' || !Number.isFinite(neb.surgeTimer)) return 0;
+  const interval = Number.isFinite(neb.surgeInterval) ? neb.surgeInterval : 12;
+  const warnSec = Number.isFinite(neb.surgeWarningSec) && neb.surgeWarningSec > 0 ? neb.surgeWarningSec : 3.5;
+  return Math.min(1, Math.max(0, (neb.surgeTimer - (interval - warnSec)) / warnSec));
+}
+
+/**
+ * Deterministic storm-cell flash intensity 0..1 for a cell at time t (seconds) and warning factor.
+ * @param {number} cellIndex
+ * @param {number} t
+ * @param {number} warn 0..1
+ * @returns {number}
+ */
+export function computeNebulaCellFlash(cellIndex, t, warn) {
+  const w = Math.min(1, Math.max(0, warn || 0));
+  const rate = 0.25 + 7.75 * w * w;
+  const phase = hashStr(`ph${cellIndex}`) / 4294967296;
+  const c = Math.max(0, t) * rate + phase;
+  const cycle = Math.floor(c);
+  const elapsed = (c - cycle) / rate;
+  const chance = 0.2 + 0.8 * w;
+  if (hashStr(`${cellIndex}:${cycle}`) / 4294967296 >= chance) return 0;
+  const amp = 0.35 + 0.65 * w;
+  const attack = Math.min(1, elapsed / 0.01);
+  return amp * attack * Math.exp(-elapsed / 0.04);
+}
+
+const NEBULA_BOLT_POOL = 24;
+const NEBULA_BOLT_LEVELS = 6;
+const NEBULA_BOLT_PTS = (1 << NEBULA_BOLT_LEVELS) + 1; // 65
+const NEBULA_BRANCH_LEVELS = 3;
+const NEBULA_BRANCH_PTS = (1 << NEBULA_BRANCH_LEVELS) + 1; // 9
+const NEBULA_RIBBON_VERTS = NEBULA_BOLT_PTS * 2 + 3 * NEBULA_BRANCH_PTS * 2; // main + 3 branches, 2 verts per point
+const NEBULA_RIBBON_INDICES = ((NEBULA_BOLT_PTS - 1) + 3 * (NEBULA_BRANCH_PTS - 1)) * 6;
+
+/**
+ * Bolts per second for a nebula: idle ~0.3/s, building to 15/s at full warning,
+ * ~25/s for 1.2 s after a surge, decaying back over 0.6 s.
+ * @param {number} warn 0..1
+ * @param {number} [secondsSinceSurge] Infinity when no recent surge
+ * @returns {number}
+ */
+export function getNebulaBoltRate(warn, secondsSinceSurge = Infinity) {
+  const w = Math.min(1, Math.max(0, warn || 0));
+  const base = 0.3 + 0.7 * Math.min(1, w * 20) + 14 * w * w;
+  const s = secondsSinceSurge;
+  if (!(s >= 0) || s >= 1.8) return base;
+  if (s < 1.2) return 25;
+  const f = (s - 1.2) / 0.6;
+  return 25 + (base - 25) * f;
+}
+
+/**
+ * Recursive midpoint displacement from A to B into out (2^levels + 1 points, xyz packed).
+ * Perpendicular offset ~0.2 x current segment length, shrinking with the segments.
+ * @returns {number} point count
+ */
+export function generateNebulaBoltPath(out, a, b, rng, levels = NEBULA_BOLT_LEVELS) {
+  const n = (1 << levels) + 1;
+  out[0] = a[0]; out[1] = a[1]; out[2] = a[2];
+  const last = (n - 1) * 3;
+  out[last] = b[0]; out[last + 1] = b[1]; out[last + 2] = b[2];
+  for (let lvl = 0; lvl < levels; lvl++) {
+    const seg = (n - 1) >> lvl;
+    const half = seg >> 1;
+    for (let i = 0; i < n - 1; i += seg) {
+      const i0 = i * 3, i1 = (i + seg) * 3, im = (i + half) * 3;
+      let dx = out[i1] - out[i0], dy = out[i1 + 1] - out[i0 + 1], dz = out[i1 + 2] - out[i0 + 2];
+      const len = Math.hypot(dx, dy, dz) || 1e-6;
+      dx /= len; dy /= len; dz /= len;
+      let rx = rng() - 0.5, ry = rng() - 0.5, rz = rng() - 0.5;
+      const dot = rx * dx + ry * dy + rz * dz;
+      rx -= dot * dx; ry -= dot * dy; rz -= dot * dz;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      const off = 0.2 * len * (0.85 + 0.15 * rng());
+      out[im] = (out[i0] + out[i1]) / 2 + (rx / rl) * off;
+      out[im + 1] = (out[i0 + 1] + out[i1 + 1]) / 2 + (ry / rl) * off;
+      out[im + 2] = (out[i0 + 2] + out[i1 + 2]) / 2 + (rz / rl) * off;
+    }
+  }
+  return n;
+}
+
+/**
+ * Assigns a texture variant (0..variantCount-1) and initial rotation (0..2π) to each 3D puff
+ * position so nearby sprites avoid reusing the same variant and are rotated away from their
+ * closest spatial neighbors and closest same-variant neighbors.
+ *
+ * @param {Array<[number, number, number]>} positions
+ * @param {() => number} [rng=Math.random]
+ * @param {number} [variantCount=4]
+ * @returns {Array<{ variant: number, rotation: number }>}
+ */
+export function assignNebulaPuffAppearances(positions, rng = Math.random, variantCount = 4) {
+  const n = positions ? positions.length : 0;
+  if (n === 0) return [];
+  const vCount = Math.max(1, variantCount | 0);
+  const TWO_PI = Math.PI * 2;
+  const angDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+  const dist = Array.from({ length: n }, () => new Float64Array(n));
+  for (let i = 0; i < n; i++) {
+    const pi = positions[i];
+    for (let j = i + 1; j < n; j++) {
+      const pj = positions[j];
+      const d = Math.hypot(pi[0] - pj[0], pi[1] - pj[1], pi[2] - pj[2]);
+      dist[i][j] = d;
+      dist[j][i] = d;
+    }
+  }
+
+  const sortedNeighbors = Array.from({ length: n }, (_, i) => {
+    const arr = [];
+    for (let j = 0; j < n; j++) {
+      if (j !== i) arr.push(j);
+    }
+    arr.sort((a, b) => (dist[i][a] - dist[i][b]) || (a - b));
+    return arr;
+  });
+
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
+    const ra = Math.hypot(positions[a][0], positions[a][1], positions[a][2]);
+    const rb = Math.hypot(positions[b][0], positions[b][1], positions[b][2]);
+    return (ra - rb) || (a - b);
+  });
+
+  let nnSum = 0;
+  for (let i = 0; i < n; i++) {
+    if (sortedNeighbors[i].length > 0) nnSum += dist[i][sortedNeighbors[i][0]];
+  }
+  const scaleRef = n > 1 && nnSum > 0 ? nnSum / n : 1;
+
+  // 1. Spatial variant anti-clustering (center-out greedy graph coloring)
+  const variants = new Array(n).fill(-1);
+  const counts = new Array(vCount).fill(0);
+  for (const i of order) {
+    const assigned = sortedNeighbors[i].filter((j) => variants[j] !== -1);
+    let bestV = 0;
+    let bestScore = Infinity;
+    for (let v = 0; v < vCount; v++) {
+      let score = counts[v] * 0.01 + rng() * 1e-4;
+      for (let r = 0; r < assigned.length; r++) {
+        const j = assigned[r];
+        if (variants[j] === v) {
+          score += r < 3 ? 1000 / (r + 1) : 1 / (dist[i][j] / scaleRef + 0.1);
+        }
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestV = v;
+      }
+    }
+    variants[i] = bestV;
+    counts[bestV]++;
+  }
+
+  // 2. Neighbor-repelled orientation assignment
+  const nearestSame = new Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    for (const j of sortedNeighbors[i]) {
+      if (variants[j] === variants[i]) {
+        nearestSame[i] = j;
+        break;
+      }
+    }
+  }
+
+  const mutualNN = Array.from({ length: n }, () => []);
+  const sameVariantMutualNN = Array.from({ length: n }, () => []);
+  const repel = Array.from({ length: n }, () => []);
+
+  for (let i = 0; i < n; i++) {
+    const nnSet = new Set();
+    if (sortedNeighbors[i].length > 0) nnSet.add(sortedNeighbors[i][0]);
+    for (let j = 0; j < n; j++) {
+      if (j !== i && sortedNeighbors[j][0] === i) nnSet.add(j);
+    }
+    mutualNN[i] = Array.from(nnSet);
+
+    const svSet = new Set();
+    if (nearestSame[i] !== -1) svSet.add(nearestSame[i]);
+    for (let j = 0; j < n; j++) {
+      if (j !== i && nearestSame[j] === i) svSet.add(j);
+    }
+    sameVariantMutualNN[i] = Array.from(svSet);
+
+    const repSet = new Set([...mutualNN[i], ...sameVariantMutualNN[i], ...sortedNeighbors[i].slice(0, 3)]);
+    repel[i] = Array.from(repSet);
+  }
+
+  const STEPS = 72;
+  const phases = Array.from({ length: n }, () => rng() * (TWO_PI / STEPS));
+  const rotations = new Array(n).fill(null);
+
+  const scoreCandidate = (i, theta, activeOnly) => {
+    let minNN = Math.PI;
+    for (const j of mutualNN[i]) {
+      if (activeOnly && rotations[j] === null) continue;
+      const d = angDiff(theta, rotations[j]);
+      if (d < minNN) minNN = d;
+    }
+    let minSame = Math.PI;
+    for (const j of sameVariantMutualNN[i]) {
+      if (activeOnly && rotations[j] === null) continue;
+      const d = angDiff(theta, rotations[j]);
+      if (d < minSame) minSame = d;
+    }
+    let minAll = Math.PI;
+    let sumAll = 0;
+    let countAll = 0;
+    for (const j of repel[i]) {
+      if (activeOnly && rotations[j] === null) continue;
+      const d = angDiff(theta, rotations[j]);
+      if (d < minAll) minAll = d;
+      sumAll += d;
+      countAll++;
+    }
+    if (countAll === 0) return 0;
+    const minCrit = Math.min(minNN, minSame);
+    const avgAll = sumAll / countAll;
+    return minCrit * 3.0 + minNN * 0.8 + minSame * 0.8 + minAll * 1.0 + avgAll * 0.1;
+  };
+
+  for (const i of order) {
+    const hasAssigned = repel[i].some((j) => rotations[j] !== null);
+    if (!hasAssigned) {
+      rotations[i] = rng() * TWO_PI;
+      continue;
+    }
+    let bestTheta = phases[i];
+    let bestScore = -Infinity;
+    for (let k = 0; k < STEPS; k++) {
+      const theta = ((k / STEPS) * TWO_PI + phases[i]) % TWO_PI;
+      const s = scoreCandidate(i, theta, true);
+      if (s > bestScore) {
+        bestScore = s;
+        bestTheta = theta;
+      }
+    }
+    rotations[i] = bestTheta;
+  }
+
+  for (let pass = 0; pass < 6; pass++) {
+    for (const i of order) {
+      if (repel[i].length === 0) continue;
+      let bestTheta = rotations[i];
+      let bestScore = -Infinity;
+      for (let k = 0; k < STEPS; k++) {
+        const theta = ((k / STEPS) * TWO_PI + phases[i]) % TWO_PI;
+        const s = scoreCandidate(i, theta, false);
+        if (s > bestScore) {
+          bestScore = s;
+          bestTheta = theta;
+        }
+      }
+      rotations[i] = bestTheta;
+    }
+  }
+
+  return positions.map((_, i) => ({ variant: variants[i], rotation: rotations[i] }));
+}
+
 /**
  * Mulberry32 deterministic PRNG generator.
  * @param {number} seed
@@ -88,6 +526,203 @@ export function createPrng(seed) {
 }
 
 export { getHullPanelDataTexture };
+
+// Rock bits (dynamic debris with kind 'rock') fade and shrink over the last ROCK_BIT_FADE_SEC of ttl.
+const ROCK_BIT_FADE_SEC = 1.5;
+// Asteroid breakup dust clouds (stage 1 = asteroid_destroyed, stage 2 = asteroid_fragment_destroyed).
+const DUST_PUFF_CAP = 200;
+const DUST_PUFF_OPACITY = 0.9;
+const DUST_PUFF_COLOR = 0xc8b8a6;
+const DUST_FLASH_COLOR = 0xffd9a0;
+// Fixed pool of reusable glare sprites for debris_wormhole_enter / debris_wormhole_exit flashes.
+export const DEBRIS_WORMHOLE_FLASH_POOL = 8;
+const DEBRIS_WORMHOLE_FLASH_KEY_CAP = 512;
+// Dreadnought muzzle flashes (laser_fired.turrets at the barrel tip, flak_burst at the side mounts).
+// One shared pool of glare sprites; when full, the oldest active flash is reused. Real dt, never disposed.
+export const MUZZLE_FLASH_POOL = 16;
+const MUZZLE_FLASH_LASER_LIFE = 0.1;
+const MUZZLE_FLASH_FLAK_LIFE = 0.12;
+const MUZZLE_FLASH_LASER_SIZE = 5;
+const MUZZLE_FLASH_FLAK_SIZE = 4;
+const MUZZLE_FLASH_LASER_TINT = 0x38bdf8;
+const MUZZLE_FLASH_FLAK_TINT = 0xfbbf24;
+const MUZZLE_FLASH_ATTACK_SEC = 0.015;
+const MUZZLE_FLASH_PEAK = 1.6;
+// Flak mount flashes: 8 mounts (4 per side, evenly spread along the hull), pushed 1.5 m outward.
+const FLAK_MOUNT_FLASH_COUNT = 8;
+const FLAK_MOUNT_OUTWARD_M = 1.5;
+const FLAK_MOUNT_SPARKS_EACH = 2;
+
+const TURRET_STREAK_CORE_R = 0.25;
+const TURRET_STREAK_CORE_LEN = 14;
+const TURRET_STREAK_GLOW_R = 0.7;
+const TURRET_STREAK_GLOW_LEN = 16;
+
+/** Lateral barrel offsets (m) of a dreadnought turret from its Yamato template; a single centre barrel when unknown. */
+function turretBarrelOffsets(id) {
+  const def = YAMATO_MODEL.turrets?.find((t) => t.id === id);
+  const offs = def ? YAMATO_MODEL.templates[def.type]?.barrels?.offsets : null;
+  return Array.isArray(offs) && offs.length ? offs : [0];
+}
+
+// Stage 1 is a thick, slow cloud that hides the swap from the intact asteroid to its medium chunks:
+// a dense core holds fully opaque for `hold` s while the chunks (6-12 m/s, server FRAGMENT_BURST_SPEED)
+// are still inside it, then the cloud thins slowly (opacity (1 - e)^fadePow) so the chunks emerge
+// gradually. `core` puffs sit at the centre (offset <= coreOffset * r, diameter coreScale * r);
+// the rest form a shell (offset shellOffset * r, diameter shellScale * r). Speeds are m/s.
+const DUST_STAGE_SPECS = {
+  1: {
+    count: 24, core: 6, life: 3.2, hold: 0.6, flashSec: 0.3, fadePow: 1.6, grow: 0.7,
+    coreOffset: [0, 0.25], coreScale: [2.4, 2.8], coreSpeed: [1, 3],
+    shellOffset: [0.35, 0.95], shellScale: [1.4, 2.2], shellSpeed: [3, 9],
+  },
+  2: {
+    count: 6, core: 0, life: 0.8, hold: 0.08, flashSec: 0, fadePow: 3, grow: 0.8,
+    coreOffset: [0, 0], coreScale: [0, 0], coreSpeed: [0, 0],
+    shellOffset: [0, 0.5], shellScale: [1.6, 2.6], shellSpeed: [8, 20],
+  },
+};
+
+const EXPLOSION_COLOR_WHITE = new THREE.Color(0xffffff);
+const EXPLOSION_COLOR_YELLOW = new THREE.Color(0xfde047);
+const EXPLOSION_COLOR_ORANGE = new THREE.Color(0xf97316);
+const EXPLOSION_COLOR_RED = new THREE.Color(0xb91c1c);
+const EXPLOSION_LIGHT_HOT = new THREE.Color(0xfff1b8);
+const EXPLOSION_LIGHT_COOL = new THREE.Color(0xea580c);
+
+/**
+ * Builds the base displaced (non-indexed, 320 triangle) asteroid icosahedron and
+ * returns it with the seeded shape (whose `rng` continues for outcrop decorations).
+ * @param {number} shapeSeed
+ * @param {number} radius
+ */
+function buildAsteroidBase(shapeSeed, radius) {
+  const geo = new THREE.IcosahedronGeometry(radius, 3);
+  const shape = buildAsteroidShape(shapeSeed);
+
+  // Displace vertices as a pure function of normalized direction (nx, ny, nz)
+  // so coincident seam vertices get the exact same radial scale, preventing cracks!
+  const posAttr = geo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const vx = posAttr.getX(i);
+    const vy = posAttr.getY(i);
+    const vz = posAttr.getZ(i);
+    const len = Math.hypot(vx, vy, vz) || 1;
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+    const clamped = asteroidRadialScale(shape, nx, ny, nz);
+    posAttr.setXYZ(i, nx * radius * clamped, ny * radius * clamped, nz * radius * clamped);
+  }
+  applySphericalUVs(geo);
+  geo.computeVertexNormals();
+  return { geo, shape };
+}
+
+/**
+ * Builds the displaced, textured asteroid geometry for a given shape seed and radius.
+ * @param {number} shapeSeed
+ * @param {number} radius
+ * @returns {THREE.BufferGeometry}
+ */
+export function buildAsteroidGeometry3D(shapeSeed, radius) {
+  return buildAsteroidBase(shapeSeed, radius).geo;
+}
+
+/**
+ * Builds one fracture-cell fragment geometry: the cell's outer surface triangles
+ * (material group 0) closed by a fan to the parent origin (interior, group 1),
+ * translated so the mesh origin is the cell pivot.
+ * @param {number} shapeSeed
+ * @param {number} radius
+ * @param {{cells:Array<{pivotLocal:{x:number,y:number,z:number},seedDir:object}>}} cells computeFractureCells result
+ * @param {number} cellIndex
+ * @returns {THREE.BufferGeometry}
+ */
+export function buildFragmentGeometry3D(shapeSeed, radius, cells, cellIndex) {
+  const { geo: base } = buildAsteroidBase(shapeSeed, radius);
+  const pos = base.attributes.position;
+  const uvA = base.attributes.uv;
+  const nrmA = base.attributes.normal;
+  const pivot = cells.cells[cellIndex].pivotLocal;
+  const triCount = pos.count / 3;
+
+  const outerTris = [];
+  for (let t = 0; t < triCount; t++) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let k = 0; k < 3; k++) {
+      cx += pos.getX(t * 3 + k);
+      cy += pos.getY(t * 3 + k);
+      cz += pos.getZ(t * 3 + k);
+    }
+    const l = Math.hypot(cx, cy, cz) || 1;
+    if (assignFractureCell(cells.cells, cx / l, cy / l, cz / l) === cellIndex) outerTris.push(t);
+  }
+
+  const keyOf = (i) => `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+  // Directed edge counts keyed by welded endpoints.
+  const edges = new Map();
+  for (const t of outerTris) {
+    for (let k = 0; k < 3; k++) {
+      const ia = t * 3 + k;
+      const ib = t * 3 + ((k + 1) % 3);
+      const ka = keyOf(ia), kb = keyOf(ib);
+      const fwd = `${ka}|${kb}`;
+      const rev = `${kb}|${ka}`;
+      if (edges.has(rev)) edges.delete(rev);
+      else edges.set(fwd, { ia, ib });
+    }
+  }
+
+  const positions = [];
+  const uvs = [];
+  const normals = [];
+  for (const t of outerTris) {
+    for (let k = 0; k < 3; k++) {
+      const i = t * 3 + k;
+      positions.push(pos.getX(i) - pivot.x, pos.getY(i) - pivot.y, pos.getZ(i) - pivot.z);
+      uvs.push(uvA.getX(i), uvA.getY(i));
+      normals.push(nrmA.getX(i), nrmA.getY(i), nrmA.getZ(i));
+    }
+  }
+  const outerCount = outerTris.length * 3;
+
+  // Interior fan: boundary edge a->b in an outer triangle is closed by (b, a, origin),
+  // traversing the shared edge in the opposite direction for consistent outward winding.
+  const O = { x: -pivot.x, y: -pivot.y, z: -pivot.z };
+  const uvScale = 3.0 / Math.max(1, radius);
+  for (const { ia, ib } of edges.values()) {
+    const a = { x: pos.getX(ia) - pivot.x, y: pos.getY(ia) - pivot.y, z: pos.getZ(ia) - pivot.z };
+    const b = { x: pos.getX(ib) - pivot.x, y: pos.getY(ib) - pivot.y, z: pos.getZ(ib) - pivot.z };
+    const tri = [b, a, O];
+    const e1 = { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+    const e2 = { x: O.x - b.x, y: O.y - b.y, z: O.z - b.z };
+    let nx = e1.y * e2.z - e1.z * e2.y;
+    let ny = e1.z * e2.x - e1.x * e2.z;
+    let nz = e1.x * e2.y - e1.y * e2.x;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+    for (const p of tri) {
+      positions.push(p.x, p.y, p.z);
+      normals.push(nx, ny, nz);
+      if (ax >= ay && ax >= az) uvs.push(p.y * uvScale, p.z * uvScale);
+      else if (ay >= az) uvs.push(p.x * uvScale, p.z * uvScale);
+      else uvs.push(p.x * uvScale, p.y * uvScale);
+    }
+  }
+  const totalCount = positions.length / 3;
+
+  base.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(normals), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  geo.addGroup(0, outerCount, 0);
+  geo.addGroup(outerCount, totalCount - outerCount, 1);
+  geo.userData.outerVertexCount = outerCount;
+  return geo;
+}
 
 export class SpaceRenderer {
   /**
@@ -114,9 +749,12 @@ export class SpaceRenderer {
     this.asteroidMeshes = new Map();
     this.wellMeshes = new Map();
     this.nebulaMeshes = new Map();
-    this.mineMeshes = new Map();
+    this.nebulaBoltStrikes = 0;
+    this.recentNebulaStrikes = [];
     this.debrisMeshes = new Map();
     this.projectileMeshes = new Map();
+    this._photonTorpedoAssets = null;
+    this._photonTorpedoClock = 0;
     this.derelictMesh = null;
     this.arenaMesh = null;
     this.leadReticleMesh = null;
@@ -124,6 +762,9 @@ export class SpaceRenderer {
     // 3D Explosions and Particle FX
     this.explosions3D = [];
     this.explodedShips = new Set();
+    this.dustPuffs = [];
+    this._dustSpawnKeys = new Set();
+    this.explosionShake = 0;
     this.particles3D = [];
     this.bsgReplayCam = this.createBsgReplayState();
     this._lastSnapshotTick = null;
@@ -138,11 +779,15 @@ export class SpaceRenderer {
     this.warpStreaks3d = null;
     this._warpStreakDefs = [];
 
+    // Wormhole transit VFX (POV tunnel overlay, entry/exit FX, vortex flare)
+    this.initWormholeOverlay();
+
     // 3D Scene Lighting
     this.initLighting3D();
 
     // 3D Background Starfield Dome & PiP Camera
     this.initStarfield3D();
+    this.initCosmicBackdrop3D();
     this.initWarpStreaks3D();
     this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 20000);
 
@@ -202,12 +847,16 @@ export class SpaceRenderer {
    * Clears and disposes active 3D particle and explosion effects from scene.
    */
   clearEffects3D() {
+    if (this.fragmentMeshes) {
+      for (const m of this.fragmentMeshes.values()) this._disposeFragmentMesh(m);
+      this.fragmentMeshes.clear();
+    }
     for (const exp of this.explosions3D) {
-      if (exp && exp.group) {
-        this.scene.remove(exp.group);
-      }
+      this.disposeExplosion3D(exp);
     }
     this.explosions3D = [];
+    this.explosionShake = 0;
+    if (this.waveMotionFx) this.waveMotionFx.clear();
 
     for (const p of this.particles3D) {
       if (p && p.mesh) {
@@ -227,14 +876,198 @@ export class SpaceRenderer {
       this.warpFlashes = [];
     }
 
+    if (Array.isArray(this.wormholeFx)) {
+      for (const fx of this.wormholeFx) this.disposeWormholeFx(fx);
+      this.wormholeFx = [];
+    }
+    if (Array.isArray(this._wormholeExitGlows)) this._wormholeExitGlows = [];
+    // Pooled debris flashes are hidden and kept for reuse (never disposed here).
+    if (Array.isArray(this.debrisWormholeFlashes)) {
+      for (const slot of this.debrisWormholeFlashes) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        slot.mesh.material.uniforms.uI.value = 0;
+      }
+    }
+    if (this._debrisWormholeFlashKeys) this._debrisWormholeFlashKeys.clear();
+    // Pooled dreadnought muzzle flashes are hidden and kept for reuse (never disposed here).
+    if (Array.isArray(this.muzzleFlashes)) {
+      for (const slot of this.muzzleFlashes) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        slot.mesh.material.uniforms.uI.value = 0;
+      }
+    }
+    if (this.wormholeOverlayState) {
+      Object.assign(this.wormholeOverlayState, { phase: 'off', t: 0, exitT: 0, opacity: 0, flash: 0, entry: 0, exitLight: 0, progress: 0, roll: 0 });
+      if (this.wormholeOverlay) {
+        const u = this.wormholeOverlay.uniforms;
+        u.uOpacity.value = 0; u.uFlash.value = 0; u.uProgress.value = 0; u.uEntry.value = 0; u.uExitLight.value = 0;
+      }
+    }
+
     if (this.warpStreaks3d) {
       this.warpStreaks3d.visible = false;
     }
     if (this.starfield3d) {
       this.starfield3d.visible = true;
     }
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setVisible(true);
+    }
 
     this.explodedShips.clear();
+
+    if (this.dustPuffs) {
+      for (const p of this.dustPuffs) this._removeDustPuff(p);
+      this.dustPuffs = [];
+    }
+    if (this._dustSpawnKeys) this._dustSpawnKeys.clear();
+
+    if (this.nebulaPulses) {
+      for (const p of this.nebulaPulses) this._disposeNebulaPulse(p);
+      this.nebulaPulses = [];
+    }
+    if (this._nebulaSurgeSeen) this._nebulaSurgeSeen.clear();
+    if (this.nebulaMeshes) {
+      for (const g of this.nebulaMeshes.values()) this._disposeNebulaGroup(g);
+      this.nebulaMeshes.clear();
+    }
+    this.recentNebulaStrikes = [];
+    if (this._nebula2dPulse) this._nebula2dPulse.clear();
+  }
+
+  /**
+   * Spawns a one-shot asteroid breakup dust cloud (sprites only; cached textures are shared and never disposed).
+   * Deduplicated by key, so re-processing the same snapshot events spawns once.
+   * @param {string} key dedupe key, e.g. `asteroid_destroyed:<id>`
+   * @param {{x:number,y:number,z:number}} posPhysics physics-frame centre
+   * @param {number} radius parent radius (m)
+   * @param {1|2} stage 1 = asteroid (24 puffs incl. 6 dense core puffs + flash core), 2 = fragment (6 puffs)
+   * @returns {boolean} true when a new cloud was spawned
+   */
+  spawnDustCloud3D(key, posPhysics = {}, radius = 100, stage = 1) {
+    if (!this.dustPuffs) this.dustPuffs = [];
+    if (!this._dustSpawnKeys) this._dustSpawnKeys = new Set();
+    if (this._dustSpawnKeys.has(key)) return false;
+    this._dustSpawnKeys.add(key);
+
+    const spec = DUST_STAGE_SPECS[stage === 2 ? 2 : 1];
+    const r = Number.isFinite(radius) && radius > 0 ? radius : 100;
+    const cx = posPhysics?.x ?? 0;
+    const cy = -(posPhysics?.y ?? 0);
+    const cz = posPhysics?.z ?? 0;
+    const rng = createPrng(hashStr(String(key)));
+    const lerp = (range, t) => range[0] + (range[1] - range[0]) * t;
+
+    for (let i = 0; i < spec.count; i++) {
+      const isCore = i < spec.core;
+      const theta = rng() * Math.PI * 2;
+      const cosPhi = 2 * rng() - 1;
+      const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+      const dir = new THREE.Vector3(sinPhi * Math.cos(theta), sinPhi * Math.sin(theta), cosPhi);
+      const offset = dir.clone().multiplyScalar(lerp(isCore ? spec.coreOffset : spec.shellOffset, rng()) * r);
+      const speed = lerp(isCore ? spec.coreSpeed : spec.shellSpeed, rng());
+      const baseScale = r * lerp(isCore ? spec.coreScale : spec.shellScale, rng());
+
+      const material = new THREE.SpriteMaterial({
+        map: getDustPuffSpriteBitmap(i % 3).map,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+        color: DUST_PUFF_COLOR,
+        opacity: DUST_PUFF_OPACITY,
+      });
+      material.rotation = rng() * Math.PI * 2;
+      const sprite = new THREE.Sprite(material);
+      sprite.position.set(cx + offset.x, cy + offset.y, cz + offset.z);
+      sprite.scale.set(baseScale, baseScale, 1);
+      this.scene.add(sprite);
+      this.dustPuffs.push({
+        kind: 'puff',
+        sprite,
+        material,
+        life: 0,
+        maxLife: spec.life,
+        hold: spec.hold,
+        fadePow: spec.fadePow,
+        grow: spec.grow,
+        baseScale,
+        vel: dir.multiplyScalar(speed),
+      });
+    }
+
+    if (spec.flashSec > 0) {
+      const flashMat = new THREE.SpriteMaterial({
+        map: getDustPuffSpriteBitmap(1).map,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        color: DUST_FLASH_COLOR,
+        opacity: 1,
+      });
+      const flash = new THREE.Sprite(flashMat);
+      const fScale = 0.9 * r * 2;
+      flash.position.set(cx, cy, cz);
+      flash.scale.set(fScale, fScale, 1);
+      this.scene.add(flash);
+      this.dustPuffs.push({
+        kind: 'flash',
+        sprite: flash,
+        material: flashMat,
+        life: 0,
+        maxLife: spec.flashSec,
+        hold: 0,
+        baseScale: fScale,
+        vel: new THREE.Vector3(),
+      });
+    }
+
+    while (this.dustPuffs.length > DUST_PUFF_CAP) {
+      this._removeDustPuff(this.dustPuffs.shift());
+    }
+    return true;
+  }
+
+  /**
+   * Removes one dust puff from the scene and disposes its (per-puff) material only.
+   * @param {object} p
+   */
+  _removeDustPuff(p) {
+    if (!p) return;
+    if (p.sprite) this.scene?.remove(p.sprite);
+    p.material?.dispose?.();
+  }
+
+  /**
+   * Advances dust clouds on the real-time clock: hold, ease-out fade, grow to 1.8x, drift outward.
+   * @param {number} dt real seconds
+   */
+  updateDustClouds3D(dt = 0) {
+    if (!this.dustPuffs || this.dustPuffs.length === 0) return;
+    const live = [];
+    for (const p of this.dustPuffs) {
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this._removeDustPuff(p);
+        continue;
+      }
+      if (p.kind === 'flash') {
+        p.material.opacity = Math.max(0, 1 - p.life / p.maxLife);
+      } else {
+        p.sprite.position.addScaledVector(p.vel, dt);
+        let op = DUST_PUFF_OPACITY;
+        if (p.life > p.hold) {
+          const e = Math.min(1, (p.life - p.hold) / (p.maxLife - p.hold));
+          op = DUST_PUFF_OPACITY * Math.pow(1 - e, p.fadePow ?? 3);
+        }
+        p.material.opacity = Math.max(0, op);
+        const s = p.baseScale * (1 + (p.grow ?? 0.8) * Math.min(1, p.life / p.maxLife));
+        p.sprite.scale.set(s, s, 1);
+      }
+      live.push(p);
+    }
+    this.dustPuffs = live;
   }
 
   /**
@@ -278,6 +1111,42 @@ export class SpaceRenderer {
     });
     this.starfield3d = new THREE.Points(starGeo, starMat);
     this.scene.add(this.starfield3d);
+  }
+
+  /**
+   * Initializes the isolated infinite-distance cosmic backdrop (black hole tearing a planet apart).
+   */
+  initCosmicBackdrop3D() {
+    this.cosmicBackdrop = new CosmicBackdrop({ pixelRatio: this.dpr });
+  }
+
+  /**
+   * Two-pass skybox + depth-cleared world render preserving renderer.scene isolation.
+   * @param {THREE.Camera} cam
+   */
+  renderSceneWithBackdrop3D(cam) {
+    const r = this.webglRenderer;
+    if (!r || !cam) return;
+    const backdrop = this.cosmicBackdrop;
+    const canTwoPass = typeof r.clear === 'function' && typeof r.clearDepth === 'function';
+    if (!backdrop || !backdrop.visible || !canTwoPass) {
+      r.render(this.scene, cam);
+      return;
+    }
+    backdrop.syncCamera(cam);
+    const prevAutoClear = r.autoClear;
+    const prevStarfieldVis = this.starfield3d ? this.starfield3d.visible : false;
+    r.autoClear = false;
+    try {
+      r.clear(true, true, true);
+      r.render(backdrop.scene, backdrop.camera);
+      r.clearDepth();
+      if (this.starfield3d) this.starfield3d.visible = false;
+      r.render(this.scene, cam);
+    } finally {
+      r.autoClear = prevAutoClear;
+      if (this.starfield3d) this.starfield3d.visible = prevStarfieldVis;
+    }
   }
 
   /**
@@ -415,6 +1284,1075 @@ export class SpaceRenderer {
     }
   }
 
+  // ==========================================================================
+  // WORMHOLE TRANSIT VISUALS (POV tunnel overlay, spaghettification, entry/exit FX, vortex flare)
+  // ==========================================================================
+
+  /**
+   * Converts a physics {x,y,z} point into a Three.js Vector3 (x, -y, z).
+   */
+  _whV(p) {
+    return new THREE.Vector3(p?.x || 0, -(p?.y || 0), p?.z || 0);
+  }
+
+  /**
+   * Builds the full-screen "time vortex" overlay (separate scene + ortho camera, one reusable ShaderMaterial).
+   * Headless-safe: constructs THREE objects only (no compile, no DOM).
+   */
+  initWormholeOverlay() {
+    this.wormholeOverlayState = {
+      phase: 'off',
+      t: 0,
+      exitT: 0,
+      opacity: 0,
+      flash: 0,
+      entry: 0,
+      exitLight: 0,
+      progress: 0,
+      roll: 0,
+    };
+    this.wormholeFx = [];
+    this._shipWormholeStates = new Map();
+    this._shipWormholeLast = new Map();
+    this._wormholeExitGlows = [];
+    this._wormholeFovActive = false;
+
+    const uniforms = {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uOpacity: { value: 0 },
+      uFlash: { value: 0 },
+      uEntry: { value: 0 },
+      uExitLight: { value: 0 },
+      uCenter: { value: new THREE.Vector2(0, 0) },
+      uAspect: { value: this.width / Math.max(1, this.height) },
+    };
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uProgress;
+        uniform float uOpacity;
+        uniform float uFlash;
+        uniform float uEntry;
+        uniform float uExitLight;
+        uniform vec2 uCenter;
+        uniform float uAspect;
+        varying vec2 vUv;
+
+        float hash3(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+        float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+        float vnoise(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash3(i), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+                mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+            mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+                mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+            f.z);
+        }
+        float fbm4(vec3 p) {
+          float a = 0.5;
+          float s = 0.0;
+          for (int i = 0; i < 4; i++) {
+            s += a * vnoise(p);
+            p = p * 2.03 + vec3(7.1, 3.7, 1.3);
+            a *= 0.5;
+          }
+          return s;
+        }
+        float fbm3(vec3 p) {
+          float a = 0.5;
+          float s = 0.0;
+          for (int i = 0; i < 3; i++) {
+            s += a * vnoise(p);
+            p = p * 2.11 + vec3(3.3, 9.1, 5.7);
+            a *= 0.5;
+          }
+          return s;
+        }
+        // Bright anamorphic streak + radial rays around the origin (used by the entrance and exit bursts).
+        float lightRays(vec2 p, float r, float a) {
+          float spokes = pow(0.5 + 0.5 * cos(a * 11.0 + 0.7), 14.0) * 0.6
+                       + pow(0.5 + 0.5 * cos(a * 5.0 - 0.4), 20.0) * 0.5;
+          float rays = spokes * exp(-r * 1.6);
+          float streak = exp(-abs(p.y) * 22.0) * exp(-abs(p.x) * 0.9);
+          float core = exp(-r * 3.2);
+          return core * 1.4 + rays * 1.1 + streak * 1.3;
+        }
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          p.x *= uAspect;
+          float t = uTime;
+          vec2 pc = p - uCenter;
+          float r = length(pc);
+          float a = atan(pc.y, pc.x);
+          float rs = r + 0.035;
+
+          // Forward rush: depth coordinate scrolls toward the viewer.
+          float depth = 0.42 / rs + t * 2.1;
+          // Spiral twist that tightens toward the vanishing point, plus a slow counter-sway.
+          float tw = a + 2.6 / (r + 0.22) + t * 0.34 + 0.35 * sin(t * 0.6);
+
+          // Layer 1 (near wall): domain-warped billows.
+          vec3 q1 = vec3(cos(tw) * 2.6, sin(tw) * 2.6, depth * 1.25);
+          float w = fbm3(q1 * 0.7 + vec3(0.0, 0.0, t * 0.35));
+          float n1 = fbm4(q1 + vec3(w * 2.2, (1.0 - w) * 1.7, w * 1.3));
+          // Layer 2 (far wall): slower, counter-twisting, larger scale.
+          float tw2 = -a * 1.0 + 1.9 / (r + 0.3) - t * 0.22;
+          vec3 q2 = vec3(cos(tw2) * 3.2, sin(tw2) * 3.2, depth * 0.7 + 13.0);
+          float n2 = fbm3(q2 + vec3(w * 1.2));
+
+          // High contrast cloud: dark voids between bright billows.
+          float c1 = smoothstep(0.34, 0.74, n1);
+          float c2 = smoothstep(0.38, 0.78, n2);
+          float ridge = pow(1.0 - abs(2.0 * n1 - 1.0), 14.0);
+          float fil = pow(1.0 - abs(2.0 * w - 1.0), 16.0);
+          float ridge2 = pow(1.0 - abs(2.0 * n2 - 1.0), 14.0);
+
+          vec3 voidCol = vec3(0.004, 0.008, 0.045);
+          vec3 indigo = vec3(0.07, 0.07, 0.40);
+          vec3 blue = vec3(0.06, 0.28, 0.85);
+          vec3 cyan = vec3(0.30, 0.90, 1.00);
+          vec3 amber = vec3(1.00, 0.46, 0.06);
+          vec3 gold = vec3(1.00, 0.84, 0.38);
+          vec3 violet = vec3(0.50, 0.20, 0.95);
+
+          vec3 cloud = mix(indigo, blue, smoothstep(0.30, 0.65, n1));
+          cloud = mix(cloud, cyan, smoothstep(0.55, 0.85, n1));
+          vec3 far = mix(indigo, violet, smoothstep(0.45, 0.85, n2) * (0.4 + 0.6 * w));
+          vec3 col = voidCol;
+          col = mix(col, far * 0.8, c2 * 0.8);
+          col = mix(col, cloud * 1.15, c1);
+          col += amber * (ridge * 1.5 + fil * 1.2) * (0.25 + 0.75 * c1);
+          col += gold * pow(ridge, 2.0) * 0.9 * c1 + gold * ridge2 * 0.35;
+          col = pow(col, vec3(1.18));
+
+          // Lightning: sparse blue-white forks that flash briefly along the walls.
+          float cell = floor(depth * 0.35) + floor(a * 0.9 + 3.0) * 17.0;
+          float slot = floor(t * 7.0);
+          float on = step(0.955, hash1(cell * 3.17 + slot * 1.13));
+          vec3 lq = vec3(cos(a) * 14.0, sin(a) * 14.0, depth * 2.6);
+          float bolt = 1.0 - abs(2.0 * vnoise(lq * 1.6 + vec3(0.0, 0.0, slot)) - 1.0);
+          float fork = pow(bolt, 90.0) * 2.2 + pow(bolt, 14.0) * 0.12;
+          col += vec3(0.78, 0.92, 1.0) * fork * on * smoothstep(0.12, 0.4, r) * (1.0 - smoothstep(0.9, 1.5, r));
+
+          // Occasional bright pulse rings racing past.
+          float ph = fract(t * 0.42);
+          float rr1 = 0.04 + 1.5 * ph * ph;
+          float ph2 = fract(t * 0.42 + 0.5);
+          float rr2 = 0.04 + 1.5 * ph2 * ph2;
+          float pulse = exp(-pow((r - rr1) * 11.0, 2.0)) * (1.0 - ph)
+                      + exp(-pow((r - rr2) * 11.0, 2.0)) * (1.0 - ph2) * 0.7;
+          col += vec3(0.45, 0.80, 1.0) * pulse * (0.15 + 0.85 * c1) * 0.8;
+
+          // Distance glow at the vanishing point (deep blue bleeding through, never a black hole).
+          float fog = smoothstep(0.0, 0.5, r);
+          vec3 deepGlow = vec3(0.10, 0.22, 0.65) * (0.8 + 0.5 * w) + amber * 0.12 * exp(-r * 9.0);
+          col = mix(deepGlow * 0.8, col, fog);
+
+          // Subtle chromatic aberration toward the screen edge.
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          col += vec3(0.07, -0.015, 0.09) * lum * smoothstep(0.3, 1.5, r);
+          col *= 1.0 - 0.4 * smoothstep(0.8, 1.7, length(p));
+
+          // Exit: a brilliant light at the tunnel end grows to fill the screen.
+          float e = clamp(uExitLight, 0.0, 1.0);
+          float eg = e * e * exp(-r * (7.0 - 5.2 * e)) * 3.2;
+          col += vec3(0.80, 0.90, 1.0) * eg + vec3(1.0, 0.78, 0.45) * eg * 0.25 * exp(-r * 4.0);
+          col += vec3(0.85, 0.93, 1.0) * lightRays(pc, r, a) * e * e * 0.6;
+          col = mix(col, vec3(0.92, 0.96, 1.0), smoothstep(0.82, 1.0, e) * 0.9);
+
+          // Entrance burst: blooms to near-white with radial rays and an anamorphic streak.
+          float en = clamp(uEntry, 0.0, 1.0);
+          col = mix(col, vec3(0.90, 0.95, 1.0), smoothstep(0.35, 1.0, en) * 0.94);
+          col += vec3(0.70, 0.84, 1.0) * lightRays(p, length(p), atan(p.y, p.x)) * en;
+
+          // Exit burst: peak white fading out with lingering lens rays and bloom.
+          float fl = clamp(uFlash, 0.0, 1.0);
+          col = mix(col, vec3(0.93, 0.96, 1.0), smoothstep(0.15, 0.8, fl) * 0.95);
+          col += vec3(0.75, 0.88, 1.0) * lightRays(p, length(p), atan(p.y, p.x)) * fl * 0.8;
+
+          float alpha = clamp(max(max(uOpacity, uEntry), uFlash), 0.0, 1.0);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const geometry = new THREE.PlaneGeometry(2, 2);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 999;
+    const scene = new THREE.Scene();
+    scene.add(mesh);
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.wormholeOverlay = { scene, camera, mesh, material, uniforms };
+  }
+
+  /**
+   * Advances the POV time-vortex envelope + FOV punch (client-side state machine; headless safe).
+   * Transit (duration D, default 4.5 s): entrance burst peaks by ~0.2 s, holds, dissolves into the vortex by
+   * ~0.8 s; vortex fully visible mid-transit; in the last 1.2 s a light at the tunnel end grows to fill the
+   * screen. After transit -> idle: a peak-white burst fades over ~0.9 s to reveal space.
+   */
+  updateWormholeOverlay(myShip, cameraMode, dt = 0.016) {
+    const st = this.wormholeOverlayState;
+    if (!st) return;
+    const EXIT_FADE_SEC = 0.9;
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const smooth01 = (v) => { const c = clamp01(v); return c * c * (3 - 2 * c); };
+    const isPov = cameraMode === 'helm_pov' || cameraMode === 'weapons_pov';
+    const wh = myShip?.wormhole;
+    const transit = Boolean(isPov && wh && wh.state === 'transit');
+
+    if (!isPov) {
+      st.phase = 'off';
+    } else if (transit) {
+      const duration = Number(wh.duration) > 0 ? Number(wh.duration) : 4.5;
+      st.t = Math.max(0, Number.isFinite(wh.timer) ? wh.timer : st.t + dt);
+      st.phase = 'transit';
+      st.progress = clamp01(Number.isFinite(wh.progress) ? wh.progress : st.t / duration);
+      st.opacity = smooth01(st.t / 0.5);
+      // Entrance burst: fast bloom, short hold, slow dissolve into the vortex.
+      st.entry = st.t < 0.2 ? smooth01(st.t / 0.2) : (st.t < 0.35 ? 1 : 1 - smooth01((st.t - 0.35) / 0.45));
+      st.exitLight = smooth01((st.t - (duration - 1.2)) / 1.2);
+      st.flash = 0;
+      st.exitT = 0;
+      // Gentle continuous camera roll throughout the trip.
+      st.roll = smooth01(st.t / 0.6) * (0.38 * Math.sin(st.t * 0.95) + 0.12 * Math.sin(st.t * 2.4 + 1.0));
+    } else if (st.phase === 'transit') {
+      st.phase = 'exit';
+      st.exitT = 0;
+      st.progress = 1;
+      st.entry = 0;
+      st.exitLight = 1;
+    }
+
+    if (st.phase === 'exit') {
+      st.exitT += dt;
+      const f = clamp01(st.exitT / EXIT_FADE_SEC);
+      st.flash = 1 - smooth01(f);
+      st.exitLight = 1 - smooth01(st.exitT / 0.3);
+      st.opacity = 1 - smooth01(st.exitT / 0.35);
+      st.roll *= Math.exp(-dt * 5.0);
+      if (st.exitT >= EXIT_FADE_SEC) st.phase = 'off';
+    }
+    if (st.phase === 'off') {
+      st.opacity = 0;
+      st.flash = 0;
+      st.entry = 0;
+      st.exitLight = 0;
+      st.roll = 0;
+      st.progress = 0;
+      st.t = 0;
+      st.exitT = 0;
+    }
+
+    const u = this.wormholeOverlay?.uniforms;
+    if (u) {
+      u.uTime.value = this.animTime || 0;
+      u.uProgress.value = st.progress;
+      u.uOpacity.value = st.opacity;
+      u.uFlash.value = st.flash;
+      u.uEntry.value = st.entry;
+      u.uExitLight.value = st.exitLight;
+      // The vanishing point drifts on a slow Lissajous path so the tunnel appears to bend.
+      const ct = st.phase === 'transit' ? st.t : 0;
+      const sway = st.phase === 'transit' ? smooth01(ct / 0.8) : 0;
+      u.uCenter.value.set(
+        sway * (0.2 * Math.sin(ct * 0.7) + 0.06 * Math.sin(ct * 1.9 + 0.5)),
+        sway * (0.14 * Math.sin(ct * 0.9 + 1.2) + 0.05 * Math.sin(ct * 2.3))
+      );
+      u.uAspect.value = this.width / Math.max(1, this.height);
+    }
+
+    // FOV punch (only overrides while the effect is active; POV cameras re-set fov every frame).
+    if (st.phase !== 'off' && this.camera3d) {
+      const e = st.phase === 'transit'
+        ? smooth01(st.t / 0.4) * (0.94 + 0.06 * Math.sin(st.t * 2.0))
+        : Math.pow(1 - smooth01(st.exitT / EXIT_FADE_SEC), 2);
+      const base = this.camera3d.fov;
+      this.camera3d.fov = base + (100 - base) * e;
+      this.camera3d.updateProjectionMatrix();
+      if (Math.abs(st.roll) > 0.001) {
+        this.camera3d.rotateZ(st.roll);
+        this.camera3d.updateMatrixWorld();
+      }
+      this._wormholeFovActive = true;
+    } else if (this._wormholeFovActive) {
+      this._wormholeFovActive = false;
+      if (this.camera3d && !isPov && cameraMode !== 'bsg_replay') {
+        this.camera3d.fov = 45;
+        this.camera3d.updateProjectionMatrix();
+      }
+    }
+  }
+
+  /**
+   * Renders the tunnel overlay on top of the main WebGL pass (no-op headless / when invisible).
+   */
+  renderWormholeOverlay() {
+    const st = this.wormholeOverlayState;
+    if (!this.webglRenderer || !this.wormholeOverlay || !st) return;
+    if (st.opacity <= 0.002 && st.flash <= 0.002 && st.entry <= 0.002) return;
+    const r = this.webglRenderer;
+    const prevAuto = r.autoClear;
+    r.autoClear = false;
+    try {
+      if (typeof r.clearDepth === 'function') r.clearDepth();
+      r.render(this.wormholeOverlay.scene, this.wormholeOverlay.camera);
+    } finally {
+      r.autoClear = prevAuto;
+    }
+  }
+
+  /**
+   * Camera-facing additive glare sprite (radial glow + cross rays + anamorphic streak). Intensity via uI.
+   */
+  _makeWormholeGlare(tint = 0xcfe3ff) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uI: { value: 0 }, uTint: { value: new THREE.Color(tint) } },
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `
+        precision highp float;
+        uniform float uI;
+        uniform vec3 uTint;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          float edge = 1.0 - smoothstep(0.75, 1.0, r);
+          float glow = exp(-r * 5.5) * 1.5 + exp(-r * 14.0) * 2.0;
+          float cross = (exp(-abs(p.x) * 55.0) + exp(-abs(p.y) * 55.0)) * exp(-r * 2.6);
+          vec2 d = vec2(p.x + p.y, p.x - p.y) * 0.7071;
+          float diag = (exp(-abs(d.x) * 70.0) + exp(-abs(d.y) * 70.0)) * exp(-r * 4.0) * 0.45;
+          float streak = exp(-abs(p.y) * 40.0) * exp(-abs(p.x) * 1.4) * 0.9;
+          float v = (glow + cross * 0.9 + diag + streak) * edge * uI;
+          vec3 col = mix(uTint, vec3(1.0), clamp(v * 0.35, 0.0, 1.0));
+          gl_FragColor = vec4(col * v, clamp(v, 0.0, 1.0));
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 998;
+    mesh.visible = false;
+    return mesh;
+  }
+
+  /**
+   * Lazily creates the fixed pool of debris wormhole glare sprites (DEBRIS_WORMHOLE_FLASH_POOL slots).
+   * Slots are added to the scene once and reused; they are never created per event.
+   *
+   * @returns {Array<object>|null} Pool slots, or null when there is no scene.
+   */
+  _ensureDebrisWormholeFlashPool() {
+    if (!this.scene) return null;
+    if (!Array.isArray(this.debrisWormholeFlashes)) {
+      this.debrisWormholeFlashes = [];
+      for (let i = 0; i < DEBRIS_WORMHOLE_FLASH_POOL; i++) {
+        const mesh = this._makeWormholeGlare(0xbfd8ff);
+        this.scene.add(mesh);
+        this.debrisWormholeFlashes.push({ mesh, age: 0, life: 0, size: 0, active: false, startedAt: 0 });
+      }
+    }
+    if (!this._debrisWormholeFlashKeys) this._debrisWormholeFlashKeys = new Set();
+    return this.debrisWormholeFlashes;
+  }
+
+  /**
+   * Spawns a glare flash for a debris wormhole enter (at the entry well) or exit (at the chunk's exit position).
+   * Deduplicated by `${type}:${transitId}`. Uses an idle pool slot, or steals the oldest active one.
+   *
+   * @param {object} ev - debris_wormhole_enter or debris_wormhole_exit event.
+   * @returns {object|null} The pool slot used, or null when skipped.
+   */
+  spawnDebrisWormholeFlash(ev) {
+    const pool = this._ensureDebrisWormholeFlashPool();
+    if (!pool || !ev) return null;
+    const isEnter = ev.type === 'debris_wormhole_enter';
+    const p = isEnter ? (ev.wellPos ?? ev.pos) : ev.pos;
+    if (!p) return null;
+
+    const key = `${ev.type}:${ev.transitId}`;
+    if (this._debrisWormholeFlashKeys.has(key)) return null;
+    if (this._debrisWormholeFlashKeys.size >= DEBRIS_WORMHOLE_FLASH_KEY_CAP) this._debrisWormholeFlashKeys.clear();
+    this._debrisWormholeFlashKeys.add(key);
+
+    let slot = pool.find((s) => !s.active) || null;
+    if (!slot) {
+      slot = pool[0];
+      for (const s of pool) if (s.age > slot.age) slot = s;
+    }
+
+    const tint = isEnter ? 0xbfd8ff : 0xffe2b0;
+    slot.life = isEnter ? 0.55 : 0.7;
+    slot.size = Math.min(260, Math.max(40, (ev.radius || 12) * 6));
+    slot.mesh.material.uniforms.uTint.value.setHex(tint);
+    slot.mesh.position.set(p.x, -p.y, p.z);
+    slot.mesh.visible = true;
+    slot.mesh.material.uniforms.uI.value = 0;
+    slot.age = 0;
+    slot.startedAt = 0;
+    slot.active = true;
+    return slot;
+  }
+
+  /**
+   * Advances the pooled debris wormhole flashes: attack/decay envelope, camera-facing scale,
+   * and hides slots whose life has elapsed. Allocation-free per frame.
+   *
+   * @param {number} dt - Real frame time in seconds (not slow-mo scaled).
+   */
+  _updateDebrisWormholeFlashes(dt) {
+    const pool = this.debrisWormholeFlashes;
+    if (!Array.isArray(pool)) return;
+    for (const slot of pool) {
+      if (!slot.active) continue;
+      slot.age += dt;
+      const t = slot.age / slot.life;
+      const u = slot.mesh.material.uniforms;
+      if (t >= 1) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        u.uI.value = 0;
+        continue;
+      }
+      const envelope = Math.min(1, slot.age / 0.06) * Math.pow(1 - t, 2);
+      u.uI.value = envelope * 1.4;
+      const s = slot.size * (0.7 + 0.5 * t);
+      slot.mesh.scale.set(s, s, 1);
+      if (this.camera3d) slot.mesh.quaternion.copy(this.camera3d.quaternion);
+    }
+  }
+
+  /**
+   * Lazily creates the shared dreadnought muzzle flash pool (MUZZLE_FLASH_POOL glare sprites) and the
+   * per-event dedupe set. Never creates sprites per event.
+   *
+   * @returns {Array<object>|null} Pool slots, or null when there is no scene.
+   */
+  _ensureMuzzleFlashPool() {
+    if (!this.scene) return null;
+    if (!Array.isArray(this.muzzleFlashes)) {
+      this.muzzleFlashes = [];
+      for (let i = 0; i < MUZZLE_FLASH_POOL; i++) {
+        const mesh = this._makeWormholeGlare(MUZZLE_FLASH_LASER_TINT);
+        this.scene.add(mesh);
+        this.muzzleFlashes.push({ mesh, age: 0, life: 0, active: false });
+      }
+    }
+    if (!this._muzzleEventSeen) this._muzzleEventSeen = new WeakSet();
+    return this.muzzleFlashes;
+  }
+
+  /**
+   * Starts one pooled muzzle flash at a three-frame world position. Uses an idle slot, or steals the oldest.
+   *
+   * @param {Array<object>} pool - Slots from _ensureMuzzleFlashPool().
+   * @param {{x:number,y:number,z:number}} p - Three-frame world position.
+   * @param {number} tint - Glare tint.
+   * @param {number} size - Sprite size in metres.
+   * @param {number} life - Lifetime in seconds.
+   */
+  _startMuzzleFlash(pool, p, tint, size, life) {
+    let slot = pool.find((s) => !s.active) || null;
+    if (!slot) {
+      slot = pool[0];
+      for (const s of pool) if (s.age > slot.age) slot = s;
+    }
+    slot.life = life;
+    slot.age = 0;
+    slot.active = true;
+    slot.size = size;
+    slot.mesh.material.uniforms.uTint.value.setHex(tint);
+    slot.mesh.material.uniforms.uI.value = 0;
+    slot.mesh.position.set(p.x, p.y, p.z);
+    slot.mesh.scale.set(size, size, 1);
+    slot.mesh.visible = true;
+  }
+
+  /**
+   * Dreadnought laser volley: one muzzle flash per turret entry of `laser_fired`, placed at the centre-barrel muzzle (the bolt origin) plus the two side barrels. Physics (x, y, z) maps to three (x, -y, z).
+   * Deduplicated per event object. Frigates and corvettes have no `turrets`, so they create nothing.
+   *
+   * @param {object} ev - laser_fired event.
+   * @returns {number} Number of flashes started.
+   */
+  spawnTurretMuzzleFlashes(ev) {
+    if (!ev || ev.type !== 'laser_fired' || !Array.isArray(ev.turrets) || ev.turrets.length === 0) return 0;
+    const pool = this._ensureMuzzleFlashPool();
+    if (!pool || this._muzzleEventSeen.has(ev)) return 0;
+    this._muzzleEventSeen.add(ev);
+
+    let started = 0;
+    for (const t of ev.turrets) {
+      const p = t?.pos;
+      if (!p) continue;
+      const ap = t.aimPitch || 0;
+      const aa = t.aimAngle || 0;
+      const dx = Math.cos(ap) * Math.cos(aa);
+      const dy = Math.cos(ap) * Math.sin(aa);
+      // `pos` is already the centre-barrel muzzle. The two side barrels are offset laterally
+      // (horizontal, perpendicular to the bolt direction). Physics +Y is starboard, so port is (dy, -dx).
+      const hl = Math.hypot(dx, dy) || 1;
+      const lx = dy / hl;
+      const ly = -dx / hl;
+      const z0 = p.z || 0;
+      this._startMuzzleFlash(pool, { x: p.x, y: -p.y, z: z0 }, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE, MUZZLE_FLASH_LASER_LIFE);
+      started++;
+      for (const off of turretBarrelOffsets(t.id)) {
+        if (off === 0) continue;
+        // Model offsets are +Y port in three space; (lx, ly) is the physics port direction.
+        this._startMuzzleFlash(pool, { x: p.x + lx * off, y: -(p.y + ly * off), z: z0 }, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE * 0.7, MUZZLE_FLASH_LASER_LIFE);
+        started++;
+      }
+    }
+    return started;
+  }
+
+  /**
+   * Dreadnought flak burst: picks FLAK_MOUNT_FLASH_COUNT side mounts (alternating sides, spread along the hull),
+   * transforms each through the ship's hullRollGroup, pushes it outward, and starts a muzzle flash there.
+   * Returns the chosen world origins so the caller can add sparks. Other hulls (no flakMounts) return [].
+   * Deduplicated per event object.
+   *
+   * @param {object} ev - flak_burst event (shipId names the shooter's mesh).
+   * @returns {THREE.Vector3[]} World-space (three frame) mount origins, empty when nothing was spawned.
+   */
+  spawnFlakMountMuzzleFlashes(ev) {
+    if (!ev || ev.type !== 'flak_burst') return [];
+    const mesh = this.shipMeshes ? this.shipMeshes.get(ev.shipId) : null;
+    const mounts = mesh?.userData?.flakMounts;
+    if (!Array.isArray(mounts) || mounts.length === 0 || !mesh.hullRollGroup) return [];
+    const pool = this._ensureMuzzleFlashPool();
+    if (!pool || this._muzzleEventSeen.has(ev)) return [];
+    this._muzzleEventSeen.add(ev);
+
+    const port = [];
+    const stbd = [];
+    mounts.forEach((m, i) => (m.side === 'starboard' ? stbd : port).push({ m, i }));
+    const byX = (a, b) => a.m.pos[0] - b.m.pos[0];
+    port.sort(byX);
+    stbd.sort(byX);
+    const perSide = FLAK_MOUNT_FLASH_COUNT / 2;
+    const chosen = [];
+    for (const list of [port, stbd]) {
+      if (list.length === 0) continue;
+      for (let k = 0; k < perSide; k++) chosen.push(list[Math.floor(((k + 0.5) * list.length) / perSide)]);
+    }
+
+    mesh.hullRollGroup.updateWorldMatrix(true, false);
+    const origins = [];
+    const local = new THREE.Vector3();
+    for (const { m } of chosen) {
+      const outward = m.side === 'starboard' ? -FLAK_MOUNT_OUTWARD_M : FLAK_MOUNT_OUTWARD_M;
+      local.set(m.pos[0], m.pos[1] + outward, m.pos[2]);
+      mesh.hullRollGroup.localToWorld(local);
+      const world = local.clone();
+      this._startMuzzleFlash(pool, world, MUZZLE_FLASH_FLAK_TINT, MUZZLE_FLASH_FLAK_SIZE, MUZZLE_FLASH_FLAK_LIFE);
+      origins.push(world);
+    }
+    return origins;
+  }
+
+  /**
+   * Advances the pooled muzzle flashes on real dt: attack/decay envelope, camera-facing scale, and hides
+   * slots whose life has elapsed.
+   *
+   * @param {number} dt - Real frame time in seconds (not slow-mo scaled).
+   */
+  _updateMuzzleFlashes(dt) {
+    const pool = this.muzzleFlashes;
+    if (!Array.isArray(pool)) return;
+    for (const slot of pool) {
+      if (!slot.active) continue;
+      slot.age += dt;
+      const t = slot.age / slot.life;
+      const u = slot.mesh.material.uniforms;
+      if (t >= 1) {
+        slot.active = false;
+        slot.mesh.visible = false;
+        u.uI.value = 0;
+        continue;
+      }
+      const envelope = Math.min(1, slot.age / MUZZLE_FLASH_ATTACK_SEC) * (1 - t);
+      u.uI.value = envelope * MUZZLE_FLASH_PEAK;
+      if (this.camera3d) slot.mesh.quaternion.copy(this.camera3d.quaternion);
+    }
+  }
+
+  /**
+   * Adds a few small hot sparks at each flak mount origin (the mount puffs of a dreadnought burst).
+   * Uses the same particle list as the generic burst, so it obeys the particle cap and slow-mo.
+   *
+   * @param {THREE.Vector3[]} origins - From spawnFlakMountMuzzleFlashes().
+   */
+  spawnFlakMountSparks(origins) {
+    if (!this.scene || !Array.isArray(origins)) return;
+    for (const o of origins) {
+      for (let s = 0; s < FLAK_MOUNT_SPARKS_EACH; s++) {
+        const size = 0.6 + Math.random() * 0.6;
+        const mat = new THREE.MeshBasicMaterial({
+          color: s % 2 === 0 ? 0xfbbf24 : 0xf43f5e,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const pMesh = new THREE.Mesh(new THREE.OctahedronGeometry(size), mat);
+        pMesh.position.set(o.x, o.y, o.z);
+        const spd = 60 + Math.random() * 120;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = (Math.random() - 0.5) * Math.PI;
+        this.scene.add(pMesh);
+        this.particles3D.push({
+          mesh: pMesh,
+          vx: spd * Math.cos(phi) * Math.cos(theta),
+          vy: spd * Math.cos(phi) * Math.sin(theta),
+          vz: spd * Math.sin(phi),
+          rx: (Math.random() - 0.5) * 8,
+          ry: (Math.random() - 0.5) * 8,
+          rz: (Math.random() - 0.5) * 8,
+          life: 0,
+          maxLife: 0.35 + Math.random() * 0.25,
+          baseOpacity: mat.opacity,
+        });
+      }
+    }
+  }
+
+  /**
+   * Registers an FX entry (cap 24) and adds its group to the scene.
+   */
+  _addWormholeFx(fx) {
+    if (!fx || !fx.group) return null;
+    this.wormholeFx.push(fx);
+    if (this.scene) this.scene.add(fx.group);
+    while (this.wormholeFx.length > 24) {
+      this.disposeWormholeFx(this.wormholeFx.shift());
+    }
+    return fx;
+  }
+
+  disposeWormholeFx(fx) {
+    if (!fx || !fx.group) return;
+    if (this.scene) this.scene.remove(fx.group);
+    fx.group.traverse((o) => {
+      if (o.geometry && typeof o.geometry.dispose === 'function') o.geometry.dispose();
+      const m = o.material;
+      if (Array.isArray(m)) m.forEach((x) => x && x.dispose && x.dispose());
+      else if (m && typeof m.dispose === 'function') m.dispose();
+    });
+  }
+
+  /**
+   * Entry FX at the entry well: infalling swirl, lensing flash, Einstein ring flare/collapse.
+   */
+  spawnWormholeEntryFx(ship) {
+    const wh = ship?.wormhole || {};
+    const p = wh.entryWellPos || wh.entryPos || ship?.pos;
+    if (!p) return null;
+    const group = new THREE.Group();
+    group.name = 'wormholeEntryFx';
+    group.position.copy(this._whV(p));
+
+    // Infalling particle swirl in the accretion-disk plane (disk torus is tilted PI/3 about X).
+    const N = 120;
+    const pos = new Float32Array(N * 3);
+    const r0 = new Float32Array(N);
+    const a0 = new Float32Array(N);
+    const spd = new Float32Array(N);
+    const hh = new Float32Array(N);
+    const rnd = (i, k) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return s - Math.floor(s); };
+    for (let i = 0; i < N; i++) {
+      r0[i] = 70 + rnd(i, 1) * 170;
+      a0[i] = rnd(i, 2) * Math.PI * 2;
+      spd[i] = 0.45 + rnd(i, 3) * 0.55;
+      hh[i] = (rnd(i, 4) - 0.5) * 24;
+    }
+    const swirlGeo = new THREE.BufferGeometry();
+    swirlGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const swirlMat = new THREE.PointsMaterial({
+      color: 0xc4b5fd, size: 9, transparent: true, opacity: 1,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const swirl = new THREE.Points(swirlGeo, swirlMat);
+    swirl.frustumCulled = false;
+    const swirlGroup = new THREE.Group();
+    swirlGroup.rotation.x = Math.PI / 3;
+    swirlGroup.add(swirl);
+    group.add(swirlGroup);
+
+    // Burst of light at the entry hole once the ship has been swallowed (~0.8 s).
+    const glare = this._makeWormholeGlare(0xbfd8ff);
+    group.add(glare);
+    const burstLight = new THREE.PointLight(0xa5c8ff, 0, 3500);
+    group.add(burstLight);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1, 0.035, 8, 64),
+      new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    group.add(ring);
+
+    const BURST_AT = 0.8;
+    const fx = {
+      kind: 'wormholeEntry',
+      group,
+      age: 0,
+      maxAge: 3.2,
+      pos2d: { x: p.x || 0, y: p.y || 0 },
+      update: (self) => {
+        const age = self.age;
+        const u = Math.min(1, age / 1.6);
+        for (let i = 0; i < N; i++) {
+          const q = Math.min(1, age * spd[i] * 0.9);
+          const rr = r0[i] * Math.pow(1 - q, 1.5) + 4;
+          const ang = a0[i] + age * (2 + 60 / (rr + 10));
+          pos[i * 3] = Math.cos(ang) * rr;
+          pos[i * 3 + 1] = Math.sin(ang) * rr;
+          pos[i * 3 + 2] = hh[i] * (rr / r0[i]);
+        }
+        swirlGeo.attributes.position.needsUpdate = true;
+        swirlMat.opacity = Math.max(0, 1 - u * u * u);
+        const ba = age - BURST_AT;
+        const b = ba < 0 ? 0 : (ba < 0.2 ? ba / 0.2 : Math.exp(-(ba - 0.2) * 1.5));
+        glare.visible = b > 0.01;
+        glare.material.uniforms.uI.value = b;
+        glare.scale.setScalar(900 + 700 * b);
+        if (this.camera3d) glare.quaternion.copy(this.camera3d.quaternion);
+        burstLight.intensity = 18 * b * b;
+        const ur = Math.min(1, Math.max(0, ba) / 1.4);
+        ring.visible = ba > 0 && ur < 1;
+        ring.scale.setScalar(Math.max(0.001, 60 + 520 * (1 - Math.pow(1 - ur, 2))));
+        ring.material.opacity = 0.9 * (1 - ur);
+        if (this.camera3d) ring.quaternion.copy(this.camera3d.quaternion);
+      },
+    };
+    fx.update(fx);
+    return this._addWormholeFx(fx);
+  }
+
+  /**
+   * Exit FX at the exit point: blue-white flash + light, shockwave rings, streak cone, ion wake.
+   */
+  spawnWormholeExitFx(ship, shipKey, cachedWh = null) {
+    const wh = { ...(cachedWh || {}), ...(ship?.wormhole || {}) };
+    if (cachedWh) {
+      for (const k of ['exitPos', 'exitDir', 'exitWellPos', 'exitWellId']) {
+        if (cachedWh[k] != null) wh[k] = cachedWh[k];
+      }
+    }
+    const p = wh.exitPos || ship?.pos || wh.exitWellPos;
+    if (!p) return null;
+    const d = wh.exitDir || { x: 1, y: 0, z: 0 };
+    const dirT = this._whV(d);
+    if (dirT.lengthSq() < 1e-6) dirT.set(1, 0, 0);
+    dirT.normalize();
+
+    const group = new THREE.Group();
+    group.name = 'wormholeExitFx';
+    group.position.copy(this._whV(p));
+
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xbfd8ff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    group.add(flash);
+    const glare = this._makeWormholeGlare(0xbfd8ff);
+    group.add(glare);
+    const light = new THREE.PointLight(0xa5c8ff, 30, 4000);
+    group.add(light);
+
+    const ringColors = [0xffffff, 0x93c5fd, 0xc084fc];
+    const rings = ringColors.map((c, i) => {
+      const m = new THREE.Mesh(
+        new THREE.TorusGeometry(1, 0.03, 8, 64),
+        new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirT);
+      m.userData.delay = i * 0.08;
+      m.visible = false;
+      group.add(m);
+      return m;
+    });
+
+    // Streak cone along exitDir.
+    const S = 90;
+    const up = Math.abs(dirT.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+    const bx = new THREE.Vector3().crossVectors(dirT, up).normalize();
+    const by = new THREE.Vector3().crossVectors(dirT, bx).normalize();
+    const rnd = (i, k) => { const s = Math.sin(i * 37.719 + k * 11.131) * 24634.6345; return s - Math.floor(s); };
+    const dirs = [];
+    const speeds = new Float32Array(S);
+    const lens = new Float32Array(S);
+    for (let i = 0; i < S; i++) {
+      const spread = rnd(i, 1) * 0.45;
+      const az = rnd(i, 2) * Math.PI * 2;
+      const v = dirT.clone().multiplyScalar(Math.cos(spread))
+        .addScaledVector(bx, Math.sin(spread) * Math.cos(az))
+        .addScaledVector(by, Math.sin(spread) * Math.sin(az));
+      dirs.push(v.normalize());
+      speeds[i] = 700 + rnd(i, 3) * 1800;
+      lens[i] = 250 + rnd(i, 4) * 600;
+    }
+    const conePos = new Float32Array(S * 6);
+    const coneGeo = new THREE.BufferGeometry();
+    coneGeo.setAttribute('position', new THREE.BufferAttribute(conePos, 3));
+    const coneMat = new THREE.LineBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false });
+    const cone = new THREE.LineSegments(coneGeo, coneMat);
+    cone.frustumCulled = false;
+    group.add(cone);
+
+    const fx = {
+      kind: 'wormholeExit',
+      group,
+      age: 0,
+      maxAge: 2.4,
+      pos2d: { x: p.x || 0, y: p.y || 0 },
+      update: (self) => {
+        const age = self.age;
+        const uf = Math.min(1, age / 1.0);
+        flash.visible = uf < 1;
+        flash.scale.setScalar(80 + 600 * uf);
+        flash.material.opacity = Math.pow(1 - uf, 1.5);
+        const gb = Math.exp(-age * 1.6) * Math.min(1, age / 0.05 + 0.2);
+        glare.visible = gb > 0.01;
+        glare.material.uniforms.uI.value = gb;
+        glare.scale.setScalar(1400 + 900 * (1 - gb));
+        if (this.camera3d) glare.quaternion.copy(this.camera3d.quaternion);
+        light.intensity = 30 * Math.pow(Math.max(0, 1 - age / 1.6), 2);
+        for (const rm of rings) {
+          const ur = (age - rm.userData.delay) / 1.8;
+          rm.visible = ur > 0 && ur < 1;
+          if (rm.visible) {
+            rm.scale.setScalar(30 + 1700 * (1 - Math.pow(1 - ur, 2)));
+            rm.material.opacity = 0.9 * (1 - ur);
+          }
+        }
+        for (let i = 0; i < S; i++) {
+          const head = speeds[i] * age;
+          const tail = Math.max(0, head - lens[i]);
+          const dv = dirs[i];
+          conePos[i * 6] = dv.x * tail; conePos[i * 6 + 1] = dv.y * tail; conePos[i * 6 + 2] = dv.z * tail;
+          conePos[i * 6 + 3] = dv.x * head; conePos[i * 6 + 4] = dv.y * head; conePos[i * 6 + 5] = dv.z * head;
+        }
+        coneGeo.attributes.position.needsUpdate = true;
+        coneMat.opacity = Math.max(0, 1 - age / self.maxAge);
+      },
+    };
+    fx.update(fx);
+    this._addWormholeFx(fx);
+
+    // Fading ion wake following the ship for ~1.5 s.
+    const W = 48;
+    const wakePos = new Float32Array(W * 3);
+    const wakeGeo = new THREE.BufferGeometry();
+    wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3));
+    wakeGeo.setDrawRange(0, 0);
+    const wakeMat = new THREE.LineBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+    const wake = new THREE.Line(wakeGeo, wakeMat);
+    wake.frustumCulled = false;
+    const wakeGroup = new THREE.Group();
+    wakeGroup.name = 'wormholeWakeFx';
+    wakeGroup.add(wake);
+    const hist = [this._whV(p)];
+    const wakeFx = {
+      kind: 'wormholeWake',
+      group: wakeGroup,
+      age: 0,
+      maxAge: 2.2,
+      update: (self) => {
+        const mesh = this.shipMeshes ? this.shipMeshes.get(shipKey) : null;
+        const cur = mesh ? mesh.position.clone() : hist[hist.length - 1];
+        if (cur.distanceToSquared(hist[hist.length - 1]) > 16) hist.push(cur.clone());
+        while (hist.length > W) hist.shift();
+        for (let i = 0; i < hist.length; i++) {
+          wakePos[i * 3] = hist[i].x; wakePos[i * 3 + 1] = hist[i].y; wakePos[i * 3 + 2] = hist[i].z;
+        }
+        wakeGeo.setDrawRange(0, hist.length);
+        wakeGeo.attributes.position.needsUpdate = true;
+        wakeMat.opacity = Math.max(0, 0.9 * (1 - self.age / self.maxAge));
+      },
+    };
+    wakeFx.update(wakeFx);
+    this._addWormholeFx(wakeFx);
+
+    if (wh.exitWellId !== undefined && wh.exitWellId !== null) {
+      this._wormholeExitGlows.push({ wellId: wh.exitWellId, age: 0 });
+      if (this._wormholeExitGlows.length > 8) this._wormholeExitGlows.shift();
+    }
+    return fx;
+  }
+
+  /**
+   * Ages and prunes wormhole FX and exit glows. Slow-mo scales FX time like syncParticles3D.
+   */
+  syncWormholeFx3D(dt = 0.016, slowMoActive = false) {
+    const effDt = slowMoActive ? dt * 0.55 : dt;
+    for (let i = this.wormholeFx.length - 1; i >= 0; i--) {
+      const fx = this.wormholeFx[i];
+      fx.age += effDt;
+      if (fx.age >= fx.maxAge) {
+        this.disposeWormholeFx(fx);
+        this.wormholeFx.splice(i, 1);
+      } else if (typeof fx.update === 'function') {
+        fx.update(fx);
+      }
+    }
+    for (let i = this._wormholeExitGlows.length - 1; i >= 0; i--) {
+      this._wormholeExitGlows[i].age += effDt;
+      if (this._wormholeExitGlows[i].age >= 2.2) this._wormholeExitGlows.splice(i, 1);
+    }
+  }
+
+  /**
+   * Handles per-ship wormhole state transitions (entry/exit FX spawn exactly once per transition).
+   */
+  handleWormholeTransition(shipKey, ship) {
+    const prev = this._shipWormholeStates.get(shipKey);
+    const curr = ship?.wormhole?.state;
+    if (curr === 'transit') this._shipWormholeLast.set(shipKey, ship.wormhole);
+    if (prev === curr) return;
+    if (curr === 'transit' && prev !== 'transit') {
+      if (prev !== undefined || (ship.wormhole.timer ?? 0) < 0.3) this.spawnWormholeEntryFx(ship);
+    } else if (prev === 'transit' && curr !== 'transit') {
+      this.spawnWormholeExitFx(ship, shipKey, this._shipWormholeLast.get(shipKey));
+    }
+    this._shipWormholeStates.set(shipKey, curr);
+  }
+
+  /**
+   * Drives per-well vortex flare disks and photon ring pulse from active transits / recent exits.
+   */
+  updateWormholeVortices3D(ships = {}, dt = 0.016) {
+    const target = new Map();
+    const bump = (id, v) => {
+      if (id === undefined || id === null) return;
+      const k = String(id);
+      target.set(k, Math.max(target.get(k) || 0, v));
+    };
+    for (const ship of Object.values(ships || {})) {
+      const wh = ship?.wormhole;
+      if (!wh || wh.state !== 'transit') continue;
+      const t = Number(wh.timer) || 0;
+      const dur = Number(wh.duration) > 0 ? Number(wh.duration) : 4.5;
+      const prog = Math.max(0, Math.min(1, Number.isFinite(wh.progress) ? wh.progress : t / dur));
+      const ramp = Math.min(1, t / 0.35);
+      bump(wh.entryWellId, ramp * (0.7 + 0.3 * Math.exp(-t * 1.2)));
+      bump(wh.exitWellId, ramp * (0.4 + 0.6 * prog * prog));
+    }
+    for (const g of this._wormholeExitGlows) {
+      bump(g.wellId, Math.pow(Math.max(0, 1 - g.age / 2.2), 1.5));
+    }
+    for (const mesh of this.wellMeshes.values()) {
+      const vortex = mesh.userData?.vortex;
+      if (!vortex) continue;
+      const id = mesh.userData.wellId;
+      const intensity = id === undefined ? 0 : (target.get(String(id)) || 0);
+      mesh.userData.vortexIntensity = intensity;
+      vortex.visible = intensity > 0.01;
+      vortex.material.uniforms.uIntensity.value = intensity;
+      vortex.material.uniforms.uTime.value = this.animTime || 0;
+      if (vortex.visible && this.camera3d) vortex.quaternion.copy(this.camera3d.quaternion);
+      const ring = mesh.userData.photonRing;
+      if (ring && ring.material) {
+        const pulse = 0.5 + 0.5 * Math.sin((this.animTime || 0) * 10);
+        ring.scale.setScalar(1 + 0.18 * intensity * (0.6 + 0.4 * pulse));
+        ring.material.color.setHex(0xf3e8ff).lerp(new THREE.Color(0xffffff), Math.min(1, intensity));
+      }
+    }
+  }
+
+  /**
+   * 2D fallback: POV tunnel approximation (rings + spiral arms) and exit flash.
+   */
+  drawWormholeOverlay2D(ctx, width, height) {
+    const st = this.wormholeOverlayState;
+    if (!ctx || !st || (st.opacity <= 0.002 && st.flash <= 0.002)) return;
+    ctx.save();
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const cx = width / 2;
+    const cy = height / 2;
+    const maxR = Math.hypot(width, height) / 2;
+    const t = this.animTime || 0;
+    ctx.globalAlpha = st.opacity;
+    ctx.fillStyle = '#05010f';
+    ctx.fillRect(0, 0, width, height);
+    if (typeof ctx.arc === 'function' && typeof ctx.stroke === 'function') {
+      for (let i = 0; i < 14; i++) {
+        const f = ((i / 14) + t * 0.6) % 1;
+        const rr = f * f * maxR;
+        ctx.globalAlpha = st.opacity * (0.25 + 0.6 * f);
+        ctx.strokeStyle = i % 2 ? 'rgba(125, 211, 252, 0.9)' : 'rgba(192, 132, 252, 0.9)';
+        ctx.lineWidth = 1 + f * 5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(1, rr), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.7)';
+      for (let k = 0; k < 6; k++) {
+        ctx.globalAlpha = st.opacity * 0.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let s = 1; s <= 24; s++) {
+          const ang = k * Math.PI / 3 + s * 0.18 + t * 1.5;
+          const rr = (s / 24) * maxR;
+          ctx.lineTo(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr);
+        }
+        ctx.stroke();
+      }
+    }
+    if (st.flash > 0.002) {
+      ctx.globalAlpha = Math.min(1, st.flash);
+      ctx.fillStyle = '#dbeafe';
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 2D fallback: expanding flash rings at wormhole entry/exit points (world transform active).
+   */
+  drawWormholeFx2D(ctx) {
+    if (!ctx || !Array.isArray(this.wormholeFx)) return;
+    if (typeof ctx.arc !== 'function' || typeof ctx.stroke !== 'function') return;
+    for (const fx of this.wormholeFx) {
+      if (!fx.pos2d) continue;
+      const u = Math.min(1, fx.age / fx.maxAge);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - u);
+      ctx.strokeStyle = fx.kind === 'wormholeExit' ? '#bfdbfe' : '#e9d5ff';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(fx.pos2d.x, fx.pos2d.y, 30 + u * 380, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   /**
    * Updates 3D Star Trek warp streaks tunnel and camera FOV during hyperspace jump.
    *
@@ -435,6 +2373,9 @@ export class SpaceRenderer {
       if (this.starfield3d) {
         this.starfield3d.visible = true;
       }
+      if (this.cosmicBackdrop) {
+        this.cosmicBackdrop.setVisible(true);
+      }
       if (this._wasWarpJumping) {
         this._wasWarpJumping = false;
         // Strictly reset camera3d.fov = 45 whenever not jumping (unless BSG replay zoom / weapons zoom is active)
@@ -449,6 +2390,9 @@ export class SpaceRenderer {
     this._wasWarpJumping = true;
     if (this.starfield3d) {
       this.starfield3d.visible = false;
+    }
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setVisible(false);
     }
 
     if (!this.warpStreaks3d) {
@@ -604,6 +2548,9 @@ export class SpaceRenderer {
         this.ctx.scale(this.dpr, this.dpr);
       }
     }
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setPixelRatio(this.dpr);
+    }
   }
 
   /**
@@ -676,8 +2623,7 @@ export class SpaceRenderer {
     this.camera3d.updateProjectionMatrix();
 
     const hullClass = myShip.hullClass || 'frigate';
-    const L = hullClass === 'dreadnought' ? 90 : (hullClass === 'corvette' ? 40 : 60);
-    const H = hullClass === 'dreadnought' ? 22 : (hullClass === 'corvette' ? 10 : 14);
+    const eye = getPovEyeOffsets(hullClass).helm;
 
     const sx = myShip.pos?.x || 0;
     const sy = -(myShip.pos?.y || 0);
@@ -701,15 +2647,16 @@ export class SpaceRenderer {
       cosP * cosR
     );
 
-    // Bridge camera mount at (-0.22 * L, 0, +0.95 * H) along F3 and U3
+    // Command-deck helm camera mount (per-class offsets from getPovEyeOffsets)
     const camPos = new THREE.Vector3(sx, sy, sz)
-      .addScaledVector(F3, -0.22 * L)
-      .addScaledVector(U3, 0.95 * H);
+      .addScaledVector(F3, eye.x)
+      .addScaledVector(U3, eye.z);
     this.camera3d.position.copy(camPos);
 
-    // Look forward along F3 slightly pitched down along -0.025 * U3
+    // Look exactly along the nose (F3) so the centre of the view, and the Flight
+    // HUD boresight dot drawn there, is the direction the ship is pointing.
     const lookDist = 900;
-    const target = camPos.clone().addScaledVector(F3, lookDist).addScaledVector(U3, -0.025 * lookDist);
+    const target = camPos.clone().addScaledVector(F3, lookDist);
 
     this.camera3d.up.copy(U3).normalize();
     this.camera3d.lookAt(target);
@@ -718,7 +2665,7 @@ export class SpaceRenderer {
 
   /**
    * Updates 3D camera for Weapons free-look POV.
-   * Positioned above dorsal turret cupola, looking toward gunnerWorldAngle,
+   * Positioned at the command-deck eye (getPovEyeOffsets), looking toward gunnerWorldAngle,
    * gently banked by ship roll so maneuvers feel visceral.
    *
    * @param {object} myShip
@@ -737,8 +2684,7 @@ export class SpaceRenderer {
     this.camera3d.updateProjectionMatrix();
 
     const hullClass = myShip.hullClass || 'frigate';
-    const L = hullClass === 'dreadnought' ? 90 : (hullClass === 'corvette' ? 40 : 60);
-    const H = hullClass === 'dreadnought' ? 22 : (hullClass === 'corvette' ? 10 : 14);
+    const eye = getPovEyeOffsets(hullClass).weapons;
 
     const sx = myShip.pos?.x || 0;
     const sy = -(myShip.pos?.y || 0);
@@ -761,10 +2707,10 @@ export class SpaceRenderer {
       cosP * cosR
     );
 
-    // Turret cupola mount at (-0.04 * L, 0, +1.15 * H) along F3 and U3
+    // Command-deck weapons camera mount (per-class offsets from getPovEyeOffsets)
     const camPos = new THREE.Vector3(sx, sy, sz)
-      .addScaledVector(F3, -0.04 * L)
-      .addScaledVector(U3, 1.15 * H);
+      .addScaledVector(F3, eye.x)
+      .addScaledVector(U3, eye.z);
     this.camera3d.position.copy(camPos);
 
     const a = gunnerWorldAngle;
@@ -1143,13 +3089,13 @@ export class SpaceRenderer {
       railgun_hit: 0.55,
       shield_collapse: 0.45,
       collision: 0.40,
-      tether_mine_detonated: 0.40,
-      mine_detonation: 0.40,
       flak_burst: 0.25,
       asteroid_destroyed: 0.25,
+      derelict_destroyed: 0.35,
       laser_hit: 0.15,
       torpedo_launched: 0.12,
       railgun_fired: 0.12,
+      ion_surge: 0.3,
     };
 
     if (Array.isArray(snapshot?.events)) {
@@ -1265,9 +3211,14 @@ export class SpaceRenderer {
   createShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     const isAlpha = team === 'alpha';
     const teamColorHex = isAlpha ? 0x38bdf8 : 0xf43f5e;
-    const darkAlloyHex = 0x1e293b;
-    const lightAlloyHex = 0x334155;
-    const metalGreebleHex = 0x0f172a;
+
+    let L = 60, W = 28, H = 14;
+    if (hullClass === 'corvette') {
+      L = 40; W = 20; H = 10;
+    } else if (hullClass === 'dreadnought') {
+      L = DREADNOUGHT_DIMS.L; W = DREADNOUGHT_DIMS.W; H = DREADNOUGHT_DIMS.H;
+    }
+    const isYamato = hullClass === 'dreadnought';
 
     const shipGroup = new THREE.Group();
     shipGroup.name = `ship_${hullClass}_${team}`;
@@ -1286,8 +3237,10 @@ export class SpaceRenderer {
     hullRollGroup.add(shieldGroup);
     shipGroup.shieldGroup = shieldGroup;
 
-    // Procedural photorealistic PBR bitmaps (100% pure Uint8Array math, zero DOM calls)
-    const shipHullSkin = getShipHullSkinBitmaps();
+    // Painted skins. The hull carries most of the detail (panels, livery, windows,
+    // stencils, drive staining), so the geometry below stays deliberately sparse.
+    // (The Yamato dreadnought is vertex coloured and needs no painted hull skin.)
+    const hullSkin = isYamato ? null : getShipLiverySkinBitmaps(hullClass, team);
     const armorSkin = getArmorPlateSkinBitmaps();
     const liverySkin = getTeamLiverySkinBitmaps(team);
     const greebleSkin = getGreebleSkinBitmaps();
@@ -1297,16 +3250,35 @@ export class SpaceRenderer {
     const plumeTex = getPlumePlasmaSkinBitmap();
     const shieldHexTex = getShieldHexSkinBitmap();
 
+    // Hull surface helpers, sampled from the same profile the loft is built from.
+    const hwAt = isYamato
+      ? (x) => sampleYamatoHull(x).halfWidth
+      : (x) => sampleShipHull(hullClass, x / L).halfWidth * W;
+    const topAt = isYamato
+      ? (x) => sampleYamatoHull(x).top
+      : (x) => sampleShipHull(hullClass, x / L).top * H;
+    const botAt = isYamato
+      ? (x) => sampleYamatoHull(x).bottom
+      : (x) => sampleShipHull(hullClass, x / L).bottom * H;
+
     // Materials
-    const mainHullMat = new THREE.MeshStandardMaterial({
-      color: 0xd8e2ee,
-      map: shipHullSkin.map,
-      bumpMap: shipHullSkin.bumpMap,
-      bumpScale: 0.45,
-      roughnessMap: shipHullSkin.roughnessMap,
-      roughness: 0.65,
-      metalness: 0.65,
-    });
+    const mainHullMat = isYamato
+      ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.6,
+        metalness: 0.4,
+      })
+      : new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: hullSkin.map,
+        bumpMap: hullSkin.bumpMap,
+        bumpScale: 0.45,
+        roughnessMap: hullSkin.roughnessMap,
+        roughness: 0.9,
+        metalness: 0.35,
+      });
 
     const armorPlateMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
@@ -1363,7 +3335,7 @@ export class SpaceRenderer {
       metalness: 0.85,
     });
 
-    // 3D Glowing Radiator Material (Color & intensity ramp with heat)
+    // Glowing radiator material (colour and intensity ramp with heat)
     const radiatorMaterial = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
       map: radiatorSkin.map,
@@ -1387,170 +3359,113 @@ export class SpaceRenderer {
     shipGroup.userData.navStrobeMat = navStrobeMat;
     hullRollGroup.userData.navStrobeMat = navStrobeMat;
 
-    let L = 60, W = 28, H = 14;
-    if (hullClass === 'corvette') {
-      L = 40; W = 20; H = 10;
-    } else if (hullClass === 'dreadnought') {
-      L = 90; W = 40; H = 22;
-    }
+    // ONE lofted hull surface carries the silhouette, livery, panels and windows.
+    // (Dreadnought: the shared, decoded Yamato mesh; flat shaded and vertex coloured.)
+    const hullMesh = new THREE.Mesh(
+      isYamato ? getYamatoHullGeometry() : buildShipHullGeometry(hullClass, { L, W, H }),
+      mainHullMat
+    );
+    hullMesh.name = 'hull';
+    hullRollGroup.add(hullMesh);
 
     // Port navigation light (Red, +Y in local coords)
+    const navSideY = hwAt(-0.05 * L) + 0.3;
+    const navLightZ = isYamato ? sampleYamatoHull(-0.05 * L).zAtHalfWidth : H * 0.08;
     const portNavLight = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     portNavLight.name = 'navLight_port';
-    portNavLight.position.set(-L * 0.05, W * 0.48, H * 0.08);
+    portNavLight.position.set(-L * 0.05, navSideY, navLightZ);
     hullRollGroup.add(portNavLight);
 
     // Starboard navigation light (Green, -Y in local coords)
     const stbdNavLight = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
     stbdNavLight.name = 'navLight_starboard';
-    stbdNavLight.position.set(-L * 0.05, -W * 0.48, H * 0.08);
+    stbdNavLight.position.set(-L * 0.05, -navSideY, navLightZ);
     hullRollGroup.add(stbdNavLight);
 
     // Pulsing white dorsal & ventral beacon
     const dorsalStrobe = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), navStrobeMat);
     dorsalStrobe.name = 'strobe_dorsal';
-    dorsalStrobe.position.set(-L * 0.12, 0, H * 0.46);
+    const dorsalBeaconZ = topAt(-0.12 * L) + 0.6;
+    dorsalStrobe.position.set(-L * 0.12, 0, dorsalBeaconZ);
     hullRollGroup.add(dorsalStrobe);
 
     const ventralStrobe = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), navStrobeMat);
     ventralStrobe.name = 'strobe_ventral';
-    ventralStrobe.position.set(-L * 0.12, 0, -H * 0.36);
+    ventralStrobe.position.set(-L * 0.12, 0, botAt(-0.12 * L) - 0.6);
     hullRollGroup.add(ventralStrobe);
 
-    // 3D Engine Gimbal Articulation Group positioned at stern engine mount
-    const gimbalMountX = -L * 0.44;
+    // Engine gimbal articulation group, pinned at the stern drive
+    // (Dreadnought: pinned at the Yamato engine nozzle.)
+    const gimbalMountX = isYamato ? YAMATO_MODEL.engineNozzle.pos[0] : -L * 0.44;
     const gimbalPivotGroup = new THREE.Group();
     gimbalPivotGroup.name = 'gimbalPivotGroup';
     gimbalPivotGroup.rotation.order = 'ZYX';
-    gimbalPivotGroup.position.set(gimbalMountX, 0, 0);
+    gimbalPivotGroup.position.set(gimbalMountX, 0, isYamato ? YAMATO_MODEL.engineNozzle.pos[2] : 0);
     hullRollGroup.add(gimbalPivotGroup);
     shipGroup.gimbalPivotGroup = gimbalPivotGroup;
     shipGroup.userData.gimbalPivotGroup = gimbalPivotGroup;
     hullRollGroup.userData.gimbalPivotGroup = gimbalPivotGroup;
 
-    // Articulated mechanical detail around gimbal mount:
-    // Armored gimbal shroud ring / collar on stern
-    const gimbalSternShroud = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.28, W * 0.30, L * 0.04, 16), armorPlateMat);
-    gimbalSternShroud.rotateZ(Math.PI / 2);
-    gimbalSternShroud.position.set(gimbalMountX + L * 0.02, 0, 0);
-    hullRollGroup.add(gimbalSternShroud);
+    // The Yamato mesh carries its own engine nozzle, so the dreadnought skips the collar,
+    // drive bells and flank louvres below.
+    if (!isYamato) {
+      // Gimbal collar ring around the drive housing
+      const gimbalCollar = new THREE.Mesh(new THREE.TorusGeometry(W * 0.26, 1.2, 8, 16), darkGreebleMat);
+      gimbalCollar.rotateY(Math.PI / 2);
+      gimbalPivotGroup.add(gimbalCollar);
 
-    // Gimbal collar ring on gimbal housing
-    const gimbalCollar = new THREE.Mesh(new THREE.TorusGeometry(W * 0.26, 1.2, 8, 16), darkGreebleMat);
-    gimbalCollar.rotateY(Math.PI / 2);
-    gimbalCollar.position.set(0, 0, 0);
-    gimbalPivotGroup.add(gimbalCollar);
+      // Drive bells: open fusion nozzles with a glowing throat ring, parented to the gimbal.
+      const bellSpecs = hullClass === 'corvette'
+        ? { r: W * 0.17, len: L * 0.09, pts: [[W * 0.22, 0], [-W * 0.22, 0]] }
+        : { r: W * 0.13, len: L * 0.08, pts: [[W * 0.2, 0], [-W * 0.2, 0]] };
+      const bellGeo = new THREE.CylinderGeometry(bellSpecs.r * 0.78, bellSpecs.r, bellSpecs.len, 16, 1, true);
+      bellGeo.rotateZ(Math.PI / 2);
+      const plasmaMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
+      const throatGeo = new THREE.RingGeometry(bellSpecs.r * 0.55, bellSpecs.r * 0.8, 16);
+      throatGeo.rotateY(Math.PI / 2);
+      const bellX = -L * 0.5 - gimbalMountX + 0.01 * L;
+      for (const [py, pz] of bellSpecs.pts) {
+        const bell = new THREE.Mesh(bellGeo, darkNozzleMat);
+        bell.position.set(bellX, py, pz);
+        gimbalPivotGroup.add(bell);
+        const throat = new THREE.Mesh(throatGeo, plasmaMat);
+        throat.position.set(bellX - bellSpecs.len * 0.5 + 0.2, py, pz);
+        gimbalPivotGroup.add(throat);
+      }
 
-    // 4 hydraulic actuator struts connecting hull stern to the gimbal housing
-    const strutMat = new THREE.MeshStandardMaterial({
-      color: 0xd8e2ee,
-      map: greebleSkin.map,
-      bumpMap: greebleSkin.bumpMap,
-      bumpScale: 0.45,
-      roughnessMap: greebleSkin.roughnessMap,
-      roughness: 0.5,
-      metalness: 0.85,
-    });
-    const strutOffsets = [
-      [W * 0.22, H * 0.18],
-      [-W * 0.22, H * 0.18],
-      [W * 0.22, -H * 0.18],
-      [-W * 0.22, -H * 0.18],
-    ];
-    for (const [sy, sz] of strutOffsets) {
-      const strutBase = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.8, L * 0.06, 8), darkGreebleMat);
-      strutBase.rotateZ(Math.PI / 2);
-      strutBase.position.set(gimbalMountX + L * 0.03, sy, sz);
-      hullRollGroup.add(strutBase);
-
-      const strutPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, L * 0.06, 8), strutMat);
-      strutPiston.rotateZ(Math.PI / 2);
-      strutPiston.position.set(gimbalMountX - L * 0.005, sy * 0.85, sz * 0.85);
-      hullRollGroup.add(strutPiston);
+      // Side radiator louvres (heat glow): thin vents set flush into the flank
+      const louvreGeo = new THREE.BoxGeometry(L * 0.1, W * 0.03, H * 0.36);
+      for (const sign of [1, -1]) {
+        const louvre = new THREE.Mesh(louvreGeo, radiatorMaterial);
+        louvre.position.set(-L * 0.22, sign * (hwAt(-L * 0.22) + W * 0.01), 0);
+        hullRollGroup.add(louvre);
+      }
     }
 
-    // --- CLASS-SPECIFIC 3D ARCHITECTURES ---
+    // --- CLASS-SPECIFIC SUPERSTRUCTURE ---
+    // Each tier is a four-sided tapered block (one mesh each), so towers keep sloped faces
+    // and a pagoda silhouette without extra geometry.
+    const addTier = (cx, cy, baseZ, h, hx, hy, taper, mat) => {
+      const tier = new THREE.Mesh(getTaperedBlockGeometry(taper), mat);
+      tier.position.set(cx, cy, baseZ + h / 2);
+      tier.scale.set(hx / 0.7071, hy / 0.7071, h);
+      hullRollGroup.add(tier);
+      return tier;
+    };
+    const addMast = (x, baseZ, height, mat) => {
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, height, 6), mat);
+      mast.rotateX(Math.PI / 2);
+      mast.position.set(x, 0, baseZ + height / 2);
+      hullRollGroup.add(mast);
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.4, W * 0.36, 0.4), teamAccentMat);
+      crossbar.position.set(x, 0, baseZ + height * 0.82);
+      hullRollGroup.add(crossbar);
+      return mast;
+    };
+
     if (hullClass === 'corvette') {
-      // 1. Sleek 3D Delta Interceptor
-      // Beveled arrowhead main hull
-      const shape = new THREE.Shape();
-      shape.moveTo(L * 0.5, 0);
-      shape.lineTo(-L * 0.15, W * 0.5);
-      shape.lineTo(-L * 0.5, W * 0.35);
-      shape.lineTo(-L * 0.38, 0);
-      shape.lineTo(-L * 0.5, -W * 0.35);
-      shape.lineTo(-L * 0.15, -W * 0.5);
-      shape.closePath();
-
-      const extrudeSettings = { depth: H * 0.4, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 1.5, bevelThickness: 1.5 };
-      const hullGeo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
-      hullGeo.center();
-      normalizeGeometryUVs(hullGeo, 0.028);
-      const mainHullMesh = new THREE.Mesh(hullGeo, mainHullMat);
-      hullRollGroup.add(mainHullMesh);
-
-      // Chiseled nose cone
-      const noseGeo = new THREE.ConeGeometry(H * 0.25, L * 0.25, 4);
-      noseGeo.rotateZ(-Math.PI / 2);
-      const noseMesh = new THREE.Mesh(noseGeo, armorPlateMat);
-      noseMesh.position.set(L * 0.5, 0, 0);
-      hullRollGroup.add(noseMesh);
-
-      // Swept forward canard wings
-      const canardGeo = new THREE.BoxGeometry(L * 0.18, W * 0.25, H * 0.1);
-      const canardPort = new THREE.Mesh(canardGeo, teamAccentMat);
-      canardPort.position.set(L * 0.15, -W * 0.38, 0);
-      canardPort.rotation.z = -0.3;
-      const canardStarboard = new THREE.Mesh(canardGeo, teamAccentMat);
-      canardStarboard.position.set(L * 0.15, W * 0.38, 0);
-      canardStarboard.rotation.z = 0.3;
-      hullRollGroup.add(canardPort);
-      hullRollGroup.add(canardStarboard);
-
-      // Swept lateral intake scoops behind the canards
-      const scoopGeo = new THREE.BoxGeometry(L * 0.14, W * 0.08, H * 0.18);
-      const scoopPort = new THREE.Mesh(scoopGeo, darkGreebleMat);
-      scoopPort.position.set(L * 0.02, -W * 0.34, 0);
-      scoopPort.rotation.z = -0.2;
-      const scoopStbd = new THREE.Mesh(scoopGeo, darkGreebleMat);
-      scoopStbd.position.set(L * 0.02, W * 0.34, 0);
-      scoopStbd.rotation.z = 0.2;
-      hullRollGroup.add(scoopPort);
-      hullRollGroup.add(scoopStbd);
-
-      // Layered stepped dorsal spine plates
-      const spinePlate1 = new THREE.Mesh(new THREE.BoxGeometry(L * 0.32, W * 0.12, H * 0.1), armorPlateMat);
-      spinePlate1.position.set(-L * 0.08, 0, H * 0.28);
-      const spinePlate2 = new THREE.Mesh(new THREE.BoxGeometry(L * 0.2, W * 0.08, H * 0.08), armorPlateMat);
-      spinePlate2.position.set(-L * 0.08, 0, H * 0.34);
-      hullRollGroup.add(spinePlate1);
-      hullRollGroup.add(spinePlate2);
-
-      // Panel trim strips
-      const trimPort = new THREE.Mesh(new THREE.BoxGeometry(L * 0.36, 0.6, 0.6), teamAccentMat);
-      trimPort.position.set(-L * 0.05, -W * 0.28, H * 0.12);
-      const trimStbd = new THREE.Mesh(new THREE.BoxGeometry(L * 0.36, 0.6, 0.6), teamAccentMat);
-      trimStbd.position.set(-L * 0.05, W * 0.28, H * 0.12);
-      hullRollGroup.add(trimPort);
-      hullRollGroup.add(trimStbd);
-
-      // Twin canted dorsal stabilizer fins
-      const finGeo = new THREE.BoxGeometry(L * 0.22, 1.2, H * 0.5);
-      const finPort = new THREE.Mesh(finGeo, armorPlateMat);
-      finPort.position.set(-L * 0.25, -W * 0.2, H * 0.35);
-      finPort.rotation.x = -0.28;
-      const finStbd = new THREE.Mesh(finGeo, armorPlateMat);
-      finStbd.position.set(-L * 0.25, W * 0.2, H * 0.35);
-      finStbd.rotation.x = 0.28;
-      hullRollGroup.add(finPort);
-      hullRollGroup.add(finStbd);
-
-      // Recessed dark mechanical greeble bay along spine
-      const greebleBay = new THREE.Mesh(new THREE.BoxGeometry(L * 0.45, W * 0.16, H * 0.2), darkGreebleMat);
-      greebleBay.position.set(-L * 0.05, 0, H * 0.2);
-      hullRollGroup.add(greebleBay);
-
-      // Articulated mini comms/sensor dish atop rear spine
+      // Rocinante-style utility stack: a comms dish, a bubble cockpit on the nose and
+      // a spine of heat radiators. Everything else is painted on the hull.
       const dishGroup = new THREE.Group();
       dishGroup.name = 'commsDish';
       const dishBase = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.2, 1.5, 8), darkGreebleMat);
@@ -1559,717 +3474,420 @@ export class SpaceRenderer {
       dishBowl.position.set(0, 0, 1.2);
       dishGroup.add(dishBase);
       dishGroup.add(dishBowl);
-      dishGroup.position.set(-L * 0.18, 0, H * 0.4);
+      dishGroup.position.set(-L * 0.22, 0, topAt(-L * 0.22) + 0.6);
       hullRollGroup.add(dishGroup);
       shipGroup.userData.commsDish = dishGroup;
-
-      // Ventral antenna array (3 slender rods)
-      for (let a = 0; a < 3; a++) {
-        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 4.0, 6), darkGreebleMat);
-        ant.position.set(L * 0.05 + a * 3.5, 0, -H * 0.32);
-        hullRollGroup.add(ant);
-      }
-
-      // Glowing canopy dome
-      const canopyGeo = new THREE.SphereGeometry(3.5, 16, 8);
-      const canopyMesh = new THREE.Mesh(canopyGeo, canopyMat);
-      canopyMesh.scale.set(1.8, 1.0, 0.6);
-      canopyMesh.position.set(L * 0.18, 0, H * 0.26);
-      hullRollGroup.add(canopyMesh);
-
-      // Viewport cowl frame & brow fins
-      const cowlBrow = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, W * 0.18, H * 0.08), armorPlateMat);
-      cowlBrow.position.set(L * 0.15, 0, H * 0.36);
-      cowlBrow.rotation.y = -0.15;
-      hullRollGroup.add(cowlBrow);
-
-      const cowlFinP = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 0.6, H * 0.12), armorPlateMat);
-      cowlFinP.position.set(L * 0.18, -W * 0.12, H * 0.3);
-      cowlFinP.rotation.x = -0.3;
-      const cowlFinS = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 0.6, H * 0.12), armorPlateMat);
-      cowlFinS.position.set(L * 0.18, W * 0.12, H * 0.3);
-      cowlFinS.rotation.x = 0.3;
-      hullRollGroup.add(cowlFinP);
-      hullRollGroup.add(cowlFinS);
-
-      // Dorsal sensor antenna mast & crossbar
-      const sensorMast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.35, H * 0.45, 6), darkGreebleMat);
-      sensorMast.position.set(L * 0.08, 0, H * 0.42);
-      hullRollGroup.add(sensorMast);
-
-      const mastCrossbar = new THREE.Mesh(new THREE.BoxGeometry(0.4, W * 0.12, 0.4), teamAccentMat);
-      mastCrossbar.position.set(L * 0.08, 0, H * 0.6);
-      hullRollGroup.add(mastCrossbar);
-
-      // Corvette dorsal heat-sink spine ribs
-      for (let r = 0; r < 4; r++) {
-        const spineRib = new THREE.Mesh(new THREE.BoxGeometry(0.8, W * 0.16, H * 0.14), radiatorMaterial);
-        spineRib.position.set(-L * 0.02 - r * (L * 0.05), 0, H * 0.32);
-        hullRollGroup.add(spineRib);
-      }
-
-      // Wingtip running lights (Port red at +Y, Starboard green at -Y)
-      const tipPort = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-      tipPort.position.set(-L * 0.15, W * 0.5, 0);
-      const tipStbd = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-      tipStbd.position.set(-L * 0.15, -W * 0.5, 0);
-      hullRollGroup.add(tipPort);
-      hullRollGroup.add(tipStbd);
-
-      // Ventral sensor pod
-      const sensorPod = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.0, 3, 8), teamAccentMat);
-      sensorPod.position.set(L * 0.2, 0, -H * 0.28);
-      hullRollGroup.add(sensorPod);
-
-      // Twin 3D fusion bell nozzles parented to gimbalPivotGroup
-      const bellGeo = new THREE.CylinderGeometry(2.0, 3.2, 5, 12);
-      bellGeo.rotateZ(Math.PI / 2);
-      const nozzle1 = new THREE.Mesh(bellGeo, darkNozzleMat);
-      nozzle1.position.set(-L * 0.48 - gimbalMountX, -W * 0.18, 0);
-      const nozzle2 = new THREE.Mesh(bellGeo, darkNozzleMat);
-      nozzle2.position.set(-L * 0.48 - gimbalMountX, W * 0.18, 0);
-      gimbalPivotGroup.add(nozzle1);
-      gimbalPivotGroup.add(nozzle2);
-
-      // Recessed cowling rings around twin bells
-      const cowlGeo = new THREE.TorusGeometry(3.5, 0.6, 8, 16);
-      cowlGeo.rotateY(Math.PI / 2);
-      const cowl1 = new THREE.Mesh(cowlGeo, armorPlateMat);
-      cowl1.position.set(-L * 0.45 - gimbalMountX, -W * 0.18, 0);
-      const cowl2 = new THREE.Mesh(cowlGeo, armorPlateMat);
-      cowl2.position.set(-L * 0.45 - gimbalMountX, W * 0.18, 0);
-      gimbalPivotGroup.add(cowl1);
-      gimbalPivotGroup.add(cowl2);
-
-      // Inner glowing plasma fusion collars
-      const plasmaMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
-      const glow1 = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.4, 12), plasmaMat);
-      glow1.rotateY(Math.PI / 2);
-      glow1.position.set(-L * 0.47 - gimbalMountX, -W * 0.18, 0);
-      const glow2 = new THREE.Mesh(new THREE.RingGeometry(1.4, 2.4, 12), plasmaMat);
-      glow2.rotateY(Math.PI / 2);
-      glow2.position.set(-L * 0.47 - gimbalMountX, W * 0.18, 0);
-      gimbalPivotGroup.add(glow1);
-      gimbalPivotGroup.add(glow2);
-
-    } else if (hullClass === 'dreadnought') {
-      // 2. Colossal Multi-Tier 3D Capital Battleship
-      const mainHull = new THREE.Mesh(new THREE.BoxGeometry(L * 0.75, W * 0.7, H * 0.5), mainHullMat);
-      mainHull.position.set(-L * 0.05, 0, 0);
-      hullRollGroup.add(mainHull);
-
-      // Heavy beveled ramming prow
-      const prowShape = new THREE.Shape();
-      prowShape.moveTo(L * 0.5, 0);
-      prowShape.lineTo(L * 0.28, W * 0.32);
-      prowShape.lineTo(L * 0.28, -W * 0.32);
-      prowShape.closePath();
-      const prowGeo = new THREE.ExtrudeGeometry(prowShape, { depth: H * 0.6, bevelEnabled: true, bevelSize: 2, bevelThickness: 2 });
-      prowGeo.center();
-      normalizeGeometryUVs(prowGeo, 0.025);
-      const prowMesh = new THREE.Mesh(prowGeo, armorPlateMat);
-      prowMesh.position.set(L * 0.35, 0, 0);
-      hullRollGroup.add(prowMesh);
-
-      // Recessed mechanical trenches with pipe greebles & structural cross-girders
-      const trenchMesh = new THREE.Mesh(new THREE.BoxGeometry(L * 0.7, W * 0.18, H * 0.2), darkGreebleMat);
-      trenchMesh.position.set(-L * 0.05, 0, H * 0.22);
-      hullRollGroup.add(trenchMesh);
-
-      for (let p = 0; p < 4; p++) {
-        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, L * 0.15, 8), armorPlateMat);
-        pipe.rotateZ(Math.PI / 2);
-        pipe.position.set(-L * 0.25 + p * (L * 0.15), 0, H * 0.28);
-        hullRollGroup.add(pipe);
-
-        // Spinal trench structural cross-girders
-        const girder = new THREE.Mesh(new THREE.BoxGeometry(1.4, W * 0.18, H * 0.08), armorPlateMat);
-        girder.position.set(-L * 0.28 + p * (L * 0.14), 0, H * 0.26);
-        hullRollGroup.add(girder);
-      }
-
-      // Reactor exhaust stacks
-      for (const sy of [-W * 0.08, W * 0.08]) {
-        const stack = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, H * 0.25, 8), darkGreebleMat);
-        stack.position.set(-L * 0.28, sy, H * 0.36);
-        hullRollGroup.add(stack);
-      }
-
-      // Port & Starboard casemate battery blocks
-      const casematePort = new THREE.Mesh(new THREE.BoxGeometry(L * 0.45, W * 0.18, H * 0.4), armorPlateMat);
-      casematePort.position.set(-L * 0.05, -W * 0.42, 0);
-      const casemateStbd = new THREE.Mesh(new THREE.BoxGeometry(L * 0.45, W * 0.18, H * 0.4), armorPlateMat);
-      casemateStbd.position.set(-L * 0.05, W * 0.42, 0);
-      hullRollGroup.add(casematePort);
-      hullRollGroup.add(casemateStbd);
-
-      // 4 secondary casemate blister sub-turrets on port/starboard casemates
-      const subTurretPositions = [
-        [-L * 0.18, -W * 0.42, H * 0.22],
-        [L * 0.08, -W * 0.42, H * 0.22],
-        [-L * 0.18, W * 0.42, H * 0.22],
-        [L * 0.08, W * 0.42, H * 0.22],
+    } else if (hullClass === 'frigate') {
+      // Two-tier bridge island on the dorsal spine, with a single mast.
+      const t1 = topAt(-L * 0.08) - 0.4;
+      addTier(-L * 0.08, 0, t1, H * 0.24, L * 0.1, W * 0.2, 0.82, armorPlateMat);
+      const t1Top = t1 + H * 0.24;
+      addTier(-L * 0.08 + L * 0.01, 0, t1Top - 0.2, H * 0.18, L * 0.05, W * 0.14, 0.8, armorPlateMat);
+      // Low dorsal spine running most of the hull: separates the frigate from the corvette
+      const spineBase = topAt(-L * 0.06) - 0.1;
+      addTier(-L * 0.06, 0, spineBase, H * 0.08, L * 0.24, W * 0.1, 0.7, armorPlateMat);
+      const mastBase = t1Top + H * 0.18;
+      addMast(-L * 0.08, mastBase, H * 0.55, darkGreebleMat);
+      // Bridge glass on the forward face of the island
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(0.6, W * 0.22, H * 0.09), canopyMat);
+      glass.position.set(-L * 0.08 + L * 0.06, 0, t1Top + H * 0.09);
+      hullRollGroup.add(glass);
+      // Radar dish on the mast head (spun by syncShips3D)
+      const radarDish = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, 0.8, 1.5), teamAccentMat);
+      radarDish.position.set(-L * 0.08, 0, mastBase + H * 0.55 + 0.3);
+      hullRollGroup.add(radarDish);
+      shipGroup.userData.radarDish = radarDish;
+      hullRollGroup.userData.radarDish = radarDish;
+    } else if (!isYamato) {
+      // (Legacy lofted-hull dreadnought superstructure; the dreadnought now uses the Yamato mesh.)
+      // Yamato-style pagoda: three stepped tiers, twin masts, and a flat-decked broadside.
+      const cx = -L * 0.12;
+      const t1 = topAt(cx) - 0.4;
+      addTier(cx, 0, t1, H * 0.26, L * 0.12, W * 0.2, 0.84, armorPlateMat);
+      const t1Top = t1 + H * 0.26;
+      addTier(cx, 0, t1Top - 0.2, H * 0.2, L * 0.085, W * 0.15, 0.82, armorPlateMat);
+      const t2Top = t1Top + H * 0.2 - 0.2;
+      addTier(cx, 0, t2Top - 0.2, H * 0.14, L * 0.05, W * 0.1, 0.8, armorPlateMat);
+      const t3Top = t2Top + H * 0.14 - 0.2;
+      // Bridge glass along the forward face of the top tier
+      const bridgeGlass = new THREE.Mesh(new THREE.BoxGeometry(0.6, W * 0.16, H * 0.07), canopyMat);
+      bridgeGlass.position.set(cx + L * 0.05 + 0.2, 0, t2Top + H * 0.07);
+      hullRollGroup.add(bridgeGlass);
+      addMast(cx, t3Top, H * 0.9, darkGreebleMat);
+      addMast(cx + L * 0.07, t1Top, H * 0.45, darkGreebleMat);
+      // Forward flank turrets and an aft centreline turret (triple-barrel groups, one bundle each)
+      const turretSpots = [
+        [L * 0.32, W * 0.24],
+        [L * 0.32, -W * 0.24],
+        [-L * 0.3, 0],
       ];
-      for (const [stx, sty, stz] of subTurretPositions) {
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(2.5, 8, 8), armorPlateMat);
-        dome.position.set(stx, sty, stz);
-        const subBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 3.5, 6), darkNozzleMat);
-        subBarrel.rotateZ(sty > 0 ? Math.PI / 2 : -Math.PI / 2);
-        subBarrel.position.set(0, sty > 0 ? 2.0 : -2.0, 0);
-        dome.add(subBarrel);
-        hullRollGroup.add(dome);
+      for (const [tx, ty] of turretSpots) {
+        const tz = topAt(tx) - 0.3;
+        const housing = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.09, W * 0.1, H * 0.1, 14), armorPlateMat);
+        housing.rotateX(Math.PI / 2);
+        housing.position.set(tx, ty, tz + H * 0.05);
+        hullRollGroup.add(housing);
+        const barrels = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, W * 0.05, H * 0.04), darkNozzleMat);
+        barrels.position.set(tx + L * 0.07, ty, tz + H * 0.12);
+        hullRollGroup.add(barrels);
       }
+    }
 
-      // Towering multi-deck command citadel with layered heavy armor plates
-      const citadelBase = new THREE.Mesh(new THREE.BoxGeometry(L * 0.28, W * 0.28, H * 0.35), mainHullMat);
-      citadelBase.position.set(-L * 0.1, 0, H * 0.38);
-      const citadelTier2 = new THREE.Mesh(new THREE.BoxGeometry(L * 0.18, W * 0.18, H * 0.3), teamAccentMat);
-      citadelTier2.position.set(-L * 0.1, 0, H * 0.65);
-      const citadelBridge = new THREE.Mesh(new THREE.BoxGeometry(L * 0.1, W * 0.22, H * 0.15), canopyMat);
-      citadelBridge.position.set(-L * 0.06, 0, H * 0.82);
-      hullRollGroup.add(citadelBase);
-      hullRollGroup.add(citadelTier2);
-      hullRollGroup.add(citadelBridge);
+    // Bow-forward canopy bubble (corvette & frigate) sits at the nose, clear of the railgun.
+    if (hullClass !== 'dreadnought') {
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(hullClass === 'corvette' ? 3.0 : 2.6, 16, 10), canopyMat);
+      canopy.name = 'canopy';
+      canopy.scale.set(1.1, 1.0, 0.9);
+      canopy.position.set((hullClass === 'corvette' ? 0.42 : 0.44) * L, 0, (hullClass === 'corvette' ? 0.1 : 0.14) * H);
+      hullRollGroup.add(canopy);
+    }
 
-      // Citadel armor plates
-      const citPlateP = new THREE.Mesh(new THREE.BoxGeometry(L * 0.26, 1.8, H * 0.28), armorPlateMat);
-      citPlateP.position.set(-L * 0.1, -W * 0.15, H * 0.42);
-      const citPlateS = new THREE.Mesh(new THREE.BoxGeometry(L * 0.26, 1.8, H * 0.28), armorPlateMat);
-      citPlateS.position.set(-L * 0.1, W * 0.15, H * 0.42);
-      hullRollGroup.add(citPlateP);
-      hullRollGroup.add(citPlateS);
+    // Dreadnought: the legacy ventral turret is hidden (kept so code paths do not break) and the
+    // railgun becomes the FIXED Wave Motion Gun at the bow muzzle. Both stay under hullRollGroup.
+    let turretGroup;
+    let barrelRecoilGroup;
+    let railgunGroup;
+    if (isYamato) {
+      turretGroup = new THREE.Group();
+      turretGroup.name = 'turretGroup';
+      turretGroup.rotation.order = 'ZYX';
+      turretGroup.visible = false;
+      hullRollGroup.add(turretGroup);
+      barrelRecoilGroup = new THREE.Group();
+      barrelRecoilGroup.name = 'barrelRecoilGroup';
+      turretGroup.add(barrelRecoilGroup);
+      shipGroup.turretGroup = turretGroup;
+      hullRollGroup.turretGroup = turretGroup;
+      shipGroup.barrelRecoilGroup = barrelRecoilGroup;
 
-      // Heavy armored bridge visor cowl / eyebrow frame & side fins
-      const bridgeVisor = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, W * 0.26, H * 0.06), armorPlateMat);
-      bridgeVisor.position.set(-L * 0.04, 0, H * 0.90);
-      bridgeVisor.rotation.y = -0.12;
-      hullRollGroup.add(bridgeVisor);
+      railgunGroup = new THREE.Group();
+      railgunGroup.name = 'railgunGroup';
+      const muzzle = YAMATO_MODEL.mainGunMuzzle.pos;
+      railgunGroup.position.set(muzzle[0], muzzle[1], muzzle[2]);
+      hullRollGroup.add(railgunGroup);
+      shipGroup.railgunGroup = railgunGroup;
+      hullRollGroup.railgunGroup = railgunGroup;
+      shipGroup.userData.fixedMainGun = true;
+    } else {
+      // Rotating multi-barrel turret on the ventral side, aimed by the weapons station.
+      // It hangs below the keel so it stays clear of the dorsal railgun and the RCS pods.
+      turretGroup = new THREE.Group();
+      turretGroup.name = 'turretGroup';
+      turretGroup.rotation.order = 'ZYX';
+      turretGroup.position.set(L * 0.05, 0, botAt(L * 0.05));
+      hullRollGroup.add(turretGroup);
 
-      const bridgeCowlP = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 1.2, H * 0.18), armorPlateMat);
-      bridgeCowlP.position.set(-L * 0.06, -W * 0.14, H * 0.84);
-      const bridgeCowlS = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 1.2, H * 0.18), armorPlateMat);
-      bridgeCowlS.position.set(-L * 0.06, W * 0.14, H * 0.84);
-      hullRollGroup.add(bridgeCowlP);
-      hullRollGroup.add(bridgeCowlS);
+      const turretHousing = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.16, W * 0.2, H * 0.22, 16), armorPlateMat);
+      turretHousing.rotation.x = Math.PI / 2;
+      turretHousing.position.set(0, 0, -H * 0.04);
+      turretGroup.add(turretHousing);
 
-      // Twin armored sensor antennae masts atop citadel bridge wings
-      const antP = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, H * 0.4, 6), darkGreebleMat);
-      antP.position.set(-L * 0.08, -W * 0.12, H * 1.05);
-      const antS = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, H * 0.4, 6), darkGreebleMat);
-      antS.position.set(-L * 0.08, W * 0.12, H * 1.05);
-      hullRollGroup.add(antP);
-      hullRollGroup.add(antS);
+      // Sloped mantlet shield
+      const mantlet = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, W * 0.22, H * 0.18), armorPlateMat);
+      mantlet.position.set(L * 0.06, 0, -H * 0.04);
+      mantlet.rotation.y = -0.25;
+      turretGroup.add(mantlet);
 
-      // Dreadnought heavy dorsal heat-sink spine ribs forward of citadel
-      for (let r = 0; r < 5; r++) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(1.4, W * 0.28, H * 0.18), radiatorMaterial);
-        rib.position.set(L * 0.08 + r * (L * 0.05), 0, H * 0.28);
-        hullRollGroup.add(rib);
+      // Coaxial optical sensor pod with a cyan lens
+      const sensorBox = new THREE.Mesh(new THREE.BoxGeometry(L * 0.06, W * 0.06, H * 0.08), darkGreebleMat);
+      sensorBox.position.set(L * 0.08, 0, -H * 0.14);
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.5, 8), new THREE.MeshBasicMaterial({ color: 0x06b6d4, map: canopySkin.map }));
+      lens.rotateZ(-Math.PI / 2);
+      lens.position.set(L * 0.03 + 0.3, 0, 0);
+      sensorBox.add(lens);
+      turretGroup.add(sensorBox);
+
+      // Twin barrels, cooling shrouds and muzzle collars share one recoil group.
+      barrelRecoilGroup = new THREE.Group();
+      barrelRecoilGroup.name = 'barrelRecoilGroup';
+      barrelRecoilGroup.position.set(0, 0, -H * 0.04);
+      turretGroup.add(barrelRecoilGroup);
+      const barrelGeo = new THREE.CylinderGeometry(0.9, 0.9, L * 0.25, 8);
+      barrelGeo.rotateZ(-Math.PI / 2);
+      for (const sy of [-W * 0.06, W * 0.06]) {
+        const barrel = new THREE.Mesh(barrelGeo, darkNozzleMat);
+        barrel.position.set(L * 0.12, sy, 0);
+        barrelRecoilGroup.add(barrel);
       }
+      const shroudGeo = new THREE.CylinderGeometry(1.3, 1.3, L * 0.12, 8);
+      shroudGeo.rotateZ(-Math.PI / 2);
+      for (const sy of [-W * 0.06, W * 0.06]) {
+        const shroud = new THREE.Mesh(shroudGeo, darkGreebleMat);
+        shroud.position.set(L * 0.06, sy, 0);
+        barrelRecoilGroup.add(shroud);
+      }
+      const muzzleGeo = new THREE.CylinderGeometry(1.2, 1.2, L * 0.04, 8);
+      muzzleGeo.rotateZ(-Math.PI / 2);
+      for (const sy of [-W * 0.06, W * 0.06]) {
+        const muzzle = new THREE.Mesh(muzzleGeo, armorPlateMat);
+        muzzle.position.set(L * 0.24, sy, 0);
+        barrelRecoilGroup.add(muzzle);
+      }
+      shipGroup.turretGroup = turretGroup;
+      hullRollGroup.turretGroup = turretGroup;
+      shipGroup.barrelRecoilGroup = barrelRecoilGroup;
 
-      // Outermost casemate running lights (Port red at +Y, Starboard green at -Y)
-      const dreadTipP = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-      dreadTipP.position.set(0, W * 0.52, 0);
-      const dreadTipS = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-      dreadTipS.position.set(0, -W * 0.52, 0);
-      hullRollGroup.add(dreadTipP);
-      hullRollGroup.add(dreadTipS);
+      // Heavy railgun on the forward deck (gameplay-facing: pivots at railgunGroup origin)
+      railgunGroup = new THREE.Group();
+      railgunGroup.name = 'railgunGroup';
+      railgunGroup.position.set(L * 0.12, 0, topAt(L * 0.12) + 0.6);
 
-      // Twin citadel sensor domes + radar mast antennae
-      const domeP = new THREE.Mesh(new THREE.SphereGeometry(2.0, 8, 8), canopyMat);
-      domeP.position.set(-L * 0.14, -W * 0.08, H * 0.8);
-      const domeS = new THREE.Mesh(new THREE.SphereGeometry(2.0, 8, 8), canopyMat);
-      domeS.position.set(-L * 0.14, W * 0.08, H * 0.8);
-      hullRollGroup.add(domeP);
-      hullRollGroup.add(domeS);
+      // Heavy armored trunnion mount
+      const trunnion = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 4.2, 3.6), armorPlateMat);
+      trunnion.position.set(-L * 0.05, 0, 0);
+      railgunGroup.add(trunnion);
 
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, H * 0.35, 6), darkGreebleMat);
-      mast.position.set(-L * 0.16, 0, H * 0.95);
-      hullRollGroup.add(mast);
+      // Heavy twin-rail barrel along +X
+      const railMat = new THREE.MeshStandardMaterial({
+        color: 0xd8e2ee,
+        map: armorSkin.map,
+        bumpMap: armorSkin.bumpMap,
+        bumpScale: 0.45,
+        roughnessMap: armorSkin.roughnessMap,
+        roughness: 0.4,
+        metalness: 0.85,
+      });
+      const railGeo = new THREE.BoxGeometry(L * 0.36, 1.2, 1.4);
+      railGeo.translate(L * 0.18, 0, 0);
+      const railUpper = new THREE.Mesh(railGeo, railMat);
+      railUpper.position.set(0, -1.2, 0);
+      const railLower = new THREE.Mesh(railGeo, railMat);
+      railLower.position.set(0, 1.2, 0);
+      railgunGroup.add(railUpper);
+      railgunGroup.add(railLower);
 
-      // Central glowing reactor core chamber
-      const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(H * 0.22, 16, 16), new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        map: plumeTex,
+      // Twin magnetic accelerator coils
+      const coilGeo = new THREE.TorusGeometry(2.0, 0.45, 8, 16);
+      coilGeo.rotateY(Math.PI / 2);
+      const coilMat = new THREE.MeshStandardMaterial({
+        color: 0xd8e2ee,
+        map: greebleSkin.map,
         bumpMap: greebleSkin.bumpMap,
         bumpScale: 0.45,
-        emissive: 0xea580c,
-        emissiveMap: plumeTex,
-        emissiveIntensity: 1.5,
-        roughness: 0.25,
-        metalness: 0.7,
-      }));
-      coreMesh.position.set(0, 0, 0);
-      hullRollGroup.add(coreMesh);
+        roughnessMap: greebleSkin.roughnessMap,
+        roughness: 0.45,
+        metalness: 0.8,
+      });
+      const coil1 = new THREE.Mesh(coilGeo, coilMat);
+      coil1.position.set(L * 0.12, 0, 0);
+      const coil2 = new THREE.Mesh(coilGeo, coilMat);
+      coil2.position.set(L * 0.24, 0, 0);
+      railgunGroup.add(coil1);
+      railgunGroup.add(coil2);
 
-      // Ventral armored hangar / reactor pod
-      const hangarPod = new THREE.Mesh(new THREE.BoxGeometry(L * 0.45, W * 0.35, H * 0.28), armorPlateMat);
-      hangarPod.position.set(-L * 0.05, 0, -H * 0.32);
-      const bayDoor = new THREE.Mesh(new THREE.BoxGeometry(L * 0.15, W * 0.18, 0.8), darkGreebleMat);
-      bayDoor.position.set(0, 0, -H * 0.47);
-      hangarPod.add(bayDoor);
-      hullRollGroup.add(hangarPod);
+      // Slotted muzzle brake prongs at barrel tip
+      const brakeGeo = new THREE.BoxGeometry(L * 0.06, 0.6, 2.2);
+      const brakePort = new THREE.Mesh(brakeGeo, armorPlateMat);
+      brakePort.position.set(L * 0.38, -1.2, 0);
+      const brakeStbd = new THREE.Mesh(brakeGeo, armorPlateMat);
+      brakeStbd.position.set(L * 0.38, 1.2, 0);
+      railgunGroup.add(brakePort);
+      railgunGroup.add(brakeStbd);
 
-      // 4-Nozzle Capital Fusion Drive Cluster parented to gimbalPivotGroup
-      const bellGeo = new THREE.CylinderGeometry(3.0, 4.5, 8, 12);
-      bellGeo.rotateZ(Math.PI / 2);
-      const offsets = [
-        [-W * 0.22, -H * 0.15],
-        [-W * 0.22, H * 0.15],
-        [W * 0.22, -H * 0.15],
-        [W * 0.22, H * 0.15],
-      ];
-      for (const [oy, oz] of offsets) {
-        const bMesh = new THREE.Mesh(bellGeo, darkNozzleMat);
-        bMesh.position.set(-L * 0.46 - gimbalMountX, oy, oz);
-        gimbalPivotGroup.add(bMesh);
-      }
-
-      // Massive 4-nozzle cowling frame
-      const cowlFrame = new THREE.Mesh(new THREE.BoxGeometry(L * 0.1, W * 0.65, H * 0.55), armorPlateMat);
-      cowlFrame.position.set(-L * 0.48 - gimbalMountX, 0, 0);
-      gimbalPivotGroup.add(cowlFrame);
-
-      const plasmaDreadMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
-      for (const [oy, oz] of offsets) {
-        const ring = new THREE.Mesh(new THREE.RingGeometry(2.0, 3.2, 12), plasmaDreadMat);
-        ring.rotateY(Math.PI / 2);
-        ring.position.set(-L * 0.47 - gimbalMountX, oy, oz);
-        gimbalPivotGroup.add(ring);
-      }
-
-    } else {
-      // 3. Frigate (Twin-Prow 3D Tactical Cruiser) — DEFAULT
-      const centerHull = new THREE.Mesh(new THREE.BoxGeometry(L * 0.6, W * 0.5, H * 0.45), mainHullMat);
-      centerHull.position.set(-L * 0.05, 0, 0);
-      hullRollGroup.add(centerHull);
-
-      // Twin heavy armored forward mandibles
-      const mandiblePort = new THREE.Mesh(new THREE.BoxGeometry(L * 0.42, W * 0.2, H * 0.35), armorPlateMat);
-      mandiblePort.position.set(L * 0.35, -W * 0.25, 0);
-      const mandibleStbd = new THREE.Mesh(new THREE.BoxGeometry(L * 0.42, W * 0.2, H * 0.35), armorPlateMat);
-      mandibleStbd.position.set(L * 0.35, W * 0.25, 0);
-      hullRollGroup.add(mandiblePort);
-      hullRollGroup.add(mandibleStbd);
-
-      // Chamfered mandible prow armor caps + panel inlays
-      const capGeo = new THREE.BoxGeometry(L * 0.1, W * 0.22, H * 0.38);
-      const capPort = new THREE.Mesh(capGeo, armorPlateMat);
-      capPort.position.set(L * 0.52, -W * 0.25, 0);
-      const capStbd = new THREE.Mesh(capGeo, armorPlateMat);
-      capStbd.position.set(L * 0.52, W * 0.25, 0);
-      hullRollGroup.add(capPort);
-      hullRollGroup.add(capStbd);
-
-      const inlayGeo = new THREE.BoxGeometry(L * 0.25, 0.4, H * 0.2);
-      const inlayPort = new THREE.Mesh(inlayGeo, teamAccentMat);
-      inlayPort.position.set(L * 0.35, -W * 0.355, 0);
-      const inlayStbd = new THREE.Mesh(inlayGeo, teamAccentMat);
-      inlayStbd.position.set(L * 0.35, W * 0.355, 0);
-      hullRollGroup.add(inlayPort);
-      hullRollGroup.add(inlayStbd);
-
-      // Lateral armored belt ribs
-      for (let b = 0; b < 3; b++) {
-        const beltP = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, 1.2, H * 0.3), armorPlateMat);
-        beltP.position.set(-L * 0.15 + b * (L * 0.1), -W * 0.26, 0);
-        const beltS = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, 1.2, H * 0.3), armorPlateMat);
-        beltS.position.set(-L * 0.15 + b * (L * 0.1), W * 0.26, 0);
-        hullRollGroup.add(beltP);
-        hullRollGroup.add(beltS);
-      }
-
-      // Dorsal cooling intake louvers
-      for (let l = 0; l < 4; l++) {
-        const louver = new THREE.Mesh(new THREE.BoxGeometry(1.0, W * 0.18, 0.6), darkGreebleMat);
-        louver.position.set(-L * 0.22 + l * 3.0, 0, H * 0.24);
-        louver.rotation.y = 0.3;
-        hullRollGroup.add(louver);
-      }
-
-      // Recessed magnetic accelerator channel with glowing field coils
-      const channelFloor = new THREE.Mesh(new THREE.BoxGeometry(L * 0.4, W * 0.15, H * 0.1), darkGreebleMat);
-      channelFloor.position.set(L * 0.34, 0, -H * 0.08);
-      hullRollGroup.add(channelFloor);
-
-      const coilMat = new THREE.MeshStandardMaterial({
+      // Glowing breech capacitor along +X
+      const breechMat = new THREE.MeshStandardMaterial({
         color: 0xf3e8ff,
-        map: plumeTex,
+        map: greebleSkin.map,
         bumpMap: greebleSkin.bumpMap,
         bumpScale: 0.45,
         emissive: 0xc084fc,
         emissiveMap: plumeTex,
-        emissiveIntensity: 0.8,
-        roughness: 0.3,
-        metalness: 0.7,
+        emissiveIntensity: 1.2,
+        roughness: 0.25,
+        metalness: 0.9,
       });
-      for (let c = 0; c < 4; c++) {
-        const coil = new THREE.Mesh(new THREE.TorusGeometry(W * 0.1, 0.8, 8, 16), coilMat);
-        coil.rotateY(Math.PI / 2);
-        coil.position.set(L * 0.18 + c * (L * 0.09), 0, 0);
-        hullRollGroup.add(coil);
-      }
+      const breechMesh = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, 3.2, 3.0), breechMat);
+      railgunGroup.add(breechMesh);
 
-      // 6 pairs of angled structural dorsal/ventral spinal ribs
-      const ribGeo = new THREE.BoxGeometry(1.2, W * 0.54, H * 0.52);
-      for (let r = 0; r < 6; r++) {
-        const rib = new THREE.Mesh(ribGeo, armorPlateMat);
-        rib.position.set(-L * 0.3 + r * (L * 0.1), 0, 0);
-        hullRollGroup.add(rib);
-      }
-
-      // Elevated multi-tier command bridge tower with glowing bridge viewport & radar mast
-      const bridgeTower = new THREE.Mesh(new THREE.BoxGeometry(L * 0.18, W * 0.24, H * 0.3), armorPlateMat);
-      bridgeTower.position.set(-L * 0.08, 0, H * 0.32);
-      const bridgeStrip = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, W * 0.22, H * 0.08), canopyMat);
-      bridgeStrip.position.set(-L * 0.04, 0, H * 0.42);
-      const radarMast = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, H * 0.3, 8), darkGreebleMat);
-      radarMast.position.set(-L * 0.12, 0, H * 0.55);
-      hullRollGroup.add(bridgeTower);
-      hullRollGroup.add(bridgeStrip);
-      hullRollGroup.add(radarMast);
-
-      // Forward bridge viewport cowl brow & side cowl fins
-      const bridgeBrow = new THREE.Mesh(new THREE.BoxGeometry(L * 0.1, W * 0.24, H * 0.06), armorPlateMat);
-      bridgeBrow.position.set(-L * 0.02, 0, H * 0.48);
-      bridgeBrow.rotation.y = -0.15;
-      hullRollGroup.add(bridgeBrow);
-
-      const bridgeFinP = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, 0.8, H * 0.14), armorPlateMat);
-      bridgeFinP.position.set(-L * 0.04, -W * 0.13, H * 0.44);
-      const bridgeFinS = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, 0.8, H * 0.14), armorPlateMat);
-      bridgeFinS.position.set(-L * 0.04, W * 0.13, H * 0.44);
-      hullRollGroup.add(bridgeFinP);
-      hullRollGroup.add(bridgeFinS);
-
-      // Twin lateral bridge sensor antennae outriggers
-      const outriggerP = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, H * 0.35, 6), darkGreebleMat);
-      outriggerP.position.set(-L * 0.10, -W * 0.14, H * 0.65);
-      const outriggerS = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.4, H * 0.35, 6), darkGreebleMat);
-      outriggerS.position.set(-L * 0.10, W * 0.14, H * 0.65);
-      hullRollGroup.add(outriggerP);
-      hullRollGroup.add(outriggerS);
-
-      // Frigate dorsal heat-sink spine ribs
-      for (let r = 0; r < 4; r++) {
-        const fin = new THREE.Mesh(new THREE.BoxGeometry(1.2, W * 0.22, H * 0.16), radiatorMaterial);
-        fin.position.set(-L * 0.05 + r * (L * 0.06), 0, H * 0.28);
-        hullRollGroup.add(fin);
-      }
-
-      // Detailed bridge sensor array
-      const sensorArray = new THREE.Mesh(new THREE.BoxGeometry(L * 0.05, W * 0.12, H * 0.1), darkGreebleMat);
-      sensorArray.position.set(-L * 0.02, 0, H * 0.48);
-      hullRollGroup.add(sensorArray);
-
-      // Rotating miniature radar dish bar atop radarMast
-      const radarDish = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, 0.8, 1.5), teamAccentMat);
-      radarDish.position.set(-L * 0.12, 0, H * 0.72);
-      hullRollGroup.add(radarDish);
-      shipGroup.userData.radarDish = radarDish;
-      hullRollGroup.userData.radarDish = radarDish;
-
-      // Lateral weapon sponsons
-      const sponsonPort = new THREE.Mesh(new THREE.BoxGeometry(L * 0.2, W * 0.15, H * 0.2), teamAccentMat);
-      sponsonPort.position.set(0, -W * 0.35, 0);
-      const sponsonStbd = new THREE.Mesh(new THREE.BoxGeometry(L * 0.2, W * 0.15, H * 0.2), teamAccentMat);
-      sponsonStbd.position.set(0, W * 0.35, 0);
-      hullRollGroup.add(sponsonPort);
-      hullRollGroup.add(sponsonStbd);
-
-      // Lateral sponson running lights (Port red at +Y, Starboard green at -Y)
-      const sponsonTipP = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
-      sponsonTipP.position.set(0, W * 0.43, 0);
-      const sponsonTipS = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-      sponsonTipS.position.set(0, -W * 0.43, 0);
-      hullRollGroup.add(sponsonTipP);
-      hullRollGroup.add(sponsonTipS);
-
-      // Ventral keel strake
-      const keelStrake = new THREE.Mesh(new THREE.BoxGeometry(L * 0.55, 1.4, H * 0.18), armorPlateMat);
-      keelStrake.position.set(-L * 0.02, 0, -H * 0.26);
-      hullRollGroup.add(keelStrake);
-
-      // Armored 3-nozzle fusion engine shroud & inner plasma glow rings parented to gimbalPivotGroup
-      const shroudFrame = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, W * 0.52, H * 0.35), armorPlateMat);
-      shroudFrame.position.set(-L * 0.44 - gimbalMountX, 0, 0);
-      gimbalPivotGroup.add(shroudFrame);
-
-      // 3-Nozzle fusion drive block
-      const bellGeo = new THREE.CylinderGeometry(2.2, 3.6, 6, 12);
-      bellGeo.rotateZ(Math.PI / 2);
-      const nCenter = new THREE.Mesh(bellGeo, darkNozzleMat);
-      nCenter.position.set(-L * 0.42 - gimbalMountX, 0, 0);
-      const nPort = new THREE.Mesh(bellGeo, darkNozzleMat);
-      nPort.position.set(-L * 0.42 - gimbalMountX, -W * 0.2, 0);
-      const nStbd = new THREE.Mesh(bellGeo, darkNozzleMat);
-      nStbd.position.set(-L * 0.42 - gimbalMountX, W * 0.2, 0);
-      gimbalPivotGroup.add(nCenter);
-      gimbalPivotGroup.add(nPort);
-      gimbalPivotGroup.add(nStbd);
-
-      const plasmaMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
-      for (const ny of [0, -W * 0.2, W * 0.2]) {
-        const ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.6, 12), plasmaMat);
-        ring.rotateY(Math.PI / 2);
-        ring.position.set(-L * 0.45 - gimbalMountX, ny, 0);
-        gimbalPivotGroup.add(ring);
-      }
+      hullRollGroup.add(railgunGroup);
+      shipGroup.railgunGroup = railgunGroup;
+      hullRollGroup.railgunGroup = railgunGroup;
     }
 
-    // --- ARTICULATED HARDWARE ON EVERY SHIP ---
-
-    // 1. 3D Rotating & Recoiling Multi-Barrel Turret (turretGroup)
-    const turretGroup = new THREE.Group();
-    turretGroup.name = 'turretGroup';
-    turretGroup.position.set(L * 0.05, 0, H * 0.32);
-
-    // Stepped armored base collar ring
-    const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.22, W * 0.24, H * 0.08, 16), darkGreebleMat);
-    baseCollar.position.set(0, 0, -H * 0.08);
-    turretGroup.add(baseCollar);
-
-    const turretHousing = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.16, W * 0.2, H * 0.2, 16), armorPlateMat);
-    turretGroup.add(turretHousing);
-
-    // Sloped mantlet shield
-    const mantlet = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, W * 0.22, H * 0.18), armorPlateMat);
-    mantlet.position.set(L * 0.06, 0, H * 0.02);
-    mantlet.rotation.y = -0.25;
-    turretGroup.add(mantlet);
-
-    // Coaxial optical sensor box + cyan lens glow
-    const sensorBox = new THREE.Mesh(new THREE.BoxGeometry(L * 0.06, W * 0.06, H * 0.08), darkGreebleMat);
-    sensorBox.position.set(L * 0.08, 0, H * 0.12);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.5, 8), new THREE.MeshBasicMaterial({ color: 0x06b6d4, map: canopySkin.map }));
-    lens.rotateZ(-Math.PI / 2);
-    lens.position.set(L * 0.03 + 0.3, 0, 0);
-    sensorBox.add(lens);
-    turretGroup.add(sensorBox);
-
-    const barrelRecoilGroup = new THREE.Group();
-    barrelRecoilGroup.name = 'barrelRecoilGroup';
-    const barrelGeo = new THREE.CylinderGeometry(0.9, 0.9, L * 0.25, 8);
-    barrelGeo.rotateZ(-Math.PI / 2);
-    const barrelPort = new THREE.Mesh(barrelGeo, darkNozzleMat);
-    barrelPort.position.set(L * 0.12, -W * 0.06, 0);
-    const barrelStbd = new THREE.Mesh(barrelGeo, darkNozzleMat);
-    barrelStbd.position.set(L * 0.12, W * 0.06, 0);
-    barrelRecoilGroup.add(barrelPort);
-    barrelRecoilGroup.add(barrelStbd);
-
-    // Twin cooling shrouds + perforated muzzle collars on barrelRecoilGroup
-    const shroudGeo = new THREE.CylinderGeometry(1.3, 1.3, L * 0.12, 8);
-    shroudGeo.rotateZ(-Math.PI / 2);
-    const shroudPort = new THREE.Mesh(shroudGeo, darkGreebleMat);
-    shroudPort.position.set(L * 0.06, -W * 0.06, 0);
-    const shroudStbd = new THREE.Mesh(shroudGeo, darkGreebleMat);
-    shroudStbd.position.set(L * 0.06, W * 0.06, 0);
-    barrelRecoilGroup.add(shroudPort);
-    barrelRecoilGroup.add(shroudStbd);
-
-    const muzzleGeo = new THREE.CylinderGeometry(1.2, 1.2, L * 0.04, 8);
-    muzzleGeo.rotateZ(-Math.PI / 2);
-    const muzzlePort = new THREE.Mesh(muzzleGeo, armorPlateMat);
-    muzzlePort.position.set(L * 0.24, -W * 0.06, 0);
-    const muzzleStbd = new THREE.Mesh(muzzleGeo, armorPlateMat);
-    muzzleStbd.position.set(L * 0.24, W * 0.06, 0);
-    barrelRecoilGroup.add(muzzlePort);
-    barrelRecoilGroup.add(muzzleStbd);
-
-    turretGroup.add(barrelRecoilGroup);
-
-    hullRollGroup.add(turretGroup);
-    shipGroup.turretGroup = turretGroup;
-    hullRollGroup.turretGroup = turretGroup;
-    shipGroup.barrelRecoilGroup = barrelRecoilGroup;
-
-    // 1b. Separate Heavy Railgun Barrel Mesh (railgunGroup)
-    const railgunGroup = new THREE.Group();
-    railgunGroup.name = 'railgunGroup';
-    railgunGroup.position.set(L * 0.12, 0, H * 0.18);
-
-    // Heavy armored trunnion mount
-    const trunnion = new THREE.Mesh(new THREE.BoxGeometry(L * 0.14, 4.2, 3.6), armorPlateMat);
-    trunnion.position.set(-L * 0.05, 0, 0);
-    railgunGroup.add(trunnion);
-
-    // Heavy twin-rail barrel along +X
-    const railMat = new THREE.MeshStandardMaterial({
-      color: 0xd8e2ee,
-      map: armorSkin.map,
-      bumpMap: armorSkin.bumpMap,
-      bumpScale: 0.45,
-      roughnessMap: armorSkin.roughnessMap,
-      roughness: 0.4,
-      metalness: 0.85,
-    });
-    const railGeoUpper = new THREE.BoxGeometry(L * 0.36, 1.2, 1.4);
-    railGeoUpper.translate(L * 0.18, 0, 0);
-    const railUpper = new THREE.Mesh(railGeoUpper, railMat);
-    railUpper.position.set(0, -1.2, 0);
-
-    const railGeoLower = new THREE.BoxGeometry(L * 0.36, 1.2, 1.4);
-    railGeoLower.translate(L * 0.18, 0, 0);
-    const railLower = new THREE.Mesh(railGeoLower, railMat);
-    railLower.position.set(0, 1.2, 0);
-
-    railgunGroup.add(railUpper);
-    railgunGroup.add(railLower);
-
-    // Twin dorsal magnetic accelerator coils
-    const coilGeo = new THREE.TorusGeometry(2.0, 0.45, 8, 16);
-    coilGeo.rotateY(Math.PI / 2);
-    const coilMat = new THREE.MeshStandardMaterial({
-      color: 0xd8e2ee,
-      map: greebleSkin.map,
-      bumpMap: greebleSkin.bumpMap,
-      bumpScale: 0.45,
-      roughnessMap: greebleSkin.roughnessMap,
-      roughness: 0.45,
-      metalness: 0.8,
-    });
-    const coil1 = new THREE.Mesh(coilGeo, coilMat);
-    coil1.position.set(L * 0.12, 0, 0);
-    const coil2 = new THREE.Mesh(coilGeo, coilMat);
-    coil2.position.set(L * 0.24, 0, 0);
-    railgunGroup.add(coil1);
-    railgunGroup.add(coil2);
-
-    // Glowing purple power conduit pipes
-    const conduitMat = new THREE.MeshStandardMaterial({
-      color: 0xf3e8ff,
-      map: plumeTex,
-      emissive: 0xc084fc,
-      emissiveMap: plumeTex,
-      emissiveIntensity: 1.5,
-      roughness: 0.25,
-      metalness: 0.8,
-    });
-    const conduitPort = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, L * 0.28, 8), conduitMat);
-    conduitPort.rotateZ(Math.PI / 2);
-    conduitPort.position.set(L * 0.14, -1.8, 0.8);
-    const conduitStbd = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, L * 0.28, 8), conduitMat);
-    conduitStbd.rotateZ(Math.PI / 2);
-    conduitStbd.position.set(L * 0.14, 1.8, 0.8);
-    railgunGroup.add(conduitPort);
-    railgunGroup.add(conduitStbd);
-
-    // Slotted muzzle brake prongs at barrel tip
-    const brakeGeo = new THREE.BoxGeometry(L * 0.06, 0.6, 2.2);
-    const brakePort = new THREE.Mesh(brakeGeo, armorPlateMat);
-    brakePort.position.set(L * 0.38, -1.2, 0);
-    const brakeStbd = new THREE.Mesh(brakeGeo, armorPlateMat);
-    brakeStbd.position.set(L * 0.38, 1.2, 0);
-    railgunGroup.add(brakePort);
-    railgunGroup.add(brakeStbd);
-
-    // Glowing breech capacitor along +X
-    const breechGeo = new THREE.BoxGeometry(L * 0.12, 3.2, 3.0);
-    const breechMat = new THREE.MeshStandardMaterial({
-      color: 0xf3e8ff,
-      map: greebleSkin.map,
-      bumpMap: greebleSkin.bumpMap,
-      bumpScale: 0.45,
-      emissive: 0xc084fc,
-      emissiveMap: plumeTex,
-      emissiveIntensity: 1.2,
-      roughness: 0.25,
-      metalness: 0.9,
-    });
-    const breechMesh = new THREE.Mesh(breechGeo, breechMat);
-    breechMesh.position.set(0, 0, 0);
-    railgunGroup.add(breechMesh);
-
-    hullRollGroup.add(railgunGroup);
-    shipGroup.railgunGroup = railgunGroup;
-    hullRollGroup.railgunGroup = railgunGroup;
-
-    // 2. 10 Physical 3D RCS Thruster Pods (rcsPods: 6 translation/yaw/roll + 4 pitch)
+    // 10 RCS thruster pods (6 translation/yaw/roll + 4 pitch). Each pod's nozzle(s) and
+    // cold-gas plumes sit flush on the actual hull surface (with balanced counter-jets on
+    // roll couples and twin vents straddling dorsal weapons on Corvette/Frigate bow and
+    // Yamato stern).
     const rcsPods = new Map();
-    const mounts = [
-      { id: 'bowPort', x: 0.4 * L, y: 0.5 * W, z: 0, dir: [0, 1, 0] },
-      { id: 'bowStarboard', x: 0.4 * L, y: -0.5 * W, z: 0, dir: [0, -1, 0] },
-      { id: 'sternPort', x: -0.4 * L, y: 0.5 * W, z: 0, dir: [0, 1, 0] },
-      { id: 'sternStarboard', x: -0.4 * L, y: -0.5 * W, z: 0, dir: [0, -1, 0] },
-      { id: 'dorsalRoll', x: 0, y: 0, z: 0.35 * H, dir: [0, 1, 0] },
-      { id: 'ventralRoll', x: 0, y: 0, z: -0.35 * H, dir: [0, 1, 0] },
-      { id: 'bowDorsal', x: 0.35 * L, y: 0, z: 0.35 * H, dir: [0, 0, 1] },
-      { id: 'bowVentral', x: 0.35 * L, y: 0, z: -0.35 * H, dir: [0, 0, -1] },
-      { id: 'sternDorsal', x: -0.35 * L, y: 0, z: 0.35 * H, dir: [0, 0, 1] },
-      { id: 'sternVentral', x: -0.35 * L, y: 0, z: -0.35 * H, dir: [0, 0, -1] },
-    ];
+    const rcsSpec = RCS_JET_SPECS[hullClass] || RCS_JET_SPECS.frigate;
+    const rcsGasTex = getRcsGasJetBitmap();
+    const ns = rcsSpec.nozzleScale;
+    const nozzleLen = 1.4 * ns;
+    const nozzleBaseR = 0.72 * ns;
+    const nozzleTipR = 0.45 * ns;
+    const nozzleExitDist = nozzleLen * 0.75 - 0.12 * ns;
+
+    let mounts;
+    if (isYamato) {
+      const sBow = sampleYamatoHull(0.4 * L);
+      const sStern = sampleYamatoHull(-0.4 * L);
+      const sternTop = sampleYamatoHull(-0.35 * L).top;
+      const bowPortPos = [0.4 * L, sampleYamatoWidthAtZ(0.4 * L, sBow.zAtHalfWidth, 1), sBow.zAtHalfWidth];
+      const bowStbdPos = [0.4 * L, -sampleYamatoWidthAtZ(0.4 * L, sBow.zAtHalfWidth, -1), sBow.zAtHalfWidth];
+      const sternPortPos = [-0.4 * L, sampleYamatoWidthAtZ(-0.4 * L, sStern.zAtHalfWidth, 1), sStern.zAtHalfWidth];
+      const sternStbdPos = [-0.4 * L, -sampleYamatoWidthAtZ(-0.4 * L, sStern.zAtHalfWidth, -1), sStern.zAtHalfWidth];
+      const drPri = [0, sampleYamatoWidthAtZ(0, 2.2, 1), 2.2];
+      const drCnt = [0, -sampleYamatoWidthAtZ(0, -3.5, -1), -3.5];
+      const vrPri = [0, sampleYamatoWidthAtZ(0, -3.5, 1), -3.5];
+      const vrCnt = [0, -sampleYamatoWidthAtZ(0, 2.2, -1), 2.2];
+      const bdPos = [0.35 * L, 0, sampleYamatoDeckZAtY(0.35 * L, 0, 1)];
+      const bvPos = [0.35 * L, 0, sampleYamatoDeckZAtY(0.35 * L, 0, -1)];
+      const sdPodPos = [-0.35 * L, 0, sternTop];
+      const sdPortPos = [-0.35 * L, 3.5, sampleYamatoDeckZAtY(-0.35 * L, 3.5, 1)];
+      const sdStbdPos = [-0.35 * L, -3.5, sampleYamatoDeckZAtY(-0.35 * L, -3.5, 1)];
+      const svPos = [-0.35 * L, 0, sampleYamatoDeckZAtY(-0.35 * L, 0, -1)];
+
+      mounts = [
+        { id: 'bowPort', pos: bowPortPos, dir: [0, 1, 0], emitters: [{ pos: bowPortPos, dir: [0, 1, 0] }] },
+        { id: 'bowStarboard', pos: bowStbdPos, dir: [0, -1, 0], emitters: [{ pos: bowStbdPos, dir: [0, -1, 0] }] },
+        { id: 'sternPort', pos: sternPortPos, dir: [0, 1, 0], emitters: [{ pos: sternPortPos, dir: [0, 1, 0] }] },
+        { id: 'sternStarboard', pos: sternStbdPos, dir: [0, -1, 0], emitters: [{ pos: sternStbdPos, dir: [0, -1, 0] }] },
+        { id: 'dorsalRoll', pos: drPri, dir: [0, 1, 0], emitters: [{ pos: drPri, dir: [0, 1, 0] }, { pos: drCnt, dir: [0, -1, 0] }] },
+        { id: 'ventralRoll', pos: vrPri, dir: [0, 1, 0], emitters: [{ pos: vrPri, dir: [0, 1, 0] }, { pos: vrCnt, dir: [0, -1, 0] }] },
+        { id: 'bowDorsal', pos: bdPos, dir: [0, 0, 1], emitters: [{ pos: bdPos, dir: [0, 0, 1] }] },
+        { id: 'bowVentral', pos: bvPos, dir: [0, 0, -1], emitters: [{ pos: bvPos, dir: [0, 0, -1] }] },
+        { id: 'sternDorsal', pos: sdPodPos, dir: [0, 0, 1], emitters: [{ pos: sdPortPos, dir: [0, 0, 1] }, { pos: sdStbdPos, dir: [0, 0, 1] }] },
+        { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
+      ];
+    } else {
+      const pBow = sampleShipHullPointAtZFrac(hullClass, 0.4, { W, H }, 0);
+      const pStern = sampleShipHullPointAtZFrac(hullClass, -0.4, { W, H }, 0);
+      const dSh = sampleShipHullPointAtZFrac(hullClass, 0, { W, H }, 0.62);
+      const vSh = sampleShipHullPointAtZFrac(hullClass, 0, { W, H }, -0.62);
+      const railClearY = hullClass === 'corvette' ? 3.4 : 4.0;
+      const bowPortPos = [0.4 * L, pBow.y, pBow.z];
+      const bowStbdPos = [0.4 * L, -pBow.y, pBow.z];
+      const sternPortPos = [-0.4 * L, pStern.y, pStern.z];
+      const sternStbdPos = [-0.4 * L, -pStern.y, pStern.z];
+      const drPri = [0, dSh.y, dSh.z];
+      const drCnt = [0, -vSh.y, vSh.z];
+      const vrPri = [0, vSh.y, vSh.z];
+      const vrCnt = [0, -dSh.y, dSh.z];
+      const bdPodPos = [0.35 * L, 0, topAt(0.35 * L)];
+      const bdPortPos = [0.35 * L, railClearY, sampleShipHullZAtY(hullClass, 0.35, { W, H }, railClearY, 1)];
+      const bdStbdPos = [0.35 * L, -railClearY, sampleShipHullZAtY(hullClass, 0.35, { W, H }, -railClearY, 1)];
+      const bvPos = [0.35 * L, 0, botAt(0.35 * L)];
+      const sdPos = [-0.35 * L, 0, topAt(-0.35 * L)];
+      const svPos = [-0.35 * L, 0, botAt(-0.35 * L)];
+
+      mounts = [
+        { id: 'bowPort', pos: bowPortPos, dir: [0, 1, 0], emitters: [{ pos: bowPortPos, dir: [0, 1, 0] }] },
+        { id: 'bowStarboard', pos: bowStbdPos, dir: [0, -1, 0], emitters: [{ pos: bowStbdPos, dir: [0, -1, 0] }] },
+        { id: 'sternPort', pos: sternPortPos, dir: [0, 1, 0], emitters: [{ pos: sternPortPos, dir: [0, 1, 0] }] },
+        { id: 'sternStarboard', pos: sternStbdPos, dir: [0, -1, 0], emitters: [{ pos: sternStbdPos, dir: [0, -1, 0] }] },
+        { id: 'dorsalRoll', pos: drPri, dir: [0, 1, 0], emitters: [{ pos: drPri, dir: [0, 1, 0] }, { pos: drCnt, dir: [0, -1, 0] }] },
+        { id: 'ventralRoll', pos: vrPri, dir: [0, 1, 0], emitters: [{ pos: vrPri, dir: [0, 1, 0] }, { pos: vrCnt, dir: [0, -1, 0] }] },
+        { id: 'bowDorsal', pos: bdPodPos, dir: [0, 0, 1], emitters: [{ pos: bdPortPos, dir: [0, 0, 1] }, { pos: bdStbdPos, dir: [0, 0, 1] }] },
+        { id: 'bowVentral', pos: bvPos, dir: [0, 0, -1], emitters: [{ pos: bvPos, dir: [0, 0, -1] }] },
+        { id: 'sternDorsal', pos: sdPos, dir: [0, 0, 1], emitters: [{ pos: sdPos, dir: [0, 0, 1] }] },
+        { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
+      ];
+    }
 
     for (const m of mounts) {
       const podGroup = new THREE.Group();
       podGroup.name = `rcsPod_${m.id}`;
-      podGroup.position.set(m.x, m.y, m.z);
+      podGroup.position.set(m.pos[0], m.pos[1], m.pos[2]);
       podGroup.userData.id = m.id;
       podGroup.userData.dir = m.dir;
 
-      const podHousing = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.5, 2.5), darkGreebleMat);
-      podGroup.add(podHousing);
+      const emitterNozzles = [];
+      const emitterPlumes = [];
 
-      // Visible nozzle cylinder housing oriented along m.dir
-      const nozzleGeo = new THREE.CylinderGeometry(0.8, 1.2, 2.5, 8);
-      const nozzleMesh = new THREE.Mesh(nozzleGeo, darkNozzleMat);
-      if (m.dir[2] !== 0) {
-        nozzleGeo.rotateX(Math.PI / 2);
-        nozzleMesh.position.set(0, 0, m.dir[2] > 0 ? 1.0 : -1.0);
-      } else {
-        nozzleMesh.position.set(0, m.dir[1] > 0 ? 1.0 : -1.0, 0);
+      for (let idx = 0; idx < m.emitters.length; idx++) {
+        const em = m.emitters[idx];
+        const lx = em.pos[0] - m.pos[0];
+        const ly = em.pos[1] - m.pos[1];
+        const lz = em.pos[2] - m.pos[2];
+
+        // Compact thruster nozzle with wider base seated in hull skin and narrower tip facing space
+        const nozzleGeo = new THREE.CylinderGeometry(nozzleTipR, nozzleBaseR, nozzleLen, 10);
+        nozzleGeo.translate(0, nozzleLen * 0.25, 0);
+        orientGeometryAlongDir(nozzleGeo, em.dir);
+        const nozzleMesh = new THREE.Mesh(nozzleGeo, darkNozzleMat);
+        nozzleMesh.position.set(lx, ly, lz);
+        podGroup.add(nozzleMesh);
+        emitterNozzles.push(nozzleMesh);
+
+        // Open-ended outer mist cone: apex faces ship inside nozzle tip, expands outward into space
+        const outerGeo = createRcsPlumeConeGeo(rcsSpec.outerRadius, rcsSpec.plumeLength, em.dir);
+        const outerMat = new THREE.MeshBasicMaterial({
+          color: 0xdbeafe,
+          map: rcsGasTex,
+          transparent: true,
+          opacity: RCS_PLUME_OUTER_OPACITY,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+        outerMesh.name = idx === 0 ? 'plume' : 'plume_aux';
+        outerMesh.position.set(
+          lx + em.dir[0] * nozzleExitDist,
+          ly + em.dir[1] * nozzleExitDist,
+          lz + em.dir[2] * nozzleExitDist
+        );
+        outerMesh.visible = false;
+        outerMesh.userData.baseOpacity = RCS_PLUME_OUTER_OPACITY;
+        outerMesh.userData.dir = em.dir;
+
+        // Inner dense cold-gas Mach core cone (inherits visibility and apex-pinned scaling)
+        const coreGeo = createRcsPlumeConeGeo(
+          rcsSpec.outerRadius * rcsSpec.coreRadiusRatio,
+          rcsSpec.plumeLength * rcsSpec.coreLengthRatio,
+          em.dir
+        );
+        const coreMat = new THREE.MeshBasicMaterial({
+          color: 0xf0f9ff,
+          map: rcsGasTex,
+          transparent: true,
+          opacity: RCS_PLUME_CORE_OPACITY,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+        coreMesh.name = 'plumeCore';
+        coreMesh.userData.baseOpacity = RCS_PLUME_CORE_OPACITY;
+        outerMesh.add(coreMesh);
+
+        podGroup.add(outerMesh);
+        emitterPlumes.push({ mesh: outerMesh, coreMesh, dir: em.dir });
       }
-      podGroup.add(nozzleMesh);
-
-      // Conical Plume (ConeGeometry)
-      const plumeGeo = new THREE.ConeGeometry(2.5, 12, 8);
-      if (m.dir[2] !== 0) {
-        if (m.dir[2] > 0) {
-          plumeGeo.rotateX(-Math.PI / 2);
-          plumeGeo.translate(0, 0, 6);
-        } else {
-          plumeGeo.rotateX(Math.PI / 2);
-          plumeGeo.translate(0, 0, -6);
-        }
-      } else if (m.dir[1] < 0) {
-        plumeGeo.rotateZ(Math.PI);
-        plumeGeo.translate(0, -6, 0);
-      } else {
-        plumeGeo.translate(0, 6, 0);
-      }
-
-      const plumeMat = new THREE.MeshBasicMaterial({
-        color: 0x7dd3fc,
-        map: plumeTex,
-        transparent: true,
-        opacity: 0.85,
-      });
-      const plumeMesh = new THREE.Mesh(plumeGeo, plumeMat);
-      plumeMesh.name = 'plume';
-      plumeMesh.visible = false;
-      podGroup.add(plumeMesh);
 
       hullRollGroup.add(podGroup);
-      const podObj = { group: podGroup, housing: podHousing, nozzle: nozzleMesh, plume: plumeMesh, id: m.id, dir: m.dir };
+      const podObj = {
+        group: podGroup,
+        housing: emitterNozzles[0],
+        nozzle: emitterNozzles[0],
+        plume: emitterPlumes[0].mesh,
+        plumes: emitterPlumes,
+        nozzles: emitterNozzles,
+        id: m.id,
+        dir: m.dir,
+      };
       rcsPods.set(m.id, podObj);
       rcsPods[m.id] = podObj;
     }
     shipGroup.rcsPods = rcsPods;
     hullRollGroup.rcsPods = rcsPods;
 
-    // 3. Main Drive Multi-Cone Plasma Plumes + Engine PointLight parented to gimbalPivotGroup
+    // Main drive: layered plasma plumes + engine PointLight, parented to gimbalPivotGroup
     const drivePlumeGroup = new THREE.Group();
     drivePlumeGroup.name = 'drivePlumeGroup';
-    drivePlumeGroup.position.set(-L * 0.48 - gimbalMountX, 0, 0);
+    // (Dreadnought: the pivot already sits at the nozzle, so the plume starts at its origin.)
+    drivePlumeGroup.position.set(isYamato ? 0 : -L * 0.48 - gimbalMountX, 0, 0);
+    const plumeCoreR = isYamato ? YAMATO_MODEL.engineNozzle.radius * 0.6 : W * 0.12;
+    const plumeOuterR = isYamato ? YAMATO_MODEL.engineNozzle.radius : W * 0.22;
 
-    const coreConeGeo = new THREE.ConeGeometry(W * 0.12, L * 0.35, 12);
+    const coreConeGeo = new THREE.ConeGeometry(plumeCoreR, L * 0.35, 12);
     coreConeGeo.rotateZ(Math.PI / 2);
     coreConeGeo.translate(-L * 0.175, 0, 0);
     const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
     const coreConeMesh = new THREE.Mesh(coreConeGeo, coreConeMat);
     drivePlumeGroup.add(coreConeMesh);
 
-    const outerConeGeo = new THREE.ConeGeometry(W * 0.22, L * 0.55, 12);
+    const outerConeGeo = new THREE.ConeGeometry(plumeOuterR, L * 0.55, 12);
     outerConeGeo.rotateZ(Math.PI / 2);
     outerConeGeo.translate(-L * 0.275, 0, 0);
     const outerConeMat = new THREE.MeshBasicMaterial({
@@ -2289,22 +3907,65 @@ export class SpaceRenderer {
     shipGroup.drivePlumeGroup = drivePlumeGroup;
     shipGroup.engineLight = engineLight;
 
-    // 4. Glowing Radiator Fin Arrays (radiatorMaterial)
-    const finPlateGeo = new THREE.BoxGeometry(1.8, 3.5, 4.0);
-    for (let f = 0; f < 4; f++) {
-      const rx = -L * 0.15 - f * 4.5;
-      const finPort = new THREE.Mesh(finPlateGeo, radiatorMaterial);
-      finPort.position.set(rx, -W * 0.28, 0);
-      finPort.rotation.x = -0.3;
-      const finStbd = new THREE.Mesh(finPlateGeo, radiatorMaterial);
-      finStbd.position.set(rx, W * 0.28, 0);
-      finStbd.rotation.x = 0.3;
-      hullRollGroup.add(finPort);
-      hullRollGroup.add(finStbd);
+    // 4-quadrant geodesic hex shields (shieldGroup)
+    // Dreadnought only: five articulated laser turrets, 30 instanced flak guns and team running
+    // lights. All of them live under hullRollGroup so the own-ship POV hiding (and the PiP
+    // restore) treats them like the rest of the hull.
+    let yamatoTurretHouseMat = null;
+    if (isYamato) {
+      yamatoTurretHouseMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        flatShading: true,
+        roughness: 0.6,
+        metalness: 0.4,
+      });
+      const barrelMats = {};
+      for (const [type, tmpl] of Object.entries(YAMATO_MODEL.templates)) {
+        const c = tmpl.barrelColor;
+        barrelMats[type] = new THREE.MeshStandardMaterial({
+          color: new THREE.Color().setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace),
+          flatShading: true,
+          roughness: 0.45,
+          metalness: 0.7,
+        });
+      }
+      const yamatoTurrets = buildYamatoTurrets(yamatoTurretHouseMat, barrelMats);
+      for (const t of Object.values(yamatoTurrets)) hullRollGroup.add(t.yawGroup);
+      shipGroup.yamatoTurrets = yamatoTurrets;
+
+      const flak = buildYamatoFlak(new THREE.MeshStandardMaterial({
+        color: 0x9aa4b2,
+        flatShading: true,
+        roughness: 0.6,
+        metalness: 0.5,
+      }));
+      hullRollGroup.add(flak);
+      shipGroup.userData.flakMounts = flak.userData.flakMounts;
+      shipGroup.userData.yamatoFlak = flak;
+
+      // Team identity: small emissive running lights on the hull skin (bow, stern, bridge top).
+      const teamLights = new THREE.Group();
+      teamLights.name = 'teamLights';
+      const teamLightGeo = new THREE.SphereGeometry(0.45, 8, 6);
+      const teamLightMat = new THREE.MeshBasicMaterial({ color: teamColorHex });
+      for (const lx of [60, -60]) {
+        const sec = sampleYamatoHull(lx);
+        for (const side of [1, -1]) {
+          const lamp = new THREE.Mesh(teamLightGeo, teamLightMat);
+          lamp.position.set(lx, side * Math.max(0, sec.halfWidth - 0.1), sec.zAtHalfWidth);
+          teamLights.add(lamp);
+        }
+      }
+      const towerLamp = new THREE.Mesh(teamLightGeo, teamLightMat);
+      towerLamp.position.set(-13, 0, sampleYamatoHull(-13).top + 0.4);
+      teamLights.add(towerLamp);
+      hullRollGroup.add(teamLights);
     }
 
-    // 5. 4-Quadrant 3D Geodesic Hex Shields (shieldGroup)
-    const shieldRadius = (hullClass === 'dreadnought' ? 58 : (hullClass === 'corvette' ? 28 : 42));
+    // (Dreadnought: capsule zones from getCapsuleShieldGeometries(), not sphere patches.)
+    const shieldRadius = (hullClass === 'corvette' ? 28 : 42);
+    const capsuleGeos = isYamato ? getCapsuleShieldGeometries() : null;
     // SphereGeometry patches are centred on local -X at rotateZ(0). Ship nose is +X and
     // starboard is -Y (three.js space mirrors sim +Y), so each patch is rotated to match:
     // fore -> +X, aft -> -X, starboard -> -Y, port -> +Y.
@@ -2323,8 +3984,13 @@ export class SpaceRenderer {
       const quadGroup = new THREE.Group();
       quadGroup.name = `shield_${q.key}`;
 
-      const segGeo = new THREE.SphereGeometry(shieldRadius, 16, 8, q.phiStart, q.phiLength, Math.PI * 0.2, Math.PI * 0.6);
-      segGeo.rotateZ(q.angle);
+      let segGeo;
+      if (capsuleGeos) {
+        segGeo = capsuleGeos[q.key];
+      } else {
+        segGeo = new THREE.SphereGeometry(shieldRadius, 16, 8, q.phiStart, q.phiLength, Math.PI * 0.2, Math.PI * 0.6);
+        segGeo.rotateZ(q.angle);
+      }
 
       const segMat = new THREE.MeshBasicMaterial({
         color: teamColorHex,
@@ -2359,6 +4025,9 @@ export class SpaceRenderer {
       { mat: armorPlateMat, baseColor: 0x000000, baseIntensity: 0 },
       { mat: teamAccentMat, baseColor: teamColorHex, baseIntensity: 0.3 },
     ];
+    if (isYamato) {
+      shipGroup.userData.hullGlowMaterials.push({ mat: yamatoTurretHouseMat, baseColor: 0x000000, baseIntensity: 0 });
+    }
     hullRollGroup.userData.hullGlowMaterials = shipGroup.userData.hullGlowMaterials;
 
     // Outer amber-gold translucent aura mesh attached directly to shipGroup
@@ -2373,7 +4042,9 @@ export class SpaceRenderer {
     });
     const dampeningAuraMesh = new THREE.Mesh(auraGeo, auraMat);
     dampeningAuraMesh.name = 'dampeningAuraMesh';
-    dampeningAuraMesh.scale.set(L * 0.68, W * 0.78, H * 0.95);
+    // (Dreadnought: Yamato is 140 m long with a 27 m tall bridge tower, so the ellipsoid is taller.)
+    if (isYamato) dampeningAuraMesh.scale.set(L * 0.66, W * 0.85, H * 1.3);
+    else dampeningAuraMesh.scale.set(L * 0.68, W * 0.78, H * 0.95);
     dampeningAuraMesh.visible = false;
     shipGroup.add(dampeningAuraMesh);
     shipGroup.dampeningAuraMesh = dampeningAuraMesh;
@@ -2488,8 +4159,19 @@ export class SpaceRenderer {
   /**
    * Syncs 3D Polyhedral Tumbling Asteroids with crater facets, crystal ore veins, and destruction states.
    */
-  syncAsteroids3D(asteroids = [], dt = 0.016) {
+  syncAsteroids3D(asteroids = [], dt = 0.016, sectorTime) {
     if (!asteroids) return;
+
+    // Smoothed local sector clock for deterministic, server-synced tumble.
+    const useSectorClock = Number.isFinite(sectorTime);
+    if (useSectorClock) {
+      if (!Number.isFinite(this._sectorClock)) {
+        this._sectorClock = sectorTime;
+      } else {
+        this._sectorClock += dt;
+        if (Math.abs(sectorTime - this._sectorClock) > 0.2) this._sectorClock = sectorTime;
+      }
+    }
 
     const activeIds = new Set();
     for (const ast of asteroids) {
@@ -2507,111 +4189,20 @@ export class SpaceRenderer {
       activeIds.add(id);
       let mesh = this.asteroidMeshes.get(id);
 
+      const r = ast.radius || 100;
+      const shapeSeed = (typeof ast.shapeSeed === 'number') ? ast.shapeSeed : hashStr(String(id));
+      const shapeKey = `${shapeSeed}:${r}`;
+      if (mesh && mesh.userData.shapeKey !== shapeKey) {
+        this.scene.remove(mesh);
+        this.asteroidMeshes.delete(id);
+        mesh = null;
+      }
+
       if (!mesh) {
-        const r = ast.radius || 100;
-        const geo = new THREE.IcosahedronGeometry(r, 3);
-
-        const aSeed = hashStr(String(id));
-        const aRng = createPrng(aSeed);
-        const astSkin = getAsteroidSkinBitmaps(Math.abs(aSeed) % 4);
-
-        // 4-7 macro geometric crater centers on unit sphere (depressed bowls + raised rims)
-        const numCraters = 4 + Math.floor(aRng() * 4);
-        const craters = [];
-        for (let c = 0; c < numCraters; c++) {
-          const theta = aRng() * Math.PI * 2;
-          const phi = Math.acos(2 * aRng() - 1);
-          craters.push({
-            x: Math.sin(phi) * Math.cos(theta),
-            y: Math.sin(phi) * Math.sin(theta),
-            z: Math.cos(phi),
-            depth: 0.11 + aRng() * 0.08,
-            radius: 0.24 + aRng() * 0.28,
-          });
-        }
-
-        // 2-3 tectonic fault-line fissure planes across unit sphere
-        const numFissures = 2 + Math.floor(aRng() * 2);
-        const fissures = [];
-        for (let f = 0; f < numFissures; f++) {
-          const fTheta = aRng() * Math.PI * 2;
-          const fPhi = Math.acos(2 * aRng() - 1);
-          const fnx = Math.sin(fPhi) * Math.cos(fTheta);
-          const fny = Math.sin(fPhi) * Math.sin(fTheta);
-          const fnz = Math.cos(fPhi);
-          // Arbitrary orthogonal axis along fissure great circle
-          const ax = Math.abs(fnx) < 0.8 ? 1 : 0;
-          const ay = Math.abs(fnx) < 0.8 ? 0 : 1;
-          const tLen = Math.hypot(fny * 0 - fnz * ay, fnz * ax - fnx * 0, fnx * ay - fny * ax) || 1;
-          const ftx = (-fnz * ay) / tLen;
-          const fty = (fnz * ax) / tLen;
-          const ftz = (fnx * ay - fny * ax) / tLen;
-          fissures.push({
-            nx: fnx,
-            ny: fny,
-            nz: fnz,
-            tx: ftx,
-            ty: fty,
-            tz: ftz,
-            halfWidth: 0.085,
-            depth: 0.11 + aRng() * 0.06,
-            warpFreq: 6.0 + aRng() * 4.0,
-            phase: aRng() * Math.PI * 2,
-          });
-        }
-
-        const p1 = aRng() * Math.PI * 2;
-        const p2 = aRng() * Math.PI * 2;
-        const p3 = aRng() * Math.PI * 2;
-        const freq = 2.0 + aRng() * 1.5;
-
-        // Displace vertices as a pure function of normalized direction (nx, ny, nz)
-        // so coincident seam vertices get the exact same radial scale, preventing cracks!
-        const posAttr = geo.attributes.position;
-        for (let i = 0; i < posAttr.count; i++) {
-          const vx = posAttr.getX(i);
-          const vy = posAttr.getY(i);
-          const vz = posAttr.getZ(i);
-          const len = Math.hypot(vx, vy, vz) || 1;
-          const nx = vx / len;
-          const ny = vy / len;
-          const nz = vz / len;
-
-          const o1 = Math.sin(nx * freq + p1) * Math.cos(ny * freq + p2) * Math.sin(nz * freq + p3);
-          const o2 = Math.sin(nx * freq * 2.2 + p2) * Math.sin(ny * freq * 2.2 + p3) * Math.cos(nz * freq * 2.2 + p1) * 0.5;
-          const o3 = Math.cos(nx * freq * 4.0 + p3) * Math.sin(ny * freq * 4.0 + p1) * 0.25;
-          let disp = 1.0 + 0.09 * o1 + 0.05 * o2 + 0.03 * o3;
-
-          for (const cr of craters) {
-            const dot = nx * cr.x + ny * cr.y + nz * cr.z;
-            const distAngle = Math.acos(Math.max(-1, Math.min(1, dot)));
-            if (distAngle < cr.radius) {
-              const t = distAngle / cr.radius;
-              if (t < 0.72) {
-                const u = t / 0.72;
-                disp -= (1 - u * u) * cr.depth;
-              } else {
-                const rimPhase = (t - 0.72) / 0.28;
-                disp += Math.sin(rimPhase * Math.PI) * cr.depth * 0.42;
-              }
-            }
-          }
-
-          for (const fs of fissures) {
-            const warp = 0.032 * Math.sin((nx * fs.tx + ny * fs.ty + nz * fs.tz) * fs.warpFreq + fs.phase);
-            const planeDist = Math.abs(nx * fs.nx + ny * fs.ny + nz * fs.nz + warp);
-            if (planeDist < fs.halfWidth) {
-              const endMask = Math.max(0.25, 1.0 - Math.abs(nx * fs.tx + ny * fs.ty + nz * fs.tz) * 0.75);
-              disp -= (1.0 - planeDist / fs.halfWidth) * fs.depth * endMask;
-            }
-          }
-
-          // Safe clamp to [0.72, 1.18] keeping max protrusion <= 1.2 * r
-          const clamped = Math.max(0.72, Math.min(1.18, disp));
-          posAttr.setXYZ(i, nx * r * clamped, ny * r * clamped, nz * r * clamped);
-        }
-        applySphericalUVs(geo);
-        geo.computeVertexNormals();
+        const base = buildAsteroidBase(shapeSeed, r);
+        const geo = base.geo;
+        const aRng = base.shape.rng;
+        const astSkin = getAsteroidSkinBitmaps(base.shape.skinVariant);
 
         const mat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
@@ -2625,6 +4216,8 @@ export class SpaceRenderer {
         });
         mesh = new THREE.Mesh(geo, mat);
         mesh.userData.id = id;
+        mesh.userData.shapeKey = shapeKey;
+        mesh.userData.shapeSeed = shapeSeed;
 
         // 3-6 seeded rocky surface boulder outcrops (DodecahedronGeometry)
         const numOutcrops = 3 + Math.floor(aRng() * 4);
@@ -2755,9 +4348,25 @@ export class SpaceRenderer {
       mesh.position.set(ast.pos?.x ?? ast.x ?? 0, -(ast.pos?.y ?? ast.y ?? 0), ast.pos?.z ?? ast.z ?? 0);
 
       // Slow 3D Tumbling Rotation
-      mesh.rotation.x += dt * 0.2;
-      mesh.rotation.y += dt * 0.15;
-      mesh.rotation.z += dt * 0.1;
+      if (useSectorClock) {
+        const e = asteroidEulerAt(mesh.userData.shapeSeed, this._sectorClock);
+        if (ast.spinQ) {
+          // Server-driven orientation: spinQ * base tumble (A14). Scratch objects avoid per-frame allocation.
+          if (!this._scratchEuler) this._scratchEuler = new THREE.Euler();
+          if (!this._scratchQuatA) this._scratchQuatA = new THREE.Quaternion();
+          if (!this._scratchQuatB) this._scratchQuatB = new THREE.Quaternion();
+          this._scratchEuler.set(e.x, e.y, e.z, 'XYZ');
+          this._scratchQuatA.setFromEuler(this._scratchEuler);
+          this._scratchQuatB.set(ast.spinQ.x, ast.spinQ.y, ast.spinQ.z, ast.spinQ.w);
+          mesh.quaternion.multiplyQuaternions(this._scratchQuatB, this._scratchQuatA);
+        } else {
+          mesh.rotation.set(e.x, e.y, e.z, 'XYZ');
+        }
+      } else {
+        mesh.rotation.x += dt * 0.2;
+        mesh.rotation.y += dt * 0.15;
+        mesh.rotation.z += dt * 0.1;
+      }
 
       // Damage emissive tint when (ast.hp / ast.maxHp) < 0.75
       if (ast.hp !== undefined && ast.maxHp !== undefined && ast.maxHp > 0 && mesh.material) {
@@ -2779,6 +4388,120 @@ export class SpaceRenderer {
         this.asteroidMeshes.delete(id);
       }
     }
+  }
+
+  /**
+   * Syncs medium-chunk asteroid fragment meshes (one per Voronoi fracture cell).
+   * @param {Array<object>} fragments snapshot.sector.asteroidFragments
+   */
+  syncAsteroidFragments3D(fragments = []) {
+    if (!this.fragmentMeshes) this.fragmentMeshes = new Map();
+    if (!this._fragGeoCache) this._fragGeoCache = new Map();
+    if (!this._fractureCellsCache) this._fractureCellsCache = new Map();
+    const active = new Set();
+    const usedGeoKeys = new Set();
+
+    for (const frag of (fragments || [])) {
+      if (!frag || frag.destroyed || frag.id === undefined) continue;
+      const shapeSeed = typeof frag.shapeSeed === 'number' ? frag.shapeSeed : hashStr(String(frag.parentId ?? frag.id));
+      const parentRadius = frag.parentRadius || 100;
+      const shapeKey = `${shapeSeed}:${parentRadius}`;
+      const geoKey = `${shapeKey}:${frag.cellIndex}`;
+      let cells = this._fractureCellsCache.get(shapeKey);
+      if (!cells) {
+        cells = computeFractureCells(shapeSeed, parentRadius);
+        this._fractureCellsCache.set(shapeKey, cells);
+      }
+      if (!cells.cells[frag.cellIndex]) continue;
+      active.add(frag.id);
+      usedGeoKeys.add(geoKey);
+
+      let mesh = this.fragmentMeshes.get(frag.id);
+      if (mesh && mesh.userData.geoKey !== geoKey) {
+        this._disposeFragmentMesh(mesh);
+        this.fragmentMeshes.delete(frag.id);
+        mesh = null;
+      }
+      if (!mesh) {
+        let geo = this._fragGeoCache.get(geoKey);
+        if (!geo) {
+          geo = buildFragmentGeometry3D(shapeSeed, parentRadius, cells, frag.cellIndex);
+          this._fragGeoCache.set(geoKey, geo);
+        }
+        const astSkin = getAsteroidSkinBitmaps(buildAsteroidShape(shapeSeed).skinVariant);
+        const outer = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: astSkin.map,
+          bumpMap: astSkin.bumpMap,
+          bumpScale: 1.85,
+          roughnessMap: astSkin.roughnessMap,
+          roughness: 0.9,
+          metalness: 0.15,
+          flatShading: false,
+        });
+        const inSkin = getFractureInteriorSkinBitmaps();
+        const inner = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          map: inSkin.map,
+          bumpMap: inSkin.bumpMap,
+          bumpScale: 1.4,
+          roughnessMap: inSkin.roughnessMap,
+          roughness: 0.95,
+          metalness: 0.1,
+          emissive: 0xffffff,
+          emissiveMap: inSkin.emissiveMap,
+          emissiveIntensity: 1.6,
+        });
+        mesh = new THREE.Mesh(geo, [outer, inner]);
+        mesh.userData.id = frag.id;
+        mesh.userData.geoKey = geoKey;
+        mesh.userData.sharedGeometry = true;
+        this.fragmentMeshes.set(frag.id, mesh);
+        this.scene.add(mesh);
+      }
+
+      const p = frag.pos || { x: 0, y: 0, z: 0 };
+      mesh.position.set(p.x, -p.y, p.z);
+      const age = frag.age || 0;
+      const e = asteroidEulerAt(shapeSeed, frag.breakTime || 0);
+      const qBase = new THREE.Quaternion().setFromEuler(new THREE.Euler(e.x, e.y, e.z, 'XYZ'));
+      if (frag.parentSpinQ) {
+        // Parent asteroid's server-driven orientation: qSpin * parentSpinQ * qBase (A14).
+        const ps = frag.parentSpinQ;
+        qBase.premultiply(new THREE.Quaternion(ps.x, ps.y, ps.z, ps.w));
+      }
+      const ax = frag.spinAxis || { x: 0, y: 0, z: 1 };
+      const axis = new THREE.Vector3(ax.x, ax.y, ax.z);
+      if (axis.lengthSq() > 1e-12) {
+        axis.normalize();
+        const qSpin = new THREE.Quaternion().setFromAxisAngle(axis, (frag.spinRate || 0) * age);
+        mesh.quaternion.copy(qSpin.multiply(qBase));
+      } else {
+        mesh.quaternion.copy(qBase);
+      }
+      const innerMat = Array.isArray(mesh.material) ? mesh.material[1] : null;
+      if (innerMat) innerMat.emissiveIntensity = 1.6 * Math.max(0, 1 - age / 2.0);
+    }
+
+    for (const [id, mesh] of this.fragmentMeshes.entries()) {
+      if (!active.has(id)) {
+        this._disposeFragmentMesh(mesh);
+        this.fragmentMeshes.delete(id);
+      }
+    }
+    for (const [key, geo] of this._fragGeoCache.entries()) {
+      if (!usedGeoKeys.has(key)) {
+        geo.dispose();
+        this._fragGeoCache.delete(key);
+      }
+    }
+  }
+
+  /** Removes a fragment mesh and disposes its materials (never the shared cached textures or geometry). */
+  _disposeFragmentMesh(mesh) {
+    this.scene.remove(mesh);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) m?.dispose?.();
   }
 
   /**
@@ -2809,6 +4532,7 @@ export class SpaceRenderer {
           new THREE.MeshBasicMaterial({ color: 0xf3e8ff })
         );
         mesh.add(photonRing);
+        mesh.userData.photonRing = photonRing;
 
         // 3. Tilted multi-ring rotating accretion disk
         const diskTex = getAccretionDiskSkinBitmap();
@@ -2843,10 +4567,69 @@ export class SpaceRenderer {
         jetSouth.rotateX(-Math.PI / 2);
         mesh.add(jetSouth);
 
+        // 5. Wormhole vortex flare (camera-facing additive spiral disk, hidden while idle)
+        const vortexMat = new THREE.ShaderMaterial({
+          uniforms: { uTime: { value: 0 }, uIntensity: { value: 0 } },
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: `
+            precision highp float;
+            uniform float uTime;
+            uniform float uIntensity;
+            varying vec2 vUv;
+            float h3(vec3 p) {
+              p = fract(p * 0.3183099 + 0.1);
+              p *= 17.0;
+              return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+            }
+            float vn(vec3 x) {
+              vec3 i = floor(x);
+              vec3 f = fract(x);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(
+                mix(mix(h3(i), h3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(h3(i + vec3(0.0, 1.0, 0.0)), h3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+                mix(mix(h3(i + vec3(0.0, 0.0, 1.0)), h3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(h3(i + vec3(0.0, 1.0, 1.0)), h3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+                f.z);
+            }
+            float fb(vec3 p) {
+              return 0.55 * vn(p) + 0.3 * vn(p * 2.1 + 3.7) + 0.15 * vn(p * 4.3 + 9.1);
+            }
+            void main() {
+              vec2 p = vUv * 2.0 - 1.0;
+              float r = length(p);
+              float a = atan(p.y, p.x);
+              float tw = a + 5.5 * (1.0 - r) + log(r + 0.04) * 1.6 - uTime * 1.3;
+              vec3 q = vec3(cos(tw) * 1.7, sin(tw) * 1.7, r * 4.5 - uTime * 1.1);
+              float n = fb(q);
+              float w = fb(q * 0.8 + vec3(n * 2.0, 4.0, uTime * 0.2));
+              float c = smoothstep(0.30, 0.75, n);
+              float ridge = pow(1.0 - abs(2.0 * w - 1.0), 8.0);
+              vec3 blue = vec3(0.08, 0.30, 0.95);
+              vec3 cyan = vec3(0.35, 0.90, 1.0);
+              vec3 amber = vec3(1.0, 0.50, 0.08);
+              vec3 col = mix(blue, cyan, smoothstep(0.5, 0.85, n)) * c * 1.5 + amber * ridge * 1.3 * (0.3 + 0.7 * c);
+              float fade = (1.0 - smoothstep(0.55, 1.0, r)) * smoothstep(0.04, 0.2, r);
+              float core = exp(-r * 9.0) * 1.2;
+              col += vec3(0.7, 0.85, 1.0) * core;
+              float alpha = (fade * (0.2 + 0.8 * c + ridge * 0.5) + core) * uIntensity;
+              gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+            }
+          `,
+        });
+        const vortex = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), vortexMat);
+        vortex.scale.set(horizon * 24, horizon * 24, 1);
+        vortex.visible = false;
+        vortex.frustumCulled = false;
+        mesh.add(vortex);
+        mesh.userData.vortex = vortex;
+
         this.wellMeshes.set(id, mesh);
         this.scene.add(mesh);
       }
 
+      mesh.userData.wellId = well.id !== undefined ? well.id : w;
       mesh.position.set(well.pos?.x ?? well.x ?? 0, -(well.pos?.y ?? well.y ?? 0), well.pos?.z ?? well.z ?? 0);
       if (mesh.userData.accretionDisk) {
         mesh.userData.accretionDisk.rotation.z -= dt * 1.2;
@@ -2855,70 +4638,433 @@ export class SpaceRenderer {
   }
 
   /**
-   * Syncs 3D Volumetric-Style Ion Storm Nebulae with multi-layered cloud spheres & internal lightning.
+   * Builds one ion nebula group: 25 billboard puffs (1 central core + 24 distributed, each tied to its
+   * nearest storm cell with neighbor-varied variants & orientations) and a pool of camera-facing
+   * lightning ribbon meshes. Shared cached textures are referenced, never owned.
+   */
+  _buildNebulaGroup(neb, key) {
+    const group = new THREE.Group();
+    const radius = neb.radius || 500;
+    const rng = createPrng(hashStr(String(neb.id ?? key)));
+    group.userData.key = key;
+    group.userData.radius = radius;
+    group.userData.nebulaId = neb.id ?? key;
+
+    // Virtual storm cells (no visible sprites): lightning kicks and flash timing only
+    const cells = [];
+    for (let i = 0; i < 10; i++) {
+      const p = this._nebulaRandPoint(rng, radius, [0, 0, 0]);
+      cells.push({ x: p[0], y: p[1], z: p[2], kick: 0 });
+    }
+    group.userData.cells = cells;
+
+    // 25 billboard puffs (1 central core + 24 distributed), each assigned to its nearest storm cell
+    const palette = [0x38bdf8, 0x6366f1, 0x8b5cf6, 0x22d3ee];
+    const puffSpecs = [
+      { pos: [0, 0, 0], scale: radius * 1.45, color: 0x38bdf8, opacity: 0.28, isCore: true },
+    ];
+    for (let i = 0; i < 24; i++) {
+      const color = palette[Math.floor(rng() * palette.length)];
+      const opacity = 0.18 + rng() * 0.17;
+      const p = this._nebulaRandPoint(rng, radius * 1.06, [0, 0, 0]);
+      const scale = radius * (0.35 + rng() * 0.45) * 1.6;
+      puffSpecs.push({ pos: [p[0], p[1], p[2]], scale, color, opacity, isCore: false });
+    }
+    const appearances = assignNebulaPuffAppearances(puffSpecs.map((s) => s.pos), rng, 4);
+    const puffs = [];
+    for (let i = 0; i < puffSpecs.length; i++) {
+      const spec = puffSpecs[i];
+      const app = appearances[i];
+      const mat = new THREE.SpriteMaterial({
+        map: getNebulaPuffSpriteBitmaps(app.variant).map,
+        color: spec.color,
+        transparent: true,
+        opacity: spec.opacity,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+        rotation: app.rotation,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      sprite.scale.setScalar(spec.scale);
+      let cell = 0, bd = Infinity;
+      for (let c = 0; c < cells.length; c++) {
+        const d = Math.hypot(cells[c].x - spec.pos[0], cells[c].y - spec.pos[1], cells[c].z - spec.pos[2]);
+        if (d < bd) { bd = d; cell = c; }
+      }
+      puffs.push({
+        sprite,
+        cell,
+        lit: 0,
+        baseOpacity: spec.opacity,
+        baseColor: new THREE.Color(spec.color),
+        isCore: spec.isCore,
+        variant: app.variant,
+        baseRotation: app.rotation,
+        wobbleSpeed: 0.18 + rng() * 0.24,
+        wobbleAmp: 0.10,
+        wobbleDir: rng() < 0.5 ? 1 : -1,
+      });
+      group.add(sprite);
+    }
+    group.userData.puffs = puffs;
+    group.userData.swirlRate = (rng() < 0.5 ? 1 : -1) * (0.025 + rng() * 0.02);
+    group.userData.swirlAge = 0;
+
+    // Pooled lightning ribbons (geometry buffers updated in place)
+    const index = new Uint16Array(NEBULA_RIBBON_INDICES);
+    const bolts = [];
+    const makeRibbon = (color) => {
+      const geo = new THREE.BufferGeometry();
+      const attr = new THREE.BufferAttribute(new Float32Array(NEBULA_RIBBON_VERTS * 3), 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', attr);
+      geo.setIndex(new THREE.BufferAttribute(index, 1));
+      geo.setDrawRange(0, 0);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide,
+      }));
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      group.add(mesh);
+      return { geo, attr, mesh };
+    };
+    for (let i = 0; i < NEBULA_BOLT_POOL; i++) {
+      const glow = makeRibbon(0x818cf8);
+      const core = makeRibbon(0xf0f9ff);
+      bolts.push({
+        core: core.mesh, glow: glow.mesh, coreGeo: core.geo, glowGeo: glow.geo,
+        coreAttr: core.attr, glowAttr: glow.attr,
+        active: false, age: 0, life: 0.1, strobes: 2, strobeIdx: -1,
+        a: [0, 0, 0], b: [0, 0, 0], mid: [0, 0, 0], intensity: 1,
+        mainPts: new Float32Array(NEBULA_BOLT_PTS * 3),
+        branchPts: new Float32Array(3 * NEBULA_BRANCH_PTS * 3), branchCount: 0,
+        pointCount: 0, pathLength: 0, straight: 0, coreWidth: 0, indexCount: 0,
+      });
+    }
+    group.userData.bolts = bolts;
+    group.userData.boltRng = createPrng(hashStr(`bolt${key}`));
+    group.userData.boltAcc = 0;
+    group.userData.sinceSurge = Infinity;
+    group.userData.forceFlash = 0;
+    group.userData.flare = 0;
+    return group;
+  }
+
+  _disposeNebulaGroup(group) {
+    if (!group) return;
+    this.scene.remove(group);
+    group.traverse((o) => {
+      if (o.isSprite) {
+        o.material?.dispose();
+      } else if (o.geometry) {
+        o.geometry.dispose();
+        o.material?.dispose();
+      }
+    });
+  }
+
+  /** Generates a fresh jagged path (main + 1-3 branches) for a bolt. Ribbon geometry is built per frame. */
+  _regenerateNebulaBolt(group, bolt) {
+    const rng = group.userData.boltRng;
+    const mp = bolt.mainPts;
+    bolt.pointCount = generateNebulaBoltPath(mp, bolt.a, bolt.b, rng);
+    let pl = 0;
+    for (let i = 1; i < bolt.pointCount; i++) {
+      pl += Math.hypot(mp[i * 3] - mp[i * 3 - 3], mp[i * 3 + 1] - mp[i * 3 - 2], mp[i * 3 + 2] - mp[i * 3 - 1]);
+    }
+    bolt.pathLength = pl;
+    bolt.straight = Math.hypot(bolt.b[0] - bolt.a[0], bolt.b[1] - bolt.a[1], bolt.b[2] - bolt.a[2]);
+
+    // 1-3 forking side branches: shorter, angled away from the main bolt
+    const nb = 1 + Math.floor(rng() * 3);
+    bolt.branchCount = nb;
+    const tmp = this._nebulaBranchScratch || (this._nebulaBranchScratch = new Float32Array(NEBULA_BRANCH_PTS * 3));
+    for (let k = 0; k < nb; k++) {
+      const idx = 8 + Math.floor(rng() * (bolt.pointCount - 16));
+      const tx = mp[(idx + 1) * 3] - mp[(idx - 1) * 3];
+      const ty = mp[(idx + 1) * 3 + 1] - mp[(idx - 1) * 3 + 1];
+      const tz = mp[(idx + 1) * 3 + 2] - mp[(idx - 1) * 3 + 2];
+      const tl = Math.hypot(tx, ty, tz) || 1;
+      const len = bolt.straight * (0.15 + 0.25 * rng());
+      const ex = mp[idx * 3] + (tx / tl) * len * 0.4 + (rng() - 0.5) * len * 1.6;
+      const ey = mp[idx * 3 + 1] + (ty / tl) * len * 0.4 + (rng() - 0.5) * len * 1.6;
+      const ez = mp[idx * 3 + 2] + (tz / tl) * len * 0.4 + (rng() - 0.5) * len * 1.0;
+      generateNebulaBoltPath(tmp, [mp[idx * 3], mp[idx * 3 + 1], mp[idx * 3 + 2]], [ex, ey, ez], rng, NEBULA_BRANCH_LEVELS);
+      bolt.branchPts.set(tmp, k * NEBULA_BRANCH_PTS * 3);
+    }
+  }
+
+  /**
+   * Writes a camera-facing ribbon (vertex pairs expanded perpendicular to segment and view direction)
+   * for one polyline into positions/indices. Returns updated { v, i } cursors.
+   */
+  _writeRibbon(pos, idx, cur, pts, base, count, width, cam) {
+    const half = width / 2;
+    const v0 = cur.v;
+    for (let k = 0; k < count; k++) {
+      const o = base + k * 3;
+      const p0 = base + Math.max(0, k - 1) * 3, p1 = base + Math.min(count - 1, k + 1) * 3;
+      let dx = pts[p1] - pts[p0], dy = pts[p1 + 1] - pts[p0 + 1], dz = pts[p1 + 2] - pts[p0 + 2];
+      const vx = cam[0] - pts[o], vy = cam[1] - pts[o + 1], vz = cam[2] - pts[o + 2];
+      let nx = dy * vz - dz * vy, ny = dz * vx - dx * vz, nz = dx * vy - dy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx = (nx / nl) * half; ny = (ny / nl) * half; nz = (nz / nl) * half;
+      const w = (cur.v) * 3;
+      pos[w] = pts[o] - nx; pos[w + 1] = pts[o + 1] - ny; pos[w + 2] = pts[o + 2] - nz;
+      pos[w + 3] = pts[o] + nx; pos[w + 4] = pts[o + 1] + ny; pos[w + 5] = pts[o + 2] + nz;
+      cur.v += 2;
+    }
+    for (let k = 0; k < count - 1; k++) {
+      const a = v0 + k * 2;
+      const q = cur.i;
+      idx[q] = a; idx[q + 1] = a + 1; idx[q + 2] = a + 2;
+      idx[q + 3] = a + 1; idx[q + 4] = a + 3; idx[q + 5] = a + 2;
+      cur.i += 6;
+    }
+  }
+
+  /** Rebuilds an active bolt's core and glow ribbons for the current camera. */
+  _buildNebulaBoltRibbons(group, bolt) {
+    const r = group.userData.radius;
+    const cp = this.camera3d?.position;
+    const cam = cp ? [cp.x - group.position.x, cp.y - group.position.y, cp.z - group.position.z] : [0, 0, 1e4];
+    const dist = Math.hypot(cam[0] - bolt.mid[0], cam[1] - bolt.mid[1], cam[2] - bolt.mid[2]);
+    const coreW = Math.max(0.006 * r, dist * 0.0025);
+    bolt.coreWidth = coreW;
+    const sets = [
+      { attr: bolt.coreAttr, geo: bolt.coreGeo, w: coreW },
+      { attr: bolt.glowAttr, geo: bolt.glowGeo, w: coreW * 3.5 },
+    ];
+    for (const set of sets) {
+      const cur = { v: 0, i: 0 };
+      const idx = set.geo.index.array;
+      this._writeRibbon(set.attr.array, idx, cur, bolt.mainPts, 0, bolt.pointCount, set.w, cam);
+      for (let k = 0; k < bolt.branchCount; k++) {
+        this._writeRibbon(set.attr.array, idx, cur, bolt.branchPts, k * NEBULA_BRANCH_PTS * 3, NEBULA_BRANCH_PTS, set.w * 0.6, cam);
+      }
+      set.attr.needsUpdate = true;
+      set.geo.index.needsUpdate = true;
+      set.geo.setDrawRange(0, cur.i);
+      bolt.indexCount = cur.i;
+    }
+  }
+
+  _nebulaRandPoint(rng, radius, out) {
+    const u = rng() * 2 - 1, th = rng() * Math.PI * 2, rr = Math.cbrt(rng()) * 0.8 * radius;
+    const sq = Math.sqrt(Math.max(0, 1 - u * u));
+    out[0] = rr * sq * Math.cos(th); out[1] = rr * sq * Math.sin(th); out[2] = rr * u * 0.6;
+    return out;
+  }
+
+  /**
+   * Activates a pooled bolt. kind 'long' spans 0.6-1.8 r through the cloud; 'short' hops near a storm cell.
+   * @returns {boolean} false when the pool is exhausted
+   */
+  _spawnNebulaBolt(group, kind) {
+    const ud = group.userData;
+    const bolt = ud.bolts.find((b) => !b.active);
+    if (!bolt) return false;
+    const rng = ud.boltRng;
+    const r = ud.radius;
+    if (kind === 'long') {
+      for (let tries = 0; tries < 10; tries++) {
+        this._nebulaRandPoint(rng, r, bolt.a);
+        const th = rng() * Math.PI * 2, u = (rng() * 2 - 1) * 0.6;
+        const sq = Math.sqrt(1 - u * u);
+        const len = r * (0.6 + 1.2 * rng());
+        bolt.b[0] = bolt.a[0] + Math.cos(th) * sq * len;
+        bolt.b[1] = bolt.a[1] + Math.sin(th) * sq * len;
+        bolt.b[2] = bolt.a[2] + u * len * 0.6;
+        const en = Math.hypot(bolt.b[0], bolt.b[1], bolt.b[2] / 0.6);
+        if (en <= 1.0 * r) break;
+      }
+    } else {
+      const cell = ud.cells[Math.floor(rng() * ud.cells.length)];
+      bolt.a[0] = cell.x; bolt.a[1] = cell.y; bolt.a[2] = cell.z;
+      const ang = rng() * Math.PI * 2, d = r * (0.25 + 0.35 * rng());
+      bolt.b[0] = bolt.a[0] + Math.cos(ang) * d; bolt.b[1] = bolt.a[1] + Math.sin(ang) * d; bolt.b[2] = bolt.a[2] + (rng() - 0.5) * d * 0.6;
+      cell.kick = 1;
+    }
+    bolt.mid[0] = (bolt.a[0] + bolt.b[0]) / 2; bolt.mid[1] = (bolt.a[1] + bolt.b[1]) / 2; bolt.mid[2] = (bolt.a[2] + bolt.b[2]) / 2;
+    bolt.active = true;
+    bolt.age = 0;
+    bolt.life = 0.06 + rng() * 0.12;
+    bolt.strobes = 2 + Math.floor(rng() * 2);
+    bolt.strobeIdx = -1;
+    bolt.intensity = kind === 'long' ? 0.9 + 0.1 * rng() : 0.55 + 0.35 * rng();
+    bolt.core.visible = true;
+    bolt.glow.visible = true;
+    // Light up the puffs around the bolt's midpoint (cloud lit from inside)
+    for (const p of ud.puffs) {
+      const d = Math.hypot(p.sprite.position.x - bolt.mid[0], p.sprite.position.y - bolt.mid[1], p.sprite.position.z - bolt.mid[2]);
+      if (d < 0.55 * r) p.lit = Math.max(p.lit, bolt.intensity * (1 - d / (0.55 * r)));
+    }
+    const len = Math.hypot(bolt.a[0] - bolt.b[0], bolt.a[1] - bolt.b[1], bolt.a[2] - bolt.b[2]);
+    this.nebulaBoltStrikes++;
+    this.recentNebulaStrikes.push({
+      nebulaId: ud.nebulaId, t: this.animTime, length: len,
+      intensity: Math.min(1, bolt.intensity * (0.3 + 0.7 * len / (1.8 * r))),
+    });
+    if (this.recentNebulaStrikes.length > 32) this.recentNebulaStrikes.shift();
+    return true;
+  }
+
+  /** Advances active bolts and rebuilds their ribbons; returns the number still active. */
+  _updateNebulaBolts(group, dt) {
+    const ud = group.userData;
+    let active = 0;
+    for (const bolt of ud.bolts) {
+      if (!bolt.active) continue;
+      bolt.age += dt;
+      if (bolt.age >= bolt.life) {
+        bolt.active = false;
+        bolt.core.visible = false;
+        bolt.glow.visible = false;
+        bolt.core.material.opacity = 0;
+        bolt.glow.material.opacity = 0;
+        bolt.coreGeo.setDrawRange(0, 0);
+        bolt.glowGeo.setDrawRange(0, 0);
+        continue;
+      }
+      active++;
+      const phase = (bolt.age / bolt.life) * bolt.strobes;
+      const idx = Math.floor(phase);
+      if (idx !== bolt.strobeIdx) {
+        bolt.strobeIdx = idx;
+        this._regenerateNebulaBolt(group, bolt);
+      }
+      this._buildNebulaBoltRibbons(group, bolt);
+      const s = phase - idx;
+      const k = bolt.intensity * Math.pow(1 - s, 1.5) * (0.75 + 0.25 * ud.boltRng());
+      bolt.core.material.opacity = Math.min(1, k);
+      bolt.glow.material.opacity = Math.min(1, k * 0.35);
+    }
+    return active;
+  }
+
+  _disposeNebulaPulse(p) {
+    this.scene?.remove(p.mesh);
+    p.mesh.material?.dispose();
+  }
+
+  _spawnNebulaPulse(group, radius) {
+    if (!this.nebulaPulses) this.nebulaPulses = [];
+    if (!this._nebulaPulseGeo) this._nebulaPulseGeo = new THREE.SphereGeometry(1, 32, 16);
+    if (this.nebulaPulses.length >= 6) this._disposeNebulaPulse(this.nebulaPulses.shift());
+    const mesh = new THREE.Mesh(
+      this._nebulaPulseGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    mesh.position.copy(group.position);
+    mesh.scale.setScalar(radius * 0.3);
+    this.scene.add(mesh);
+    this.nebulaPulses.push({ mesh, age: 0, life: 0.9, radius });
+    group.userData.forceFlash = 0.25;
+    group.userData.flare = 1;
+    group.userData.sinceSurge = 0;
+    for (let i = 0; i < 20; i++) this._spawnNebulaBolt(group, 'long');
+  }
+
+  /**
+   * Syncs 3D Ion Storm Nebulae: layered cloud puffs, filaments, storm-cell flashes, and surge pulses.
    */
   syncNebulae3D(nebulae = [], dt = 0.016) {
     if (!nebulae) return;
+    if (!this._nebulaSurgeSeen) this._nebulaSurgeSeen = new Map();
+    const t = this.animTime;
 
     for (let n = 0; n < nebulae.length; n++) {
       const neb = nebulae[n];
       const id = neb.id || `neb_${n}`;
+      const radius = neb.radius || 500;
+      const key = `${id}:${radius}`;
       let group = this.nebulaMeshes.get(id);
 
+      if (group && group.userData.key !== key) {
+        this._disposeNebulaGroup(group);
+        group = null;
+      }
       if (!group) {
-        group = new THREE.Group();
-        const radius = neb.radius || 500;
-
-        // Multi-layered cloud spheres at varying Z depths
-        const nebulaTex = getNebulaCloudSkinBitmap();
-        const zDepths = [-radius * 0.15, 0, radius * 0.15];
-        for (const z of zDepths) {
-          const sphere = new THREE.Mesh(
-            new THREE.SphereGeometry(radius * 0.65, 16, 16),
-            new THREE.MeshBasicMaterial({
-              color: 0x38bdf8,
-              map: nebulaTex,
-              transparent: true,
-              opacity: 0.08,
-              side: THREE.DoubleSide,
-            })
-          );
-          sphere.position.set((Math.random() - 0.5) * radius * 0.3, (Math.random() - 0.5) * radius * 0.3, z);
-          group.add(sphere);
-        }
-
-        // Internal 3D jagged lightning bolt lines
-        const boltPoints = [
-          new THREE.Vector3(-radius * 0.2, 0, 0),
-          new THREE.Vector3(-radius * 0.05, radius * 0.1, 10),
-          new THREE.Vector3(radius * 0.08, -radius * 0.08, -10),
-          new THREE.Vector3(radius * 0.25, 0, 5),
-        ];
-        const boltGeo = new THREE.BufferGeometry().setFromPoints(boltPoints);
-        const boltMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8 });
-        const bolt = new THREE.Line(boltGeo, boltMat);
-        group.add(bolt);
-        group.userData.bolt = bolt;
-
+        group = this._buildNebulaGroup({ ...neb, id }, key);
         this.nebulaMeshes.set(id, group);
         this.scene.add(group);
       }
 
       group.position.set(neb.pos?.x ?? neb.x ?? 0, -(neb.pos?.y ?? neb.y ?? 0), neb.pos?.z ?? neb.z ?? 0);
-      if (group.userData.bolt) {
-        group.userData.bolt.visible = Math.sin(this.animTime * 5 + n) > 0.3;
+
+      // Surge pulse (state-driven)
+      const count = neb.surgeCount;
+      if (typeof count === 'number') {
+        const seen = this._nebulaSurgeSeen.get(id);
+        if (seen !== undefined && count > seen) this._spawnNebulaPulse(group, radius);
+        this._nebulaSurgeSeen.set(id, count);
       }
+
+      const ud = group.userData;
+      const warn = getNebulaSurgeWarning(neb);
+      ud.forceFlash = Math.max(0, ud.forceFlash - dt);
+      ud.flare = Math.max(0, ud.flare - dt / 0.6);
+      const boost = 1 + 0.6 * warn + 1.2 * ud.flare;
+      ud.sinceSurge += dt;
+      ud.boltAcc += getNebulaBoltRate(warn, ud.sinceSurge) * dt;
+      while (ud.boltAcc >= 1) {
+        ud.boltAcc -= 1;
+        if (!this._spawnNebulaBolt(group, ud.sinceSurge < 1.8 || ud.boltRng() < 0.15 ? 'long' : 'short')) { ud.boltAcc = 0; break; }
+      }
+      const activeBolts = this._updateNebulaBolts(group, dt);
+      const lit = Math.min(1, activeBolts / 8);
+      const forced = ud.forceFlash > 0;
+
+      ud.swirlAge = (ud.swirlAge || 0) + dt;
+      const swirlOffset = ud.swirlAge * (ud.swirlRate || 0);
+      const cellFlash = ud.cells.map((c, i) => {
+        c.kick = Math.max(0, c.kick - dt / 0.15);
+        return forced ? 1 : Math.max(computeNebulaCellFlash(i, t, warn), c.kick);
+      });
+      for (const p of ud.puffs) {
+        p.sprite.material.rotation = p.baseRotation + swirlOffset + Math.sin(ud.swirlAge * p.wobbleSpeed) * p.wobbleAmp * p.wobbleDir;
+        p.lit = Math.max(0, p.lit - dt / 0.18);
+        const f = Math.min(1, Math.max(cellFlash[p.cell], p.lit));
+        p.sprite.material.opacity = Math.min(0.7, p.baseOpacity * boost * (1 + f) + (p.isCore ? 0.08 * lit : 0));
+        p.sprite.material.color.copy(p.baseColor)
+          .lerp(NEBULA_WHITE_CYAN, Math.min(1, 0.35 * warn + 0.4 * ud.flare + 0.85 * f));
+      }
+    }
+
+    // Advance surge pulse shells
+    if (this.nebulaPulses && this.nebulaPulses.length) {
+      for (const p of this.nebulaPulses) {
+        p.age += dt;
+        const f = Math.min(1, p.age / p.life);
+        const ease = 1 - (1 - f) * (1 - f);
+        p.mesh.scale.setScalar(p.radius * (0.3 + 0.9 * ease));
+        p.mesh.material.opacity = 0.9 * (1 - ease);
+      }
+      this.nebulaPulses = this.nebulaPulses.filter((p) => {
+        if (p.age >= p.life) { this._disposeNebulaPulse(p); return false; }
+        return true;
+      });
     }
   }
 
   /**
-   * Syncs 3D Debris Chunks & Spiked Tether Mines with 1Hz red beacon, magnetic tether beam, and stale chunk pruning.
+   * Syncs 3D Debris Chunks with stale chunk pruning.
    */
   syncDebrisAndMines3D(sector = {}, ships = {}, dt = 0.016) {
     // Handle either sector object or direct debrisChunks array
-    const chunks = Array.isArray(sector) ? sector : (sector.debrisChunks || []);
-    const mines = Array.isArray(ships) ? ships : (sector.tetherMines || []);
-    const shipsObj = (ships && !Array.isArray(ships)) ? ships : {};
+    // debrisChunks holds only field chunks; dynamic chunks (incl. rock bits) are in dynamicDebrisChunks.
+    const chunks = Array.isArray(sector)
+      ? sector
+      : [...(sector.debrisChunks || []), ...(sector.dynamicDebrisChunks || [])];
 
     // 1. Debris Chunks
     const activeChunkIds = new Set();
@@ -2927,6 +5073,20 @@ export class SpaceRenderer {
       const id = chunk.id || (chunk.pos ? `chunk_${chunk.pos.x}_${chunk.pos.y}` : `chunk_${c}`);
       activeChunkIds.add(id);
       let mesh = this.debrisMeshes.get(id);
+
+      if (chunk.kind === 'rock') {
+        if (!mesh) {
+          mesh = this.buildRockBitMesh(id, chunk.radius || 10);
+          this.debrisMeshes.set(id, mesh);
+          this.scene.add(mesh);
+        }
+        mesh.position.set(chunk.pos?.x ?? chunk.x ?? 0, -(chunk.pos?.y ?? chunk.y ?? 0), chunk.pos?.z ?? chunk.z ?? 0);
+        mesh.rotation.x += dt * 0.5;
+        mesh.rotation.y += dt * 0.3;
+        if (typeof chunk.omega === 'number') mesh.rotation.z += dt * chunk.omega;
+        this._applyRockBitTtlFade(mesh, chunk.ttl);
+        continue;
+      }
 
       if (!mesh) {
         const cr = chunk.radius || 10;
@@ -2989,137 +5149,79 @@ export class SpaceRenderer {
       if (!activeChunkIds.has(id)) {
         this.scene.remove(mesh);
         this.debrisMeshes.delete(id);
+        if (mesh.userData?.rock) {
+          mesh.geometry?.dispose();
+          mesh.material?.dispose();
+        }
       }
     }
+  }
 
-    // 2. Concealed Magnetic Spiked Tether Mines
-    for (let m = 0; m < mines.length; m++) {
-      const mine = mines[m];
-      const id = mine.id || `mine_${m}`;
-      let group = this.mineMeshes.get(id);
-
-      if (!group) {
-        group = new THREE.Group();
-        const r = mine.radius || 18;
-        const mineSkin = getMineSkinBitmaps();
-        const nozzleSkin = getNozzleSkinBitmaps();
-
-        // 1. Faceted Dodecahedron core (r * 0.85)
-        const coreGeo = new THREE.DodecahedronGeometry(r * 0.85, 0);
-        applySphericalUVs(coreGeo);
-        const coreMat = new THREE.MeshStandardMaterial({
-          color: 0xd8e2ee,
-          map: mineSkin.map,
-          bumpMap: mineSkin.bumpMap,
-          bumpScale: 0.9,
-          roughnessMap: mineSkin.roughnessMap,
-          roughness: 0.55,
-          metalness: 0.8,
-          flatShading: false,
-        });
-        const body = new THREE.Mesh(coreGeo, coreMat);
-        group.add(body);
-
-        // 2. Equatorial magnetic clamp belt ring (TorusGeometry)
-        const beltGeo = new THREE.TorusGeometry(r * 0.9, r * 0.09, 8, 24);
-        const beltMat = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          map: nozzleSkin.map,
-          bumpMap: nozzleSkin.bumpMap,
-          bumpScale: 0.6,
-          roughnessMap: nozzleSkin.roughnessMap,
-          roughness: 0.45,
-          metalness: 0.82,
-        });
-        const beltMesh = new THREE.Mesh(beltGeo, beltMat);
-        group.add(beltMesh);
-
-        // 3. 8 omni-directional spikes (ConeGeometry) pointing outward in 3D across equatorial & angled planes
-        const spikeMat = new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          map: mineSkin.map,
-          bumpMap: mineSkin.bumpMap,
-          bumpScale: 0.7,
-          roughnessMap: mineSkin.roughnessMap,
-          roughness: 0.5,
-          metalness: 0.75,
-        });
-        const spikeDirs = [
-          // 4 equatorial
-          new THREE.Vector3(1, 0, 0),
-          new THREE.Vector3(-1, 0, 0),
-          new THREE.Vector3(0, 1, 0),
-          new THREE.Vector3(0, -1, 0),
-          // 4 angled in 3D across octants
-          new THREE.Vector3(0.577, 0.577, 0.577).normalize(),
-          new THREE.Vector3(-0.577, -0.577, 0.577).normalize(),
-          new THREE.Vector3(0.577, -0.577, -0.577).normalize(),
-          new THREE.Vector3(-0.577, 0.577, -0.577).normalize(),
-        ];
-        const upVec = new THREE.Vector3(0, 1, 0);
-        for (const dir of spikeDirs) {
-          const spikeGeo = new THREE.ConeGeometry(3, 8, 8);
-          const spike = new THREE.Mesh(spikeGeo, spikeMat);
-          spike.quaternion.setFromUnitVectors(upVec, dir);
-          spike.position.copy(dir.clone().multiplyScalar(r * 0.85 + 4));
-          group.add(spike);
-        }
-
-        // 4. 1Hz Blinking Red Beacon + Outer translucent warning shell
-        const beacon = new THREE.Mesh(
-          new THREE.SphereGeometry(4, 8, 8),
-          new THREE.MeshBasicMaterial({ color: 0xef4444 })
-        );
-        group.add(beacon);
-        group.userData.beacon = beacon;
-
-        const warningShell = new THREE.Mesh(
-          new THREE.SphereGeometry(6, 12, 12),
-          new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.35 })
-        );
-        group.add(warningShell);
-        group.userData.warningShell = warningShell;
-
-        // Tether Beam Line
-        const tetherGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-        const tetherLine = new THREE.Line(tetherGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.8 }));
-        tetherLine.visible = false;
-        group.add(tetherLine);
-        group.userData.tetherLine = tetherLine;
-
-        this.mineMeshes.set(id, group);
-        this.scene.add(group);
+  /**
+   * Builds a small rock bit: a dodecahedron with seeded per-vertex displacement (coincident
+   * vertices share one scale) skinned with a cached asteroid bitmap.
+   * @param {string|number} id debris chunk id
+   * @param {number} radius
+   * @returns {THREE.Mesh}
+   */
+  buildRockBitMesh(id, radius) {
+    const seed = hashStr(String(id));
+    const rng = createPrng(seed);
+    const geo = new THREE.DodecahedronGeometry(radius, 0);
+    const scaleByKey = new Map();
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+      let s = scaleByKey.get(key);
+      if (s === undefined) {
+        s = 0.75 + rng() * 0.45;
+        scaleByKey.set(key, s);
       }
-
-      const mx = mine.pos?.x ?? mine.x ?? 0;
-      const my = -(mine.pos?.y ?? mine.y ?? 0);
-      const mz = mine.pos?.z ?? mine.z ?? 0;
-      group.position.set(mx, my, mz);
-
-      // 1Hz Blinking Red Beacon & Warning Shell
-      const blink = Math.sin(this.animTime * Math.PI * 2) > 0;
-      if (group.userData.beacon) {
-        group.userData.beacon.material.color.setHex(blink ? 0xef4444 : 0x450a0a);
-      }
-      if (group.userData.warningShell) {
-        group.userData.warningShell.material.opacity = blink ? 0.4 : 0.08;
-      }
-
-      // Magnetic Tether Beam
-      if (mine.tetheredShipId && shipsObj[mine.tetheredShipId]) {
-        const targetShip = shipsObj[mine.tetheredShipId];
-        const sx = targetShip.pos?.x || 0;
-        const sy = -(targetShip.pos?.y || 0);
-        const sz = targetShip.pos?.z || 0;
-        const tether = group.userData.tetherLine;
-        if (tether) {
-          tether.visible = true;
-          tether.geometry.setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(sx - mx, sy - my, sz - mz)]);
-        }
-      } else if (group.userData.tetherLine) {
-        group.userData.tetherLine.visible = false;
-      }
+      pos.setXYZ(i, x * s, y * s, z * s);
     }
+    applySphericalUVs(geo);
+    geo.computeVertexNormals();
+
+    const skin = getAsteroidSkinBitmaps(seed % 4);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      map: skin.map,
+      bumpMap: skin.bumpMap,
+      bumpScale: 1.3,
+      roughnessMap: skin.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.15,
+      flatShading: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.rock = true;
+    mesh.userData.id = id;
+    mesh.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+    return mesh;
+  }
+
+  /**
+   * Fades and shrinks a rock bit over its last ROCK_BIT_FADE_SEC of ttl.
+   * @param {THREE.Mesh} mesh
+   * @param {number} ttl remaining seconds (ignored when not a number)
+   */
+  _applyRockBitTtlFade(mesh, ttl) {
+    const mat = mesh.material;
+    if (typeof ttl !== 'number' || ttl > ROCK_BIT_FADE_SEC) {
+      mesh.scale.setScalar(1);
+      if (mat.transparent || mat.opacity !== 1) {
+        mat.transparent = false;
+        mat.opacity = 1;
+      }
+      return;
+    }
+    const f = Math.max(0, ttl / ROCK_BIT_FADE_SEC);
+    mesh.scale.setScalar(Math.max(0.05, f));
+    mat.transparent = true;
+    mat.opacity = f;
   }
 
   /**
@@ -3301,6 +5403,9 @@ export class SpaceRenderer {
       }
       group.add(ring);
       group.userData.ring = ring;
+      // Guide / beacon materials flickered when the derelict is below 50% HP
+      group.userData.flickerMats = [guideMat, ringLightAmberMat, ringLightCyanMat];
+      for (const m of group.userData.flickerMats) m.userData.baseColor = m.color.clone();
 
       // 80m Tractor Range Ring
       const tractorRing = new THREE.Mesh(
@@ -3318,9 +5423,43 @@ export class SpaceRenderer {
     const dz = derelict.pos?.z ?? derelict.z ?? 0;
     this.derelictMesh.position.set(dx, dy, dz);
 
+    // Destroyed: hide the whole group (hull, docking ring, guide beacons, tractor-beam ring).
+    // A reset match sends destroyed === false again, which shows it.
+    const destroyed = derelict.destroyed === true;
+    this.derelictMesh.visible = !destroyed;
+
     if (this.derelictMesh.userData.ring) {
       this.derelictMesh.userData.ring.rotation.z += dt * 0.4;
     }
+
+    const hp = Number(derelict.hp);
+    const maxHp = Number(derelict.maxHp);
+    const damaged = !destroyed && Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0 && hp / maxHp < 0.5;
+    this._updateDerelictFlicker(this.derelictMesh.userData, damaged);
+  }
+
+  /**
+   * Irregular guide-light flicker (random dropouts toggling at ~6-10 Hz) while the derelict is badly damaged.
+   * Restores the base colours as soon as it is no longer damaged.
+   */
+  _updateDerelictFlicker(ud, damaged) {
+    const mats = ud?.flickerMats;
+    if (!mats) return;
+    if (!damaged) {
+      if (ud.flickerActive) {
+        for (const m of mats) m.color.copy(m.userData.baseColor);
+        ud.flickerActive = false;
+      }
+      return;
+    }
+    ud.flickerActive = true;
+    const now = this.animTime || 0;
+    if (now >= (ud.flickerNextAt ?? 0)) {
+      ud.flickerOn = Math.random() > 0.3;
+      ud.flickerNextAt = now + 0.07 + Math.random() * 0.06;
+    }
+    const level = ud.flickerOn === false ? 0.1 : 1.0;
+    for (const m of mats) m.color.copy(m.userData.baseColor).multiplyScalar(level);
   }
 
   /**
@@ -3378,6 +5517,8 @@ export class SpaceRenderer {
         }
       }
 
+      this.handleWormholeTransition(shipKey, ship);
+
       // 1. Position & Heading in 3D: (x, -y, z), rotation.z = -ship.angle, rotation.y = -ship.pitch
       mesh.position.set(ship.pos?.x || 0, -(ship.pos?.y || 0), ship.pos?.z || 0);
       mesh.rotation.order = 'ZYX';
@@ -3412,6 +5553,26 @@ export class SpaceRenderer {
         mesh.visible = !ship.destroyed;
       }
 
+      // Wormhole spaghettification: ease-in pull toward the entry well, stretch along nose, then vanish.
+      let wormholeTint = 0;
+      const isWormholeTransit = ship.wormhole?.state === 'transit';
+      if (isWormholeTransit) {
+        const wt = Number(ship.wormhole.timer) || 0;
+        const wu = Math.max(0, Math.min(1, wt / 0.8));
+        const we = wu * wu;
+        const wp = ship.wormhole.entryWellPos || ship.wormhole.entryPos || ship.pos || {};
+        const sp = ship.pos || {};
+        mesh.position.set(
+          (sp.x || 0) + ((wp.x || 0) - (sp.x || 0)) * we,
+          -((sp.y || 0) + ((wp.y || 0) - (sp.y || 0)) * we),
+          (sp.z || 0) + ((wp.z || 0) - (sp.z || 0)) * we
+        );
+        const sy = Math.max(0.05, 1 - 0.95 * we);
+        mesh.scale.set(1 + 3 * we, sy, sy);
+        mesh.visible = wt < 0.8;
+        wormholeTint = wt < 0.8 ? Math.max(0.15, we) : 0;
+      }
+
       // 2. True 3D Barrel Roll on hullRollGroup around longitudinal X-axis
       const rollAngle = ship.rollAngle !== undefined
         ? ship.rollAngle
@@ -3427,7 +5588,15 @@ export class SpaceRenderer {
         mesh.turretGroup.rotation.z = -(turretAngle - (ship.angle || 0));
         mesh.turretGroup.rotation.y = -(turretPitch - (ship.pitch || 0));
       }
-      if (mesh.railgunGroup) {
+      // Dreadnought laser turrets: physics body-frame yaw (+ starboard) / elev (+ up) per turret.
+      // Missing data keeps the rest pose (fore turrets at the bow, aft turrets at the stern, level).
+      if (mesh.yamatoTurrets) {
+        applyYamatoTurretPoses(mesh.yamatoTurrets, ship.weapons?.turrets);
+      }
+      // The dreadnought's main gun is FIXED to the hull, so its railgunGroup never rotates.
+      if (mesh.railgunGroup && mesh.userData.fixedMainGun) {
+        mesh.railgunGroup.rotation.set(0, 0, 0);
+      } else if (mesh.railgunGroup) {
         const railgunAngle = ship.weapons?.railgunAngle ?? ship.weapons?.turretAngle ?? ship.angle ?? 0;
         const railgunPitch = ship.weapons?.railgunPitch ?? ship.weapons?.turretPitch ?? ship.pitch ?? 0;
         mesh.railgunGroup.rotation.order = 'ZYX';
@@ -3435,17 +5604,39 @@ export class SpaceRenderer {
         mesh.railgunGroup.rotation.y = -(railgunPitch - (ship.pitch || 0));
       }
 
-      // 4. RCS Pods Plume Visibility
+      // 4. RCS Pods Plume Visibility & Subtle Cold-Gas Animation
       const thrusters = ship.thrusters || {};
       if (mesh.rcsPods) {
         for (const [podId, pod] of mesh.rcsPods.entries()) {
           const th = thrusters[podId];
-          if (th && (th.isFiring || (th.throttle && th.throttle > 0))) {
-            pod.plume.visible = true;
-            const s = 1.0 + Math.random() * 0.4;
-            pod.plume.scale.set(s, s, s);
+          const entries = pod.plumes || [{ mesh: pod.plume, coreMesh: null, dir: pod.dir }];
+          if (isRcsPlumeActive(ship, th)) {
+            const rawThrottle = th?.throttle;
+            const effThrottle = Math.max(0.18, Math.min(1.0, Number.isFinite(rawThrottle) ? rawThrottle : 1.0));
+            const lenScale = (0.45 + 0.55 * effThrottle) * (0.90 + Math.random() * 0.20);
+            const radScale = (0.72 + 0.28 * effThrottle) * (0.94 + Math.random() * 0.12);
+            const opScale = (0.45 + 0.55 * effThrottle) * (0.88 + Math.random() * 0.24);
+            for (const entry of entries) {
+              const outerMesh = entry.mesh;
+              if (!outerMesh) continue;
+              outerMesh.visible = true;
+              const [dx, dy, dz] = entry.dir || pod.dir || [0, 1, 0];
+              outerMesh.scale.set(
+                radScale + (lenScale - radScale) * Math.abs(dx),
+                radScale + (lenScale - radScale) * Math.abs(dy),
+                radScale + (lenScale - radScale) * Math.abs(dz)
+              );
+              if (outerMesh.material) {
+                outerMesh.material.opacity = (outerMesh.userData.baseOpacity ?? RCS_PLUME_OUTER_OPACITY) * opScale;
+              }
+              if (entry.coreMesh?.material) {
+                entry.coreMesh.material.opacity = (entry.coreMesh.userData.baseOpacity ?? RCS_PLUME_CORE_OPACITY) * opScale;
+              }
+            }
           } else {
-            pod.plume.visible = false;
+            for (const entry of entries) {
+              if (entry.mesh) entry.mesh.visible = false;
+            }
           }
         }
       }
@@ -3460,7 +5651,7 @@ export class SpaceRenderer {
         gimbalPivot.rotation.y = gimbalPitch;
       }
 
-      const throttle = ship.mainDrive?.throttle || (ship.mainDrive?.isFiring ? 1.0 : 0);
+      const throttle = getEffectiveMainThrottle(ship);
       if (mesh.drivePlumeGroup) {
         if (throttle > 0.01) {
           mesh.drivePlumeGroup.visible = true;
@@ -3551,14 +5742,17 @@ export class SpaceRenderer {
 
       // 9. Edge Dampening Field Amber-Gold Hull Glow & Translucent Aura
       const dampFactor = Math.max(0, Math.min(1, Number(ship.dampeningFactor ?? (ship.inDampeningField ? 1 : 0)) || 0));
-      const isDampeningActive = dampFactor > 0 && mesh.visible && !(ship.hyperspace?.state === 'jumping' && (ship.hyperspace.jumpProgress ?? 0) >= 0.4);
+      const isDampeningActive = dampFactor > 0 && mesh.visible && !isWormholeTransit && !(ship.hyperspace?.state === 'jumping' && (ship.hyperspace.jumpProgress ?? 0) >= 0.4);
       const pulse = 0.85 + 0.15 * Math.sin((this.animTime || 0) * 5.0);
 
       const glowMaterials = mesh.userData?.hullGlowMaterials || mesh.hullRollGroup?.userData?.hullGlowMaterials;
       if (glowMaterials) {
         for (const entry of glowMaterials) {
           if (entry.mat && entry.mat.emissive) {
-            if (isDampeningActive) {
+            if (wormholeTint > 0) {
+              entry.mat.emissive.setHex(0xc4b5fd);
+              entry.mat.emissiveIntensity = (entry.baseIntensity || 0) + wormholeTint * 2.2;
+            } else if (isDampeningActive) {
               entry.mat.emissive.setHex(0xf59e0b);
               entry.mat.emissiveIntensity = (entry.baseIntensity || 0) + dampFactor * 0.95 * pulse;
             } else {
@@ -3593,6 +5787,8 @@ export class SpaceRenderer {
   syncProjectiles3D(projectiles = [], dt = 0.016) {
     if (!projectiles) return;
 
+    this._photonTorpedoClock = (this._photonTorpedoClock || 0) + dt;
+
     const activeIds = new Set();
     for (let i = 0; i < projectiles.length; i++) {
       const proj = projectiles[i];
@@ -3604,6 +5800,10 @@ export class SpaceRenderer {
         this.scene.remove(mesh);
         this.projectileMeshes.delete(id);
         mesh = null;
+      } else if (mesh && proj.type === 'laser' && Boolean(mesh.userData.turretStreak) !== Boolean(proj.turretId)) {
+        this.scene.remove(mesh);
+        this.projectileMeshes.delete(id);
+        mesh = null;
       } else if (mesh && proj.type === 'torpedo' && mesh.userData.torpedoType !== proj.torpedoType) {
         this.scene.remove(mesh);
         this.projectileMeshes.delete(id);
@@ -3611,7 +5811,35 @@ export class SpaceRenderer {
       }
 
       if (!mesh) {
-        if (proj.type === 'laser') {
+        if (proj.type === 'laser' && proj.turretId) {
+          // Dreadnought turret bolt: slim triple streak, tail at the projectile (the muzzle at spawn),
+          // extending FORWARD along +X (velocity) so it never covers the turret.
+          const group = new THREE.Group();
+          const offsets = turretBarrelOffsets(proj.turretId);
+          const coreGeo = new THREE.CylinderGeometry(TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_R, TURRET_STREAK_CORE_LEN, 6);
+          coreGeo.rotateZ(Math.PI / 2);
+          coreGeo.translate(TURRET_STREAK_CORE_LEN / 2, 0, 0);
+          const glowGeo = new THREE.CylinderGeometry(TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_R, TURRET_STREAK_GLOW_LEN, 8);
+          glowGeo.rotateZ(Math.PI / 2);
+          glowGeo.translate(TURRET_STREAK_GLOW_LEN / 2, 0, 0);
+          const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+          const glowMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.55,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          for (const off of offsets) {
+            const core = new THREE.Mesh(coreGeo, coreMat);
+            core.position.y = off;
+            const glow = new THREE.Mesh(glowGeo, glowMat);
+            glow.position.y = off;
+            group.add(core, glow);
+          }
+          group.userData.turretStreak = true;
+          mesh = group;
+        } else if (proj.type === 'laser') {
           const group = new THREE.Group();
           const coreGeo = new THREE.CylinderGeometry(1.0, 1.0, 28, 8);
           coreGeo.rotateZ(Math.PI / 2);
@@ -3633,78 +5861,59 @@ export class SpaceRenderer {
           mesh = group;
         } else if (proj.type === 'railgun') {
           const group = new THREE.Group();
-          const radius = proj.radius || 6;
+          const isMainGun = proj.mainGun === true;
+          const radius = isMainGun ? 9 : (proj.radius || 6);
 
-          // High-density spherical core
+          // High-density spherical core (Wave Motion Gun slug: blue-white)
           const coreGeo = new THREE.SphereGeometry(radius, 16, 16);
-          const coreMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+          const coreMat = new THREE.MeshBasicMaterial({ color: isMainGun ? 0xeaf6ff : 0xc084fc });
           const coreMesh = new THREE.Mesh(coreGeo, coreMat);
           group.add(coreMesh);
 
           // Outer plasma halo sphere
-          const haloGeo = new THREE.SphereGeometry(radius * 1.45, 16, 16);
+          const haloGeo = new THREE.SphereGeometry(radius * (isMainGun ? 2.0 : 1.45), 16, 16);
           const haloMat = new THREE.MeshBasicMaterial({
-            color: 0x818cf8,
+            color: isMainGun ? 0x38bdf8 : 0x818cf8,
             transparent: true,
-            opacity: 0.5,
+            opacity: isMainGun ? 0.6 : 0.5,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           });
           const haloMesh = new THREE.Mesh(haloGeo, haloMat);
           group.add(haloMesh);
 
+          if (isMainGun) {
+            const outerMat = new THREE.MeshBasicMaterial({
+              color: 0x0ea5e9,
+              transparent: true,
+              opacity: 0.25,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            group.add(new THREE.Mesh(new THREE.SphereGeometry(radius * 3.4, 16, 16), outerMat));
+          }
+
           mesh = group;
         } else if (proj.type === 'torpedo') {
+          // Photon-torpedo energy ball: shared geometries/materials (never disposed per torpedo).
+          const assets = this._getPhotonTorpedoAssets();
+          const spec = assets.getSpec(proj.torpedoType);
           const group = new THREE.Group();
-          const warheadColor = proj.torpedoType === 'emp_torpedoes'
-            ? 0x38bdf8
-            : (proj.torpedoType === 'swarm_missiles' ? 0xfbbf24 : 0xf43f5e);
+          const core = new THREE.Mesh(assets.coreGeo, assets.coreMat);
+          const halo = new THREE.Mesh(assets.haloGeo, spec.haloMat);
+          const flare = new THREE.Mesh(assets.flareGeo, spec.flareMat);
+          flare.scale.set(PHOTON_FLARE_SIZE * spec.size, PHOTON_FLARE_SIZE * spec.size, 1);
+          flare.renderOrder = 997;
+          flare.frustumCulled = false;
+          const trail = new THREE.Mesh(assets.trailGeo, spec.trailMat);
+          trail.scale.set(spec.size, spec.size, spec.size);
+          group.add(core, halo, flare, trail);
 
-          const torpSkin = getTorpedoSkinBitmaps();
-          const bodyGeo = new THREE.CylinderGeometry(2.4, 2.4, 16, 8);
-          bodyGeo.rotateZ(Math.PI / 2);
-          const bodyMat = new THREE.MeshStandardMaterial({
-            color: 0xe2e8f0,
-            map: torpSkin.map,
-            bumpMap: torpSkin.bumpMap,
-            bumpScale: 0.5,
-            roughnessMap: torpSkin.roughnessMap,
-            roughness: 0.45,
-            metalness: 0.75,
-          });
-          const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
-          group.add(bodyMesh);
-
-          const noseGeo = new THREE.ConeGeometry(2.4, 6, 8);
-          noseGeo.rotateZ(-Math.PI / 2);
-          const noseMat = new THREE.MeshBasicMaterial({ color: warheadColor });
-          const noseMesh = new THREE.Mesh(noseGeo, noseMat);
-          noseMesh.position.x = 11;
-          group.add(noseMesh);
-
-          const finGeo = new THREE.BoxGeometry(4, 7, 0.4);
-          const finMat = new THREE.MeshBasicMaterial({ color: 0xd8e2ee, map: torpSkin.map });
-          const fin1 = new THREE.Mesh(finGeo, finMat);
-          fin1.position.x = -6;
-          group.add(fin1);
-          const fin2 = new THREE.Mesh(finGeo, finMat);
-          fin2.position.x = -6;
-          fin2.rotation.x = Math.PI / 2;
-          group.add(fin2);
-
-          const exhaustGeo = new THREE.ConeGeometry(1.8, 5, 8);
-          exhaustGeo.rotateZ(Math.PI / 2);
-          const exhaustMat = new THREE.MeshBasicMaterial({
-            color: warheadColor,
-            transparent: true,
-            opacity: 0.85,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          const exhaustMesh = new THREE.Mesh(exhaustGeo, exhaustMat);
-          exhaustMesh.position.x = -10.5;
-          group.add(exhaustMesh);
-
+          const idHash = hashStr(String(id));
+          group.userData.photonTorpedo = true;
+          group.userData.flare = flare;
+          group.userData.flareAngle = (idHash / 4294967296) * Math.PI * 2;
+          group.userData.pulsePhase = (((idHash >>> 7) % 1024) / 1024) * Math.PI * 2;
           group.userData.torpedoType = proj.torpedoType;
           mesh = group;
         } else {
@@ -3731,6 +5940,18 @@ export class SpaceRenderer {
       mesh.rotation.order = 'ZYX';
       mesh.rotation.z = Math.atan2(vy, vx);
       mesh.rotation.y = -Math.atan2(vz, Math.max(1e-4, vh));
+
+      if (mesh.userData.photonTorpedo) {
+        const pulse = 1 + PHOTON_PULSE_AMPLITUDE * Math.sin(this._photonTorpedoClock * PHOTON_PULSE_RATE + mesh.userData.pulsePhase);
+        mesh.scale.set(pulse, pulse, pulse);
+        const flare = mesh.userData.flare;
+        if (flare && this.camera3d) {
+          // flare world quaternion = camera quaternion * rotZ(angle); group is a direct scene child.
+          _photonScratchQ1.copy(mesh.quaternion).invert();
+          _photonScratchQ2.setFromAxisAngle(_PHOTON_AXIS_Z, mesh.userData.flareAngle);
+          flare.quaternion.copy(_photonScratchQ1).multiply(this.camera3d.quaternion).multiply(_photonScratchQ2);
+        }
+      }
     }
 
     for (const [id, mesh] of this.projectileMeshes.entries()) {
@@ -3739,83 +5960,241 @@ export class SpaceRenderer {
         this.projectileMeshes.delete(id);
       }
     }
+
+    // One uTime step per call for every shared flare material (never per torpedo).
+    if (this._photonTorpedoAssets) this._photonTorpedoAssets.advance(dt);
   }
 
   /**
-   * Triggers an authoritative 3D ship destruction explosion with core fireball,
-   * shockwave rings, dynamic point light, and 24 tumbling wreckage shards.
+   * Lazily builds the shared photon-torpedo assets: geometries once, one material set per torpedo type.
+   * These are shared by every torpedo mesh and are never disposed with a torpedo.
    */
-  triggerShipExplosion3D(shipId, pos, hullClass = 'frigate', team = 'alpha') {
+  _getPhotonTorpedoAssets() {
+    if (this._photonTorpedoAssets) return this._photonTorpedoAssets;
+    const trailGeo = new THREE.ConeGeometry(PHOTON_TRAIL_RADIUS, PHOTON_TRAIL_LENGTH, 12, 1, true);
+    trailGeo.rotateZ(Math.PI / 2); // apex +Y -> -X
+    trailGeo.translate(-PHOTON_TRAIL_LENGTH / 2, 0, 0); // base at the ball, tip at -length
+    const specs = new Map();
+    const assets = {
+      coreGeo: new THREE.SphereGeometry(2.2, 16, 12),
+      haloGeo: new THREE.SphereGeometry(5.5, 16, 12),
+      flareGeo: new THREE.PlaneGeometry(1, 1),
+      trailGeo,
+      coreMat: new THREE.MeshBasicMaterial({ color: 0xfff4e8 }),
+      specs,
+      getSpec(torpedoType) {
+        const def = PHOTON_TORPEDO_STYLES[torpedoType] || PHOTON_TORPEDO_STYLES.standard;
+        let spec = specs.get(def.key);
+        if (!spec) {
+          const additive = (opacity, extra = {}) => new THREE.MeshBasicMaterial({
+            color: def.tint,
+            transparent: true,
+            opacity,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            ...extra,
+          });
+          spec = {
+            tint: def.tint,
+            size: def.size,
+            haloMat: additive(0.55),
+            trailMat: additive(0.3, { side: THREE.DoubleSide }),
+            flareMat: createPhotonFlareMaterial(def.tint),
+          };
+          specs.set(def.key, spec);
+        }
+        return spec;
+      },
+      advance(dt) {
+        for (const spec of specs.values()) spec.flareMat.uniforms.uTime.value += dt;
+      },
+    };
+    this._photonTorpedoAssets = assets;
+    return assets;
+  }
+
+  /**
+   * Adds camera-shake trauma from an explosion beat, attenuated by distance from the 3D camera.
+   */
+  addExplosionTrauma(exp, amount) {
+    const cam = this.camera3d;
+    if (!cam || !exp || !exp.group) return;
+    const d = cam.position.distanceTo(exp.group.position);
+    const ratio = d / (1500 * exp.scale);
+    const k = 1 / (1 + ratio * ratio);
+    this.explosionShake = Math.min(1.5, (this.explosionShake || 0) + amount * k);
+  }
+
+  /**
+   * Removes an explosion from the scene and disposes its per-explosion geometries and materials.
+   * Shared cached textures (e.g. debris skin maps) are intentionally never disposed.
+   */
+  disposeExplosion3D(exp) {
+    if (!exp) return;
+    if (exp.group) {
+      this.scene.remove(exp.group);
+      const seen = new Set();
+      exp.group.traverse((obj) => {
+        const geo = obj.geometry;
+        if (geo && !seen.has(geo)) {
+          seen.add(geo);
+          geo.dispose?.();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
+        for (const m of mats) {
+          if (!seen.has(m)) {
+            seen.add(m);
+            m.dispose?.();
+          }
+        }
+      });
+    }
+  }
+
+  /**
+   * Triggers an authoritative, staged 3D ship destruction: initial blast, a chain of
+   * 9 accelerating secondary detonations, a climax at t=1.6s (core, shockwave shell,
+   * extra rings, second fragment wave) and a smoke tail. Runs on a real-time clock.
+   */
+  triggerShipExplosion3D(shipId, pos, hullClass = 'frigate', team = 'alpha', options = null) {
     if (this.explodedShips.has(shipId)) return;
     this.explodedShips.add(shipId);
 
-    const scale = hullClass === 'dreadnought' ? 1.45 : (hullClass === 'corvette' ? 0.75 : 1.0);
-    const teamColorHex = (team === 'omega') ? 0xf43f5e : 0x38bdf8;
+    // Optional { scale, color }: scale multiplies every size/radius/velocity, color tints glare, rings and fireball.
+    const optScale = Number.isFinite(options?.scale) ? options.scale : 1;
+    const tintHex = options?.color !== undefined ? options.color : null;
+    const scale = (hullClass === 'dreadnought' ? 1.6 : (hullClass === 'corvette' ? 0.75 : 1.0)) * optScale;
+    const teamColorHex = tintHex !== null ? tintHex : ((team === 'omega') ? 0xf43f5e : 0x38bdf8);
+    const CLIMAX_T = 1.6;
+
+    // Cap concurrent explosions
+    while (this.explosions3D.length >= 4) {
+      this.disposeExplosion3D(this.explosions3D.shift());
+    }
 
     const group = new THREE.Group();
     group.name = `explosion_${shipId}`;
     group.position.set(pos?.x || 0, -(pos?.y || 0), pos?.z || 0);
 
-    // 1. Blast core (white-hot -> orange glow)
-    const coreGeo = new THREE.SphereGeometry(12 * scale, 16, 16);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+    const unitSphere = new THREE.SphereGeometry(1, 14, 12);
+    const addMat = (color, opacity) => new THREE.MeshBasicMaterial({
+      color,
       transparent: true,
-      opacity: 1.0,
+      opacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    group.add(core);
+    const addSphere = (color, opacity, visible = true) => {
+      const m = new THREE.Mesh(unitSphere, addMat(color, opacity));
+      m.visible = visible;
+      group.add(m);
+      return m;
+    };
+    const randInSphere = (r) => {
+      for (let n = 0; n < 8; n++) {
+        const x = (Math.random() * 2 - 1);
+        const y = (Math.random() * 2 - 1);
+        const z = (Math.random() * 2 - 1);
+        if (x * x + y * y + z * z <= 1) return { x: x * r, y: y * r, z: z * r };
+      }
+      return { x: 0, y: 0, z: 0 };
+    };
 
-    // 2. Outer fireball (amber/orange)
-    const fireGeo = new THREE.SphereGeometry(24 * scale, 16, 16);
-    const fireMat = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const fireball = new THREE.Mesh(fireGeo, fireMat);
-    group.add(fireball);
+    // 1. Blast core and outer fireball
+    const core = addSphere(0xffffff, 1.0);
+    core.scale.setScalar(20 * scale);
+    const fireball = addSphere(0xfff4c2, 0.9);
+    fireball.scale.setScalar(40 * scale);
+
+    // 1b. Turbulent fireball puffs
+    const puffs = [];
+    for (let i = 0; i < 10; i++) {
+      const mesh = addSphere(0xffe9a8, 0.55);
+      const off = randInSphere(30 * scale);
+      mesh.position.set(off.x, off.y, off.z);
+      puffs.push({ mesh, rate: 0.7 + Math.random() * 0.6, size: (0.7 + Math.random() * 0.6) });
+    }
+
+    // 2. Flash glare (camera-facing additive sprite)
+    const glare = this._makeWormholeGlare(tintHex !== null ? tintHex : 0xffe2b0);
+    glare.visible = false;
+    group.add(glare);
 
     // 3. Dynamic PointLight
-    const light = new THREE.PointLight(0xfbbf24, 18 * scale, 900 * scale);
+    const light = new THREE.PointLight(0xfff1b8, 60 * scale, 3000 * scale);
     group.add(light);
 
-    // 4. Dual expanding shockwave rings
-    const ringGeo1 = new THREE.TorusGeometry(12 * scale, 1.5 * scale, 8, 32);
-    const ringMat1 = new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const ring1 = new THREE.Mesh(ringGeo1, ringMat1);
-    group.add(ring1);
-
-    const ringGeo2 = new THREE.TorusGeometry(14 * scale, 1.5 * scale, 8, 32);
-    const ringMat2 = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      transparent: true,
-      opacity: 0.75,
-      depthWrite: false,
-    });
-    const ring2 = new THREE.Mesh(ringGeo2, ringMat2);
+    // 4. Shockwave rings: 2 initial, 2 climax rings
+    const makeRing = (radius, tube, color, opacity, visible) => {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 8, 48), mat);
+      mesh.visible = visible;
+      group.add(mesh);
+      return mesh;
+    };
+    const ring1 = makeRing(12 * scale, 1.5 * scale, 0xfef08a, 0.85, true);
+    const ring2 = makeRing(14 * scale, 1.5 * scale, teamColorHex, 0.75, true);
     ring2.rotation.x = Math.PI / 3;
     ring2.rotation.y = Math.PI / 4;
-    group.add(ring2);
+    const ring3 = makeRing(30 * scale, 3.0 * scale, teamColorHex, 0.8, false);
+    const ring4 = makeRing(26 * scale, 2.5 * scale, 0xffffff, 0.7, false);
+    ring4.rotation.x = Math.PI / 2.4;
+    ring4.rotation.y = -Math.PI / 5;
 
-    // 5. 24 tumbling 3D wreckage shards & glowing embers
+    // 5. Climax core and spherical shockwave shell
+    const climaxCore = addSphere(0xffffff, 1.0, false);
+    const shock = addSphere(new THREE.Color(teamColorHex).lerp(new THREE.Color(0xffffff), 0.55), 0.35, false);
+    shock.material.side = THREE.DoubleSide;
+
+    // 6. Secondary detonation chain (accelerating)
+    const secondaries = [];
+    for (let i = 0; i < 9; i++) {
+      const t = 0.1 + 1.45 * (1 - Math.pow(1 - i / 9, 1.8));
+      const mesh = addSphere(0xffffff, 1.0, false);
+      const off = randInSphere(45 * scale);
+      mesh.position.set(off.x, off.y, off.z);
+      secondaries.push({ mesh, t, radius: (8 + 14 * i / 8) * scale, fired: false });
+    }
+
+    // 7. Smoke / plasma cloud (normal blending, appears after climax)
+    const smoke = [];
+    const smokeA = new THREE.Color(0x1e1b2e);
+    const smokeB = new THREE.Color(0x3b2f4a);
+    for (let i = 0; i < 6; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: smokeA.clone().lerp(smokeB, Math.random()),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(unitSphere, mat);
+      mesh.visible = false;
+      const off = randInSphere(80 * scale);
+      mesh.position.set(off.x, off.y, off.z);
+      group.add(mesh);
+      smoke.push({
+        mesh,
+        startAt: CLIMAX_T + 0.08 * i,
+        size: (180 + Math.random() * 140) * scale,
+        vx: (Math.random() - 0.5) * 20 * scale,
+        vy: (Math.random() - 0.5) * 20 * scale,
+        vz: (Math.random() - 0.5) * 20 * scale,
+      });
+    }
+
+    // 8. 48 tumbling wreckage shards, hull chunks and embers (half launch at the climax)
     const debrisSkin = getDebrisSkinBitmaps();
+    const FRAG_COUNT = 48;
     const fragments = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < FRAG_COUNT; i++) {
+      const secondWave = i >= FRAG_COUNT / 2;
+      const isHullChunk = i % 2 === 0 && i < 12;
       let fragMesh;
       const baseOpacity = 0.95;
-      if (i % 2 === 0) {
-        // Alloy plate
-        const plateGeo = new THREE.BoxGeometry(4 * scale, 2.5 * scale, 0.8 * scale);
+      const isEmber = i % 2 !== 0;
+      if (!isEmber) {
+        const dims = isHullChunk ? [12, 8, 2.5] : [4, 2.5, 0.8];
+        const plateGeo = new THREE.BoxGeometry(dims[0] * scale, dims[1] * scale, dims[2] * scale);
         const plateMat = new THREE.MeshBasicMaterial({
           color: 0xe2e8f0,
           map: debrisSkin.map,
@@ -3824,75 +6203,281 @@ export class SpaceRenderer {
         });
         fragMesh = new THREE.Mesh(plateGeo, plateMat);
       } else {
-        // Glowing spark / ember
         const sparkGeo = new THREE.OctahedronGeometry(2 * scale);
         const sparkColor = (i % 4 === 1) ? 0xfbbf24 : 0xf97316;
-        const sparkMat = new THREE.MeshBasicMaterial({
-          color: sparkColor,
-          transparent: true,
-          opacity: baseOpacity,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        fragMesh = new THREE.Mesh(sparkGeo, sparkMat);
+        fragMesh = new THREE.Mesh(sparkGeo, addMat(sparkColor, baseOpacity));
       }
 
-      const speed = (60 + Math.random() * 180) * scale;
-      const theta = (i / 24) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
+      let speed = isHullChunk ? (15 + Math.random() * 30) * scale : (60 + Math.random() * 180) * scale;
+      if (secondWave) speed *= 1.6;
+      const theta = (i / FRAG_COUNT) * Math.PI * 2 + (Math.random() - 0.5) * 0.3;
       const phi = (Math.random() - 0.5) * Math.PI;
       const vx = speed * Math.cos(phi) * Math.cos(theta);
       const vy = speed * Math.cos(phi) * Math.sin(theta);
       const vz = speed * Math.sin(phi);
-      const rx = (Math.random() - 0.5) * 6;
-      const ry = (Math.random() - 0.5) * 6;
-      const rz = (Math.random() - 0.5) * 6;
+      const spin = isHullChunk ? 1.0 : 6;
+      const rx = (Math.random() - 0.5) * spin;
+      const ry = (Math.random() - 0.5) * spin;
+      const rz = (Math.random() - 0.5) * spin;
 
+      fragMesh.visible = !secondWave;
       group.add(fragMesh);
-      fragments.push({ mesh: fragMesh, vx, vy, vz, rx, ry, rz, baseOpacity });
+      fragments.push({
+        mesh: fragMesh, vx, vy, vz, rx, ry, rz, baseOpacity,
+        launchAt: secondWave ? CLIMAX_T : 0,
+        isEmber,
+        dragBase: isHullChunk ? 0.992 : 0.96,
+      });
     }
 
     this.scene.add(group);
-    this.explosions3D.push({
+    const entry = {
       id: shipId,
       group,
       core,
       fireball,
       light,
-      rings: [ring1, ring2],
+      rings: [ring1, ring2, ring3, ring4],
       fragments,
+      puffs,
+      glare,
+      climaxCore,
+      shock,
+      secondaries,
+      smoke,
+      climaxAt: CLIMAX_T,
+      climaxFired: false,
+      lightBump: 0,
       life: 0,
-      maxLife: 3.5,
+      maxLife: 7.0,
       scale,
-    });
+      tint: tintHex !== null ? new THREE.Color(tintHex) : null,
+    };
+    this.explosions3D.push(entry);
+    this.addExplosionTrauma(entry, 0.6);
 
     // 2D fallback burst particles
     const x = pos?.x || 0;
     const y = -(pos?.y || 0);
-    for (let p = 0; p < 36; p++) {
+    for (let p = 0; p < 70; p++) {
       const angle = Math.random() * Math.PI * 2;
-      const spd = 50 + Math.random() * 200;
+      const spd = 50 + Math.random() * 260;
       this.fxParticles.push({
         x, y,
         vx: Math.cos(angle) * spd,
         vy: Math.sin(angle) * spd,
-        life: 1.2 + Math.random() * 1.5,
-        maxLife: 2.7,
+        life: 1.2 + Math.random() * 1.8,
+        maxLife: 3.0,
         color: p % 2 === 0 ? '#fbbf24' : '#f97316',
       });
     }
   }
 
   /**
+   * Advances one staged explosion by real dt (exp.life already advanced).
+   */
+  updateExplosion3D(exp, dt) {
+    const t = exp.life;
+    const sc = exp.scale;
+    const tc = t - exp.climaxAt; // time since climax (negative before)
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const smooth = (v) => { const c = clamp01(v); return c * c * (3 - 2 * c); };
+    const easeOut = (v) => 1 - Math.pow(1 - clamp01(v), 2);
+    const cool = (target, u) => {
+      const c = clamp01(u) * 3;
+      if (c < 1) target.lerpColors(EXPLOSION_COLOR_WHITE, EXPLOSION_COLOR_YELLOW, c);
+      else if (c < 2) target.lerpColors(EXPLOSION_COLOR_YELLOW, EXPLOSION_COLOR_ORANGE, c - 1);
+      else target.lerpColors(EXPLOSION_COLOR_ORANGE, EXPLOSION_COLOR_RED, c - 2);
+    };
+
+    // Climax beat
+    if (!exp.climaxFired && t >= exp.climaxAt) {
+      exp.climaxFired = true;
+      exp.lightBump += 60 * sc;
+      this.addExplosionTrauma(exp, 1.0);
+      exp.climaxCore.visible = true;
+      exp.shock.visible = true;
+      exp.rings[2].visible = true;
+      exp.rings[3].visible = true;
+      for (const s of exp.smoke) s.mesh.visible = true;
+    }
+
+    // Secondary detonations
+    for (const sec of exp.secondaries) {
+      if (!sec.fired && t >= sec.t) {
+        sec.fired = true;
+        sec.mesh.visible = true;
+        exp.lightBump += 25 * sc;
+        this.addExplosionTrauma(exp, 0.12);
+      }
+      if (sec.fired) {
+        const u = t - sec.t;
+        if (u > 0.7) {
+          sec.mesh.visible = false;
+        } else {
+          sec.mesh.scale.setScalar(Math.max(0.001, sec.radius * easeOut(u / 0.18)));
+          sec.mesh.material.opacity = u < 0.18 ? 1.0 : Math.max(0, 1.0 - (u - 0.18) / 0.5);
+          sec.mesh.material.color.lerpColors(EXPLOSION_COLOR_WHITE, EXPLOSION_COLOR_ORANGE, clamp01(u / 0.68));
+        }
+      }
+    }
+
+    // Core
+    if (exp.core) {
+      exp.core.scale.setScalar((20 + 60 * easeOut(t / 1.0)) * sc);
+      exp.core.material.opacity = Math.max(0, 1.0 - smooth((t - 0.1) / 1.4));
+      exp.core.visible = exp.core.material.opacity > 0.002;
+    }
+
+    // Fireball (cools white -> yellow -> orange -> red)
+    if (exp.fireball) {
+      const grow = 40 + 160 * easeOut(t / 3.0) + 120 * easeOut(tc / 1.2);
+      exp.fireball.scale.setScalar(grow * sc);
+      cool(exp.fireball.material.color, t / 4.5);
+      if (exp.tint) exp.fireball.material.color.lerp(exp.tint, 0.35);
+      exp.fireball.material.opacity = 0.9 * (1.0 - smooth((t - 2.0) / 2.6));
+      exp.fireball.visible = exp.fireball.material.opacity > 0.002;
+    }
+    for (const puff of exp.puffs) {
+      const age = t / puff.rate;
+      puff.mesh.scale.setScalar((18 + 80 * easeOut(age / 3.0)) * puff.size * sc);
+      cool(puff.mesh.material.color, age / 4.0);
+      if (exp.tint) puff.mesh.material.color.lerp(exp.tint, 0.35);
+      puff.mesh.material.opacity = 0.55 * (1.0 - smooth((age - 1.2) / 2.6));
+      puff.mesh.visible = puff.mesh.material.opacity > 0.002;
+    }
+
+    // Climax core and shockwave shell
+    if (exp.climaxFired) {
+      exp.climaxCore.scale.setScalar(Math.max(0.001, 160 * sc * easeOut(tc / 0.5)));
+      exp.climaxCore.material.opacity = Math.max(0, 1.0 - smooth(tc / 1.0));
+      exp.climaxCore.visible = exp.climaxCore.material.opacity > 0.002;
+
+      exp.shock.scale.setScalar(Math.max(0.001, 700 * sc * easeOut(tc / 1.6)));
+      exp.shock.material.opacity = 0.35 * Math.max(0, 1.0 - tc / 1.6);
+      exp.shock.visible = tc < 1.6;
+    }
+
+    // Rings
+    const r = exp.rings;
+    for (let i = 0; i < r.length; i++) {
+      if (i < 2) {
+        const u = t / 3.5;
+        const s = 1 + 24 * sc * easeOut(u);
+        r[i].scale.setScalar(s);
+        r[i].material.opacity = Math.max(0, (i === 0 ? 0.85 : 0.75) * (1.0 - u));
+        r[i].visible = u < 1;
+      } else if (exp.climaxFired) {
+        const u = tc / 2.4;
+        r[i].scale.setScalar(1 + 40 * sc * easeOut(u));
+        r[i].material.opacity = Math.max(0, (i === 2 ? 0.8 : 0.7) * (1.0 - u));
+        r[i].visible = u < 1;
+      }
+    }
+
+    // Glare: spike at t=0 and at the climax
+    if (exp.glare) {
+      const i1 = 2.2 * Math.pow(Math.max(0, 1 - t / 0.35), 2);
+      const i2 = tc >= 0 ? 3.0 * Math.pow(Math.max(0, 1 - tc / 0.6), 2) : 0;
+      const inten = Math.max(i1, i2);
+      exp.glare.visible = inten > 0.01;
+      if (exp.glare.visible) {
+        exp.glare.material.uniforms.uI.value = inten;
+        const size = (i2 > i1 ? 1400 : 700) * sc;
+        exp.glare.scale.set(size, size, 1);
+        if (this.camera3d) exp.glare.quaternion.copy(this.camera3d.quaternion);
+      }
+    }
+
+    // Light: flickering crescendo, climax spike, decay to zero by t=4
+    if (exp.light) {
+      exp.lightBump *= Math.exp(-8 * dt);
+      let inten;
+      if (!exp.climaxFired) {
+        inten = 60 * sc * (0.45 + 0.55 * Math.exp(-t * 2.5)) * (0.75 + 0.25 * Math.random());
+      } else {
+        inten = 120 * sc * Math.exp(-tc * 1.6) * (1 - smooth(tc / 2.4)) * (0.85 + 0.15 * Math.random());
+      }
+      inten += exp.lightBump;
+      if (t >= 4.0) inten = 0;
+      exp.light.intensity = Math.max(0, inten);
+      exp.light.color.lerpColors(EXPLOSION_LIGHT_HOT, EXPLOSION_LIGHT_COOL, clamp01(t / 4.0));
+    }
+
+    // Smoke tail
+    for (const s of exp.smoke) {
+      const age = t - s.startAt;
+      if (age < 0) continue;
+      s.mesh.position.x += s.vx * dt;
+      s.mesh.position.y += s.vy * dt;
+      s.mesh.position.z += s.vz * dt;
+      const span = Math.max(0.1, exp.maxLife - s.startAt);
+      s.mesh.scale.setScalar(Math.max(0.001, s.size * (0.3 + 0.7 * easeOut(age / 3.0))));
+      s.mesh.material.opacity = 0.35 * smooth(age / 0.6) * (1.0 - smooth(age / span));
+    }
+
+    // Fragments
+    const baseDrag = dt * 60;
+    for (const frag of exp.fragments) {
+      if (t < frag.launchAt) continue;
+      frag.mesh.visible = true;
+      const drag = Math.pow(frag.dragBase, baseDrag);
+      frag.mesh.position.x += frag.vx * dt;
+      frag.mesh.position.y += frag.vy * dt;
+      frag.mesh.position.z += frag.vz * dt;
+      frag.mesh.rotation.x += frag.rx * dt;
+      frag.mesh.rotation.y += frag.ry * dt;
+      frag.mesh.rotation.z += frag.rz * dt;
+      frag.vx *= drag;
+      frag.vy *= drag;
+      frag.vz *= drag;
+      const age = t - frag.launchAt;
+      const fadeSpan = Math.max(0.1, exp.maxLife - frag.launchAt - 1.5);
+      let op = frag.baseOpacity * (1.0 - smooth((age - 1.5) / fadeSpan));
+      if (frag.isEmber) op *= 0.6 + 0.4 * Math.random();
+      frag.mesh.material.opacity = Math.max(0, op);
+    }
+  }
+
+  /**
+   * Maps an asteroid / fragment destruction event to a dust cloud. Position and radius come from
+   * the event when present, otherwise from the matching sector record.
+   * @param {object} ev asteroid_destroyed | asteroid_fragment_destroyed
+   * @param {object|null} sector
+   */
+  spawnBreakupDustFromEvent(ev, sector = null) {
+    const isFragment = ev.type === 'asteroid_fragment_destroyed';
+    const id = isFragment ? (ev.fragmentId ?? ev.id) : (ev.asteroidId ?? ev.id);
+    const list = (isFragment ? sector?.asteroidFragments : sector?.asteroids) || [];
+    const rec = id !== undefined ? list.find(r => r && r.id === id) : null;
+    const pos = ev.pos ?? rec?.pos ?? { x: 0, y: 0, z: 0 };
+    const radius = ev.radius ?? rec?.radius ?? (isFragment ? 20 : 100);
+    const idPart = id !== undefined ? id : `${Math.round(pos.x ?? 0)}_${Math.round(pos.y ?? 0)}_${Math.round(pos.z ?? 0)}`;
+    this.spawnDustCloud3D(`${ev.type}:${idPart}`, pos, radius, isFragment ? 2 : 1);
+  }
+
+  /**
    * Syncs 3D Dynamic Particle FX from instantaneous combat events and advances
    * all active explosions and debris in 3D scene.
    */
-  syncParticles3D(events = [], dt = 0.016, slowMoActive = false) {
+  syncParticles3D(events = [], dt = 0.016, slowMoActive = false, sector = null) {
     const effDt = slowMoActive ? dt * 0.55 : dt;
 
     // 1. Process new combat events
     if (events && events.length > 0) {
       for (const ev of events) {
         if (!ev) continue;
+
+        if (ev.type === 'debris_wormhole_enter' || ev.type === 'debris_wormhole_exit') {
+          this.spawnDebrisWormholeFlash(ev);
+          continue;
+        }
+
+        // Dreadnought laser volley: muzzle flash at each turret barrel tip (no-op for other hulls)
+        if (ev.type === 'laser_fired') {
+          this.spawnTurretMuzzleFlashes(ev);
+          continue;
+        }
 
         if (ev.type === 'killing_blow') {
           const victimId = ev.victimId || ev.shipId || 'unknown';
@@ -3901,17 +6486,30 @@ export class SpaceRenderer {
           continue;
         }
 
+        if (ev.type === 'derelict_destroyed') {
+          // Keyed per derelict (never a ship id); explodedShips dedupes re-processed events.
+          const derelictKey = `derelict:${ev.derelictId ?? 'munitions'}`;
+          this.triggerShipExplosion3D(derelictKey, ev.pos, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
+          continue;
+        }
+
+        if (ev.type === 'asteroid_destroyed' || ev.type === 'asteroid_fragment_destroyed') {
+          this.spawnBreakupDustFromEvent(ev, sector);
+        }
+
         const hitEventTypes = [
           'torpedo_hit',
           'railgun_hit',
           'laser_hit',
           'asteroid_hit',
           'asteroid_destroyed',
+          'derelict_hit',
           'flak_burst',
-          'tether_mine_detonated',
-          'mine_detonation',
           'collision',
         ];
+
+        // Dreadnought flak: mount flashes and sparks are added on top of the generic burst below
+        const flakMountOrigins = ev.type === 'flak_burst' ? this.spawnFlakMountMuzzleFlashes(ev) : [];
 
         if (hitEventTypes.includes(ev.type)) {
           let count = 8;
@@ -3959,20 +6557,21 @@ export class SpaceRenderer {
             particleType = 'chunk';
             minLife = 0.6;
             maxLife = 1.2;
-          } else if (ev.type === 'flak_burst') {
-            count = 10;
-            colors = [0xf43f5e, 0xfbbf24];
-            minSpd = 80;
+          } else if (ev.type === 'derelict_hit') {
+            count = 8;
+            colors = [0xfbbf24, 0xf59e0b];
+            minSpd = 70;
             maxSpd = 200;
             minLife = 0.4;
-            maxLife = 0.8;
-          } else if (ev.type === 'tether_mine_detonated' || ev.type === 'mine_detonation') {
+            maxLife = 0.9;
+          } else if (ev.type === 'flak_burst') {
+            const effScale = Math.max(0.35, Math.min(1.4, ev.effectiveness ?? 1));
             count = 10;
-            colors = [0x06b6d4, 0xfbbf24, 0x38bdf8];
-            minSpd = 90;
-            maxSpd = 240;
-            minLife = 0.5;
-            maxLife = 1.0;
+            colors = [0xf43f5e, 0xfbbf24];
+            minSpd = 80 * effScale;
+            maxSpd = 200 * effScale;
+            minLife = 0.4;
+            maxLife = 0.8;
           } else if (ev.type === 'collision') {
             count = 8;
             colors = [0xfef08a, 0xf97316];
@@ -4048,61 +6647,34 @@ export class SpaceRenderer {
               color: '#fbbf24',
             });
           }
+
+          this.spawnFlakMountSparks(flakMountOrigins);
         }
       }
     }
 
     // 2. Advance active 3D explosions
+    // Explosions run on the real-time clock (dt), independent of slow-motion dilation.
+    this.explosionShake = (this.explosionShake || 0) * Math.exp(-2.5 * dt);
+    if (this.explosionShake < 0.001) this.explosionShake = 0;
     const activeExplosions = [];
     for (const exp of this.explosions3D) {
-      exp.life += effDt;
+      exp.life += dt;
       if (exp.life >= exp.maxLife) {
-        if (exp.group) this.scene.remove(exp.group);
+        this.disposeExplosion3D(exp);
         continue;
       }
-      const progress = exp.life / exp.maxLife;
-      if (exp.core) {
-        const s = 1 + progress * 5 * exp.scale;
-        exp.core.scale.set(s, s, s);
-        if (exp.core.material) exp.core.material.opacity = Math.max(0, 1.0 - progress * 2.5);
-      }
-      if (exp.fireball) {
-        const s = 1 + progress * 8 * exp.scale;
-        exp.fireball.scale.set(s, s, s);
-        if (exp.fireball.material) exp.fireball.material.opacity = Math.max(0, 0.9 * (1.0 - progress));
-      }
-      if (exp.light) {
-        exp.light.intensity = Math.max(0, (18 * exp.scale) * (1.0 - progress));
-      }
-      if (exp.rings) {
-        for (const ring of exp.rings) {
-          const s = 1 + progress * 20 * exp.scale;
-          ring.scale.set(s, s, s);
-          if (ring.material) ring.material.opacity = Math.max(0, 0.85 * (1.0 - progress * 1.2));
-        }
-      }
-      if (exp.fragments) {
-        const drag = Math.pow(0.96, effDt * 60);
-        for (const frag of exp.fragments) {
-          frag.mesh.position.x += frag.vx * effDt;
-          frag.mesh.position.y += frag.vy * effDt;
-          frag.mesh.position.z += frag.vz * effDt;
-          frag.mesh.rotation.x += frag.rx * effDt;
-          frag.mesh.rotation.y += frag.ry * effDt;
-          frag.mesh.rotation.z += frag.rz * effDt;
-          frag.vx *= drag;
-          frag.vy *= drag;
-          frag.vz *= drag;
-          if (frag.mesh.material && frag.mesh.material.transparent) {
-            frag.mesh.material.opacity = Math.max(0, frag.baseOpacity * (1.0 - progress));
-          }
-        }
-      }
+      this.updateExplosion3D(exp, dt);
       activeExplosions.push(exp);
     }
     this.explosions3D = activeExplosions;
 
-    // 3. Advance active 3D particles
+    // 3. Advance pooled debris wormhole flashes (real dt, not slow-mo)
+    this._updateDebrisWormholeFlashes(dt);
+    // 3b. Advance pooled dreadnought muzzle flashes (real dt)
+    this._updateMuzzleFlashes(dt);
+
+    // 4. Advance active 3D particles
     const activeParticles = [];
     for (const p of this.particles3D) {
       p.life += effDt;
@@ -4123,6 +6695,33 @@ export class SpaceRenderer {
       activeParticles.push(p);
     }
     this.particles3D = activeParticles;
+  }
+
+  /**
+   * Wave Motion Gun FX (dreadnought main gun charge, beam and impact). Created lazily the first time a
+   * snapshot needs them; advanced on real dt. See public/js/wave-motion-fx.js.
+   */
+  syncWaveMotionFx3D(snapshot, dt, myTeam, cameraMode) {
+    if (!this.waveMotionFx) {
+      // Create as soon as a main-gun ship exists (not on the first charge), so the fixed
+      // light pool is added at match start and never changes the light count mid-combat.
+      const hasMainGunShip = Object.values(snapshot?.ships || {}).some((s) => WaveMotionFx.isMainGunShip(s));
+      if (!this.scene || !(hasMainGunShip || WaveMotionFx.snapshotNeedsFx(snapshot))) return;
+      this.waveMotionFx = new WaveMotionFx({
+        scene: this.scene,
+        shipMeshes: this.shipMeshes,
+        getCamera: () => this.camera3d,
+        makeGlare: (tint) => this._makeWormholeGlare(tint),
+        addTrauma: (amount, pos) => {
+          const cam = this.camera3d;
+          const d = cam && pos ? cam.position.distanceTo(pos) : 0;
+          const ratio = d / 2500;
+          const k = 1 / (1 + ratio * ratio);
+          this.explosionShake = Math.min(1.5, (this.explosionShake || 0) + amount * k);
+        },
+      });
+    }
+    this.waveMotionFx.update(snapshot, dt, { myTeam, cameraMode });
   }
 
   /**
@@ -4190,6 +6789,12 @@ export class SpaceRenderer {
 
     this.syncWarpFlashes3D(dt);
     this.updateWarpStreaks3D(myShip, cameraMode, dt);
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setViewMode(cameraMode === 'spectator' ? 'spectator' : 'horizon');
+      this.cosmicBackdrop.update(snapshot.slowMoActive ? dt * 0.25 : dt);
+    }
+    this.updateWormholeOverlay(myShip, cameraMode, dt);
+    this.syncWormholeFx3D(dt, Boolean(snapshot.slowMoActive));
 
     // External View < 4.0s Reboot Blackout check
     if (this.isExternalBlackoutActive(myShip, cameraMode)) {
@@ -4208,18 +6813,44 @@ export class SpaceRenderer {
     }
 
     this.syncArena3D(sector.arenaRadius || 5250);
-    this.syncAsteroids3D(sector.asteroids, dt);
+    this.syncAsteroids3D(sector.asteroids, dt, sector.time);
+    this.syncAsteroidFragments3D(sector.asteroidFragments || []);
     this.syncGravityWells3D(sector.gravityWells, dt);
     this.syncNebulae3D(sector.ionNebulae, dt);
     this.syncDebrisAndMines3D(sector, snapshot.ships, dt);
     this.syncDerelict3D(sector.munitionsDerelict, snapshot.ships, dt);
     this.syncShips3D(snapshot.ships, options, dt);
+    this.updateWormholeVortices3D(snapshot.ships, dt);
     this.syncProjectiles3D(snapshot.projectiles, dt);
-    this.syncParticles3D(snapshot.events, dt, Boolean(snapshot.slowMoActive));
+    this.syncParticles3D(snapshot.events, dt, Boolean(snapshot.slowMoActive), sector);
+    this.syncWaveMotionFx3D(snapshot, dt, myTeam, cameraMode);
+    this.updateDustClouds3D(dt);
 
     // 2. WebGL Mode: Real high-performance 3D rendering
     if (this.webglRenderer) {
-      this.webglRenderer.render(this.scene, this.camera3d);
+      // Explosion camera shake: jitter applied only around the render call, then restored exactly
+      const shakeAmt = Math.min(1.5, this.explosionShake || 0);
+      const cam = this.camera3d;
+      if (shakeAmt > 0.005 && cam && cameraMode !== 'bsg_replay') {
+        const savedPos = cam.position.clone();
+        const savedQuat = cam.quaternion.clone();
+        const mag = shakeAmt * shakeAmt * 14;
+        const tm = performance.now() * 0.001;
+        cam.position.x += mag * (Math.sin(tm * 47.3) + 0.6 * Math.sin(tm * 91.7 + 1.3));
+        cam.position.y += mag * (Math.sin(tm * 53.1 + 2.1) + 0.6 * Math.sin(tm * 83.9));
+        cam.position.z += mag * (Math.sin(tm * 61.7 + 4.2) + 0.6 * Math.sin(tm * 97.3 + 0.7));
+        cam.rotateZ(shakeAmt * shakeAmt * 0.02 * Math.sin(tm * 39.3 + 0.5));
+        try {
+          this.renderSceneWithBackdrop3D(cam);
+        } finally {
+          cam.position.copy(savedPos);
+          cam.quaternion.copy(savedQuat);
+          cam.updateMatrixWorld?.(true);
+        }
+      } else {
+        this.renderSceneWithBackdrop3D(this.camera3d);
+      }
+      this.renderWormholeOverlay();
       if (options.pipSlots && myShip) {
         this.renderMultiAnglePips3D(options.pipSlots, myShip);
       }
@@ -4258,6 +6889,12 @@ export class SpaceRenderer {
     // 1. Clear Deep Space Background
     ctx.fillStyle = '#070b14';
     ctx.fillRect(0, 0, width, height);
+
+    // 1b. Cosmic Phenomenon Backdrop (black hole tearing a planet apart)
+    const isJumping2D = cameraMode !== 'spectator' && myShip?.hyperspace?.state === 'jumping';
+    if (!isJumping2D) {
+      this.drawCosmicBackdrop2D(ctx, width, height, cameraPos);
+    }
 
     // 2. Parallax Distant Nebulae & Twinkling Stars
     this.drawParallaxStars(ctx, width, height, cameraPos, zoom);
@@ -4336,22 +6973,25 @@ export class SpaceRenderer {
       }
     }
 
-    // 8. Debris Fields & Chunks
-    this.drawDebrisFieldsAndChunks(ctx, sector);
-
-    // 9. Concealed Tether Mines
-    if (sector.tetherMines) {
-      for (const mine of sector.tetherMines) {
-        this.drawTetherMine(ctx, mine, snapshot.ships);
+    // 7b. Medium asteroid breakup fragments (skip destroyed)
+    if (sector.asteroidFragments) {
+      for (const frag of sector.asteroidFragments) {
+        if (!frag || frag.destroyed) continue;
+        this.drawAsteroidFragment(ctx, frag);
       }
     }
 
-    // 10. Munitions Derelict
+    // 8. Debris Fields & Chunks
+    this.drawDebrisFieldsAndChunks(ctx, sector);
+
+    // 9. Munitions Derelict
     if (sector.munitionsDerelict) {
-      this.drawMunitionsDerelict(ctx, sector.munitionsDerelict, snapshot.ships);
+      if (!sector.munitionsDerelict.destroyed) {
+        this.drawMunitionsDerelict(ctx, sector.munitionsDerelict, snapshot.ships);
+      }
     }
 
-    // 11. Ballistic Projectiles
+    // 10. Ballistic Projectiles
     if (snapshot.projectiles) {
       for (const proj of snapshot.projectiles) {
         this.drawProjectile(ctx, proj);
@@ -4383,15 +7023,152 @@ export class SpaceRenderer {
       }
     }
 
+    // 13b. Wormhole entry/exit flash rings
+    this.drawWormholeFx2D(ctx);
+
     ctx.restore();
 
     // 15. Screen-Space Overlays (Slow-Mo Kill Cam Chromatic Edge only — Zero Solar Flare)
     this.drawScreenSpaceHazardOverlays(ctx, width, height, snapshot.slowMoActive);
+    this.drawWormholeOverlay2D(ctx, width, height);
   }
 
   // ==========================================================================
   // PARALLAX BACKGROUND & SPACE DUST
   // ==========================================================================
+
+  // ==========================================================================
+  // DEEP SPACE BACKGROUND & COSMIC PHENOMENON (FALLBACK 2D)
+  // ==========================================================================
+
+  /**
+   * 2D fallback rendering of the black hole tearing a planet apart.
+   * Uses only mock-safe 2D canvas primitives (no ctx.ellipse).
+   */
+  drawCosmicBackdrop2D(ctx, width, height, cameraPos = { x: 0, y: 0 }) {
+    const pxOff = -(cameraPos?.x || 0) * 0.045;
+    const pyOff = -(cameraPos?.y || 0) * 0.045;
+    const scale = Math.min(width, height) / 720;
+    const bhX = width * 0.34 + pxOff;
+    const bhY = height * 0.44 + pyOff;
+    const bhR = 38 * scale;
+    const plR = 16 * scale;
+    const diskTilt = -0.17;
+    const plDist = bhR * 6.30;
+    const cosTilt = Math.cos(diskTilt);
+    const sinTilt = Math.sin(diskTilt);
+    const plX = bhX + cosTilt * plDist;
+    const plY = bhY + sinTilt * plDist;
+
+    ctx.save();
+
+    // Subtle deep-space backdrop glow
+    const bgGlow = ctx.createRadialGradient(bhX, bhY, bhR * 0.5, bhX, bhY, 320 * scale);
+    bgGlow.addColorStop(0, 'rgba(255, 130, 42, 0.16)');
+    bgGlow.addColorStop(0.45, 'rgba(88, 42, 130, 0.09)');
+    bgGlow.addColorStop(1, 'rgba(7, 11, 20, 0)');
+    ctx.fillStyle = bgGlow;
+    ctx.beginPath();
+    ctx.arc(bhX, bhY, 320 * scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle gravitationally lensed upper arch behind event horizon
+    ctx.save();
+    ctx.translate(bhX, bhY);
+    ctx.rotate(diskTilt);
+    ctx.scale(1, 0.88);
+    const lensArchGrad = ctx.createRadialGradient(0, 0, bhR * 1.02, 0, 0, bhR * 2.15);
+    lensArchGrad.addColorStop(0, 'rgba(255, 232, 185, 0.48)');
+    lensArchGrad.addColorStop(0.45, 'rgba(255, 132, 36, 0.28)');
+    lensArchGrad.addColorStop(1, 'rgba(180, 42, 10, 0)');
+    ctx.fillStyle = lensArchGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, bhR * 2.15, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Back half of tilted accretion disk (scaled circle instead of ctx.ellipse)
+    ctx.save();
+    ctx.translate(bhX, bhY);
+    ctx.rotate(diskTilt);
+    ctx.scale(1, 0.30);
+    const diskGrad = ctx.createRadialGradient(0, 0, bhR * 1.15, 0, 0, bhR * 4.3);
+    diskGrad.addColorStop(0, 'rgba(255, 244, 212, 0.78)');
+    diskGrad.addColorStop(0.35, 'rgba(255, 132, 34, 0.54)');
+    diskGrad.addColorStop(0.75, 'rgba(170, 34, 10, 0.24)');
+    diskGrad.addColorStop(1, 'rgba(110, 18, 5, 0)');
+    ctx.fillStyle = diskGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, bhR * 4.3, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Coplanar tidal plasma stream curving from planet limb into front-right of accretion disk
+    const startX = plX - cosTilt * plR * 0.92;
+    const startY = plY - sinTilt * plR * 0.92;
+    const endX = bhX + cosTilt * bhR * 1.35 - sinTilt * bhR * 0.36;
+    const endY = bhY + sinTilt * bhR * 1.35 + cosTilt * bhR * 0.36;
+    const streamGrad = ctx.createLinearGradient(startX, startY, endX, endY);
+    streamGrad.addColorStop(0, 'rgba(210, 68, 18, 0.56)');
+    streamGrad.addColorStop(0.45, 'rgba(255, 162, 48, 0.76)');
+    streamGrad.addColorStop(1, 'rgba(255, 244, 210, 0.88)');
+    ctx.strokeStyle = streamGrad;
+    ctx.lineWidth = Math.max(2, 13 * scale);
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.bezierCurveTo(
+      plX - cosTilt * plDist * 0.28 - sinTilt * bhR * 0.72,
+      plY - sinTilt * plDist * 0.28 + cosTilt * bhR * 0.72,
+      bhX + cosTilt * bhR * 3.15 - sinTilt * bhR * 1.05,
+      bhY + sinTilt * bhR * 3.15 + cosTilt * bhR * 1.05,
+      endX,
+      endY,
+    );
+    ctx.stroke();
+
+    // Shattered planet body & molten fissure rim aligned along diskTilt
+    const plGrad = ctx.createRadialGradient(
+      plX - cosTilt * plR * 0.55,
+      plY - sinTilt * plR * 0.55,
+      plR * 0.15,
+      plX,
+      plY,
+      plR * 1.05,
+    );
+    plGrad.addColorStop(0, '#ff8c24');
+    plGrad.addColorStop(0.42, '#7c2d12');
+    plGrad.addColorStop(0.85, '#1e1b26');
+    plGrad.addColorStop(1, '#0d1322');
+    ctx.fillStyle = plGrad;
+    ctx.beginPath();
+    ctx.arc(plX, plY, plR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Event horizon & photon ring
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.arc(bhX, bhY, bhR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 226, 162, 0.88)';
+    ctx.lineWidth = Math.max(1.5, 2.5 * scale);
+    ctx.beginPath();
+    ctx.arc(bhX, bhY, bhR * 1.035, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Front half of tilted accretion disk
+    ctx.save();
+    ctx.translate(bhX, bhY);
+    ctx.rotate(diskTilt);
+    ctx.scale(1, 0.30);
+    ctx.fillStyle = diskGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, bhR * 4.3, 0, Math.PI);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
 
   drawParallaxStars(ctx, width, height, cameraPos, zoom) {
     for (const neb of this.distantNebulae) {
@@ -4545,12 +7322,120 @@ export class SpaceRenderer {
       ctx.stroke();
     }
 
+    // Surge warning flashes: small jagged cyan-white strokes at seeded cell positions
+    const warn = getNebulaSurgeWarning(nebula);
+    const nid = String(nebula.id ?? `${Math.round(x)}_${Math.round(y)}`);
+    const crng = createPrng(hashStr(nid));
+    for (let i = 0; i < 6; i++) {
+      const cx = (crng() - 0.5) * radius * 1.3;
+      const cy = (crng() - 0.5) * radius * 1.3;
+      const jag = [crng(), crng(), crng(), crng()];
+      const a = computeNebulaCellFlash(i, this.animTime, warn);
+      if (a < 0.05) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, a);
+      ctx.strokeStyle = '#e0f7ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      let lx = cx, ly = cy;
+      ctx.moveTo(lx, ly);
+      for (let s = 0; s < 4; s++) {
+        lx += (jag[s] - 0.5) * radius * 0.25;
+        ly += (jag[(s + 1) % 4] - 0.5) * radius * 0.25;
+        ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Zigzag lightning polylines (more at surge)
+    {
+      const sst = this._nebula2dPulse?.get(nid);
+      const since = sst ? this.animTime - sst.start : Infinity;
+      const nBolts = since < 1.2 ? 10 : Math.min(6, Math.round(getNebulaBoltRate(warn) * 0.3));
+      const slot = Math.floor(this.animTime * 14);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let b = 0; b < nBolts; b++) {
+        const brng = createPrng(hashStr(`${nid}:${slot}:${b}`));
+        let px = (brng() - 0.5) * radius * 1.4, py = (brng() - 0.5) * radius * 1.4;
+        const ang = brng() * Math.PI * 2;
+        const segs = 14;
+        const step = radius * (0.4 + brng() * 0.6) / segs;
+        ctx.globalAlpha = 0.5 + brng() * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        for (let k = 0; k < segs; k++) {
+          px += Math.cos(ang) * step + (brng() - 0.5) * step * 1.4;
+          py += Math.sin(ang) * step + (brng() - 0.5) * step * 1.4;
+          ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = 'rgba(129, 140, 248, 0.35)';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+        ctx.strokeStyle = '#f0f9ff';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Ring pulse on surge
+    if (!this._nebula2dPulse) this._nebula2dPulse = new Map();
+    const st = this._nebula2dPulse.get(nid) || { seen: undefined, start: -10 };
+    if (typeof nebula.surgeCount === 'number') {
+      if (st.seen !== undefined && nebula.surgeCount > st.seen) st.start = this.animTime;
+      st.seen = nebula.surgeCount;
+    }
+    this._nebula2dPulse.set(nid, st);
+    const pf = (this.animTime - st.start) / 0.9;
+    if (pf >= 0 && pf < 1) {
+      const ease = 1 - (1 - pf) * (1 - pf);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * (0.3 + 0.9 * ease), 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.9 * (1 - ease)).toFixed(3)})`;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
     ctx.restore();
   }
 
   /**
    * Draws craggy faceted asteroid without solar flares or shadow cones.
    */
+  /**
+   * Draws a breakup fragment as a simple seeded irregular grey polygon.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {object} frag
+   */
+  drawAsteroidFragment(ctx, frag) {
+    const x = frag.pos?.x ?? 0;
+    const y = frag.pos?.y ?? 0;
+    const r = frag.radius || 20;
+    const rng = createPrng(hashStr(String(frag.id ?? `${Math.round(x)}_${Math.round(y)}`)));
+    const sides = 7;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    for (let i = 0; i < sides; i++) {
+      const a = (i / sides) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+      const rr = r * (0.7 + rng() * 0.3);
+      const px = Math.cos(a) * rr;
+      const py = Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#64748b';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#334155';
+    ctx.stroke();
+    ctx.restore();
+  }
+
   drawAsteroid(ctx, ast) {
     const x = ast.pos?.x ?? ast.x ?? 0;
     const y = ast.pos?.y ?? ast.y ?? 0;
@@ -4669,7 +7554,7 @@ export class SpaceRenderer {
   }
 
   // ==========================================================================
-  // DEBRIS, MINES & DERELICT (FALLBACK 2D)
+  // DEBRIS & DERELICT (FALLBACK 2D)
   // ==========================================================================
 
   drawDebrisFieldsAndChunks(ctx, sector) {
@@ -4688,7 +7573,7 @@ export class SpaceRenderer {
       }
     }
 
-    const chunks = sector.debrisChunks || [];
+    const chunks = [...(sector.debrisChunks || []), ...(sector.dynamicDebrisChunks || [])];
     for (const chunk of chunks) {
       const cx = chunk.pos?.x ?? chunk.x ?? 0;
       const cy = chunk.pos?.y ?? chunk.y ?? 0;
@@ -4713,61 +7598,6 @@ export class SpaceRenderer {
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.restore();
-    }
-  }
-
-  drawTetherMine(ctx, mine, ships) {
-    const mx = mine.pos?.x ?? mine.x ?? 0;
-    const my = mine.pos?.y ?? mine.y ?? 0;
-    const radius = mine.radius || 18;
-
-    ctx.save();
-    ctx.translate(mx, my);
-
-    ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.fillStyle = '#1e293b';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#475569';
-    ctx.stroke();
-
-    for (let s = 0; s < 4; s++) {
-      ctx.rotate(Math.PI / 2);
-      ctx.beginPath();
-      ctx.moveTo(-4, -radius);
-      ctx.lineTo(0, -radius - 7);
-      ctx.lineTo(4, -radius);
-      ctx.fillStyle = '#64748b';
-      ctx.fill();
-    }
-
-    const blinkOn = Math.sin(this.animTime * Math.PI * 2) > 0;
-    ctx.beginPath();
-    ctx.arc(0, 0, 5, 0, Math.PI * 2);
-    ctx.fillStyle = blinkOn ? '#ef4444' : '#450a0a';
-    if (blinkOn) {
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = 10;
-    }
-    ctx.fill();
-    ctx.restore();
-
-    if (mine.tetheredShipId && ships) {
-      const ship = ships[mine.tetheredShipId];
-      if (ship) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(mx, my);
-        ctx.lineTo(ship.pos?.x || 0, ship.pos?.y || 0);
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 10;
-        ctx.setLineDash([10, 6]);
-        ctx.stroke();
-        ctx.restore();
-      }
     }
   }
 
@@ -4861,17 +7691,42 @@ export class SpaceRenderer {
       ctx.fill();
       ctx.stroke();
     } else if (proj.type === 'torpedo') {
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(-10, -3, 16, 6);
-
+      // Photon-torpedo energy ball: tail opposite velocity (canvas is already rotated to the velocity).
+      const style = PHOTON_TORPEDO_STYLES[proj.torpedoType] || PHOTON_TORPEDO_STYLES.standard;
+      const tint = `#${style.tint.toString(16).padStart(6, '0')}`;
+      const br = 9 * style.size;
       ctx.beginPath();
-      ctx.moveTo(-10, 0);
-      ctx.lineTo(-20 - Math.random() * 8, 0);
-      ctx.strokeStyle = proj.torpedoType === 'emp_torpedoes' ? '#38bdf8' : '#f59e0b';
-      ctx.lineWidth = 3;
-      ctx.shadowColor = '#ea580c';
-      ctx.shadowBlur = 8;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(-26 * style.size, 0);
+      ctx.strokeStyle = tint;
+      ctx.lineWidth = 4;
+      ctx.globalAlpha = 0.35;
       ctx.stroke();
+      ctx.globalAlpha = 1.0;
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const sl = br * (k % 2 === 0 ? 2.4 : 1.6);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * br * 0.5, Math.sin(a) * br * 0.5);
+        ctx.lineTo(Math.cos(a) * sl, Math.sin(a) * sl);
+        ctx.stroke();
+      }
+
+      if (typeof ctx.createRadialGradient === 'function') {
+        const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, br);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, tint);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = tint;
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, br, 0, Math.PI * 2);
+      ctx.fill();
     } else if (proj.type === 'flak') {
       ctx.beginPath();
       ctx.arc(0, 0, proj.radius || 30, 0, Math.PI * 2);
@@ -4899,6 +7754,7 @@ export class SpaceRenderer {
       const jt = ship.hyperspace.jumpTimer ?? 0;
       if (jt >= 0.40) return;
     }
+    if (ship.wormhole?.state === 'transit' && (ship.wormhole.timer ?? 0) >= 0.8) return;
 
     // Sync 3D hullRollGroup rotation if mesh exists
     const team = (teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega';
@@ -4989,11 +7845,10 @@ export class SpaceRenderer {
   }
 
   drawMainDrivePlume(ctx, ship, hullClass) {
-    const isFiring = ship.mainDrive?.isFiring || (ship.mainDrive?.throttle > 0);
-    if (!isFiring) return;
+    const throttle = getEffectiveMainThrottle(ship);
+    if (throttle <= 0) return;
 
-    const throttle = ship.mainDrive?.throttle || 1.0;
-    const lFactor = hullClass === 'dreadnought' ? 45 : (hullClass === 'corvette' ? 20 : 30);
+    const lFactor = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
     const plumeLength = (lFactor + Math.random() * 12) * throttle;
 
     ctx.save();
@@ -5024,8 +7879,8 @@ export class SpaceRenderer {
     } else if (ship.hullClass) {
       hullClass = ship.hullClass;
     }
-    const L = hullClass === 'dreadnought' ? 90 : (hullClass === 'corvette' ? 40 : 60);
-    const W = hullClass === 'dreadnought' ? 40 : (hullClass === 'corvette' ? 20 : 28);
+    const L = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L : (hullClass === 'corvette' ? 40 : 60);
+    const W = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W : (hullClass === 'corvette' ? 20 : 28);
 
     const mounts = [
       { id: 'bowPort', x: L * 0.4, y: -W * 0.5, angle: Math.PI },
@@ -5045,14 +7900,26 @@ export class SpaceRenderer {
       ctx.translate(m.x, m.y);
       ctx.rotate(m.angle);
 
-      if (th.isFiring || (th.throttle && th.throttle > 0)) {
+      if (isRcsPlumeActive(ship, th)) {
+        const effThrottle = Math.max(0.2, Math.min(1.0, Number.isFinite(th.throttle) ? th.throttle : 1.0));
+        const len = (7 + 5 * effThrottle) + Math.random() * 2;
+        const spread = 2.2 + 1.0 * effThrottle;
+        const peakAlpha = 0.24 * (0.45 + 0.55 * effThrottle);
         ctx.beginPath();
-        ctx.moveTo(-3, 0);
-        ctx.lineTo(0, 16 + Math.random() * 6);
-        ctx.lineTo(3, 0);
-        ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 8;
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-spread, len);
+        ctx.lineTo(spread, len);
+        ctx.closePath();
+        if (typeof ctx.createLinearGradient === 'function') {
+          const grad = ctx.createLinearGradient(0, 0, 0, len);
+          grad.addColorStop(0, `rgba(232, 244, 255, ${peakAlpha.toFixed(3)})`);
+          grad.addColorStop(0.5, `rgba(200, 224, 248, ${(peakAlpha * 0.45).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(185, 212, 238, 0)');
+          ctx.fillStyle = grad;
+        } else {
+          ctx.fillStyle = `rgba(220, 238, 255, ${(peakAlpha * 0.6).toFixed(3)})`;
+        }
+        ctx.shadowBlur = 0;
         ctx.fill();
       }
 
@@ -5076,7 +7943,7 @@ export class SpaceRenderer {
     if (hullClass === 'corvette') {
       halfL = 20; halfW = 10;
     } else if (hullClass === 'dreadnought') {
-      halfL = 45; halfW = 20;
+      halfL = DREADNOUGHT_DIMS.L / 2; halfW = DREADNOUGHT_DIMS.W / 2;
     }
 
     ctx.beginPath();
@@ -5088,15 +7955,20 @@ export class SpaceRenderer {
       ctx.lineTo(-halfL, -halfW * 0.7);
       ctx.lineTo(-halfL * 0.4, -halfW);
     } else if (hullClass === 'dreadnought') {
+      // Yamato silhouette: pointed bow, widest amidships, narrow stern.
       ctx.moveTo(halfL, 0);
-      ctx.lineTo(halfL * 0.7, halfW * 0.6);
-      ctx.lineTo(halfL * 0.3, halfW);
-      ctx.lineTo(-halfL * 0.5, halfW);
-      ctx.lineTo(-halfL, halfW * 0.7);
-      ctx.lineTo(-halfL, -halfW * 0.7);
-      ctx.lineTo(-halfL * 0.5, -halfW);
-      ctx.lineTo(halfL * 0.3, -halfW);
-      ctx.lineTo(halfL * 0.7, -halfW * 0.6);
+      ctx.lineTo(halfL * 0.8, halfW * 0.45);
+      ctx.lineTo(halfL * 0.45, halfW * 0.9);
+      ctx.lineTo(halfL * 0.1, halfW);
+      ctx.lineTo(-halfL * 0.6, halfW);
+      ctx.lineTo(-halfL * 0.9, halfW * 0.6);
+      ctx.lineTo(-halfL, halfW * 0.4);
+      ctx.lineTo(-halfL, -halfW * 0.4);
+      ctx.lineTo(-halfL * 0.9, -halfW * 0.6);
+      ctx.lineTo(-halfL * 0.6, -halfW);
+      ctx.lineTo(halfL * 0.1, -halfW);
+      ctx.lineTo(halfL * 0.45, -halfW * 0.9);
+      ctx.lineTo(halfL * 0.8, -halfW * 0.45);
     } else {
       ctx.moveTo(halfL, halfW * 0.2);
       ctx.lineTo(halfL * 0.85, halfW * 0.7);
@@ -5145,7 +8017,7 @@ export class SpaceRenderer {
       ctx.shadowBlur = heatRatio * 12;
     }
 
-    const halfL = hullClass === 'dreadnought' ? 45 : (hullClass === 'corvette' ? 20 : 30);
+    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
     for (let f = 0; f < 3; f++) {
       const rx = -halfL * 0.4 - f * 4;
       ctx.fillRect(rx, -6, 2, 4);
@@ -5155,8 +8027,8 @@ export class SpaceRenderer {
   }
 
   drawCockpitAndRunningLights(ctx, ship, hullClass) {
-    const halfL = hullClass === 'dreadnought' ? 45 : (hullClass === 'corvette' ? 20 : 30);
-    const halfW = hullClass === 'dreadnought' ? 20 : (hullClass === 'corvette' ? 10 : 14);
+    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
+    const halfW = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W / 2 : (hullClass === 'corvette' ? 10 : 14);
 
     ctx.save();
     ctx.beginPath();
@@ -5182,8 +8054,29 @@ export class SpaceRenderer {
   }
 
   drawArticulatedTurrets(ctx, ship, hullClass) {
+    if (hullClass === 'dreadnought') {
+      // Five laser turrets at their physical mounts (2D +y = starboard, like the physics frame).
+      const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
+      ctx.save();
+      for (const t of DREADNOUGHT_TURRETS) {
+        const pose = poses.find((p) => p && p.id === t.id);
+        const yaw = pose && Number.isFinite(pose.yaw) ? pose.yaw : t.restYaw;
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#334155';
+        ctx.fill();
+        ctx.rotate(yaw);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, -1, 8, 2);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
     const turretAngle = ship.turretAngle !== undefined ? ship.turretAngle : 0;
-    const halfL = hullClass === 'dreadnought' ? 45 : (hullClass === 'corvette' ? 20 : 30);
+    const halfL = hullClass === 'corvette' ? 20 : 30;
 
     ctx.save();
     ctx.translate(halfL * 0.1, 0);
@@ -5206,7 +8099,24 @@ export class SpaceRenderer {
   drawHexagonalShields(ctx, ship, hullClass, teamColor) {
     const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
     const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
-    const radius = (hullClass === 'dreadnought' ? 52 : (hullClass === 'corvette' ? 26 : 38));
+    const isCapsule = hullClass === 'dreadnought';
+    const radius = isCapsule ? DREADNOUGHT_SHIELD_CAPSULE.radius : (hullClass === 'corvette' ? 26 : 38);
+    const capSeg = DREADNOUGHT_SHIELD_CAPSULE.tipHalfLength - DREADNOUGHT_SHIELD_CAPSULE.radius;
+    // Capsule (stadium) outline for the dreadnought, one piece per quadrant (2D +y = starboard).
+    const capsulePath = (key) => {
+      const q = Math.PI / 4;
+      if (key === 'fore') { ctx.moveTo(capSeg, 0); ctx.arc(capSeg, 0, radius, -q, q); return; }
+      if (key === 'aft') { ctx.moveTo(-capSeg, 0); ctx.arc(-capSeg, 0, radius, Math.PI - q, Math.PI + q); return; }
+      if (key === 'starboard') {
+        ctx.arc(capSeg, 0, radius, q, Math.PI / 2);
+        ctx.lineTo(-capSeg, radius);
+        ctx.arc(-capSeg, 0, radius, Math.PI / 2, Math.PI - q);
+        return;
+      }
+      ctx.arc(capSeg, 0, radius, -q, -Math.PI / 2, true);
+      ctx.lineTo(-capSeg, -radius);
+      ctx.arc(-capSeg, 0, radius, -Math.PI / 2, -(Math.PI - q), true);
+    };
 
     const quadrants = [
       { key: 'fore', start: -Math.PI / 4, end: Math.PI / 4 },
@@ -5229,14 +8139,22 @@ export class SpaceRenderer {
       const fillAlpha = 0.10 * hpRatio;
 
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, radius, q.start, q.end);
+      if (isCapsule) {
+        capsulePath(q.key);
+      } else {
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, q.start, q.end);
+      }
       ctx.closePath();
       ctx.fillStyle = `rgba(56, 189, 248, ${fillAlpha})`;
       ctx.fill();
 
       ctx.beginPath();
-      ctx.arc(0, 0, radius, q.start, q.end);
+      if (isCapsule) {
+        capsulePath(q.key);
+      } else {
+        ctx.arc(0, 0, radius, q.start, q.end);
+      }
       ctx.lineWidth = 3;
       ctx.strokeStyle = `rgba(56, 189, 248, ${strokeAlpha})`;
       ctx.shadowColor = teamColor;
@@ -5349,25 +8267,33 @@ export class SpaceRenderer {
     ctx.fillStyle = '#090e18';
     ctx.fillRect(0, 0, size, size);
 
-    const cellSize = size / 10;
+    const rows = gridData.rows || gridData.tiles?.length || 10;
+    const cols = gridData.cols || gridData.tiles?.[0]?.length || 14;
+
+    const cellSize = Math.min(size / cols, size / rows);
+    const gridW = cols * cellSize;
+    const gridH = rows * cellSize;
+    const offsetX = (size - gridW) / 2;
+    const offsetY = (size - gridH) / 2;
+
     const tiles = gridData.tiles || [];
 
-    for (let r = 0; r < 10; r++) {
-      for (let c = 0; c < 10; c++) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
         const tile = tiles[r]?.[c];
         if (!tile) continue;
 
-        const tx = c * cellSize;
-        const ty = r * cellSize;
+        const tx = offsetX + c * cellSize;
+        const ty = offsetY + r * cellSize;
 
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(tx + 1, ty + 1, cellSize - 2, cellSize - 2);
 
         if (tile.type === 'reactor') {
-          // Reactor at (2,3) — cyan #38bdf8
-          ctx.fillStyle = '#0284c7';
+          // Reactor at (2,3) — red #ef4444
+          ctx.fillStyle = '#dc2626';
           ctx.fillRect(tx + 2, ty + 2, cellSize - 4, cellSize - 4);
-          ctx.strokeStyle = '#38bdf8';
+          ctx.strokeStyle = '#ef4444';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(tx + 2, ty + 2, cellSize - 4, cellSize - 4);
 
@@ -5377,7 +8303,7 @@ export class SpaceRenderer {
           ctx.textBaseline = 'middle';
           ctx.fillText('R', tx + cellSize / 2, ty + cellSize / 2);
         } else if (tile.type === 'coolant') {
-          // Coolant at (2,6) — green #22c55e
+          // Coolant at (2,10) (or legacy (2,6)) — green #22c55e
           ctx.fillStyle = '#16a34a';
           ctx.fillRect(tx + 2, ty + 2, cellSize - 4, cellSize - 4);
           ctx.strokeStyle = '#22c55e';
@@ -5408,8 +8334,8 @@ export class SpaceRenderer {
           const hasCoolant = Boolean(tile.coolantFlow);
 
           if (hasPower && hasCoolant) {
-            // Cyan + green dual tint/dots
-            ctx.fillStyle = '#38bdf8';
+            // Medium blue + green dual dots
+            ctx.fillStyle = '#3b82f6';
             ctx.beginPath();
             ctx.arc(tx + cellSize * 0.35, ty + cellSize / 2, cellSize * 0.16, 0, Math.PI * 2);
             ctx.fill();
@@ -5419,7 +8345,7 @@ export class SpaceRenderer {
             ctx.arc(tx + cellSize * 0.65, ty + cellSize / 2, cellSize * 0.16, 0, Math.PI * 2);
             ctx.fill();
           } else if (hasPower) {
-            ctx.fillStyle = '#38bdf8';
+            ctx.fillStyle = '#3b82f6';
             ctx.beginPath();
             ctx.arc(tx + cellSize / 2, ty + cellSize / 2, cellSize * 0.2, 0, Math.PI * 2);
             ctx.fill();
@@ -5455,34 +8381,34 @@ export class SpaceRenderer {
     const powerMap = gridData.lastPowerMap || {};
     const coolantMap = powerMap.coolantMap || powerMap.coolant || {};
     const extSystems = gridData.externalSystems || [
-      { key: 'sas_computer', label: 'SAS COMPUTER', short: 'SAS', side: 'N', cells: [[0, 1], [0, 2]] },
-      { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 4], [0, 5]] },
-      { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 7], [0, 8]] },
+      { key: 'weapons_flak', label: 'FLAK CANNONS', short: 'FLAK', side: 'N', cells: [[0, 1], [0, 2]] },
+      { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 6], [0, 7]] },
+      { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 11], [0, 12]] },
       { key: 'shields_aft', label: 'SHIELD AFT', short: 'SHD AFT', side: 'S', cells: [[9, 2], [9, 3]] },
-      { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[9, 6], [9, 7]] },
+      { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[9, 10], [9, 11]] },
       { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'W', cells: [[1, 0], [2, 0]] },
       { key: 'shields_port', label: 'SHIELD PORT', short: 'SHD PORT', side: 'W', cells: [[4, 0], [5, 0]] },
       { key: 'weapons_laser', label: 'WPN LASER', short: 'LASER', side: 'W', cells: [[7, 0], [8, 0]] },
-      { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'E', cells: [[1, 9], [2, 9]] },
-      { key: 'shields_starboard', label: 'SHIELD STBD', short: 'SHD STBD', side: 'E', cells: [[4, 9], [5, 9]] },
-      { key: 'weapons_railgun', label: 'WPN RAILGUN', short: 'RAILGUN', side: 'E', cells: [[7, 9], [8, 9]] },
+      { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'E', cells: [[1, 13], [2, 13]] },
+      { key: 'shields_starboard', label: 'SHIELD STBD', short: 'SHD STBD', side: 'E', cells: [[4, 13], [5, 13]] },
+      { key: 'weapons_railgun', label: 'WPN RAILGUN', short: 'RAILGUN', side: 'E', cells: [[7, 13], [8, 13]] },
     ];
 
     for (const sys of extSystems) {
       const pActive = (powerMap[sys.key] || 0) > 0;
       const cActive = (coolantMap[sys.key] || 0) > 0;
-      const sysColor = (pActive && cActive) ? '#38bdf8' : (pActive ? '#38bdf8' : (cActive ? '#22c55e' : '#334155'));
+      const sysColor = (pActive && cActive) ? '#3b82f6' : (pActive ? '#3b82f6' : (cActive ? '#22c55e' : '#334155'));
 
       for (const [r, c] of sys.cells) {
         ctx.fillStyle = sysColor;
         if (sys.side === 'N') {
-          ctx.fillRect(c * cellSize, 0, cellSize, 2);
+          ctx.fillRect(offsetX + c * cellSize, offsetY, cellSize, 2);
         } else if (sys.side === 'S') {
-          ctx.fillRect(c * cellSize, size - 2, cellSize, 2);
+          ctx.fillRect(offsetX + c * cellSize, offsetY + gridH - 2, cellSize, 2);
         } else if (sys.side === 'W') {
-          ctx.fillRect(0, r * cellSize, 2, cellSize);
+          ctx.fillRect(offsetX, offsetY + r * cellSize, 2, cellSize);
         } else if (sys.side === 'E') {
-          ctx.fillRect(size - 2, r * cellSize, 2, cellSize);
+          ctx.fillRect(offsetX + gridW - 2, offsetY + r * cellSize, 2, cellSize);
         }
       }
 
@@ -5491,8 +8417,8 @@ export class SpaceRenderer {
         const lastCell = sys.cells[sys.cells.length - 1];
         const midR = (firstCell[0] + lastCell[0]) / 2;
         const midC = (firstCell[1] + lastCell[1]) / 2;
-        const lx = midC * cellSize + cellSize / 2;
-        const ly = midR * cellSize + cellSize / 2;
+        const lx = offsetX + midC * cellSize + cellSize / 2;
+        const ly = offsetY + midR * cellSize + cellSize / 2;
         ctx.save();
         ctx.fillStyle = '#ffffff';
         ctx.font = `bold ${Math.max(6, Math.floor(cellSize * 0.22))}px monospace`;
@@ -5506,8 +8432,8 @@ export class SpaceRenderer {
     // Drones
     for (const drone of drones) {
       if (!drone.currentPos) continue;
-      const dx = (drone.currentPos.col ?? drone.currentPos.x ?? 0) * cellSize + cellSize / 2;
-      const dy = (drone.currentPos.row ?? drone.currentPos.y ?? 0) * cellSize + cellSize / 2;
+      const dx = offsetX + (drone.currentPos.col ?? drone.currentPos.x ?? 0) * cellSize + cellSize / 2;
+      const dy = offsetY + (drone.currentPos.row ?? drone.currentPos.y ?? 0) * cellSize + cellSize / 2;
 
       ctx.beginPath();
       ctx.arc(dx, dy, cellSize * 0.3, 0, Math.PI * 2);
@@ -5535,6 +8461,43 @@ export class SpaceRenderer {
   // ==========================================================================
   // PIP VIEWER & RAYCASTING TACTICAL HELPERS
   // ==========================================================================
+
+  /**
+   * Copies the just-rendered scissor region of the WebGL canvas into an expanded
+   * PiP slot's DOM mirror canvas (so DOM above the WebGL canvas cannot cover it).
+   * WebGL viewport y is bottom-up; drawImage source y is top-down.
+   *
+   * @param {HTMLCanvasElement} sourceCanvas - the WebGL canvas
+   * @param {HTMLElement} slotEl - the .pip-slot element
+   * @param {number} vx - viewport x in backing pixels
+   * @param {number} vy - viewport y (bottom-up) in backing pixels
+   * @param {number} vw
+   * @param {number} vh
+   * @param {{ blackout?: boolean }} [opts]
+   * @returns {boolean} true if a copy/fill happened
+   */
+  static copyPipToMirror(sourceCanvas, slotEl, vx, vy, vw, vh, opts = {}) {
+    try {
+      if (!sourceCanvas || !slotEl || !slotEl.classList || !slotEl.classList.contains('pip-expanded')) return false;
+      if (typeof slotEl.querySelector !== 'function') return false;
+      const mirror = slotEl.querySelector('canvas.pip-mirror');
+      if (!mirror || typeof mirror.getContext !== 'function') return false;
+      if (!(vw > 0) || !(vh > 0)) return false;
+      if (mirror.width !== vw) mirror.width = vw;
+      if (mirror.height !== vh) mirror.height = vh;
+      const mctx = mirror.getContext('2d');
+      if (!mctx) return false;
+      if (opts.blackout) {
+        mctx.fillStyle = '#02040a';
+        mctx.fillRect(0, 0, vw, vh);
+        return true;
+      }
+      mctx.drawImage(sourceCanvas, vx, sourceCanvas.height - vy - vh, vw, vh, 0, 0, vw, vh);
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
 
   /**
    * Single-context multi-angle ship PiP rendering using WebGL scissor test.
@@ -5567,6 +8530,7 @@ export class SpaceRenderer {
           this.webglRenderer.setScissor(vx, vy, vw, vh);
           this.webglRenderer.setClearColor(0x02040a, 1.0);
           this.webglRenderer.clear();
+          SpaceRenderer.copyPipToMirror(this.canvas, slot.el, vx, vy, vw, vh, { blackout: true });
           if (typeof slot.el.getContext === 'function') {
             const pipCtx = slot.el.getContext('2d');
             if (pipCtx) {
@@ -5607,6 +8571,8 @@ export class SpaceRenderer {
       cosP * cosR,
     );
 
+    // Longer hulls (the 140 m dreadnought) need the PiP cameras pulled back to keep the ship in frame.
+    const pipScale = myShip.hullClass === 'dreadnought' ? 1.7 : 1;
     const myTeam = myShip.team || 'alpha';
     const myMesh = this.shipMeshes ? this.shipMeshes.get(myTeam) : null;
     const savedVisibility = myMesh && myMesh.hullRollGroup ? myMesh.hullRollGroup.children.map((c) => ({ child: c, visible: c.visible })) : null;
@@ -5621,6 +8587,11 @@ export class SpaceRenderer {
     if (savedAura && myAura && myAura.material && myAura.visible) {
       myAura.material.side = THREE.FrontSide;
       myAura.material.opacity = myAura.userData?.externalOpacity ?? (savedAura.side === THREE.BackSide ? savedAura.opacity * 2.8 : savedAura.opacity);
+    }
+
+    const prevBackdropMode = this.cosmicBackdrop ? this.cosmicBackdrop.viewMode : null;
+    if (this.cosmicBackdrop) {
+      this.cosmicBackdrop.setViewMode('horizon');
     }
 
     this.webglRenderer.setScissorTest(true);
@@ -5639,20 +8610,20 @@ export class SpaceRenderer {
 
         if (slot.view === 'dorsal') {
           // Overhead looking down, ship heading pointing up on screen
-          this.pipCamera.position.set(shipX, shipY, shipZ + 180);
+          this.pipCamera.position.set(shipX, shipY, shipZ + 180 * pipScale);
           this.pipCamera.up.set(cosA, -sinA, 0);
           this.pipCamera.lookAt(shipX, shipY, shipZ);
         } else if (slot.view === 'side') {
           // Port lateral profile looking across hull
-          this.pipCamera.position.set(shipX - sinA * 120, shipY - cosA * 120, shipZ + 20);
+          this.pipCamera.position.set(shipX - sinA * 120 * pipScale, shipY - cosA * 120 * pipScale, shipZ + 20 * pipScale);
           this.pipCamera.up.set(0, 0, 1);
           this.pipCamera.lookAt(shipX, shipY, shipZ);
         } else {
           // 'stern': behind engines looking forward along 3D forward vector F3
           this.pipCamera.position.set(
-            shipX - F3.x * 130 + U3.x * 25,
-            shipY - F3.y * 130 + U3.y * 25,
-            shipZ - F3.z * 130 + U3.z * 25,
+            shipX - F3.x * 130 * pipScale + U3.x * 25 * pipScale,
+            shipY - F3.y * 130 * pipScale + U3.y * 25 * pipScale,
+            shipZ - F3.z * 130 * pipScale + U3.z * 25 * pipScale,
           );
           this.pipCamera.up.copy(U3);
           this.pipCamera.lookAt(
@@ -5671,9 +8642,17 @@ export class SpaceRenderer {
 
         this.webglRenderer.setViewport(vx, vy, vw, vh);
         this.webglRenderer.setScissor(vx, vy, vw, vh);
-        this.webglRenderer.render(this.scene, this.pipCamera);
+        if (typeof this.renderSceneWithBackdrop3D === 'function') {
+          this.renderSceneWithBackdrop3D(this.pipCamera);
+        } else {
+          this.webglRenderer.render(this.scene, this.pipCamera);
+        }
+        SpaceRenderer.copyPipToMirror(this.canvas, slot.el, vx, vy, vw, vh);
       }
     } finally {
+      if (this.cosmicBackdrop && prevBackdropMode) {
+        this.cosmicBackdrop.setViewMode(prevBackdropMode);
+      }
       this.webglRenderer.setScissorTest(false);
       this.webglRenderer.setViewport(0, 0, Math.floor(this.width * dpr), Math.floor(this.height * dpr));
       if (savedVisibility) {
@@ -5980,6 +8959,67 @@ export class SpaceRenderer {
     };
   }
 
+  /**
+   * Projects a 3D physics world position and radius into 2D viewport pixel coordinates.
+   *
+   * @param {{ x: number, y: number, z?: number }} worldPos
+   * @param {number} [worldRadius=0]
+   * @param {{ width?: number, height?: number }} [viewportRect=null]
+   * @returns {{ visible: boolean, inFrustum: boolean, screenX: number, screenY: number, screenRadius: number, depth: number }}
+   */
+  projectWorldToScreen(worldPos, worldRadius = 0, viewportRect = null) {
+    if (!worldPos) {
+      return { visible: false, inFrustum: false, screenX: -9999, screenY: -9999, screenRadius: 0, depth: 0 };
+    }
+
+    const w = viewportRect?.width || this.width || 1280;
+    const h = viewportRect?.height || this.height || 720;
+    const wx = worldPos.x ?? 0;
+    const wy = worldPos.y ?? 0;
+    const wz = worldPos.z ?? 0;
+
+    if (this.camera3d) {
+      this.camera3d.updateMatrixWorld();
+      const threePos = new THREE.Vector3(wx, -wy, wz);
+      const viewPos = threePos.clone().applyMatrix4(this.camera3d.matrixWorldInverse);
+      const depth = -viewPos.z;
+      if (depth <= 1) {
+        return { visible: false, inFrustum: false, screenX: -9999, screenY: -9999, screenRadius: 0, depth };
+      }
+
+      const p = threePos.project(this.camera3d);
+      const screenX = (p.x * 0.5 + 0.5) * w;
+      const screenY = (-p.y * 0.5 + 0.5) * h;
+      const inFrustum = (
+        p.x >= -1.02 && p.x <= 1.02 &&
+        p.y >= -1.02 && p.y <= 1.02 &&
+        p.z >= -1 && p.z <= 1
+      );
+      const fovRad = ((this.camera3d.fov || 62) * Math.PI) / 180;
+      const focalPx = (h * 0.5) / Math.max(1e-4, Math.tan(fovRad * 0.5));
+      const screenRadius = (Math.max(0, worldRadius || 0) / Math.max(1, depth)) * focalPx;
+
+      return { visible: true, inFrustum, screenX, screenY, screenRadius, depth };
+    }
+
+    const zoom = this.zoom || 1;
+    const camX = this.cameraPos?.x || 0;
+    const camY = this.cameraPos?.y || 0;
+    const camZ = this.cameraPos?.z || 0;
+    const screenX = w * 0.5 + (wx - camX) * zoom;
+    const screenY = h * 0.5 + (wy - camY) * zoom;
+    const inFrustum = screenX >= -24 && screenX <= w + 24 && screenY >= -24 && screenY <= h + 24;
+    const depth = Math.hypot(wx - camX, wy - camY, wz - camZ);
+    return {
+      visible: true,
+      inFrustum,
+      screenX,
+      screenY,
+      screenRadius: Math.max(0, worldRadius || 0) * zoom,
+      depth,
+    };
+  }
+
   // ==========================================================================
   // STATIC HELPER: RENDER ARENA MINI-MAP RADAR
   // ==========================================================================
@@ -6058,7 +9098,7 @@ export class SpaceRenderer {
 
     // Background disk
     drawTiltedCircle(cx, cy, rX, rY);
-    ctx.fillStyle = '#070b14';
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.35)';
     ctx.fill();
 
     // Radar perimeter ring
@@ -6144,7 +9184,7 @@ export class SpaceRenderer {
     }
 
     // Munitions Derelict
-    if (sector.munitionsDerelict) {
+    if (sector.munitionsDerelict && !sector.munitionsDerelict.destroyed) {
       const d = sector.munitionsDerelict;
       const p = project3D(d.pos || d);
       drawStem(p, 'rgba(245, 158, 11, 0.4)');
@@ -6167,10 +9207,22 @@ export class SpaceRenderer {
       }
     }
 
+    // Asteroid breakup fragments (skip destroyed)
+    if (sector.asteroidFragments) {
+      for (const frag of sector.asteroidFragments) {
+        if (!frag || frag.destroyed) continue;
+        const p = project3D(frag.pos || frag);
+        ctx.beginPath();
+        ctx.arc(p.ex, p.ey, 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fill();
+      }
+    }
+
     // Debris chunks
-    if (sector.debrisChunks) {
+    if (sector.debrisChunks || sector.dynamicDebrisChunks) {
       ctx.fillStyle = '#475569';
-      for (const chunk of sector.debrisChunks) {
+      for (const chunk of [...(sector.debrisChunks || []), ...(sector.dynamicDebrisChunks || [])]) {
         const p = project3D(chunk.pos || chunk);
         ctx.fillRect(p.ex - 0.75, p.ey - 0.75, 1.5, 1.5);
       }

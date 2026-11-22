@@ -44,12 +44,12 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(frigate.rollInertia).toBeCloseTo(235200, 1);
 
       const dread = new RigidBody('dreadnought');
-      expect(dread.mass).toBe(3200);
-      expect(dread.length).toBe(90);
-      expect(dread.width).toBe(40);
-      expect(dread.inertia).toBeCloseTo(2586666.67, 1);
+      expect(dread.mass).toBe(5120);
+      expect(dread.length).toBe(140);
+      expect(dread.width).toBe(20);
+      expect(dread.inertia).toBeCloseTo((1 / 12) * 5120 * (140 * 140 + 20 * 20), 1);
       expect(dread.armor).toBe(120);
-      expect(dread.rollInertia).toBeCloseTo(853333.33, 1);
+      expect(dread.rollInertia).toBe(860000);
     });
   });
 
@@ -1301,6 +1301,285 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(computeDampeningFieldStrength(null)).toBe(0);
       expect(computeDampeningFieldStrength({ x: 5000, y: 0 }, 5250, 0)).toBe(0);
       expect(computeDampeningFieldStrength({ x: 5000, y: 0 }, 0, 750)).toBe(0);
+    });
+  });
+
+  describe('Dreadnought Reduced Turn Rate & Faster Start/Stop', () => {
+    const dt = 1 / 60;
+
+    it('converges manual yaw, pitch, and roll to 0.18, 0.16, and 0.295 rad/s without exceeding caps', () => {
+      const yawShip = new RigidBody('dreadnought', { sasActive: false });
+      yawShip.commandPilot({ turn: 1.0 });
+      for (let i = 0; i < 180; i++) {
+        yawShip.update(dt);
+        expect(yawShip.omega).toBeLessThanOrEqual(0.18 + 1e-4);
+      }
+      expect(yawShip.omega).toBeGreaterThan(0.18 * 0.9);
+      expect(yawShip.omega).toBeLessThanOrEqual(0.18 + 1e-4);
+
+      const pitchShip = new RigidBody('dreadnought', { sasActive: false });
+      pitchShip.commandPilot({ pitch: 1.0 });
+      for (let i = 0; i < 180; i++) {
+        pitchShip.update(dt);
+        expect(pitchShip.pitchOmega).toBeLessThanOrEqual(0.16 + 1e-4);
+      }
+      expect(pitchShip.pitchOmega).toBeGreaterThan(0.16 * 0.9);
+      expect(pitchShip.pitchOmega).toBeLessThanOrEqual(0.16 + 1e-4);
+
+      const rollShip = new RigidBody('dreadnought', { sasActive: false });
+      rollShip.commandPilot({ roll: 1.0 });
+      for (let i = 0; i < 180; i++) {
+        rollShip.update(dt);
+        expect(rollShip.rollOmega).toBeLessThanOrEqual(0.295 + 1e-4);
+      }
+      expect(rollShip.rollOmega).toBeGreaterThan(0.295 * 0.9);
+      expect(rollShip.rollOmega).toBeLessThanOrEqual(0.295 + 1e-4);
+    });
+
+    it('keeps identical rotational acceleration while halving spin-up, reverse-brake, and stopRoll times vs legacy governors', () => {
+      const legacyOpts = {
+        maxManualYawRate: 0.36,
+        maxManualPitchRate: 0.32,
+        maxManualRollRate: 0.59,
+        sasActive: false,
+      };
+
+      // 1. Single-tick initial angular acceleration must match identically (torque & inertia unchanged)
+      for (const cmd of [{ turn: 1.0 }, { pitch: 1.0 }, { roll: 1.0 }]) {
+        const cur = new RigidBody('dreadnought', { sasActive: false });
+        const leg = new RigidBody('dreadnought', legacyOpts);
+        cur.commandPilot(cmd);
+        leg.commandPilot(cmd);
+        cur.update(dt);
+        leg.update(dt);
+        expect(cur.omega).toBeCloseTo(leg.omega, 10);
+        expect(cur.pitchOmega).toBeCloseTo(leg.pitchOmega, 10);
+        expect(cur.rollOmega).toBeCloseTo(leg.rollOmega, 10);
+      }
+
+      // 2. Spin-up ticks from 0 to 90% of max manual yaw rate
+      const spinUpTicks = (opts, targetRate) => {
+        const s = new RigidBody('dreadnought', opts);
+        s.commandPilot({ turn: 1.0 });
+        for (let t = 1; t <= 600; t++) {
+          s.update(dt);
+          if (s.omega >= targetRate) return t;
+        }
+        return Infinity;
+      };
+      const curSpinUp = spinUpTicks({ sasActive: false }, 0.18 * 0.9);
+      const legSpinUp = spinUpTicks(legacyOpts, 0.36 * 0.9);
+      expect(curSpinUp / legSpinUp).toBeGreaterThanOrEqual(0.45);
+      expect(curSpinUp / legSpinUp).toBeLessThanOrEqual(0.55);
+
+      // 3. Reverse-brake ticks from max manual yaw rate to <= 0 under turn: -1
+      const brakeTicks = (opts, initialOmega) => {
+        const s = new RigidBody('dreadnought', { ...opts, omega: initialOmega });
+        s.commandPilot({ turn: -1.0 });
+        for (let t = 1; t <= 600; t++) {
+          s.update(dt);
+          if (s.omega <= 0) return t;
+        }
+        return Infinity;
+      };
+      const curBrake = brakeTicks({ sasActive: false }, 0.18);
+      const legBrake = brakeTicks(legacyOpts, 0.36);
+      expect(curBrake / legBrake).toBeGreaterThanOrEqual(0.45);
+      expect(curBrake / legBrake).toBeLessThanOrEqual(0.55);
+
+      // 4. stopRoll(true) ticks from max manual roll rate to stop
+      const stopRollTicks = (opts, initialRollOmega) => {
+        const s = new RigidBody('dreadnought', { ...opts, rollOmega: initialRollOmega });
+        s.stopRoll(true);
+        for (let t = 1; t <= 600; t++) {
+          s.update(dt);
+          if (!s.stopRollActive && Math.abs(s.rollOmega) <= 1e-4) return t;
+        }
+        return Infinity;
+      };
+      const curStopRoll = stopRollTicks({ sasActive: false }, 0.295);
+      const legStopRoll = stopRollTicks(legacyOpts, 0.59);
+      expect(curStopRoll / legStopRoll).toBeGreaterThanOrEqual(0.45);
+      expect(curStopRoll / legStopRoll).toBeLessThanOrEqual(0.55);
+    });
+
+    it('caps dreadnought autoOrientMode=target at 0.18 rad/s yaw and 0.16 rad/s pitch on every tick and converges', () => {
+      const ship = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      ship.setAutoOrientMode('target');
+      // 180 deg yaw error and ~38.6 deg pitch error
+      const navContext = { enemyPos: { x: -1000, y: 0, z: 800 }, enemyKnown: true };
+      const expectedPitch = Math.atan2(800, 1000);
+
+      let maxYaw = 0;
+      let maxPitch = 0;
+      for (let i = 0; i < 60 * 35; i++) {
+        ship.update(dt, 1, 1, 1, navContext);
+        const absYaw = Math.abs(ship.omega);
+        const absPitch = Math.abs(ship.pitchOmega);
+        if (absYaw > maxYaw) maxYaw = absYaw;
+        if (absPitch > maxPitch) maxPitch = absPitch;
+        expect(absYaw).toBeLessThanOrEqual(0.18 + 1e-3);
+        expect(absPitch).toBeLessThanOrEqual(0.16 + 1e-3);
+      }
+
+      expect(maxYaw).toBeGreaterThan(0.15);
+      expect(maxPitch).toBeGreaterThan(0.13);
+      expect(Math.abs(Math.abs(ship.angle) - Math.PI)).toBeLessThan(0.05);
+      expect(ship.pitch).toBeCloseTo(expectedPitch, 2);
+      expect(Math.abs(ship.omega)).toBeLessThan(0.02);
+      expect(Math.abs(ship.pitchOmega)).toBeLessThan(0.02);
+    });
+
+    it('caps dreadnought startTurnAndBurn angular velocity at 0.18 rad/s and completes retrograde burn', () => {
+      const ship = new RigidBody('dreadnought', { vx: 60, vy: 0, angle: 0 });
+      expect(ship.startTurnAndBurn()).toBe(true);
+
+      let maxYaw = 0;
+      let burned = false;
+      for (let i = 0; i < 60 * 60 && ship.turnAndBurn; i++) {
+        ship.commandPilot({ forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0 });
+        if (ship.mainDrive.throttle > 0) burned = true;
+        ship.update(dt, 1, 1, 1, null);
+        maxYaw = Math.max(maxYaw, Math.abs(ship.omega));
+        expect(Math.abs(ship.omega)).toBeLessThanOrEqual(0.18 + 1e-3);
+      }
+
+      expect(maxYaw).toBeGreaterThan(0.15);
+      expect(burned).toBe(true);
+      expect(ship.turnAndBurn).toBe(false);
+      expect(Math.hypot(ship.vel.x, ship.vel.y, ship.vel.z || 0)).toBeLessThan(5);
+    });
+
+    it('leaves corvette and frigate maxAutoOrientYawRate and maxAutoOrientPitchRate as null', () => {
+      for (const hull of ['corvette', 'frigate']) {
+        const ship = new RigidBody(hull);
+        expect(ship.maxAutoOrientYawRate).toBeNull();
+        expect(ship.maxAutoOrientPitchRate).toBeNull();
+      }
+    });
+
+    it('stacks engine gimbal torque on top of full RCS under thrust for faster spin-up/braking while capping at 0.18 / 0.16 rad/s', () => {
+      const baseOpts = { sasActive: false, modules: { helm: 'none' } };
+
+      // Expected 1st-tick torque: full RCS (0.8 * L * rcsThrust) + full gimbal (0.5 * L * mainThrust * sin(MAX_GIMBAL_RAD))
+      const expectedYawTau = 0.8 * 140 * 72000 + 0.5 * 140 * 288000 * Math.sin(MAX_GIMBAL_RAD);
+      const expectedPitchTau = 0.8 * 140 * 72000 + 0.5 * 140 * 288000 * Math.sin(MAX_GIMBAL_RAD);
+
+      // Yaw: engine ON vs engine OFF
+      const yawOff = new RigidBody('dreadnought', baseOpts);
+      const yawOn = new RigidBody('dreadnought', baseOpts);
+      yawOff.commandPilot({ forward: 0, turn: 1.0 });
+      yawOn.commandPilot({ forward: 1.0, turn: 1.0 });
+      yawOff.update(dt);
+      yawOn.update(dt);
+      expect(yawOn.omega / dt).toBeCloseTo(expectedYawTau / yawOn.inertia, 5);
+      expect(yawOn.omega).toBeGreaterThan(yawOff.omega);
+
+      // Pitch: engine ON vs engine OFF
+      const pitchOff = new RigidBody('dreadnought', baseOpts);
+      const pitchOn = new RigidBody('dreadnought', baseOpts);
+      pitchOff.commandPilot({ forward: 0, pitch: 1.0 });
+      pitchOn.commandPilot({ forward: 1.0, pitch: 1.0 });
+      pitchOff.update(dt);
+      pitchOn.update(dt);
+      expect(pitchOn.pitchOmega / dt).toBeCloseTo(expectedPitchTau / pitchOn.pitchInertia, 5);
+      expect(pitchOn.pitchOmega).toBeGreaterThan(pitchOff.pitchOmega);
+
+      // Spin-up to 90% and steady-state cap
+      const countSpinUp = (forward, axis, target) => {
+        const s = new RigidBody('dreadnought', baseOpts);
+        const cmd = axis === 'omega' ? { forward, turn: 1.0 } : { forward, pitch: 1.0 };
+        let reached = null;
+        for (let t = 1; t <= 180; t++) {
+          s.commandPilot(cmd);
+          s.update(dt);
+          expect(s[axis]).toBeLessThanOrEqual(target + 1e-4);
+          if (reached === null && s[axis] >= target * 0.9) reached = t;
+        }
+        return reached;
+      };
+      expect(countSpinUp(1.0, 'omega', 0.18)).toBeLessThan(countSpinUp(0, 'omega', 0.18));
+      expect(countSpinUp(1.0, 'pitchOmega', 0.16)).toBeLessThan(countSpinUp(0, 'pitchOmega', 0.16));
+
+      // Reverse-braking from max manual rate to <= 0 is strictly faster with engine ON
+      const countBrake = (forward, axis, startRate) => {
+        const s = new RigidBody('dreadnought', { ...baseOpts, [axis]: startRate });
+        const cmd = axis === 'omega' ? { forward, turn: -1.0 } : { forward, pitch: -1.0 };
+        for (let t = 1; t <= 180; t++) {
+          s.commandPilot(cmd);
+          s.update(dt);
+          if (s[axis] <= 0) return t;
+        }
+        return Infinity;
+      };
+      expect(countBrake(1.0, 'omega', 0.18)).toBeLessThan(countBrake(0, 'omega', 0.18));
+      expect(countBrake(1.0, 'pitchOmega', 0.16)).toBeLessThan(countBrake(0, 'pitchOmega', 0.16));
+    });
+
+    it('governs dreadnought yaw rate at <= 0.18 rad/s even under simultaneous turn + strafe + main engine', () => {
+      const ship = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+      ship.commandPilot({ forward: 1.0, turn: 1.0, strafe: 1.0 });
+
+      for (let i = 0; i < 180; i++) {
+        ship.update(dt);
+        expect(Math.abs(ship.omega)).toBeLessThanOrEqual(0.18 + 1e-3);
+      }
+
+      // Lateral velocity should confirm strafe still operates while yaw stays governed
+      const rightVel = ship.vel.x * (-Math.sin(ship.angle)) + ship.vel.y * Math.cos(ship.angle);
+      expect(Math.abs(rightVel)).toBeGreaterThan(1);
+    });
+
+    it('uses gimbal torque in dreadnought Auto-Orient alphaAvail when RCS is offline and engine is ON', () => {
+      const ship = new RigidBody('dreadnought', {
+        x: 0,
+        y: 0,
+        z: 0,
+        angle: 0,
+        pitch: 0,
+        sasActive: true,
+        modules: { helm: 'none' },
+      });
+      ship.setAutoOrientMode('target');
+      const navContext = { enemyPos: { x: -100000, y: 0, z: 0 }, enemyKnown: true };
+
+      let maxYaw = 0;
+      let convergedTick = null;
+      for (let t = 1; t <= 60 * 20; t++) {
+        ship.setMainDriveThrottle(1.0);
+        ship.update(dt, 0, 1, 1, navContext); // rcsPowered = 0, mainDrivePowered = 1, sasPowered = 1
+        maxYaw = Math.max(maxYaw, Math.abs(ship.omega));
+        expect(Math.abs(ship.omega)).toBeLessThanOrEqual(0.18 + 1e-3);
+        const targetAngle = ship.resolveAutoOrientAngle(navContext);
+        const err = Math.abs(Math.atan2(Math.sin(targetAngle - ship.angle), Math.cos(targetAngle - ship.angle)));
+        if (convergedTick === null && err < 0.05) {
+          convergedTick = t;
+        }
+      }
+
+      const finalTarget = ship.resolveAutoOrientAngle(navContext);
+      const finalErr = Math.abs(Math.atan2(Math.sin(finalTarget - ship.angle), Math.cos(finalTarget - ship.angle)));
+      expect(maxYaw).toBeGreaterThan(0.15);
+      expect(convergedTick).not.toBeNull();
+      expect(convergedTick).toBeLessThanOrEqual(60 * 20);
+      expect(finalErr).toBeLessThan(0.05);
+    });
+
+    it('produces strictly stronger first-tick SAS braking on dreadnought with engine ON than engine OFF (up to tauDesired)', () => {
+      const shipOff = new RigidBody('dreadnought', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
+      const shipOn = new RigidBody('dreadnought', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
+
+      shipOff.commandPilot({ forward: 0 });
+      shipOn.commandPilot({ forward: 1.0 });
+      shipOff.update(dt, 1, 1, 1);
+      shipOn.update(dt, 1, 1, 1);
+
+      const decelOff = 0.18 - shipOff.omega;
+      const decelOn = 0.18 - shipOn.omega;
+      const desiredMaxDecel = (shipOn.sasPid.kp * 0.18 + shipOn.sasPid.ki * (0.18 * dt)) * dt;
+
+      expect(decelOn).toBeGreaterThan(decelOff);
+      expect(decelOn).toBeLessThanOrEqual(desiredMaxDecel + 1e-6);
     });
   });
 });

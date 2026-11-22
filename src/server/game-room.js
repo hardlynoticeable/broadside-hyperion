@@ -9,7 +9,8 @@
  */
 
 import { RigidBody } from '../physics/rigid-body.js';
-import { ConduitGrid10x10 } from '../systems/grid-10x10.js';
+import { isCapsuleHull, shipHitNormal, shipPointHit, shipContactWith, shipShipContact } from '../physics/hull-shape.js';
+import { ConduitGrid10x10, REACTOR_MELTDOWN_SEC } from '../systems/grid-10x10.js';
 import { DroneManager } from '../systems/drones.js';
 import {
   MAX_PITCH_RAD,
@@ -18,6 +19,7 @@ import {
   MAX_SPIN_RATE,
   DAMPENING_FIELD_WIDTH,
   DAMPENING_FIELD_MAX_RATE,
+  SHIP_EXPLOSION_SPECS,
   clampAngularVelocity,
   computeDampeningFieldStrength,
 } from '../physics/constants.js';
@@ -27,30 +29,77 @@ import {
   applyTorpedoImpact,
   calculateLeadTarget,
   damageAsteroid,
+  damageAsteroidFragment,
+  applyShipExplosionBlast,
+  applyDerelictExplosionBlast,
+  damageDerelict,
+  DERELICT_HIT_RADIUS,
+  DERELICT_EXPLOSION_SPEC,
+  TORPEDO_MUZZLE_SPEED,
 } from '../combat/weapons.js';
+import {
+  isWeaponAllowedForTarget,
+  getWeaponRangeState,
+  getFlakRangeState,
+  isPosInNebula,
+  computeTargetLeadAim,
+  makeTargetKey,
+  collectTargetOccluders,
+  findTargetOccluder,
+  TARGET_OCCLUSION_LOSS_SEC,
+} from '../../public/js/gunnery-targeting.js';
 import { ShieldSystem } from '../combat/shields.js';
 import {
   generateSector,
-  updateTetherMines,
   updateIonNebulae,
   updateMunitionsDerelict,
+  updateAsteroidFragments,
+  updateAsteroidBodies,
+  ageDynamicDebris,
+  DYNAMIC_DEBRIS_MAX,
+  ION_SCRAMBLE_ALERT_SEC,
   SHIP_SPAWN_POINTS,
   SHIP_SPAWN_ANGLES,
 } from '../world/sector-generator.js';
-import { checkCircleCollision, resolveImpulse } from '../physics/collisions.js';
+import { resolveImpulse } from '../physics/collisions.js';
 import { applyGravity } from '../physics/gravity.js';
+import {
+  ensureAsteroidBody,
+  applyImpulseToAsteroid,
+  collideRocks,
+  ROCK_FRICTION,
+  TORPEDO_ASTEROID_MASS,
+} from '../physics/rock-collisions.js';
 import { runAICrewForShip } from './ai-crew.js';
 import {
   createHyperspaceState,
   getHyperspaceRestrictions,
   updateHyperspaceState,
+  beginIonSurgeReboot,
   HYPERSPACE_JUMP_DURATION,
   HYPERSPACE_REBOOT_STAGE1_SEC,
   HYPERSPACE_REBOOT_TOTAL_SEC,
 } from '../systems/hyperspace.js';
+import {
+  createWormholeState,
+  isShipIntangible,
+  applyWormholeRestrictions,
+  findWormholeEntry,
+  beginWormholeTransit,
+  updateWormholeState,
+  completeWormholeTransit,
+  findDebrisWormholeEntry,
+  beginDebrisWormholeTransit,
+  completeDebrisWormholeTransit,
+  DEBRIS_WORMHOLE_MAX_TRANSITS,
+  WORMHOLE_REENTRY_COOLDOWN_SEC,
+} from '../systems/wormhole.js';
 
 export const REPLAY_MAX_FRAMES = 180; // (~6.0s at 30Hz)
 export const REPLAY_FPS = 30;
+export const STATION_REQUEST_TIMEOUT_MS = 15000; // occupant has 15s to answer a takeover request
+export const DELAYED_FIRE_MAX_SEC = 6.0; // max real-time wait for shots fired by a destroyed ship
+export const REPLAY_DELAYED_FIRE_EXTRA_FRAMES = Math.ceil(DELAYED_FIRE_MAX_SEC * REPLAY_FPS) + 90;
 export const REPLAY_EVENT_TYPES = new Set([
   'laser_fired',
   'railgun_fired',
@@ -61,14 +110,154 @@ export const REPLAY_EVENT_TYPES = new Set([
   'torpedo_hit',
   'asteroid_hit',
   'asteroid_destroyed',
+  'asteroid_fragment_hit',
+  'asteroid_fragment_destroyed',
   'collision',
-  'tether_mine_detonated',
   'killing_blow',
+  'reactor_exploded',
+  'ship_explosion',
+  'ship_explosion_hit',
   'hyperspace_enter',
   'hyperspace_exit',
   'hyperspace_reboot_stage1',
   'hyperspace_reboot_complete',
+  'wormhole_enter',
+  'wormhole_exit',
+  'debris_wormhole_enter',
+  'debris_wormhole_exit',
+  'ion_surge',
+  'derelict_hit',
+  'derelict_destroyed',
+  'derelict_explosion_hit',
 ]);
+
+const round2 = (n) => Math.round((n || 0) * 100) / 100;
+const roundVec2 = (v) => ({ x: round2(v?.x), y: round2(v?.y), z: round2(v?.z) });
+
+const roundN = (n, d) => {
+  const m = 10 ** d;
+  return Math.round((Number(n) || 0) * m) / m;
+};
+const roundQuat = (q) => (Array.isArray(q) ? q.map((n) => roundN(n, 4)) : { x: roundN(q.x, 4), y: roundN(q.y, 4), z: roundN(q.z, 4), w: roundN(q.w, 4) });
+const roundPos = (v, d = 1) => ({ x: roundN(v?.x, d), y: roundN(v?.y, d), z: roundN(v?.z, d) });
+
+/**
+ * Compact wire form of a medium asteroid fragment. Only fields the client reads
+ * (renderer fragment meshes, 2D fallback, minimap, dust) are sent; vel/hp/parent data stay server-side.
+ */
+function serializeAsteroidFragment(f) {
+  const out = {
+    id: f.id,
+    shapeSeed: f.shapeSeed,
+    parentRadius: f.parentRadius,
+    cellIndex: f.cellIndex,
+    pos: roundPos(f.pos, 1),
+    radius: roundN(f.radius, 1),
+    spinAxis: roundPos(f.spinAxis, 3),
+    spinRate: roundN(f.spinRate, 3),
+    breakTime: roundN(f.breakTime, 3),
+    age: roundN(f.age, 3),
+  };
+  if (f.parentSpinQ) out.parentSpinQ = roundQuat(f.parentSpinQ);
+  if (f.destroyed) out.destroyed = true;
+  return out;
+}
+
+/**
+ * Compact wire form of a dynamic debris chunk. Rock bits drop vertices/vel/mass (the renderer
+ * builds its own displaced mesh); other chunks are passed through unchanged.
+ */
+function serializeDebrisChunk(c) {
+  if (c?.kind !== 'rock') return c;
+  return {
+    id: c.id,
+    kind: c.kind,
+    pos: roundPos(c.pos, 1),
+    radius: roundN(c.radius, 1),
+    angle: roundN(c.angle, 3),
+    omega: roundN(c.omega, 3),
+    ttl: roundN(c.ttl, 2),
+    maxTtl: roundN(c.maxTtl, 2),
+  };
+}
+
+/** Replay-frame debris: minimal fields for rendering a chunk at a moment in time. */
+function serializeReplayDebris(c) {
+  return {
+    id: c.id,
+    kind: c.kind,
+    pos: roundPos(c.pos, 1),
+    radius: roundN(c.radius, 1),
+    angle: roundN(c.angle, 2),
+    omega: roundN(c.omega, 2),
+    ttl: c.ttl === undefined ? undefined : roundN(c.ttl, 2),
+    maxTtl: c.maxTtl === undefined ? undefined : roundN(c.maxTtl, 2),
+  };
+}
+
+/** Metres an awake asteroid may drift from its wire anchor before `sector.asteroids` is re-anchored. */
+const ASTEROID_WIRE_ANCHOR_REFRESH_M = 50;
+
+/**
+ * Wire form of an asteroid: destroyed ones drop vertices/hp (kept: shapeSeed + ore so replay can restore them).
+ * Awake asteroids are sent at a STABLE anchor (pos/vertices/spinQ) so the heavy `sector.asteroids` path
+ * rarely changes; their live pos/spinQ travel in the small `sector.asteroidMotion` list (see serializeAsteroidMotion).
+ * `anchors` is a room-level WeakMap keyed by the asteroid object (never stored on the record).
+ */
+function serializeAsteroid(a, anchors) {
+  if (!a) return a;
+  if (a.destroyed) {
+    const dead = {
+      id: a.id,
+      shapeSeed: a.shapeSeed,
+      pos: a.pos,
+      radius: a.radius,
+      oreVeins: a.oreVeins,
+      maxHp: a.maxHp,
+      destroyed: true,
+    };
+    if (a.spinQ) dead.spinQ = roundQuat(a.spinQ);
+    return dead;
+  }
+  // Server-only rigid-body fields never go on the wire (added lazily, even to sleeping asteroids).
+  // spinQ is stripped too: an awake asteroid's wire spinQ comes only from its stable anchor below
+  // (the live value changes every tick and travels in sector.asteroidMotion instead).
+  const { vel, angVel, mass, inertia, awake, spinQ: liveSpinQ, ...wire } = a;
+  if (!awake && liveSpinQ) wire.spinQ = roundQuat(liveSpinQ);
+  if (awake) {
+    let anchor = anchors ? anchors.get(a) : null;
+    if (anchor) {
+      const dx = a.pos.x - anchor.pos.x;
+      const dy = a.pos.y - anchor.pos.y;
+      const dz = (a.pos.z || 0) - (anchor.pos.z || 0);
+      if (Math.hypot(dx, dy, dz) > ASTEROID_WIRE_ANCHOR_REFRESH_M) anchor = null;
+    }
+    if (!anchor) {
+      anchor = {
+        pos: roundPos(a.pos, 1),
+        vertices: Array.isArray(a.vertices) ? a.vertices.map((v) => roundPos(v, 1)) : undefined,
+        spinQ: a.spinQ ? roundQuat(a.spinQ) : undefined,
+      };
+      if (anchors) anchors.set(a, anchor);
+    }
+    wire.pos = anchor.pos;
+    if (anchor.vertices) wire.vertices = anchor.vertices;
+    if (anchor.spinQ) wire.spinQ = anchor.spinQ;
+  }
+  return wire;
+}
+
+/** Live motion of an awake, intact asteroid: `{ id, pos (0.1 m), spinQ (4 dp) }`. */
+function serializeAsteroidMotion(a) {
+  const m = { id: a.id, pos: roundPos(a.pos, 1) };
+  if (a.spinQ) m.spinQ = roundQuat(a.spinQ);
+  return m;
+}
+
+/** Wire form of a debris field: ring position/size only (its chunks are already in sector.debrisChunks). */
+function serializeDebrisField(f) {
+  return { id: f.id, pos: f.pos, radius: f.radius };
+}
 
 export class GameRoom {
   /**
@@ -79,16 +268,27 @@ export class GameRoom {
    */
   constructor(options = {}) {
     this.id = options.id || 'room_default';
+    this._asteroidWireAnchors = new WeakMap();
     this.state = options.state || 'lobby'; // 'lobby' | 'playing' | 'gameover'
     this.tick = 0;
     this.slowMoActive = false;
     this.slowMoTimer = 0.0;
+    this.delayedFireActive = false;
+    this.delayedFireElapsed = 0;
     this.winner = null;
     this.aiEnabled = options.aiEnabled !== undefined ? Boolean(options.aiEnabled) : true;
 
     // Players collection: playerId -> { id, name, team, station, isSpectator }
     this.players = new Map();
     this.musicOwnerId = null;
+
+    // Station takeover consent: requestId -> { id, requesterId, occupantId, team, station, expiresAt }
+    this.stationRequests = new Map();
+    this.stationRequestSeq = 0;
+    this.STATION_REQUEST_TIMEOUT_MS = STATION_REQUEST_TIMEOUT_MS;
+    // Per-player outbound messages ({ playerId, msg }) flushed by the transport layer
+    this.playerOutbox = [];
+    this.now = typeof options.now === 'function' ? options.now : () => Date.now();
 
     // Drydock loadout configurations
     this.drydock = options.drydock || {
@@ -112,9 +312,14 @@ export class GameRoom {
 
     this.seed = options.seed || 12345;
     this.sector = generateSector(this.seed);
+    this.debrisWormholeTransits = [];
+    this._debrisWormholeCooldowns = new WeakMap();
+    this._debrisTransitSeq = 0;
     if (!this.sector.dynamicDebrisChunks) {
       this.sector.dynamicDebrisChunks = [];
     }
+    this.sector.time = 0;
+    this.sector.asteroidFragments = [];
     if (this.sector.gravityWells) {
       for (const w of this.sector.gravityWells) {
         if (w.pos) {
@@ -199,7 +404,7 @@ export class GameRoom {
     weapons.railgunLocalAngle = 0;
 
     // Initial power flow solve
-    const powerMap = grid.solvePowerFlow();
+    const powerMap = grid.solvePowerFlow(body.hull?.maxReactorPower || grid.defaultReactorCap, 0);
     shields.updatePower(powerMap);
 
     return {
@@ -213,6 +418,7 @@ export class GameRoom {
       maxHullHp: body.maxHullHp,
       armor: body.armor,
       destroyed: false,
+      _explosionBlastApplied: false,
       get pos() { return body.pos; },
       set pos(val) { body.pos = val; },
       get vel() { return body.vel; },
@@ -246,6 +452,9 @@ export class GameRoom {
         firingLaser: false,
         chargingRailgun: false,
         targetedSubsystem: null,
+        laserTarget: null,
+        railgunTarget: null,
+        railgunOrderActive: false,
       },
       weaponsState: {
         aimAngle: angle,
@@ -255,9 +464,19 @@ export class GameRoom {
       turretPitch: 0,
       leadTarget: null,
       inNebula: false,
+      ionScrambleAlert: null,
+      ionSurgeWarning: null,
       dampeningFactor: 0,
       inDampeningField: false,
       hyperspace: createHyperspaceState(),
+      wormhole: createWormholeState(),
+      reactorMeltdown: {
+        inDanger: false,
+        timer: 0,
+        duration: REACTOR_MELTDOWN_SEC,
+        remaining: REACTOR_MELTDOWN_SEC,
+        exploded: false,
+      },
     };
   }
 
@@ -307,6 +526,7 @@ export class GameRoom {
 
     player.isSpectator = true;
     player.station = null;
+    this.pruneStationRequests();
     this.cleanUpVacatedStations();
     this.ensureMusicOwner(playerId);
     return this.musicOwnerId === playerId;
@@ -338,6 +558,7 @@ export class GameRoom {
     if (this.musicOwnerId === id) {
       this.ensureMusicOwner();
     }
+    this.pruneStationRequests();
     this.cleanUpVacatedStations();
     return res;
   }
@@ -365,6 +586,7 @@ export class GameRoom {
 
       if (!hasWeaponsPlayer && ship.weaponsInput) {
         ship.weaponsInput.firingLaser = false;
+        this.clearShipWeaponsOrders(ship);
       }
 
       if (!hasHelmPlayer && this.state === 'playing' && ship.helmInput) {
@@ -402,8 +624,241 @@ export class GameRoom {
       this.ensureMusicOwner();
     }
 
+    this.pruneStationRequests();
     this.cleanUpVacatedStations();
     return true;
+  }
+
+  /**
+   * Queues a message for one player; the transport layer drains it.
+   *
+   * @param {string} playerId
+   * @param {object} msg
+   */
+  queuePlayerMessage(playerId, msg) {
+    this.playerOutbox.push({ playerId, msg });
+  }
+
+  /**
+   * Returns and clears all queued per-player messages.
+   *
+   * @returns {Array<{playerId: string, msg: object}>}
+   */
+  drainPlayerMessages() {
+    const out = this.playerOutbox;
+    this.playerOutbox = [];
+    return out;
+  }
+
+  /**
+   * Finds the non-spectator human currently seated at a team/station.
+   *
+   * @param {string} team
+   * @param {string} station
+   * @param {string} [exceptId] - player id to ignore
+   * @returns {object|null} player entry or null
+   */
+  findStationOccupant(team, station, exceptId) {
+    for (const [id, p] of this.players) {
+      if (id !== exceptId && !p.isSpectator && p.team === team && p.station === station) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Resolves and removes a takeover request, notifying both parties that still exist.
+   *
+   * @param {object} req
+   * @param {string} result - 'declined' | 'expired' | 'cancelled' | 'accepted' | 'busy'
+   * @param {string} [reason]
+   * @param {object} [opts]
+   * @param {boolean} [opts.notifyRequester=true]
+   * @param {boolean} [opts.notifyOccupant=true]
+   */
+  resolveStationRequest(req, result, reason, opts = {}) {
+    this.stationRequests.delete(req.id);
+    const msg = { type: 'takeover_result', requestId: req.id, result, team: req.team, station: req.station };
+    if (reason) msg.reason = reason;
+    if (opts.notifyRequester !== false && this.players.has(req.requesterId)) {
+      this.queuePlayerMessage(req.requesterId, { ...msg });
+    }
+    if (opts.notifyOccupant !== false && this.players.has(req.occupantId)) {
+      this.queuePlayerMessage(req.occupantId, { ...msg });
+    }
+  }
+
+  /**
+   * Requests a station. Free seats are taken at once; held seats prompt the occupant.
+   *
+   * @param {string} playerId
+   * @param {string} team - 'alpha' | 'omega'
+   * @param {string} station - 'helm' | 'weapons' | 'engineer'
+   * @param {string} [name] - optional display name update
+   * @returns {'seated'|'noop'|'pending'|'busy'|'rejected'}
+   */
+  requestStation(playerId, team, station, name) {
+    const player = this.players.get(playerId);
+    if (!player) return 'rejected';
+    if (!['helm', 'weapons', 'engineer'].includes(station)) return 'rejected';
+    if (team !== 'alpha' && team !== 'omega') return 'rejected';
+    if (name) player.name = name;
+
+    for (const req of [...this.stationRequests.values()]) {
+      if (req.requesterId === playerId) {
+        this.resolveStationRequest(req, 'cancelled', 'replaced');
+      }
+    }
+
+    if (!player.isSpectator && player.team === team && player.station === station) {
+      this.queuePlayerMessage(playerId, { type: 'station_assigned', team, station });
+      return 'noop';
+    }
+
+    const occupant = this.findStationOccupant(team, station, playerId);
+    if (!occupant) {
+      this.joinStation(playerId, team, station);
+      this.queuePlayerMessage(playerId, { type: 'station_assigned', team, station });
+      return 'seated';
+    }
+
+    for (const req of this.stationRequests.values()) {
+      if (req.team === team && req.station === station) {
+        this.queuePlayerMessage(playerId, {
+          type: 'takeover_result', requestId: null, result: 'busy',
+          reason: 'another request is pending', team, station,
+        });
+        return 'busy';
+      }
+    }
+
+    const id = 'req_' + (++this.stationRequestSeq);
+    const expiresAt = this.now() + this.STATION_REQUEST_TIMEOUT_MS;
+    this.stationRequests.set(id, { id, requesterId: playerId, occupantId: occupant.id, team, station, expiresAt });
+    const ifAccepted = !player.isSpectator && player.station
+      ? { team: player.team, station: player.station }
+      : null;
+    this.queuePlayerMessage(occupant.id, {
+      type: 'takeover_request', requestId: id, requesterName: player.name,
+      team, station, ifAccepted, expiresInMs: this.STATION_REQUEST_TIMEOUT_MS,
+    });
+    this.queuePlayerMessage(playerId, {
+      type: 'takeover_pending', requestId: id, occupantName: occupant.name,
+      team, station, expiresInMs: this.STATION_REQUEST_TIMEOUT_MS,
+    });
+    return 'pending';
+  }
+
+  /**
+   * Occupant answers a takeover request.
+   *
+   * @param {string} playerId - must be the request's occupant
+   * @param {string} requestId
+   * @param {boolean} accept
+   * @returns {boolean} True if the response was applied
+   */
+  respondToStationRequest(playerId, requestId, accept) {
+    const req = this.stationRequests.get(requestId);
+    if (!req || req.occupantId !== playerId) return false;
+
+    const occupant = this.players.get(req.occupantId);
+    const requester = this.players.get(req.requesterId);
+    if (
+      !occupant || !requester || occupant.isSpectator || requester.isSpectator ||
+      occupant.team !== req.team || occupant.station !== req.station
+    ) {
+      this.resolveStationRequest(req, 'cancelled', 'no longer valid');
+      return false;
+    }
+
+    if (!accept) {
+      this.resolveStationRequest(req, 'declined', `${occupant.name} declined`);
+      return true;
+    }
+
+    const hadSeat = Boolean(requester.station);
+    const reqTeam = requester.team;
+    const reqStation = requester.station;
+    this.stationRequests.delete(req.id);
+
+    if (hadSeat) {
+      occupant.team = reqTeam;
+      occupant.station = reqStation;
+    } else {
+      occupant.station = null;
+    }
+    requester.team = req.team;
+    requester.station = req.station;
+    requester.isSpectator = false;
+    if (this.musicOwnerId === requester.id || this.musicOwnerId === occupant.id) {
+      this.ensureMusicOwner();
+    }
+
+    this.queuePlayerMessage(requester.id, { type: 'station_assigned', team: req.team, station: req.station });
+    this.queuePlayerMessage(occupant.id, {
+      type: 'station_assigned',
+      team: hadSeat ? reqTeam : occupant.team,
+      station: hadSeat ? reqStation : null,
+      byName: requester.name,
+      reason: hadSeat ? 'swapped' : 'displaced',
+    });
+    const res = { type: 'takeover_result', requestId: req.id, result: 'accepted', team: req.team, station: req.station };
+    this.queuePlayerMessage(requester.id, { ...res });
+    this.queuePlayerMessage(occupant.id, { ...res });
+
+    this.pruneStationRequests();
+    this.cleanUpVacatedStations();
+    return true;
+  }
+
+  /**
+   * Requester cancels their pending request.
+   *
+   * @param {string} playerId
+   * @param {string} [requestId] - optional; otherwise cancels the requester's own request
+   * @returns {boolean} True if a request was cancelled
+   */
+  cancelStationRequest(playerId, requestId) {
+    let cancelled = false;
+    for (const req of [...this.stationRequests.values()]) {
+      if (req.requesterId !== playerId) continue;
+      if (requestId && req.id !== requestId) continue;
+      this.resolveStationRequest(req, 'cancelled', 'cancelled by requester');
+      cancelled = true;
+    }
+    return cancelled;
+  }
+
+  /**
+   * Expires takeover requests whose deadline has passed.
+   *
+   * @param {number} [now]
+   */
+  expireStationRequests(now = this.now()) {
+    if (this.stationRequests.size === 0) return;
+    for (const req of [...this.stationRequests.values()]) {
+      if (now >= req.expiresAt) {
+        const occ = this.players.get(req.occupantId);
+        this.resolveStationRequest(req, 'expired', `${occ ? occ.name : 'Occupant'} did not respond`);
+      }
+    }
+  }
+
+  /**
+   * Cancels requests whose parties left, became spectators, or whose occupant left the seat.
+   */
+  pruneStationRequests() {
+    if (this.stationRequests.size === 0) return;
+    for (const req of [...this.stationRequests.values()]) {
+      const requester = this.players.get(req.requesterId);
+      const occupant = this.players.get(req.occupantId);
+      const valid = requester && occupant && !requester.isSpectator && !occupant.isSpectator &&
+        occupant.team === req.team && occupant.station === req.station;
+      if (!valid) {
+        this.resolveStationRequest(req, 'cancelled', 'request no longer valid');
+      }
+    }
   }
 
   /**
@@ -442,7 +897,11 @@ export class GameRoom {
 
     this.seed = seed;
     this.sector = generateSector(this.seed);
+    this.debrisWormholeTransits = [];
+    this._debrisWormholeCooldowns = new WeakMap();
     this.sector.dynamicDebrisChunks = [];
+    this.sector.time = 0;
+    this.sector.asteroidFragments = [];
     if (this.sector.gravityWells) {
       for (const w of this.sector.gravityWells) {
         if (w.pos) {
@@ -468,7 +927,14 @@ export class GameRoom {
           prevShip.modules?.engineer === nextShip.modules?.engineer
         ) {
           nextShip.grid = prevShip.grid;
-          nextShip.powerMap = nextShip.grid.solvePowerFlow();
+          nextShip.powerMap = nextShip.grid.solvePowerFlow(nextShip.hull?.maxReactorPower || nextShip.grid.defaultReactorCap, 0);
+          nextShip.reactorMeltdown = {
+            inDanger: false,
+            timer: 0,
+            duration: REACTOR_MELTDOWN_SEC,
+            remaining: REACTOR_MELTDOWN_SEC,
+            exploded: false,
+          };
           nextShip.shields?.updatePower?.(nextShip.powerMap);
         }
         if (prevShip?.weapons?.targetedSubsystem) {
@@ -490,6 +956,8 @@ export class GameRoom {
     this.tick = 0;
     this.slowMoTimer = 0.0;
     this.slowMoActive = false;
+    this.delayedFireActive = false;
+    this.delayedFireElapsed = 0;
     this.winner = null;
     this.state = 'playing';
 
@@ -536,6 +1004,33 @@ export class GameRoom {
   }
 
   /**
+   * Returns the prioritized station that should sound the emergency claxxon alarm for this team.
+   * Checks this.players.values() for non-spectators (!p.isSpectator) on p.team === team with a valid p.station.
+   * Priority: 'helm' > 'weapons' > 'engineer'. Returns null if unmanned.
+   *
+   * @param {string} team - 'alpha' | 'omega'
+   * @returns {string|null}
+   */
+  getClaxxonStation(team) {
+    let hasHelm = false;
+    let hasWeapons = false;
+    let hasEngineer = false;
+
+    for (const p of this.players.values()) {
+      if (!p.isSpectator && p.team === team && p.station) {
+        if (p.station === 'helm') hasHelm = true;
+        else if (p.station === 'weapons') hasWeapons = true;
+        else if (p.station === 'engineer') hasEngineer = true;
+      }
+    }
+
+    if (hasHelm) return 'helm';
+    if (hasWeapons) return 'weapons';
+    if (hasEngineer) return 'engineer';
+    return null;
+  }
+
+  /**
    * Returns true if the match is in a terminal (ended or restarting) state.
    * In terminal states, live station inputs are authoritatively rejected.
    *
@@ -543,6 +1038,168 @@ export class GameRoom {
    */
   isTerminalMatchState() {
     return this.state === 'gameover' || this.state === 'game_over' || this.state === 'restarting' || Boolean(this.replayActive);
+  }
+
+  /**
+   * Clears active gunnery target orders and aim overrides on a ship.
+   *
+   * @param {object} ship
+   */
+  clearShipWeaponsOrders(ship) {
+    if (!ship) return;
+    if (ship.weaponsInput) {
+      ship.weaponsInput.laserTarget = null;
+      ship.weaponsInput.railgunTarget = null;
+      ship.weaponsInput.railgunOrderActive = false;
+    }
+    ship._mainGunAimOverride = null;
+    ship._laserAimOverride = null;
+    ship._orderCover = null;
+  }
+
+  /**
+   * Tracks how long a laser or railgun order's target has been behind cover (intact asteroid,
+   * medium fragment or intact derelict on the line from our ship to the target centre, same
+   * rule as the gunnery console: `findTargetOccluder`). Returns true once the target has been
+   * hidden for more than TARGET_OCCLUSION_LOSS_SEC, so the caller cancels the order. The timer
+   * resets the moment the line clears or the order changes target.
+   *
+   * @param {object} ship
+   * @param {'laser'|'railgun'} slot
+   * @param {{ type: string, id: string, pos: object }} resolved
+   * @param {number} dt
+   * @returns {boolean}
+   */
+  isOrderTargetLostBehindCover(ship, slot, resolved, dt) {
+    if (!ship?.body?.pos || !resolved?.pos) return false;
+    if (!ship._orderCover) ship._orderCover = {};
+    const key = makeTargetKey(resolved.type, resolved.id);
+    let rec = ship._orderCover[slot];
+    if (!rec || rec.key !== key) {
+      rec = { key, time: 0 };
+      ship._orderCover[slot] = rec;
+    }
+    const occluder = findTargetOccluder(
+      ship.body.pos,
+      { key, pos: resolved.pos },
+      collectTargetOccluders({ sector: this.sector })
+    );
+    if (!occluder) {
+      rec.time = 0;
+      return false;
+    }
+    rec.time += dt;
+    if (rec.time > TARGET_OCCLUSION_LOSS_SEC) {
+      ship._orderCover[slot] = null;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Resolves and validates a target reference { type, id } from a ship's perspective.
+   *
+   * @param {object} ship
+   * @param {object|null} enemyShip
+   * @param {{ type?: string, id?: string }} ref
+   * @returns {object|null}
+   */
+  resolveTargetRef(ship, enemyShip, ref) {
+    if (!ship || !ref || !ref.type || !ref.id || ship.sensorsOnline === false) return null;
+    const myPos = ship.body?.pos;
+    if (!myPos) return null;
+
+    const nebulae = this.sector?.ionNebulae || [];
+    const myNeb = isPosInNebula(myPos, nebulae);
+    const nebVis = (pos) => (nebulae.length === 0 ? true : isPosInNebula(pos, nebulae) === myNeb);
+
+    let entity = null;
+    let pos = null;
+    let vel = { x: 0, y: 0, z: 0 };
+    let radius = 40;
+
+    if (ref.type === 'enemy') {
+      if (
+        !enemyShip ||
+        enemyShip.destroyed ||
+        (enemyShip.hullHp != null && enemyShip.hullHp <= 0) ||
+        isShipIntangible(enemyShip) ||
+        (enemyShip.id !== ref.id && enemyShip.team !== ref.id) ||
+        ship.targetAvailable === false
+      ) {
+        return null;
+      }
+      entity = enemyShip;
+      pos = enemyShip.body.pos;
+      vel = enemyShip.body.vel || { x: 0, y: 0, z: 0 };
+      radius = enemyShip.body.length ? enemyShip.body.length * 0.45 : 40;
+    } else if (ref.type === 'asteroid') {
+      const ast = this.sector?.asteroids?.find(
+        (a) => a && a.id === ref.id && !a.destroyed && a.pos && nebVis(a.pos)
+      );
+      if (!ast) return null;
+      entity = ast;
+      pos = ast.pos;
+      vel = ast.vel || { x: 0, y: 0, z: 0 };
+      radius = ast.radius || 80;
+    } else if (ref.type === 'fragment') {
+      const frag = this.sector?.asteroidFragments?.find(
+        (f) => f && f.id === ref.id && !f.destroyed && f.pos && nebVis(f.pos)
+      );
+      if (!frag) return null;
+      entity = frag;
+      pos = frag.pos;
+      vel = frag.vel || { x: 0, y: 0, z: 0 };
+      radius = frag.radius || 22;
+    } else if (ref.type === 'derelict') {
+      const d = this.sector?.munitionsDerelict;
+      if (
+        !d ||
+        d.destroyed ||
+        !d.pos ||
+        (d.id !== ref.id && ref.id !== 'munitions_derelict') ||
+        !nebVis(d.pos)
+      ) {
+        return null;
+      }
+      entity = d;
+      pos = d.pos;
+      vel = d.vel || { x: 0, y: 0, z: 0 };
+      radius = DERELICT_HIT_RADIUS;
+    } else if (ref.type === 'torpedo') {
+      const p = this.projectiles?.find(
+        (proj) =>
+          proj &&
+          proj.id === ref.id &&
+          (proj.type === 'torpedo' || proj.torpedoType) &&
+          !proj.destroyed &&
+          proj.shooterId !== ship.id &&
+          proj.pos &&
+          nebVis(proj.pos)
+      );
+      if (!p) return null;
+      entity = p;
+      pos = p.pos;
+      vel = p.vel || { x: 0, y: 0, z: 0 };
+      radius = p.radius || 8;
+    } else {
+      return null;
+    }
+
+    const distance = Math.hypot(
+      (pos.x ?? 0) - myPos.x,
+      (pos.y ?? 0) - myPos.y,
+      (pos.z ?? 0) - (myPos.z ?? 0)
+    );
+    return {
+      type: ref.type,
+      id: ref.id,
+      entity,
+      pos,
+      vel,
+      radius,
+      distance,
+    };
   }
 
   /**
@@ -556,6 +1213,7 @@ export class GameRoom {
       ship.weaponsInput.firingLaser = false;
       ship.weaponsInput.chargingRailgun = false;
     }
+    this.clearShipWeaponsOrders(ship);
     if (ship.weapons) {
       ship.weapons.charging = false;
       if (typeof ship.weapons.stopRailgunCharge === 'function') {
@@ -580,6 +1238,32 @@ export class GameRoom {
   }
 
   /**
+   * Computes operational availability flags for Helm and propulsion subsystems,
+   * combining hyperspace/wormhole state restrictions with live grid power and hardware health.
+   *
+   * @param {object} ship
+   * @param {object} [restrictions]
+   */
+  getShipControlAvailability(ship, restrictions = applyWormholeRestrictions(getHyperspaceRestrictions(ship), ship)) {
+    const r = restrictions;
+    const mainDriveOnline = Boolean(
+      r.enginesOnline &&
+      (ship.powerMap?.main_drive || 0) > 0 &&
+      (ship.body.mainDrive?.health ?? 100) > 0 &&
+      ship.body.mainDrive?.powered !== false
+    );
+    const rcsPowerOnline = Boolean(r.rcsOnline && (ship.powerMap?.rcs_thrusters || 0) > 0);
+    const rcsRotationalOnline = Boolean(
+      rcsPowerOnline &&
+      ['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'].some(
+        (k) => (ship.body.thrusters?.[k]?.health ?? 100) > 0 && ship.body.thrusters?.[k]?.powered !== false
+      )
+    );
+    const sasOperational = Boolean(r.sasOnline);
+    return { r, mainDriveOnline, rcsPowerOnline, rcsRotationalOnline, sasOperational };
+  }
+
+  /**
    * Handles incoming client action messages.
    */
   handleClientMessage(playerId, msg = {}) {
@@ -594,15 +1278,24 @@ export class GameRoom {
       }
 
       case 'join_station': {
-        if (msg.name && player) player.name = msg.name;
-        return this.joinStation(playerId, msg.team, msg.station);
+        if (!player) return false;
+        const status = this.requestStation(playerId, msg.team, msg.station, msg.name);
+        return status === 'seated' || status === 'noop' || status === 'pending';
       }
 
       case 'switch_station': {
         if (!player) return false;
         const team = msg.team || player.team || 'alpha';
-        if (msg.name) player.name = msg.name;
-        return this.joinStation(playerId, team, msg.station);
+        const status = this.requestStation(playerId, team, msg.station, msg.name);
+        return status === 'seated' || status === 'noop' || status === 'pending';
+      }
+
+      case 'station_takeover_response': {
+        return this.respondToStationRequest(playerId, msg.requestId, Boolean(msg.accept));
+      }
+
+      case 'station_takeover_cancel': {
+        return this.cancelStationRequest(playerId, msg.requestId);
       }
 
       case 'drydock_loadout': {
@@ -643,12 +1336,13 @@ export class GameRoom {
           return false;
         }
 
-        const r = getHyperspaceRestrictions(ship);
+        const { r, mainDriveOnline, rcsPowerOnline, rcsRotationalOnline, sasOperational } = this.getShipControlAvailability(ship);
 
         // Edge-triggered toggleHyperspace
         if (msg.toggleHyperspace === true) {
           if (
             this.state === 'playing' &&
+            r.hyperspaceOnline &&
             ship.hyperspace?.state === 'ready' &&
             !ship.destroyed &&
             (ship.powerMap?.hyperspace || 0) > 0 &&
@@ -662,8 +1356,8 @@ export class GameRoom {
           }
         }
 
-        // When !r.enginesOnline: ignore throttle, forward, boost
-        if (r.enginesOnline) {
+        // When !mainDriveOnline: ignore throttle, forward, boost
+        if (mainDriveOnline) {
           if (msg.forward !== undefined) ship.helmInput.forward = Math.max(0, Math.min(1, Number(msg.forward) || 0));
           else if (msg.mainThrottle !== undefined) ship.helmInput.forward = Math.max(0, Math.min(1, Number(msg.mainThrottle) || 0));
           else if (msg.throttle !== undefined) ship.helmInput.forward = Math.max(0, Math.min(1, Number(msg.throttle) || 0));
@@ -680,6 +1374,10 @@ export class GameRoom {
           if (msg.turn !== undefined) ship.helmInput.turn = Math.max(-1, Math.min(1, Number(msg.turn) || 0));
           if (msg.roll !== undefined) ship.helmInput.roll = Math.max(-1, Math.min(1, Number(msg.roll) || 0));
           if (msg.pitch !== undefined) ship.helmInput.pitch = Math.max(-1, Math.min(1, Number(msg.pitch) || 0));
+          if (msg.stopRoll && rcsPowerOnline) {
+            ship.helmInput.roll = 0;
+            ship.body.stopRoll(true);
+          }
         } else {
           ship.helmInput.rcsForward = 0;
           ship.helmInput.strafe = 0;
@@ -689,32 +1387,29 @@ export class GameRoom {
         }
 
         const currentAutoOrient = ship.body.autoOrientMode;
-        if (msg.autoOrientMode !== undefined || msg.toggleAutoOrient) {
+        if (sasOperational && (msg.autoOrientMode !== undefined || msg.toggleAutoOrient)) {
           ship.helmInput.turn = 0;
           ship.helmInput.pitch = 0;
         }
 
-        // When !r.sasOnline: reject turnAndBurn, autoOrientMode, sasToggle
-        if (r.sasOnline) {
-          if (msg.toggleTurnAndBurn) {
-            if (ship.body.turnAndBurn) {
-              ship.body.cancelTurnAndBurn();
-            } else {
-              ship.helmInput.forward = 0;
-              ship.helmInput.rcsForward = 0;
-              ship.helmInput.mainThrottle = 0;
-              ship.helmInput.strafe = 0;
-              ship.helmInput.turn = 0;
-              ship.helmInput.roll = 0;
-              ship.helmInput.pitch = 0;
-              ship.body.startTurnAndBurn();
-            }
-          }
-
-          if (msg.stopRoll && r.rcsOnline) {
+        // Turn-and-burn requires SAS, Main Drive, and rotational RCS (cancelling is always permitted)
+        if (msg.toggleTurnAndBurn) {
+          if (ship.body.turnAndBurn) {
+            ship.body.cancelTurnAndBurn();
+          } else if (sasOperational && mainDriveOnline && rcsRotationalOnline) {
+            ship.helmInput.forward = 0;
+            ship.helmInput.rcsForward = 0;
+            ship.helmInput.mainThrottle = 0;
+            ship.helmInput.strafe = 0;
+            ship.helmInput.turn = 0;
             ship.helmInput.roll = 0;
-            ship.body.stopRoll(true);
+            ship.helmInput.pitch = 0;
+            ship.body.startTurnAndBurn();
           }
+        }
+
+        // When !sasOperational: reject autoOrientMode engage and SAS toggles
+        if (sasOperational) {
           if (msg.autoOrientMode !== undefined) {
             ship.body.setAutoOrientMode(msg.autoOrientMode);
           }
@@ -729,6 +1424,8 @@ export class GameRoom {
           } else if (msg.toggleSas === false) {
             ship.body.toggleSas(false);
           }
+        } else if (msg.autoOrientMode === null) {
+          ship.body.setAutoOrientMode(null);
         }
 
         ship.body.commandPilot(ship.helmInput);
@@ -740,19 +1437,27 @@ export class GameRoom {
         if (!player || player.station !== 'weapons') return false;
         if (!player.team) player.team = 'alpha';
         const ship = this.ships[player.team];
+        const enemyShip = player.team === 'alpha' ? this.ships?.omega : this.ships?.alpha;
         if (!ship || ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
           if (ship?.weaponsInput) {
             ship.weaponsInput.firingLaser = false;
             ship.weaponsInput.chargingRailgun = false;
           }
+          this.clearShipWeaponsOrders(ship);
           if (ship?.weapons?.charging) {
             ship.weapons.stopRailgunCharge();
           }
           return false;
         }
 
-        const r = getHyperspaceRestrictions(ship);
+        const r = applyWormholeRestrictions(getHyperspaceRestrictions(ship), ship);
 
+        if (msg.requestBowAlign === true && ship.weapons?.mainGun) {
+          ship.mainGunAlignRequest = 5.0;
+        }
+        if (msg.aimAngle !== undefined || msg.aimPitch !== undefined) {
+          ship._aimAge = 0;
+        }
         if (msg.aimAngle !== undefined) {
           ship.weaponsInput.aimAngle = Number(msg.aimAngle) || 0;
           ship.turretAngle = ship.weaponsInput.aimAngle;
@@ -773,28 +1478,132 @@ export class GameRoom {
         if (!r.weaponsOnline) {
           ship.weaponsInput.firingLaser = false;
           ship.weaponsInput.chargingRailgun = false;
+          this.clearShipWeaponsOrders(ship);
           if (ship.weapons.charging) {
             ship.weapons.stopRailgunCharge();
           }
           return true;
         }
 
+        if (msg.laserOrder !== undefined) {
+          if (msg.laserOrder === null) {
+            ship.weaponsInput.laserTarget = null;
+            ship.weaponsInput.firingLaser = false;
+            ship._laserAimOverride = null;
+          } else if (msg.laserOrder && typeof msg.laserOrder === 'object') {
+            if (isWeaponAllowedForTarget('laser', msg.laserOrder.targetType)) {
+              const resolved = this.resolveTargetRef(ship, enemyShip, {
+                type: msg.laserOrder.targetType,
+                id: msg.laserOrder.targetId,
+              });
+              if (resolved && getWeaponRangeState('laser', resolved.distance, resolved.type, ship).inRange) {
+                ship.weaponsInput.laserTarget = { type: resolved.type, id: resolved.id };
+                ship.weaponsInput.firingLaser = true;
+                if (ship._orderCover) ship._orderCover.laser = null;
+                const lead = computeTargetLeadAim(
+                  ship.body.pos,
+                  ship.body.vel,
+                  resolved.pos,
+                  resolved.vel,
+                  ship.weapons.laserMuzzleSpeed || 600,
+                  false
+                );
+                ship._laserAimOverride = {
+                  aimAngle: lead.aimAngle,
+                  aimPitch: lead.aimPitch,
+                  distance: resolved.distance,
+                };
+                ship.weaponsInput.aimAngle = lead.aimAngle;
+                ship.weaponsInput.aimPitch = lead.aimPitch;
+                ship.turretAngle = lead.aimAngle;
+                ship.turretPitch = lead.aimPitch;
+                if (ship.weaponsState) {
+                  ship.weaponsState.aimAngle = lead.aimAngle;
+                  ship.weaponsState.aimPitch = lead.aimPitch;
+                }
+                ship._aimAge = 0;
+                if (
+                  this.state === 'playing' &&
+                  ship.weapons.cooldown <= 0 &&
+                  (ship.powerMap?.weapons_laser || 0) > 0 &&
+                  (!ship.weapons.turrets || ship.weapons.turrets.some((t) => t.onTarget))
+                ) {
+                  this.fireLaserAndEmit(ship, ship.powerMap.weapons_laser);
+                }
+              }
+            }
+          }
+        }
+
+        if (msg.railgunOrder !== undefined) {
+          if (msg.railgunOrder === null) {
+            ship.weaponsInput.railgunTarget = null;
+            ship.weaponsInput.railgunOrderActive = false;
+            ship.weaponsInput.chargingRailgun = false;
+            ship._mainGunAimOverride = null;
+            if ((ship.weapons.chargeProgress ?? 0) < 1.0) {
+              ship.weapons.stopRailgunCharge?.();
+            }
+          } else if (msg.railgunOrder && typeof msg.railgunOrder === 'object') {
+            if (isWeaponAllowedForTarget('railgun', msg.railgunOrder.targetType)) {
+              const resolved = this.resolveTargetRef(ship, enemyShip, {
+                type: msg.railgunOrder.targetType,
+                id: msg.railgunOrder.targetId,
+              });
+              if (resolved && getWeaponRangeState('railgun', resolved.distance, resolved.type, ship).inRange) {
+                ship.weaponsInput.railgunTarget = { type: resolved.type, id: resolved.id };
+                ship.weaponsInput.railgunOrderActive = true;
+                if (ship._orderCover) ship._orderCover.railgun = null;
+                const lead = computeTargetLeadAim(
+                  ship.body.pos,
+                  ship.body.vel,
+                  resolved.pos,
+                  resolved.vel,
+                  ship.weapons.railgunMuzzleSpeed || 900,
+                  true
+                );
+                ship.weaponsInput.aimAngle = lead.aimAngle;
+                ship.weaponsInput.aimPitch = lead.aimPitch;
+                ship.turretAngle = lead.aimAngle;
+                ship.turretPitch = lead.aimPitch;
+                if (ship.weaponsState) {
+                  ship.weaponsState.aimAngle = lead.aimAngle;
+                  ship.weaponsState.aimPitch = lead.aimPitch;
+                }
+                ship._aimAge = 0;
+                if (ship.weapons.mainGun) {
+                  ship._mainGunAimOverride = { aimAngle: lead.aimAngle, aimPitch: lead.aimPitch };
+                }
+                if (this.state === 'playing') {
+                  const rgPower = ship.powerMap?.weapons_railgun || 0;
+                  const rgHealth = ship.weapons.railgunHardware?.health ?? 100;
+                  if ((ship.weapons.chargeProgress ?? 0) < 1.0 && rgPower > 0 && rgHealth > 0) {
+                    ship.weaponsInput.chargingRailgun = true;
+                    ship.weapons.startRailgunCharge();
+                  }
+                  if (ship.weapons.mainGun) {
+                    const al = ship.weapons.getMainGunAlignment(ship.body, lead.aimAngle, lead.aimPitch);
+                    if (!al.inCone) {
+                      ship.mainGunAlignRequest = 5.0;
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
         if (this.state === 'playing') {
           if (msg.fireLaser !== undefined) {
             ship.weaponsInput.firingLaser = Boolean(msg.fireLaser);
+            if (!msg.fireLaser && msg.laserOrder === undefined) {
+              ship.weaponsInput.laserTarget = null;
+              ship._laserAimOverride = null;
+            }
             if (msg.fireLaser && ship.weapons.cooldown <= 0) {
               const power = ship.powerMap.weapons_laser || 0;
               if (power > 0) {
-                const proj = ship.weapons.fireLaser(ship.body, ship.weaponsInput.aimAngle, power, ship.weaponsInput.aimPitch || 0);
-                if (proj) {
-                  if (!this.projectiles.includes(proj)) this.projectiles.push(proj);
-                  this.emitEvent({
-                    type: 'laser_fired',
-                    shipId: ship.id,
-                    pos: { ...ship.body.pos },
-                    aimPitch: ship.weaponsInput.aimPitch || 0,
-                  });
-                }
+                this.fireLaserAndEmit(ship, power);
               }
             }
           }
@@ -817,47 +1626,131 @@ export class GameRoom {
             if (ship.weaponsInput) ship.weaponsInput.chargingRailgun = false;
             const power = ship.powerMap.weapons_railgun || 0;
             if (ship.weapons.chargeProgress >= 1.0 && ship.weapons.railgunCooldown <= 0) {
-              const slug = ship.weapons.releaseRailgun(ship.body, ship.weapons.railgunAngle, power, ship.weapons.railgunPitch || 0);
+              // The main gun is fixed to the hull (railgunAngle follows the nose), so the gunner's aim
+              // is what the +/-2 deg cone clamps. Other hulls keep the turret angle.
+              const gunnerAim = Boolean(ship.weapons.mainGun);
+              const relAngle = gunnerAim
+                ? (ship.weaponsInput?.aimAngle ?? ship.body.angle)
+                : ship.weapons.railgunAngle;
+              const relPitch = gunnerAim
+                ? (ship.weaponsInput?.aimPitch || 0)
+                : (ship.weapons.railgunPitch || 0);
+              const slug = ship.weapons.releaseRailgun(ship.body, relAngle, power, relPitch);
               if (slug) {
                 if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
-                this.emitEvent({
+                const firedEv = {
                   type: 'railgun_fired',
                   shipId: ship.id,
                   pos: { ...ship.body.pos },
-                  railgunAngle: ship.weapons.railgunAngle,
-                  railgunPitch: ship.weapons.railgunPitch || 0,
-                });
+                  railgunAngle: gunnerAim && slug.aimAngle !== undefined ? slug.aimAngle : ship.weapons.railgunAngle,
+                  railgunPitch: gunnerAim && slug.aimPitch !== undefined ? slug.aimPitch : (ship.weapons.railgunPitch || 0),
+                };
+                if (slug.mainGun) firedEv.mainGun = true;
+                this.emitEvent(firedEv);
               }
             }
           }
           if (msg.launchTorpedo) {
             const power = ship.powerMap?.weapons_torpedo || 0;
-            const targetId = ship.id === 'alpha' ? 'omega' : 'alpha';
-            if (power > 0 && ship.weapons.magazine > 0 && ship.weapons.torpedoCooldown <= 0) {
-              const torp = ship.weapons.launchTorpedo(ship.body, ship.weaponsInput.aimAngle, targetId, power, ship.weaponsInput.aimPitch || 0);
-              if (torp) {
-                if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
-                this.emitEvent({
-                  type: 'torpedo_launched',
-                  shipId: ship.id,
-                  pos: { ...ship.body.pos },
-                  targetId,
-                  aimPitch: ship.weaponsInput.aimPitch || 0,
+            if (msg.targetType !== undefined || msg.targetId !== undefined) {
+              const torpHealth = ship.weapons.torpedoHardware?.health ?? 100;
+              if (
+                isWeaponAllowedForTarget('torpedo', msg.targetType) &&
+                power > 0 &&
+                ship.weapons.magazine > 0 &&
+                ship.weapons.torpedoCooldown <= 0 &&
+                torpHealth > 0
+              ) {
+                const resolved = this.resolveTargetRef(ship, enemyShip, {
+                  type: msg.targetType,
+                  id: msg.targetId,
                 });
+                if (resolved && getWeaponRangeState('torpedo', resolved.distance, resolved.type, ship).inRange) {
+                  const lead = computeTargetLeadAim(
+                    ship.body.pos,
+                    ship.body.vel,
+                    resolved.pos,
+                    resolved.vel,
+                    TORPEDO_MUZZLE_SPEED,
+                    true
+                  );
+                  const torp = ship.weapons.launchTorpedo(
+                    ship.body,
+                    lead.aimAngle,
+                    resolved.id,
+                    power,
+                    lead.aimPitch,
+                    resolved.type
+                  );
+                  if (torp) {
+                    if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
+                    this.emitEvent({
+                      type: 'torpedo_launched',
+                      shipId: ship.id,
+                      pos: { ...ship.body.pos },
+                      targetId: resolved.id,
+                      targetType: resolved.type,
+                      aimPitch: lead.aimPitch,
+                    });
+                  }
+                }
+              }
+            } else {
+              const targetId = ship.id === 'alpha' ? 'omega' : 'alpha';
+              if (power > 0 && ship.weapons.magazine > 0 && ship.weapons.torpedoCooldown <= 0) {
+                const torp = ship.weapons.launchTorpedo(ship.body, ship.weaponsInput.aimAngle, targetId, power, ship.weaponsInput.aimPitch || 0);
+                if (torp) {
+                  if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
+                  this.emitEvent({
+                    type: 'torpedo_launched',
+                    shipId: ship.id,
+                    pos: { ...ship.body.pos },
+                    targetId,
+                    aimPitch: ship.weaponsInput.aimPitch || 0,
+                  });
+                }
               }
             }
           }
           if (msg.fireFlak) {
-            const flakHealth = ship.weapons.flakHardware?.health ?? 100;
-            if (ship.weapons.flakCooldown <= 0 && flakHealth > 0) {
-              const flakRes = ship.weapons.fireFlak(ship.body, this.projectiles, this.sector.tetherMines);
-              this.emitEvent({
-                type: 'flak_burst',
-                shipId: ship.id,
-                pos: { ...ship.body.pos },
-                destroyedProjectiles: flakRes.destroyedProjectiles?.length || 0,
-                destroyedMines: flakRes.destroyedMines?.length || 0,
+            const flakStatus = ship.weapons.getFlakStatus(ship.powerMap);
+            let flakAllowed = flakStatus.online && ship.weapons.flakCooldown <= 0;
+            if (flakAllowed && (msg.targetType !== undefined || msg.targetId !== undefined)) {
+              const resolved = isWeaponAllowedForTarget('flak', msg.targetType)
+                ? this.resolveTargetRef(ship, enemyShip, { type: msg.targetType, id: msg.targetId })
+                : null;
+              flakAllowed = Boolean(
+                resolved && getFlakRangeState(resolved.distance, resolved.type, flakStatus.effectiveRadius).inRange
+              );
+            }
+            if (flakAllowed) {
+              const derelict = this.sector?.munitionsDerelict || null;
+              const flakRes = ship.weapons.fireFlak(ship.body, this.projectiles, derelict, {
+                powerMap: ship.powerMap,
+                rng: this.rng || Math.random,
               });
+              if (flakRes.fired !== false) {
+                this.emitEvent({
+                  type: 'flak_burst',
+                  shipId: ship.id,
+                  pos: { ...ship.body.pos },
+                  destroyedProjectiles: flakRes.destroyedProjectiles?.length || 0,
+                  radius: flakRes.effectiveRadius,
+                  effectiveness: flakRes.effectiveness,
+                });
+                if (flakRes.derelictDamage?.hit && derelict) {
+                  this.emitEvent({
+                    type: 'derelict_hit',
+                    derelictId: derelict.id,
+                    pos: { x: derelict.pos.x, y: derelict.pos.y, z: derelict.pos.z ?? 0 },
+                    hp: derelict.hp,
+                    maxHp: derelict.maxHp,
+                    sourceId: ship.id,
+                    weapon: 'flak',
+                  });
+                  this.resolveDerelictDetonation();
+                }
+              }
             }
           }
         }
@@ -882,12 +1775,14 @@ export class GameRoom {
         const action = msg.actionType || msg.engineerAction || (msg.action !== 'engineer_input' ? msg.action : null) || msg.type;
         if (action === 'rotate_tile') {
           const res = ship.grid.rotateTile(msg.row, msg.col);
-          ship.powerMap = ship.grid.solvePowerFlow();
+          ship.powerMap = ship.grid.solvePowerFlow(ship.hull?.maxReactorPower || ship.grid.defaultReactorCap, 0);
+          ship.shields?.updatePower?.(ship.powerMap);
           return res;
         }
         if (action === 'discharge_capacitor') {
           const res = ship.grid.dischargeCapacitor(msg.row, msg.col);
-          ship.powerMap = ship.grid.solvePowerFlow();
+          ship.powerMap = ship.grid.solvePowerFlow(ship.hull?.maxReactorPower || ship.grid.defaultReactorCap, 0);
+          ship.shields?.updatePower?.(ship.powerMap);
           return res;
         }
         if (action === 'toggle_boost') {
@@ -909,10 +1804,11 @@ export class GameRoom {
           return res;
         }
         if (action === 'assign_drone_tile') {
-          return ship.drones.assignToTile(msg.droneId, msg.row, msg.col);
+          return false;
         }
         if (action === 'assign_drone_subsystem') {
-          return ship.drones.assignToSubsystem(msg.droneId, msg.subsystemKey, ship.grid);
+          const sysKey = msg.subsystemKey || msg.systemKey;
+          return ship.drones.assignToSubsystem(msg.droneId, sysKey, ship.grid);
         }
         if (action === 'recall_drone') {
           return ship.drones.recallDrone(msg.droneId);
@@ -959,11 +1855,13 @@ export class GameRoom {
   applyCollisionDamage(ship, contactPoint, rawDamage, maxCap = 120) {
     if (!ship || ship.destroyed || rawDamage <= 0) return 0;
     const cappedDamage = Math.min(maxCap, rawDamage);
-    const hitVec = {
-      x: contactPoint.x - ship.body.pos.x,
-      y: contactPoint.y - ship.body.pos.y,
-      z: (contactPoint.z ?? 0) - (ship.body.pos.z ?? 0),
-    };
+    const hitVec = isCapsuleHull(ship.body)
+      ? shipHitNormal(ship.body, contactPoint)
+      : {
+        x: contactPoint.x - ship.body.pos.x,
+        y: contactPoint.y - ship.body.pos.y,
+        z: (contactPoint.z ?? 0) - (ship.body.pos.z ?? 0),
+      };
     const hitAngle = Math.atan2(hitVec.y, hitVec.x);
     const quad = typeof ship.body?.getEffectiveQuadrant === 'function'
       ? ship.body.getEffectiveQuadrant(hitVec)
@@ -983,12 +1881,459 @@ export class GameRoom {
   }
 
   /**
+   * True when exactly one ship is destroyed (no tie) and its live shots are still in flight.
+   * @returns {boolean}
+   */
+  hasPendingDelayedFire() {
+    const a = this.ships?.alpha;
+    const o = this.ships?.omega;
+    if (!a || !o || Boolean(a.destroyed) === Boolean(o.destroyed)) return false;
+    if (this.winner === 'tie') return false;
+    const dead = a.destroyed ? a : o;
+    return (this.projectiles || []).some(
+      p => !p.destroyed && (p.lifetime ?? 1) > 0 && p.shooterId === dead.id &&
+        ['laser', 'railgun', 'torpedo'].includes(p.type)
+    );
+  }
+
+  /**
+   * Destroys a starship entity, clearing inputs, updating winner/tie status,
+   * triggering 5x slow-motion time dilation, emitting killing_blow, and applying
+   * the catastrophic ship explosion blast wave.
+   *
+   * @param {object} ship - ship entity to destroy
+   * @param {object} [options={}] - { cause, killerId }
+   * @returns {boolean} true if ship was destroyed by this call, false if already destroyed
+   */
+  destroyShip(ship, { cause = 'combat', killerId = null } = {}) {
+    if (!ship || ship.destroyed) return false;
+
+    ship.destroyed = true;
+    ship.hullHp = 0;
+    if (ship.body) {
+      ship.body.hullHp = 0;
+    }
+
+    this.clearShipActiveInputs(ship);
+
+    const otherShip = ship.id === 'alpha' ? this.ships?.omega : this.ships?.alpha;
+
+    if (otherShip && (otherShip.destroyed || otherShip.hullHp <= 0)) {
+      this.winner = 'tie';
+    } else {
+      this.winner = otherShip ? otherShip.id : null;
+    }
+
+    this.delayedFireActive = false;
+
+    if (this.state === 'playing') {
+      if (this.slowMoTimer <= 0) {
+        this.slowMoTimer = 3.0;
+        this.slowMoActive = true;
+      } else {
+        this.slowMoTimer = Math.max(this.slowMoTimer, 2.0);
+        this.slowMoActive = true;
+      }
+    }
+
+    this.emitEvent({
+      type: 'killing_blow',
+      victimId: ship.id,
+      killerId: killerId || (otherShip ? otherShip.id : null),
+      hullClass: ship.hullClass,
+      cause,
+      pos: { ...(ship.body?.pos || { x: 0, y: 0, z: 0 }) },
+    });
+
+    ship._killedBy = killerId || (otherShip ? otherShip.id : null);
+
+    if (!ship._explosionBlastApplied) {
+      ship._explosionBlastApplied = true;
+      this.applyShipExplosionBlast(ship);
+    }
+
+    return true;
+  }
+
+  /**
+   * Applies the catastrophic shockwave and debris blast from a destroyed ship to the opposing
+   * starship, nearby asteroids, debris chunks, and munitions derelict.
+   *
+   * @param {object} ship - exploding ship entity
+   * @returns {object|null} blast result
+   */
+  applyShipExplosionBlast(ship) {
+    if (!ship) return null;
+    const otherShip = ship.id === 'alpha' ? this.ships?.omega : this.ships?.alpha;
+    const spec = SHIP_EXPLOSION_SPECS[ship.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
+    const dynamicChunks = this.dynamicDebrisChunks || this.sector?.dynamicDebrisChunks || [];
+    const res = applyShipExplosionBlast(ship, {
+      otherShip,
+      asteroids: this.sector?.asteroids || [],
+      debrisFields: this.sector?.debrisFields || [],
+      dynamicDebrisChunks: dynamicChunks,
+      asteroidFragments: this.sector?.asteroidFragments || [],
+      munitionsDerelict: this.sector?.munitionsDerelict || null,
+      sectorTime: this.sector?.time || 0,
+      maxDynamicChunks: DYNAMIC_DEBRIS_MAX,
+      rng: this.rng || Math.random,
+      killerId: ship._killedBy || (otherShip ? otherShip.id : null),
+    });
+
+    this.emitEvent({
+      type: 'ship_explosion',
+      shipId: ship.id,
+      hullClass: ship.hullClass,
+      radius: spec.radius,
+      pos: { ...(ship.body?.pos || { x: 0, y: 0, z: 0 }) },
+    });
+
+    if (res.damagedShip) {
+      if (res.damagedShip.hullDamage > 0 && typeof this.applyHullConduitDamage === 'function') {
+        this.applyHullConduitDamage(otherShip, res.damagedShip.hullDamage);
+      }
+      this.emitEvent({
+        type: 'ship_explosion_hit',
+        targetId: otherShip.id,
+        sourceId: ship.id,
+        quadrant: res.damagedShip.quadrant,
+        shieldAbsorbed: res.damagedShip.shieldAbsorbed,
+        hullDamage: res.damagedShip.hullDamage,
+        pos: res.damagedShip.pos,
+      });
+      if (otherShip.hullHp <= 0 && !otherShip.destroyed) {
+        this.destroyShip(otherShip, { cause: 'ship_explosion', killerId: ship.id });
+      }
+    }
+
+    this.emitBlastAsteroidEvents(res, 'ship_explosion');
+
+    // A ship explosion that destroyed the derelict detonates it (guarded: exactly once)
+    this.resolveDerelictDetonation();
+
+    return res;
+  }
+
+  /**
+   * Asteroid chunks (medium fragments, dynamic debris) crossing a paired well's photon ring are held
+   * server-side for WORMHOLE_TRANSIT_SEC, then re-inserted at the paired well. Held chunks live only in
+   * this.debrisWormholeTransits (never in this.sector).
+   */
+  updateDebrisWormholes(simDt) {
+    const wells = this.sector.gravityWells || [];
+    const holds = this.debrisWormholeTransits;
+    for (let i = holds.length - 1; i >= 0; i--) {
+      const rec = holds[i];
+      rec.timer += simDt;
+      if (rec.timer < rec.duration - 1e-9) continue;
+      const out = completeDebrisWormholeTransit(rec, wells);
+      const list = rec.kind === 'fragment'
+        ? (this.sector.asteroidFragments || (this.sector.asteroidFragments = []))
+        : rec.kind === 'asteroid'
+          ? (this.sector.asteroids || (this.sector.asteroids = []))
+          : (this.sector.dynamicDebrisChunks || (this.sector.dynamicDebrisChunks = []));
+      if (rec.kind === 'asteroid') {
+        rec.item.wormholeEjected = true;
+        rec.item.awake = true;
+      }
+      list.push(rec.item);
+      this._debrisWormholeCooldowns.set(rec.item, WORMHOLE_REENTRY_COOLDOWN_SEC);
+      this.emitEvent({
+        type: 'debris_wormhole_exit',
+        transitId: rec.transitId,
+        debrisId: rec.item.id,
+        debrisKind: rec.kind,
+        pos: out.pos,
+        radius: rec.item.radius,
+        wellId: rec.exitWellId,
+        exitDir: out.exitDir,
+        speed: out.speed,
+      });
+      holds.splice(i, 1);
+    }
+
+    if (this.state !== 'playing' || wells.length === 0) return;
+    const lists = [
+      [this.sector.asteroidFragments, 'fragment'],
+      [this.sector.dynamicDebrisChunks, 'debris'],
+      [this.sector.asteroids, 'asteroid'],
+    ];
+    for (const [list, kind] of lists) {
+      if (!list) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const item = list[i];
+        if (!item || item.destroyed || !item.pos || !item.vel) continue;
+        if (kind === 'asteroid' && !item.awake) continue;
+        const cd = this._debrisWormholeCooldowns.get(item);
+        if (cd !== undefined) {
+          if (cd - simDt > 0) {
+            this._debrisWormholeCooldowns.set(item, cd - simDt);
+            continue;
+          }
+          this._debrisWormholeCooldowns.delete(item);
+        }
+        const hit = findDebrisWormholeEntry(item.pos, item.vel, simDt, wells);
+        if (!hit) continue;
+        list.splice(i, 1);
+        const transitId = ++this._debrisTransitSeq;
+        const { entryWell, exitWell } = hit;
+        const wp = entryWell.pos || entryWell;
+        this.emitEvent({
+          type: 'debris_wormhole_enter',
+          transitId,
+          debrisId: item.id,
+          debrisKind: kind,
+          pos: { x: item.pos.x, y: item.pos.y, z: item.pos.z || 0 },
+          radius: item.radius,
+          wellId: entryWell.id,
+          exitWellId: exitWell.id,
+          wellPos: { x: wp.x, y: wp.y, z: wp.z || 0 },
+        });
+        if (holds.length < DEBRIS_WORMHOLE_MAX_TRANSITS) {
+          holds.push(beginDebrisWormholeTransit(item, kind, entryWell, exitWell, transitId));
+        }
+      }
+    }
+  }
+
+  /**
+   * Runs the rock-vs-rock contact pass and applies collision damage (A9) and events (A10).
+   * Each side with HP takes the same damage; a side destroyed earlier in the pass is skipped.
+   */
+  applyRockCollisions() {
+    const contacts = collideRocks({
+      asteroids: this.sector.asteroids,
+      fragments: this.sector.asteroidFragments,
+      debris: this.sector.dynamicDebrisChunks,
+    });
+    if (contacts.length === 0) return;
+    const rng = this.rng || Math.random;
+    for (const c of contacts) {
+      if (c.a.destroyed && c.b.destroyed) continue;
+      const D = c.damage;
+      const pt = { x: c.point.x, y: c.point.y, z: c.point.z || 0 };
+      this.emitEvent({
+        type: 'asteroid_collision',
+        aId: c.a.id,
+        bId: c.b.id,
+        aKind: c.aKind,
+        bKind: c.bKind,
+        pos: pt,
+        speed: roundN(c.speed, 2),
+        damage: roundN(D, 2),
+      });
+      for (const [body, kind] of [[c.a, c.aKind], [c.b, c.bKind]]) {
+        if (kind === 'asteroid') {
+          if (body.destroyed) continue;
+          const res = damageAsteroid(body, D, pt, {
+            chipDebris: false,
+            shatter: false,
+            sectorTime: this.sector.time || 0,
+            rng,
+          });
+          if (!res.hit) continue;
+          this.pushDynamicChunks(res.spawnedChunks);
+          if (res.spawnedFragments && res.spawnedFragments.length > 0) {
+            if (!this.sector.asteroidFragments) this.sector.asteroidFragments = [];
+            for (const frag of res.spawnedFragments) this.sector.asteroidFragments.push(frag);
+          }
+          if (res.destroyed) {
+            this.emitEvent({
+              type: 'asteroid_destroyed',
+              asteroidId: body.id,
+              pos: { ...body.pos },
+              radius: body.radius,
+              debrisCount: res.spawnedChunks.length,
+              fragmentIds: (res.spawnedFragments || []).map((f) => f.id),
+              cause: 'collision',
+            });
+          } else {
+            this.emitEvent({ type: 'asteroid_hit', asteroidId: body.id, pos: pt, hp: body.hp, maxHp: body.maxHp, cause: 'collision' });
+          }
+        } else if (kind === 'fragment') {
+          if (body.destroyed) continue;
+          const fres = damageAsteroidFragment(body, D, pt, { shatter: false, rng });
+          if (!fres.hit) continue;
+          if (fres.destroyed) {
+            this.pushDynamicChunks(fres.spawnedChunks);
+            this.emitEvent({
+              type: 'asteroid_fragment_destroyed',
+              fragmentId: body.id,
+              parentId: body.parentId,
+              pos: { ...body.pos },
+              radius: body.radius,
+              debrisCount: fres.spawnedChunks.length,
+              cause: 'collision',
+            });
+            const list = this.sector.asteroidFragments;
+            const idx = list ? list.indexOf(body) : -1;
+            if (idx >= 0) list.splice(idx, 1);
+          } else {
+            this.emitEvent({
+              type: 'asteroid_fragment_hit',
+              fragmentId: body.id,
+              parentId: body.parentId,
+              pos: pt,
+              hp: body.hp,
+              maxHp: body.maxHp,
+              cause: 'collision',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  /** Appends spawned rock bits to the sector, keeping the newest DYNAMIC_DEBRIS_MAX. */
+  pushDynamicChunks(chunks) {
+    if (!chunks || chunks.length === 0) return;
+    if (!this.sector.dynamicDebrisChunks) this.sector.dynamicDebrisChunks = [];
+    const list = this.sector.dynamicDebrisChunks;
+    for (const c of chunks) list.push(c);
+    while (list.length > DYNAMIC_DEBRIS_MAX) list.shift();
+  }
+
+  /**
+   * Emits asteroid / fragment events for a blast result (ship or derelict explosion).
+   * Spawned fragments and bits were already pushed into the sector by the blast helpers.
+   */
+  emitBlastAsteroidEvents(res, cause) {
+    const chunks = this.sector.dynamicDebrisChunks || [];
+    const frags = this.sector.asteroidFragments || [];
+    const countBits = (ownerId) => {
+      const prefix = `asteroid_chunk_${ownerId}_`;
+      let n = 0;
+      for (const c of chunks) if (typeof c.id === 'string' && c.id.startsWith(prefix)) n++;
+      return n;
+    };
+    for (const ast of res.damagedAsteroids || []) {
+      if (ast.destroyed) {
+        const parent = (this.sector.asteroids || []).find((a) => a.id === ast.asteroidId);
+        this.emitEvent({
+          type: 'asteroid_destroyed',
+          asteroidId: ast.asteroidId,
+          pos: ast.pos,
+          radius: parent?.radius,
+          debrisCount: countBits(ast.asteroidId),
+          fragmentIds: frags.filter((f) => f.parentId === ast.asteroidId).map((f) => f.id),
+          cause,
+        });
+      } else {
+        this.emitEvent({
+          type: 'asteroid_hit',
+          asteroidId: ast.asteroidId,
+          pos: ast.pos,
+          cause,
+        });
+      }
+    }
+    for (const fr of res.damagedFragments || []) {
+      const frag = frags.find((f) => f.id === fr.fragmentId);
+      if (fr.destroyed) {
+        this.emitEvent({
+          type: 'asteroid_fragment_destroyed',
+          fragmentId: fr.fragmentId,
+          parentId: frag?.parentId,
+          pos: fr.pos,
+          radius: frag?.radius,
+          debrisCount: countBits(fr.fragmentId),
+          cause,
+        });
+      } else if (frag) {
+        this.emitEvent({
+          type: 'asteroid_fragment_hit',
+          fragmentId: fr.fragmentId,
+          parentId: frag.parentId,
+          pos: fr.pos,
+          hp: frag.hp,
+          maxHp: frag.maxHp,
+          cause,
+        });
+      }
+    }
+  }
+
+  /**
+   * Detonates the munitions derelict once it has been destroyed: applies the blast
+   * to tangible ships, asteroids, fragments and debris, emits events, and kills
+   * ships reduced to 0 hull. Guarded by derelict.blastApplied so ship-explosion
+   * chains cannot recurse.
+   */
+  detonateDerelict() {
+    const d = this.sector?.munitionsDerelict;
+    if (!d || !d.destroyed || d.blastApplied) return null;
+    d.blastApplied = true;
+
+    if (!this.sector.dynamicDebrisChunks) this.sector.dynamicDebrisChunks = [];
+    const liveShips = [this.ships?.alpha, this.ships?.omega].filter(
+      (s) => s && !s.destroyed && !(typeof s.hullHp === 'number' && s.hullHp <= 0) && !isShipIntangible(s)
+    );
+
+    const res = applyDerelictExplosionBlast(d, {
+      ships: liveShips,
+      asteroids: this.sector.asteroids || [],
+      asteroidFragments: this.sector.asteroidFragments || [],
+      debrisFields: this.sector.debrisFields || [],
+      dynamicDebrisChunks: this.sector.dynamicDebrisChunks,
+      rng: this.rng || Math.random,
+      maxDynamicChunks: DYNAMIC_DEBRIS_MAX,
+      sectorTime: this.sector.time || 0,
+    });
+
+    this.emitEvent({
+      type: 'derelict_destroyed',
+      derelictId: d.id,
+      pos: { x: d.pos.x, y: d.pos.y, z: d.pos.z ?? 0 },
+      radius: DERELICT_EXPLOSION_SPEC.radius,
+      cause: d.destroyCause,
+      killerId: d.destroyedBy,
+    });
+
+    for (const hit of res.damagedShips) {
+      const ship = this.ships?.[hit.shipId];
+      if (ship && hit.hullDamage > 0) {
+        this.applyHullConduitDamage(ship, hit.hullDamage);
+      }
+      this.emitEvent({
+        type: 'derelict_explosion_hit',
+        targetId: hit.shipId,
+        quadrant: hit.quadrant,
+        shieldAbsorbed: hit.shieldAbsorbed,
+        hullDamage: hit.hullDamage,
+        pos: hit.pos,
+      });
+    }
+
+    this.emitBlastAsteroidEvents(res, 'derelict_explosion');
+
+    for (const hit of res.damagedShips) {
+      const ship = this.ships?.[hit.shipId];
+      if (ship && ship.hullHp <= 0 && !ship.destroyed) {
+        this.destroyShip(ship, { cause: 'derelict_explosion', killerId: d.destroyedBy });
+      }
+    }
+
+    return res;
+  }
+
+  /** Runs the derelict blast if the derelict has been destroyed and has not yet detonated. */
+  resolveDerelictDetonation() {
+    const d = this.sector?.munitionsDerelict;
+    if (d && d.destroyed && !d.blastApplied) {
+      return this.detonateDerelict();
+    }
+    return null;
+  }
+
+  /**
    * Authoritative 60Hz simulation step.
    * Executes physics, energy distribution, AI bots, combat ballistics, and collisions.
    *
    * @param {number} [dt=1/60] - timestep in seconds
    */
   step(dt = 1 / 60) {
+    this.expireStationRequests();
+
     if (this.state !== 'playing' && this.state !== 'gameover') {
       return;
     }
@@ -1033,11 +2378,20 @@ export class GameRoom {
       simDt = dt * 0.2;
 
       if (this.slowMoTimer <= 0) {
-        this.state = 'gameover';
-        for (const s of [this.ships?.alpha, this.ships?.omega]) {
-          this.clearShipActiveInputs(s);
+        if (this.hasPendingDelayedFire()) {
+          this.delayedFireActive = true;
+          this.delayedFireElapsed = 0;
+          this.slowMoActive = false;
+        } else {
+          this.state = 'gameover';
+          for (const s of [this.ships?.alpha, this.ships?.omega]) {
+            this.clearShipActiveInputs(s);
+          }
         }
       }
+    } else if (this.delayedFireActive) {
+      simDt = dt;
+      this.delayedFireElapsed += simDt;
     }
 
     const shipAlpha = this.ships.alpha;
@@ -1063,12 +2417,61 @@ export class GameRoom {
 
       const enemyShip = ship.id === 'alpha' ? shipOmega : shipAlpha;
 
-      // Update Hyperspace State Machine
-      const hsEvents = updateHyperspaceState(ship, simDt, {
+      // Update Wormhole transit state (Phase 25)
+      if (!ship.wormhole) ship.wormhole = createWormholeState();
+      const whEvents = updateWormholeState(ship, simDt);
+      let justExitedWormhole = false;
+      if (whEvents.includes('exit')) {
+        const exitWellId = ship.wormhole.exitWellId;
+        const res = completeWormholeTransit(ship, this.sector.gravityWells || []);
+        justExitedWormhole = true;
+        ship.helmInput.forward = 0;
+        ship.helmInput.rcsForward = 0;
+        ship.helmInput.mainThrottle = 0;
+        ship.helmInput.strafe = 0;
+        ship.helmInput.turn = 0;
+        ship.helmInput.roll = 0;
+        ship.helmInput.pitch = 0;
+        if (ship.body.mainDrive) {
+          ship.body.mainDrive.throttle = 0;
+        }
+        for (const thruster of Object.values(ship.body.thrusters || {})) {
+          thruster.throttle = 0;
+          thruster.isFiring = false;
+        }
+        ship.dampeningFactor = 0;
+        ship.inDampeningField = false;
+        ship.leadTarget = null;
+        ship.inNebula = false;
+        ship.weaponsInput.firingLaser = false;
+        ship.weaponsInput.chargingRailgun = false;
+        this.clearShipWeaponsOrders(ship);
+        if (ship.weapons.charging) {
+          ship.weapons.stopRailgunCharge();
+        }
+        this.emitEvent({
+          type: 'wormhole_exit',
+          shipId: ship.id,
+          pos: { ...res.pos },
+          vel: { ...res.vel },
+          wellId: exitWellId,
+          exitDir: { ...res.exitDir },
+          speed: res.speed,
+        });
+      }
+      const inWormhole = ship.wormhole.state === 'transit';
+
+      // Update Hyperspace State Machine (frozen while in wormhole transit)
+      const hsEvents = inWormhole ? [] : updateHyperspaceState(ship, simDt, {
         sector: this.sector,
         enemyShip,
         rng: this.rng || Math.random,
       });
+
+      if (ship.ionScrambleAlert) {
+        ship.ionScrambleAlert.remaining -= simDt;
+        if (ship.ionScrambleAlert.remaining <= 0) ship.ionScrambleAlert = null;
+      }
 
       let justExitedHyperspace = false;
       for (const evType of hsEvents) {
@@ -1086,15 +2489,9 @@ export class GameRoom {
           ship.body.autoOrientMode = null;
           ship.weaponsInput.firingLaser = false;
           ship.weaponsInput.chargingRailgun = false;
+          this.clearShipWeaponsOrders(ship);
           if (ship.weapons.charging) {
             ship.weapons.stopRailgunCharge();
-          }
-          if (this.sector.tetherMines) {
-            for (const mine of this.sector.tetherMines) {
-              if (mine.tetheredShipId === ship.id) {
-                mine.tetheredShipId = null;
-              }
-            }
           }
           this.emitEvent({
             type: 'hyperspace_enter',
@@ -1127,6 +2524,7 @@ export class GameRoom {
           ship.shields.setSystemOnline(false);
           ship.weaponsInput.firingLaser = false;
           ship.weaponsInput.chargingRailgun = false;
+          this.clearShipWeaponsOrders(ship);
           if (ship.weapons.charging) {
             ship.weapons.stopRailgunCharge();
           }
@@ -1143,6 +2541,17 @@ export class GameRoom {
           });
         } else if (evType === 'reboot_complete') {
           ship.shields.setSystemOnline(true);
+          if (ship.hyperspace.rebootCause === 'ion_surge') {
+            const tiles = (ship.hyperspace.pendingIonScrambleTiles || []).map(t => ({ row: t.row, col: t.col }));
+            ship.hyperspace.pendingIonScrambleTiles = [];
+            ship.hyperspace.rebootCause = 'hyperspace';
+            ship.ionScrambleAlert = { tiles, remaining: ION_SCRAMBLE_ALERT_SEC };
+            this.emitEvent({
+              type: 'ion_reboot_complete',
+              shipId: ship.id,
+              tiles: tiles.map(t => ({ ...t })),
+            });
+          }
           this.emitEvent({
             type: 'hyperspace_reboot_complete',
             shipId: ship.id,
@@ -1159,19 +2568,31 @@ export class GameRoom {
       ship.shields.updatePower(ship.powerMap);
 
       // Update Repair Drones
-      const thrusterList = Object.values(ship.body.thrusters || {});
-      const lowestThruster = thrusterList.length > 0
-        ? thrusterList.reduce((a, b) => (a.health <= b.health ? a : b))
-        : null;
-
       const subsystemMap = {
         ...ship.body.thrusters,
         main_drive: ship.body.mainDrive,
         mainDrive: ship.body.mainDrive,
-        rcs_thrusters: lowestThruster,
+        rcs_thrusters: {
+          get health() {
+            const list = Object.values(ship.body.thrusters || {});
+            if (list.length === 0) return 100;
+            return Math.min(...list.map(t => (typeof t?.health === 'number' ? t.health : 100)));
+          },
+          set health(v) {
+            const list = Object.values(ship.body.thrusters || {});
+            if (list.length === 0) return;
+            const lowest = list.reduce((a, b) => ((a.health ?? 100) <= (b.health ?? 100) ? a : b));
+            const currentMin = lowest.health ?? 100;
+            const delta = v - currentMin;
+            if (delta > 0) {
+              lowest.health = Math.min(100, currentMin + delta);
+            }
+          },
+        },
         weapons_railgun: ship.weapons.railgunHardware,
         weapons_laser: ship.weapons.laserHardware,
-        sas_computer: ship.weapons.stabilizerHardware,
+        weapons_torpedo: ship.weapons.torpedoHardware,
+        weapons_flak: ship.weapons.flakHardware,
         hyperspace: ship.hyperspace,
         shields_fore: {
           get health() {
@@ -1224,13 +2645,58 @@ export class GameRoom {
       };
       ship.drones.update(simDt, Boolean(ship.powerMap?.reactorOnline && r.dronesOnline), ship.grid, subsystemMap);
 
-      if (ship.hyperspace.state === 'jumping' || justExitedHyperspace) {
+      // Reactor Meltdown Check (10-second coolant loss)
+      if (this.state === 'playing' && !ship.destroyed && (ship.hullHp !== undefined ? ship.hullHp > 0 : true)) {
+        if (!ship.reactorMeltdown) {
+          ship.reactorMeltdown = {
+            inDanger: false,
+            timer: 0,
+            duration: REACTOR_MELTDOWN_SEC,
+            remaining: REACTOR_MELTDOWN_SEC,
+            exploded: false,
+          };
+        }
+        const cooled = Boolean(ship.powerMap?.reactorCooled);
+        const reactorOnline = ship.powerMap?.reactorOnline !== false;
+
+        if (cooled) {
+          ship.reactorMeltdown.inDanger = false;
+          ship.reactorMeltdown.timer = 0;
+          ship.reactorMeltdown.remaining = REACTOR_MELTDOWN_SEC;
+        } else if (reactorOnline) {
+          ship.reactorMeltdown.inDanger = true;
+          ship.reactorMeltdown.timer += simDt;
+          ship.reactorMeltdown.remaining = Math.max(0, REACTOR_MELTDOWN_SEC - ship.reactorMeltdown.timer);
+          if (ship.reactorMeltdown.timer >= REACTOR_MELTDOWN_SEC) {
+            ship.reactorMeltdown.exploded = true;
+            ship.reactorMeltdown.remaining = 0;
+            this.emitEvent({
+              type: 'reactor_exploded',
+              shipId: ship.id,
+              pos: { ...ship.body.pos },
+              hullClass: ship.hullClass,
+            });
+            this.destroyShip(ship, { cause: 'reactor_meltdown' });
+          }
+        } else {
+          // !reactorOnline && !cooled: do not tick meltdown while reactor is offline/EMP'd and drones cannot operate
+          ship.reactorMeltdown.inDanger = false;
+        }
+      }
+
+      if (ship.destroyed) {
+        continue;
+      }
+
+      if (ship.hyperspace.state === 'jumping' || justExitedHyperspace || inWormhole || justExitedWormhole) {
         // Intangible during warp jump or emerging on this tick
         continue;
       }
 
-      // Enforce restrictions on helm input
-      if (!r.enginesOnline) {
+      const { mainDriveOnline, rcsRotationalOnline, sasOperational } = this.getShipControlAvailability(ship, r);
+
+      // Enforce restrictions on helm input & component power/health
+      if (!mainDriveOnline) {
         ship.helmInput.forward = 0;
         ship.helmInput.mainThrottle = 0;
       }
@@ -1240,40 +2706,154 @@ export class GameRoom {
         ship.helmInput.turn = 0;
         ship.helmInput.roll = 0;
         ship.helmInput.pitch = 0;
+        ship.body.stopRollActive = false;
       }
       if (!r.sasOnline) {
         ship.body.turnAndBurn = false;
         ship.body.autoOrientMode = null;
         ship.body.sasActive = false;
+      } else if (!sasOperational) {
+        ship.body.cancelTurnAndBurn();
+        ship.body.autoOrientMode = null;
+      }
+      if (ship.body.turnAndBurn && (!mainDriveOnline || !rcsRotationalOnline)) {
+        ship.body.cancelTurnAndBurn();
       }
 
       // Pilot commands to RigidBody
       ship.body.commandPilot(ship.helmInput);
 
+      // Resolve active Gunnery laser & railgun target orders
+      const effectiveWeaponsPowerMap = r.weaponsOnline ? ship.powerMap : {};
+      let resolvedLaser = null;
+      if (!ship.weaponsInput.laserTarget && ship._orderCover) ship._orderCover.laser = null;
+      if (!ship.weaponsInput.railgunOrderActive && ship._orderCover) ship._orderCover.railgun = null;
+      if (ship.weaponsInput.laserTarget) {
+        if (!ship.weaponsInput.firingLaser || !r.weaponsOnline) {
+          ship.weaponsInput.laserTarget = null;
+          ship._laserAimOverride = null;
+        } else {
+          resolvedLaser = this.resolveTargetRef(ship, enemyShip, ship.weaponsInput.laserTarget);
+          if (resolvedLaser && this.isOrderTargetLostBehindCover(ship, 'laser', resolvedLaser, simDt)) {
+            resolvedLaser = null;
+          }
+          if (!resolvedLaser || !getWeaponRangeState('laser', resolvedLaser.distance, resolvedLaser.type, ship).inRange) {
+            ship.weaponsInput.laserTarget = null;
+            ship.weaponsInput.firingLaser = false;
+            ship._laserAimOverride = null;
+            resolvedLaser = null;
+          } else {
+            const laserLead = computeTargetLeadAim(
+              ship.body.pos,
+              ship.body.vel,
+              resolvedLaser.pos,
+              resolvedLaser.vel,
+              ship.weapons.laserMuzzleSpeed || 600,
+              false
+            );
+            ship._laserAimOverride = {
+              aimAngle: laserLead.aimAngle,
+              aimPitch: laserLead.aimPitch,
+              distance: resolvedLaser.distance,
+            };
+            ship.weaponsInput.aimAngle = laserLead.aimAngle;
+            ship.weaponsInput.aimPitch = laserLead.aimPitch;
+            ship._aimAge = 0;
+          }
+        }
+      } else {
+        ship._laserAimOverride = null;
+      }
+
+      let railgunDesiredAngle = ship.weaponsInput.aimAngle;
+      let railgunDesiredPitch = ship.weaponsInput.aimPitch != null ? ship.weaponsInput.aimPitch : 0;
+      let resolvedRailgun = null;
+      let rgLead = null;
+      if (ship.weaponsInput.railgunOrderActive && ship.weaponsInput.railgunTarget) {
+        resolvedRailgun = this.resolveTargetRef(ship, enemyShip, ship.weaponsInput.railgunTarget);
+        if (resolvedRailgun && this.isOrderTargetLostBehindCover(ship, 'railgun', resolvedRailgun, simDt)) {
+          // Target lost behind cover: cancel like a lost target (a full charge is kept).
+          resolvedRailgun = null;
+        }
+        const rgOutOfRange = Boolean(resolvedRailgun) && !getWeaponRangeState('railgun', resolvedRailgun.distance, resolvedRailgun.type, ship).inRange;
+        if (
+          !resolvedRailgun ||
+          rgOutOfRange ||
+          !r.weaponsOnline ||
+          (ship.weapons.railgunHardware?.health ?? 100) <= 0
+        ) {
+          ship.weaponsInput.railgunOrderActive = false;
+          ship.weaponsInput.railgunTarget = null;
+          ship.weaponsInput.chargingRailgun = false;
+          ship._mainGunAimOverride = null;
+          resolvedRailgun = null;
+          if (rgOutOfRange) {
+            ship.weapons.dischargeRailgun?.();
+          } else if ((ship.weapons.chargeProgress ?? 0) < 1.0) {
+            ship.weapons.stopRailgunCharge?.();
+          }
+        } else {
+          rgLead = computeTargetLeadAim(
+            ship.body.pos,
+            ship.body.vel,
+            resolvedRailgun.pos,
+            resolvedRailgun.vel,
+            ship.weapons.railgunMuzzleSpeed || 900,
+            true
+          );
+          railgunDesiredAngle = rgLead.aimAngle;
+          railgunDesiredPitch = rgLead.aimPitch;
+          ship.weaponsInput.aimAngle = rgLead.aimAngle;
+          ship.weaponsInput.aimPitch = rgLead.aimPitch;
+          ship._aimAge = 0;
+          if (ship.weapons.mainGun) {
+            ship._mainGunAimOverride = { aimAngle: rgLead.aimAngle, aimPitch: rgLead.aimPitch };
+          }
+          if (
+            this.state === 'playing' &&
+            (ship.weapons.chargeProgress ?? 0) < 1.0 &&
+            !ship.weapons.charging &&
+            (ship.powerMap?.weapons_railgun || 0) > 0
+          ) {
+            ship.weapons.startRailgunCharge();
+            ship.weaponsInput.chargingRailgun = true;
+          }
+        }
+      } else {
+        ship._mainGunAimOverride = null;
+      }
+
       // Update railgun traverse articulation
       ship.weapons.updateRailgunTraverse(
         simDt,
         ship.body.angle,
-        ship.weaponsInput.aimAngle,
-        ship.powerMap,
+        railgunDesiredAngle,
+        effectiveWeaponsPowerMap,
         ship.body.pitch || 0,
-        ship.weaponsInput.aimPitch != null ? ship.weaponsInput.aimPitch : 0
+        railgunDesiredPitch
       );
       ship.turretAngle = ship.weapons.railgunAngle;
       ship.turretPitch = ship.weapons.railgunPitch;
+
+      // Dreadnought laser turrets and bow-align request countdown
+      if (ship.weapons.turrets) {
+        this.updateShipTurrets(ship, enemyShip, simDt, effectiveWeaponsPowerMap);
+      }
+      if (ship.mainGunAlignRequest > 0) {
+        ship.mainGunAlignRequest = Math.max(0, ship.mainGunAlignRequest - simDt);
+      }
 
       // Update RigidBody kinematics with grid power inputs and thermal coolant scaling
       const rcsCoolant = ship.powerMap?.coolantMap?.rcs_thrusters ?? 1.0;
       const rcsPower = (ship.powerMap?.rcs_thrusters || 0) * (0.4 + 0.6 * Math.max(0, rcsCoolant));
       const mainCoolant = ship.powerMap?.coolantMap?.main_drive ?? 1.0;
       const mainPower = (ship.powerMap?.main_drive || 0) * (0.4 + 0.6 * Math.max(0, mainCoolant));
-      const sasCoolant = ship.powerMap?.coolantMap?.sas_computer ?? 1.0;
-      const sasRawPower = ((ship.weapons?.stabilizerHardware?.health ?? 100) > 0) ? (ship.powerMap?.sas_computer || 0) : 0;
-      const sasPower = sasRawPower * (0.4 + 0.6 * Math.max(0, sasCoolant));
+      const sasPower = 1.0;
 
       const enemyKnown = Boolean(
-        enemyShip && !enemyShip.destroyed && enemyShip.hullHp > 0 && enemyShip.hyperspace?.state !== 'jumping' && !ship.inNebula && !enemyShip.inNebula
+        enemyShip && !enemyShip.destroyed && enemyShip.hullHp > 0 && !isShipIntangible(enemyShip) && !ship.inNebula && !enemyShip.inNebula
       );
+      const prevPos = { x: ship.body.pos.x, y: ship.body.pos.y, z: ship.body.pos.z || 0 };
       ship.body.update(
         simDt,
         r.rcsOnline ? rcsPower : 0,
@@ -1289,6 +2869,44 @@ export class GameRoom {
       // Apply Gravity Wells to ship
       if (this.sector.gravityWells && this.sector.gravityWells.length > 0) {
         applyGravity(ship.body, this.sector.gravityWells, simDt);
+
+        // Wormhole entry: swept check against the white photon ring of each paired black hole
+        if (
+          this.state === 'playing' &&
+          ship.wormhole.cooldown <= 0 &&
+          ship.hyperspace.state !== 'jumping'
+        ) {
+          const hit = findWormholeEntry(prevPos, ship.body.pos, this.sector.gravityWells);
+          if (hit) {
+            ship.helmInput.forward = 0;
+            ship.helmInput.rcsForward = 0;
+            ship.helmInput.mainThrottle = 0;
+            ship.helmInput.strafe = 0;
+            ship.helmInput.turn = 0;
+            ship.helmInput.roll = 0;
+            ship.helmInput.pitch = 0;
+            ship.weaponsInput.firingLaser = false;
+            ship.weaponsInput.chargingRailgun = false;
+            this.clearShipWeaponsOrders(ship);
+            if (ship.weapons.charging) {
+              ship.weapons.stopRailgunCharge();
+            }
+            const wh = beginWormholeTransit(ship, hit.entryWell, hit.exitWell);
+            ship.dampeningFactor = 0;
+            ship.inDampeningField = false;
+            ship.leadTarget = null;
+            this.emitEvent({
+              type: 'wormhole_enter',
+              shipId: ship.id,
+              pos: { ...wh.entryPos },
+              wellId: wh.entryWellId,
+              exitWellId: wh.exitWellId,
+              wellPos: { ...wh.entryWellPos },
+              exitWellPos: { ...wh.exitWellPos },
+            });
+            continue;
+          }
+        }
       }
 
       // Recharge shields based on grid power
@@ -1303,35 +2921,167 @@ export class GameRoom {
         ship.weapons.update(simDt, {});
       }
 
+      // Stop incomplete railgun charge if weapons or railgun power/health is lost
+      if (
+        ship.weapons.charging &&
+        (ship.weapons.chargeProgress || 0) < 1.0 &&
+        (!r.weaponsOnline || (ship.powerMap?.weapons_railgun || 0) <= 0 || (ship.weapons.railgunHardware?.health ?? 100) <= 0)
+      ) {
+        ship.weapons.stopRailgunCharge();
+        ship.weaponsInput.chargingRailgun = false;
+      }
+      if (
+        this.state === 'playing' &&
+        ship.weaponsInput.railgunOrderActive &&
+        !ship.weapons.charging &&
+        (ship.weapons.chargeProgress ?? 0) < 1.0
+      ) {
+        ship.weaponsInput.railgunOrderActive = false;
+        ship.weaponsInput.railgunTarget = null;
+        ship._mainGunAimOverride = null;
+      }
+
+      // Re-compute post-step railgun lead and auto-fire when aligned & charged
+      if (ship.weaponsInput.railgunOrderActive && resolvedRailgun) {
+        rgLead = computeTargetLeadAim(
+          ship.body.pos,
+          ship.body.vel,
+          resolvedRailgun.pos,
+          resolvedRailgun.vel,
+          ship.weapons.railgunMuzzleSpeed || 900,
+          true
+        );
+        if (!getWeaponRangeState('railgun', rgLead.distance, resolvedRailgun.type, ship).inRange) {
+          ship.weaponsInput.railgunOrderActive = false;
+          ship.weaponsInput.railgunTarget = null;
+          ship.weaponsInput.chargingRailgun = false;
+          ship._mainGunAimOverride = null;
+          resolvedRailgun = null;
+          ship.weapons.dischargeRailgun?.();
+        } else if (ship.weapons.mainGun) {
+          ship._mainGunAimOverride = { aimAngle: rgLead.aimAngle, aimPitch: rgLead.aimPitch };
+        }
+      }
+      if (
+        this.state === 'playing' &&
+        r.weaponsOnline &&
+        ship.weaponsInput.railgunOrderActive &&
+        resolvedRailgun &&
+        rgLead &&
+        (ship.weapons.railgunHardware?.health ?? 100) > 0
+      ) {
+        if (ship.weapons.mainGun) {
+          const al = ship.weapons.getMainGunAlignment(ship.body, rgLead.aimAngle, rgLead.aimPitch);
+          if ((ship.weapons.chargeProgress ?? 0) >= 1.0 && (ship.weapons.railgunCooldown ?? 0) <= 0) {
+            if (al.inCone) {
+              const slug = ship.weapons.releaseRailgun(
+                ship.body,
+                rgLead.aimAngle,
+                ship.powerMap.weapons_railgun || 0,
+                rgLead.aimPitch
+              );
+              if (slug) {
+                if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
+                this.emitEvent({
+                  type: 'railgun_fired',
+                  shipId: ship.id,
+                  pos: { ...ship.body.pos },
+                  railgunAngle: slug.aimAngle !== undefined ? slug.aimAngle : ship.weapons.railgunAngle,
+                  railgunPitch: slug.aimPitch !== undefined ? slug.aimPitch : (ship.weapons.railgunPitch || 0),
+                  mainGun: true,
+                });
+              }
+              ship.weaponsInput.railgunOrderActive = false;
+              ship.weaponsInput.railgunTarget = null;
+              ship.weaponsInput.chargingRailgun = false;
+              ship._mainGunAimOverride = null;
+            } else {
+              ship.mainGunAlignRequest = Math.max(ship.mainGunAlignRequest || 0, 1.5);
+            }
+          } else if ((ship.weapons.charging || (ship.weapons.chargeProgress ?? 0) > 0) && !al.inCone) {
+            ship.mainGunAlignRequest = Math.max(ship.mainGunAlignRequest || 0, 1.5);
+          }
+        } else if ((ship.weapons.chargeProgress ?? 0) >= 1.0 && (ship.weapons.railgunCooldown ?? 0) <= 0) {
+          const bp = ship.weapons.railgunPitch || 0;
+          const ba = ship.weapons.railgunAngle;
+          const bx = Math.cos(bp) * Math.cos(ba);
+          const by = Math.cos(bp) * Math.sin(ba);
+          const bz = Math.sin(bp);
+          const dx = Math.cos(rgLead.aimPitch) * Math.cos(rgLead.aimAngle);
+          const dy = Math.cos(rgLead.aimPitch) * Math.sin(rgLead.aimAngle);
+          const dz = Math.sin(rgLead.aimPitch);
+          const dot = bx * dx + by * dy + bz * dz;
+          const angErr = Math.acos(Math.min(1, Math.max(-1, dot)));
+          if (ship.weapons.railgunJammed || angErr <= 0.04) {
+            const slug = ship.weapons.releaseRailgun(
+              ship.body,
+              ship.weapons.railgunAngle,
+              ship.powerMap.weapons_railgun || 0,
+              ship.weapons.railgunPitch || 0
+            );
+            if (slug) {
+              if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
+              this.emitEvent({
+                type: 'railgun_fired',
+                shipId: ship.id,
+                pos: { ...ship.body.pos },
+                railgunAngle: ship.weapons.railgunAngle,
+                railgunPitch: ship.weapons.railgunPitch || 0,
+              });
+            }
+            ship.weaponsInput.railgunOrderActive = false;
+            ship.weaponsInput.railgunTarget = null;
+            ship.weaponsInput.chargingRailgun = false;
+          }
+        }
+      }
+
+      // Refresh continuous laser lead using post-step ship position before firing
+      if (ship.weaponsInput.laserTarget && resolvedLaser) {
+        const laserLeadPost = computeTargetLeadAim(
+          ship.body.pos,
+          ship.body.vel,
+          resolvedLaser.pos,
+          resolvedLaser.vel,
+          ship.weapons.laserMuzzleSpeed || 600,
+          false
+        );
+        if (!getWeaponRangeState('laser', laserLeadPost.distance, resolvedLaser.type, ship).inRange) {
+          ship.weaponsInput.laserTarget = null;
+          ship.weaponsInput.firingLaser = false;
+          ship._laserAimOverride = null;
+          resolvedLaser = null;
+        } else {
+          ship._laserAimOverride = {
+            aimAngle: laserLeadPost.aimAngle,
+            aimPitch: laserLeadPost.aimPitch,
+            distance: laserLeadPost.distance,
+          };
+          ship.weaponsInput.aimAngle = laserLeadPost.aimAngle;
+          ship.weaponsInput.aimPitch = laserLeadPost.aimPitch;
+        }
+      }
+
       // Continuous laser fire if commanded
       if (this.state === 'playing' && r.weaponsOnline && ship.weaponsInput.firingLaser && ship.weapons.cooldown <= 0) {
         const laserPower = ship.powerMap.weapons_laser || 0;
         if (laserPower > 0) {
-          const proj = ship.weapons.fireLaser(ship.body, ship.weaponsInput.aimAngle, laserPower, ship.weaponsInput.aimPitch || 0);
-          if (proj) {
-            if (!this.projectiles.includes(proj)) this.projectiles.push(proj);
-            this.emitEvent({
-              type: 'laser_fired',
-              shipId: ship.id,
-              pos: { ...ship.body.pos },
-              aimPitch: ship.weaponsInput.aimPitch || 0,
-            });
-          }
+          this.fireLaserAndEmit(ship, laserPower);
         }
       }
     }
 
     // 3b. Calculate Lead Targeting Reticles
     if (shipAlpha && shipOmega) {
-      const rAlpha = getHyperspaceRestrictions(shipAlpha);
-      const rOmega = getHyperspaceRestrictions(shipOmega);
+      const rAlpha = applyWormholeRestrictions(getHyperspaceRestrictions(shipAlpha), shipAlpha);
+      const rOmega = applyWormholeRestrictions(getHyperspaceRestrictions(shipOmega), shipOmega);
       const sameNebula = shipAlpha.inNebula && shipOmega.inNebula;
 
       const alphaCanTarget = Boolean(
         rAlpha.targetingOnline &&
         !shipAlpha.destroyed &&
         !shipOmega.destroyed &&
-        shipOmega.hyperspace?.state !== 'jumping' &&
+        !isShipIntangible(shipOmega) &&
         (!shipOmega.inNebula || sameNebula) &&
         (!shipAlpha.inNebula || sameNebula)
       );
@@ -1343,7 +3093,7 @@ export class GameRoom {
         rOmega.targetingOnline &&
         !shipOmega.destroyed &&
         !shipAlpha.destroyed &&
-        shipAlpha.hyperspace?.state !== 'jumping' &&
+        !isShipIntangible(shipAlpha) &&
         (!shipAlpha.inNebula || sameNebula) &&
         (!shipOmega.inNebula || sameNebula)
       );
@@ -1352,19 +3102,34 @@ export class GameRoom {
         : null;
     }
 
+    // 3c. Sector clock, asteroid fragment drift and rock-bit lifetime
+    this.sector.time = (this.sector.time || 0) + simDt;
+    if (!this.sector.asteroidFragments) this.sector.asteroidFragments = [];
+    this.updateDebrisWormholes(simDt);
+    updateAsteroidFragments(this.sector.asteroidFragments, simDt, this.sector.gravityWells, this.sector.arenaRadius || ARENA_RADIUS);
+    updateAsteroidBodies(this.sector.asteroids, simDt, this.sector.gravityWells, this.sector.arenaRadius || ARENA_RADIUS);
+    ageDynamicDebris(this.sector.dynamicDebrisChunks, simDt);
+    while ((this.sector.dynamicDebrisChunks?.length || 0) > DYNAMIC_DEBRIS_MAX) this.sector.dynamicDebrisChunks.shift();
+
     // 4. Update Projectiles & Ballistic flight
     const allDebrisChunks = [
       ...(this.sector.debrisFields?.flatMap(f => f.debrisChunks) || []),
       ...(this.sector.dynamicDebrisChunks || []),
     ];
-    const activeTargetShips = shipList.filter(s => !s.destroyed && s.hyperspace?.state !== 'jumping');
+    const activeTargetShips = shipList.filter(s => !s.destroyed && !isShipIntangible(s));
     this.projectiles = shipAlpha.weapons.updateProjectiles(
       this.projectiles,
       simDt,
       activeTargetShips,
       this.sector.gravityWells,
       this.sector.ionNebulae,
-      allDebrisChunks
+      allDebrisChunks,
+      this.rng || Math.random,
+      {
+        asteroids: this.sector.asteroids,
+        asteroidFragments: this.sector.asteroidFragments,
+        munitionsDerelict: this.sector.munitionsDerelict,
+      }
     );
     const projectileArenaRadius = this.sector?.arenaRadius || ARENA_RADIUS;
     if (this.projectiles && this.projectiles.length > 0) {
@@ -1395,16 +3160,26 @@ export class GameRoom {
             const damage = p.type === 'railgun' ? Math.max((p.damage || 250) * 3, 600) : (p.type === 'torpedo' ? (p.damage || 400) : (p.damage || 18));
             const impactPos = { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 };
 
-            const res = damageAsteroid(ast, damage, impactPos, { chipDebris: p.type === 'torpedo', shatter: p.type === 'railgun' });
+            const res = damageAsteroid(ast, damage, impactPos, {
+              chipDebris: p.type === 'torpedo',
+              shatter: p.type === 'railgun',
+              sectorTime: this.sector.time || 0,
+              rng: this.rng || Math.random,
+            });
+            if (res.hit && !res.destroyed && p.type === 'torpedo') {
+              ensureAsteroidBody(ast);
+              const pv = p.vel || { x: 0, y: 0, z: 0 };
+              applyImpulseToAsteroid(ast, {
+                x: TORPEDO_ASTEROID_MASS * (pv.x - ast.vel.x),
+                y: TORPEDO_ASTEROID_MASS * (pv.y - ast.vel.y),
+                z: TORPEDO_ASTEROID_MASS * ((pv.z || 0) - ast.vel.z),
+              }, impactPos);
+            }
             if (res.hit) {
-              if (res.spawnedChunks && res.spawnedChunks.length > 0) {
-                if (!this.sector.dynamicDebrisChunks) this.sector.dynamicDebrisChunks = [];
-                for (const chunk of res.spawnedChunks) {
-                  this.sector.dynamicDebrisChunks.push(chunk);
-                }
-                while (this.sector.dynamicDebrisChunks.length > 60) {
-                  this.sector.dynamicDebrisChunks.shift();
-                }
+              this.pushDynamicChunks(res.spawnedChunks);
+              if (res.spawnedFragments && res.spawnedFragments.length > 0) {
+                if (!this.sector.asteroidFragments) this.sector.asteroidFragments = [];
+                for (const frag of res.spawnedFragments) this.sector.asteroidFragments.push(frag);
               }
 
               this.emitEvent({
@@ -1422,6 +3197,8 @@ export class GameRoom {
                   pos: { ...ast.pos },
                   radius: ast.radius,
                   debrisCount: res.spawnedChunks.length,
+                  fragmentIds: (res.spawnedFragments || []).map((f) => f.id),
+                  cause: p.type,
                 });
               }
             }
@@ -1432,22 +3209,92 @@ export class GameRoom {
 
       if (p.destroyed) continue;
 
+      // Check collisions against live asteroid fragments
+      const liveFragments = this.sector.asteroidFragments;
+      if (liveFragments && liveFragments.length > 0) {
+        for (const frag of liveFragments) {
+          if (frag.destroyed) continue;
+          const hitRadius = frag.radius + (p.radius || 6);
+          const dist = Math.hypot(p.pos.x - frag.pos.x, p.pos.y - frag.pos.y, (p.pos.z ?? 0) - (frag.pos.z ?? 0));
+          if (dist <= hitRadius) {
+            p.destroyed = true;
+            const damage = p.type === 'railgun' ? Math.max((p.damage || 250) * 3, 600) : (p.type === 'torpedo' ? (p.damage || 400) : (p.damage || 18));
+            const impactPos = { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 };
+            const fres = damageAsteroidFragment(frag, damage, impactPos, {
+              shatter: p.type === 'railgun',
+              rng: this.rng || Math.random,
+            });
+            if (fres.hit) {
+              if (fres.destroyed) {
+                this.pushDynamicChunks(fres.spawnedChunks);
+                this.emitEvent({
+                  type: 'asteroid_fragment_destroyed',
+                  fragmentId: frag.id,
+                  parentId: frag.parentId,
+                  pos: { ...frag.pos },
+                  radius: frag.radius,
+                  debrisCount: fres.spawnedChunks.length,
+                  cause: p.type,
+                });
+                const idx = liveFragments.indexOf(frag);
+                if (idx >= 0) liveFragments.splice(idx, 1);
+              } else {
+                this.emitEvent({
+                  type: 'asteroid_fragment_hit',
+                  fragmentId: frag.id,
+                  parentId: frag.parentId,
+                  pos: impactPos,
+                  hp: frag.hp,
+                  maxHp: frag.maxHp,
+                });
+              }
+            }
+            break;
+          }
+        }
+      }
+
+      if (p.destroyed) continue;
+
+      // Munitions derelict (destructible hulk)
+      const derelict = this.sector.munitionsDerelict;
+      if (derelict && !derelict.destroyed && derelict.pos && (p.type === 'laser' || p.type === 'railgun' || p.type === 'torpedo')) {
+        const ddist = Math.hypot(
+          p.pos.x - derelict.pos.x,
+          p.pos.y - derelict.pos.y,
+          (p.pos.z ?? 0) - (derelict.pos.z ?? 0)
+        );
+        if (ddist <= DERELICT_HIT_RADIUS + (p.radius || 6)) {
+          p.destroyed = true;
+          const dmg = p.damage || (p.type === 'railgun' ? 250 : (p.type === 'torpedo' ? 400 : 18));
+          damageDerelict(derelict, dmg, { cause: p.type, sourceId: p.shooterId ?? null, weapon: p.type });
+          this.emitEvent({
+            type: 'derelict_hit',
+            derelictId: derelict.id,
+            pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z ?? 0 },
+            hp: derelict.hp,
+            maxHp: derelict.maxHp,
+            sourceId: p.shooterId ?? null,
+            weapon: p.type,
+          });
+          continue;
+        }
+      }
+
       for (const target of shipList) {
-        if (target.destroyed || p.shooterId === target.id || target.hyperspace?.state === 'jumping') continue;
+        if (target.destroyed || p.shooterId === target.id || isShipIntangible(target)) continue;
 
-        const targetRadius = (target.body.length || 60) * 0.45;
-        const hitRadius = (p.radius || 6) + targetRadius;
-        const dist = Math.hypot(p.pos.x - target.body.pos.x, p.pos.y - target.body.pos.y, (p.pos.z ?? 0) - (target.body.pos.z ?? 0));
-
-        if (dist <= hitRadius) {
+        if (shipPointHit(target.body, p.pos, p.radius || 6)) {
           p.destroyed = true;
 
           if (p.type === 'laser') {
-            const hitVec = {
-              x: p.pos.x - target.body.pos.x,
-              y: p.pos.y - target.body.pos.y,
-              z: (p.pos.z ?? 0) - (target.body.pos.z ?? 0),
-            };
+            const hitVec = isCapsuleHull(target.body)
+              ? shipHitNormal(target.body, p.pos)
+              : {
+                x: p.pos.x - target.body.pos.x,
+                y: p.pos.y - target.body.pos.y,
+                z: (p.pos.z ?? 0) - (target.body.pos.z ?? 0),
+              };
             const hitAngle = Math.atan2(hitVec.y, hitVec.x);
             const totalLaserDmg = (p.damage || 18) * (p.shieldMultiplier || 2.0);
             const quad = typeof target.body?.getEffectiveQuadrant === 'function'
@@ -1477,13 +3324,15 @@ export class GameRoom {
           } else if (p.type === 'railgun') {
             const res = applyRailgunImpact(p, target.body, target.shields, target.grid, Math.random, target.weapons, target.hyperspace);
             target.hullHp = target.body.hullHp;
-            this.emitEvent({
+            const hitEv = {
               type: 'railgun_hit',
               targetId: target.id,
               pos: { ...p.pos },
               damagedSubsystem: res.damagedSubsystem,
               brokenTiles: res.brokenTiles?.length || 0,
-            });
+            };
+            if (p.mainGun) hitEv.mainGun = true;
+            this.emitEvent(hitEv);
           } else if (p.type === 'torpedo') {
             const res = applyTorpedoImpact(p, target.body, target.shields, target.grid);
             target.hullHp = target.body.hullHp;
@@ -1501,40 +3350,18 @@ export class GameRoom {
 
           // Killing Blow Check
           if (target.hullHp <= 0 && !target.destroyed) {
-            target.destroyed = true;
-            target.hullHp = 0;
-            if (target.weaponsInput) {
-              target.weaponsInput.firingLaser = false;
-              target.weaponsInput.chargingRailgun = false;
-            }
-            if (target.weapons) {
-              target.weapons.charging = false;
-              if (typeof target.weapons.stopRailgunCharge === 'function') {
-                target.weapons.stopRailgunCharge();
-              }
-            }
-            if (this.slowMoTimer <= 0) {
-              this.slowMoTimer = 3.0;
-              this.slowMoActive = true;
-              this.winner = target.id === 'alpha' ? 'omega' : 'alpha';
-              this.emitEvent({
-                type: 'killing_blow',
-                victimId: target.id,
-                killerId: this.winner,
-                pos: { ...target.body.pos },
-              });
-            }
+            this.destroyShip(target, { cause: p.type || 'projectile', killerId: p.shooterId || p.ownerId || null });
           }
         }
       }
     }
 
+    this.resolveDerelictDetonation();
+
     // 6. Rigid-Body Collisions
     // Ship-vs-Ship
-    if (!shipAlpha.destroyed && !shipOmega.destroyed && shipAlpha.hyperspace?.state !== 'jumping' && shipOmega.hyperspace?.state !== 'jumping') {
-      const rA = (shipAlpha.body.length || 60) * 0.4;
-      const rB = (shipOmega.body.length || 60) * 0.4;
-      const col = checkCircleCollision(shipAlpha.body.pos, rA, shipOmega.body.pos, rB);
+    if (!shipAlpha.destroyed && !shipOmega.destroyed && !isShipIntangible(shipAlpha) && !isShipIntangible(shipOmega)) {
+      const col = shipShipContact(shipAlpha.body, shipOmega.body);
 
       if (col.hit) {
         const prevAlphaHp = shipAlpha.hullHp;
@@ -1570,19 +3397,18 @@ export class GameRoom {
 
     // Ship-vs-Asteroid
     for (const ship of shipList) {
-      if (ship.destroyed || ship.hyperspace?.state === 'jumping') continue;
-      const rShip = (ship.body.length || 60) * 0.4;
-
+      if (ship.destroyed || isShipIntangible(ship)) continue;
       for (const ast of this.sector.asteroids || []) {
         if (ast.destroyed) continue;
-        const col = checkCircleCollision(ship.body.pos, rShip, ast.pos, ast.radius);
+        const col = shipContactWith(ship.body, ast.pos, ast.radius);
         if (col.hit) {
-          // Resolve elastic impulse against immovable asteroid
+          // Two-body elastic impulse: the asteroid is movable (wakes on contact)
+          ensureAsteroidBody(ast);
           const rAx = col.contactPoint.x - ship.body.pos.x;
           const rAy = col.contactPoint.y - ship.body.pos.y;
-          const uAx = ship.body.vel.x - (ship.body.omega || 0) * rAy;
-          const uAy = ship.body.vel.y + (ship.body.omega || 0) * rAx;
-          const uAz = ship.body.vel.z || 0;
+          const uAx = ship.body.vel.x - (ship.body.omega || 0) * rAy - ast.vel.x;
+          const uAy = ship.body.vel.y + (ship.body.omega || 0) * rAx - ast.vel.y;
+          const uAz = (ship.body.vel.z || 0) - ast.vel.z;
           const nx = col.normal.x;
           const ny = col.normal.y;
           const nz = col.normal.z || 0;
@@ -1591,7 +3417,14 @@ export class GameRoom {
           if (vClosing > 0) {
             const invMass = 1 / ship.body.mass;
             const rAxN = rAx * ny - rAy * nx;
-            const invEffMass = invMass + (rAxN * rAxN) / ship.body.inertia;
+            const aRx = col.contactPoint.x - ast.pos.x;
+            const aRy = col.contactPoint.y - ast.pos.y;
+            const aRz = (col.contactPoint.z || 0) - (ast.pos.z || 0);
+            const aCx = aRy * nz - aRz * ny;
+            const aCy = aRz * nx - aRx * nz;
+            const aCz = aRx * ny - aRy * nx;
+            const invEffMass = invMass + (rAxN * rAxN) / ship.body.inertia
+              + 1 / ast.mass + (aCx * aCx + aCy * aCy + aCz * aCz) / ast.inertia;
             const J = (1 + 0.65) * vClosing / invEffMass;
 
             ship.body.vel.x -= J * nx * invMass;
@@ -1599,6 +3432,32 @@ export class GameRoom {
             ship.body.vel.z = (ship.body.vel.z || 0) - J * nz * invMass;
             ship.body.omega = (ship.body.omega || 0) - J * rAxN / ship.body.inertia;
             clampAngularVelocity(ship.body);
+
+            applyImpulseToAsteroid(ast, { x: J * nx, y: J * ny, z: J * nz }, col.contactPoint);
+
+            // Friction from the tangential relative velocity at the contact (post normal impulse)
+            const wx = (ship.body.vel.x - (ship.body.omega || 0) * rAy) - ast.vel.x;
+            const wy = (ship.body.vel.y + (ship.body.omega || 0) * rAx) - ast.vel.y;
+            const wz = (ship.body.vel.z || 0) - ast.vel.z;
+            const aw = ast.angVel;
+            const vtx0 = wx - (aw.y * aRz - aw.z * aRy);
+            const vty0 = wy - (aw.z * aRx - aw.x * aRz);
+            const vtz0 = wz - (aw.x * aRy - aw.y * aRx);
+            const vnn = vtx0 * nx + vty0 * ny + vtz0 * nz;
+            const tx0 = vtx0 - vnn * nx, ty0 = vty0 - vnn * ny, tz0 = vtz0 - vnn * nz;
+            const vtMag = Math.hypot(tx0, ty0, tz0);
+            if (vtMag > 1e-6) {
+              const tx = tx0 / vtMag, ty = ty0 / vtMag, tz = tz0 / vtMag;
+              const cx = aRy * tz - aRz * ty, cy = aRz * tx - aRx * tz, cz = aRx * ty - aRy * tx;
+              const kt = invMass + 1 / ast.mass + (cx * cx + cy * cy + cz * cz) / ast.inertia;
+              const jt = Math.min(ROCK_FRICTION * J, vtMag / kt);
+              if (jt > 0) {
+                ship.body.vel.x -= jt * tx * invMass;
+                ship.body.vel.y -= jt * ty * invMass;
+                ship.body.vel.z = (ship.body.vel.z || 0) - jt * tz * invMass;
+                applyImpulseToAsteroid(ast, { x: jt * tx, y: jt * ty, z: jt * tz }, col.contactPoint);
+              }
+            }
 
             const rawDamage = Math.max(0, vClosing * 1.6);
             this.applyCollisionDamage(ship, col.contactPoint, rawDamage, 160);
@@ -1609,6 +3468,47 @@ export class GameRoom {
           ship.body.pos.y -= ny * col.depth;
           ship.body.pos.z = (ship.body.pos.z || 0) - nz * col.depth;
         }
+      }
+    }
+
+    // Ship-vs-Asteroid-Fragment (movable bodies, shield-first damage)
+    for (const ship of shipList) {
+      if (ship.destroyed || isShipIntangible(ship)) continue;
+      for (const frag of this.sector.asteroidFragments || []) {
+        if (frag.destroyed) continue;
+        const col = shipContactWith(ship.body, frag.pos, frag.radius);
+        if (!col.hit) continue;
+        const fragBody = {
+          pos: frag.pos,
+          vel: frag.vel,
+          omega: 0,
+          mass: frag.mass || 2.0 * frag.radius ** 3,
+          inertia: 0.4 * (frag.mass || 2.0 * frag.radius ** 3) * frag.radius * frag.radius,
+          armor: 10,
+          hullHp: 100,
+          isDebris: true,
+        };
+        const rvx = ship.body.vel.x - frag.vel.x;
+        const rvy = ship.body.vel.y - frag.vel.y;
+        const rvz = (ship.body.vel.z || 0) - (frag.vel.z || 0);
+        const relClosing = rvx * col.normal.x + rvy * col.normal.y + rvz * (col.normal.z || 0);
+
+        const prevShipHp = ship.hullHp;
+        resolveImpulse(ship.body, fragBody, col.contactPoint, col.normal);
+        ship.hullHp = prevShipHp;
+        ship.body.hullHp = prevShipHp;
+        frag.vel = fragBody.vel;
+
+        if (relClosing > 0) {
+          this.applyCollisionDamage(ship, col.contactPoint, relClosing * 1.6, 140);
+        }
+
+        ship.body.pos.x -= col.normal.x * col.depth * 0.5;
+        ship.body.pos.y -= col.normal.y * col.depth * 0.5;
+        ship.body.pos.z = (ship.body.pos.z || 0) - (col.normal.z || 0) * col.depth * 0.5;
+        frag.pos.x += col.normal.x * col.depth * 0.5;
+        frag.pos.y += col.normal.y * col.depth * 0.5;
+        frag.pos.z = (frag.pos.z || 0) + (col.normal.z || 0) * col.depth * 0.5;
       }
     }
 
@@ -1632,9 +3532,8 @@ export class GameRoom {
 
         // Check collision against ships
         for (const ship of shipList) {
-          if (ship.destroyed || ship.hyperspace?.state === 'jumping') continue;
-          const rShip = (ship.body.length || 60) * 0.4;
-          const col = checkCircleCollision(ship.body.pos, rShip, chunk.pos, chunk.radius || 15);
+          if (ship.destroyed || isShipIntangible(ship)) continue;
+          const col = shipContactWith(ship.body, chunk.pos, chunk.radius || 15);
           if (col.hit) {
             const chunkBody = {
               pos: chunk.pos,
@@ -1669,10 +3568,13 @@ export class GameRoom {
       }
     }
 
+    // Rock-vs-rock collisions (asteroids, fragments, rock bits), after all positions are current
+    if (this.state === 'playing') this.applyRockCollisions();
+
     // Arena Boundary Containment
     const arenaRadius = this.sector.arenaRadius || ARENA_RADIUS;
     for (const ship of shipList) {
-      if (ship.destroyed || ship.hyperspace?.state === 'jumping') continue;
+      if (ship.destroyed || isShipIntangible(ship)) continue;
       const distCenter = Math.hypot(ship.body.pos.x, ship.body.pos.y, ship.body.pos.z || 0);
       if (distCenter > arenaRadius) {
         const nx = ship.body.pos.x / distCenter;
@@ -1693,7 +3595,7 @@ export class GameRoom {
 
     // Edge Dampening Field (outer 750m spherical rim)
     for (const ship of shipList) {
-      if (ship.destroyed || ship.hyperspace?.state === 'jumping') {
+      if (ship.destroyed || isShipIntangible(ship)) {
         ship.dampeningFactor = 0;
         ship.inDampeningField = false;
         continue;
@@ -1716,51 +3618,112 @@ export class GameRoom {
     }
 
     // 7. Update World Hazards
-    // Tether mines
-    const activeHazardShips = shipList.filter(s => !s.destroyed && s.hyperspace?.state !== 'jumping');
-    const mineDetonations = updateTetherMines(this.sector.tetherMines, activeHazardShips, simDt);
-    for (const det of mineDetonations) {
+    const activeHazardShips = shipList.filter(s => !s.destroyed && !isShipIntangible(s));
+
+    // Ion Nebulae: periodic surges drain shields 50% and scramble Engineer conduits
+    const ionSurges = updateIonNebulae(this.sector.ionNebulae, activeHazardShips, simDt, this.rng || Math.random);
+    for (const surge of ionSurges) {
+      const neb = surge.nebula;
+      const shieldDrain = {};
+      const scrambledTiles = {};
+      for (const entry of surge.ships) {
+        shieldDrain[entry.ship.id] = entry.drained || { fore: 0, aft: 0, port: 0, starboard: 0 };
+        scrambledTiles[entry.ship.id] = entry.tiles;
+      }
       this.emitEvent({
-        type: 'tether_mine_detonated',
-        ...det,
+        type: 'ion_surge',
+        nebulaId: neb.id,
+        pos: { x: neb.pos.x, y: neb.pos.y, z: neb.pos.z || 0 },
+        radius: neb.radius,
+        surgeCount: neb.surgeCount,
+        affectedShipIds: surge.ships.map(entry => entry.ship.id),
+        shieldDrain,
+        scrambledTiles,
       });
+      for (const entry of surge.ships) {
+        const ship = entry.ship;
+        if (beginIonSurgeReboot(ship, entry.tiles)) {
+          this.clearShipActiveInputs(ship);
+          ship.body.autoOrientMode = null;
+          ship.dampeningFactor = 0;
+          ship.inDampeningField = false;
+          ship.leadTarget = null;
+          const enemy = ship.team === 'alpha' ? this.ships.omega : this.ships.alpha;
+          const r = this.updateShipSensorFlags(ship, enemy);
+          ship.shields.setSystemOnline(r.shieldsOnline);
+        }
+      }
     }
 
-    // Ion Nebulae
-    updateIonNebulae(this.sector.ionNebulae, activeHazardShips, simDt);
+    // Ion surge warning (after updateIonNebulae so timers/counts are current)
+    const hazardSet = new Set(activeHazardShips);
+    for (const ship of shipList) {
+      if (!hazardSet.has(ship)) {
+        ship.inNebula = false;
+        ship.ionSurgeWarning = null;
+        continue;
+      }
+      let warning = null;
+      if (ship.inNebula) {
+        for (const neb of this.sector.ionNebulae || []) {
+          const interval = neb.surgeInterval;
+          const warn = neb.surgeWarningSec;
+          if (!(interval > 0)) continue;
+          const dx = ship.body.pos.x - neb.pos.x;
+          const dy = ship.body.pos.y - neb.pos.y;
+          const dz = (ship.body.pos.z || 0) - (neb.pos.z || 0);
+          if (Math.hypot(dx, dy, dz) > neb.radius) continue;
+          if (neb.surgeTimer >= interval - warn) {
+            const timeToSurge = Math.max(0, interval - neb.surgeTimer);
+            if (!warning || timeToSurge < warning.timeToSurge) {
+              warning = { nebulaId: neb.id, timeToSurge, surgeCount: neb.surgeCount || 0 };
+            }
+          }
+        }
+      }
+      if (warning) {
+        const key = `${warning.nebulaId}:${warning.surgeCount}`;
+        if (ship._ionWarnKey !== key) {
+          ship._ionWarnKey = key;
+          this.emitEvent({
+            type: 'ion_surge_warning',
+            shipId: ship.id,
+            nebulaId: warning.nebulaId,
+            timeToSurge: warning.timeToSurge,
+            voiceStation: this.getClaxxonStation(ship.team),
+          });
+        }
+        ship.ionSurgeWarning = { nebulaId: warning.nebulaId, timeToSurge: warning.timeToSurge };
+      } else {
+        ship.ionSurgeWarning = null;
+      }
+    }
 
     // Munitions Derelict
     const derelictEvents = updateMunitionsDerelict(this.sector.munitionsDerelict, activeHazardShips, simDt);
     for (const ev of derelictEvents) {
       this.emitEvent(ev);
     }
+    // Covers AI flak and any other damage applied outside the projectile loop
+    this.resolveDerelictDetonation();
 
     // Final killing blow sweep for hazard/collision kills
     for (const ship of shipList) {
       if (ship.hullHp <= 0 && !ship.destroyed) {
-        ship.destroyed = true;
-        ship.hullHp = 0;
-        if (ship.weaponsInput) {
-          ship.weaponsInput.firingLaser = false;
-          ship.weaponsInput.chargingRailgun = false;
-        }
-        if (ship.weapons) {
-          ship.weapons.charging = false;
-          if (typeof ship.weapons.stopRailgunCharge === 'function') {
-            ship.weapons.stopRailgunCharge();
-          }
-        }
-        if (this.slowMoTimer <= 0) {
-          this.slowMoTimer = 3.0;
-          this.slowMoActive = true;
-          this.winner = ship.id === 'alpha' ? 'omega' : 'alpha';
-          this.emitEvent({
-            type: 'killing_blow',
-            victimId: ship.id,
-            killerId: this.winner,
-            pos: { ...ship.body.pos },
-          });
-        }
+        this.destroyShip(ship, { cause: 'hazard_or_collision' });
+      }
+    }
+
+    // Delayed-fire window: end the match once the dead ship's shots have resolved (or timed out)
+    if (
+      this.delayedFireActive &&
+      this.slowMoTimer <= 0 &&
+      (!this.hasPendingDelayedFire() || this.delayedFireElapsed >= DELAYED_FIRE_MAX_SEC)
+    ) {
+      this.state = 'gameover';
+      this.delayedFireActive = false;
+      for (const s of [this.ships?.alpha, this.ships?.omega]) {
+        this.clearShipActiveInputs(s);
       }
     }
 
@@ -1783,14 +3746,14 @@ export class GameRoom {
    */
   updateShipSensorFlags(ship, enemyShip) {
     if (!ship) return null;
-    const r = getHyperspaceRestrictions(ship);
+    const r = applyWormholeRestrictions(getHyperspaceRestrictions(ship), ship);
     const sameNebula = Boolean(ship.inNebula && enemyShip?.inNebula);
     const targetAvailable = Boolean(
       r.targetingOnline &&
       enemyShip &&
       !enemyShip.destroyed &&
       enemyShip.hullHp > 0 &&
-      enemyShip.hyperspace?.state !== 'jumping' &&
+      !isShipIntangible(enemyShip) &&
       (!enemyShip.inNebula || sameNebula) &&
       (!ship.inNebula || sameNebula)
     );
@@ -1802,6 +3765,30 @@ export class GameRoom {
   }
 
   /**
+   * Serializes the wormhole transit state of a ship (plain {x,y,z} copies).
+   */
+  serializeWormhole(ship) {
+    const w = ship?.wormhole || createWormholeState();
+    const cp = (p) => (p ? { x: p.x, y: p.y, z: p.z || 0 } : null);
+    return {
+      state: w.state,
+      timer: w.timer,
+      duration: w.duration,
+      progress: w.duration > 0 ? Math.min(1, Math.max(0, w.timer / w.duration)) : 0,
+      entryWellId: w.entryWellId,
+      exitWellId: w.exitWellId,
+      entryPos: cp(w.entryPos),
+      entryWellPos: cp(w.entryWellPos),
+      exitWellPos: cp(w.exitWellPos),
+      exitPos: cp(w.exitPos),
+      exitDir: cp(w.exitDir),
+      exitSpeed: w.exitSpeed,
+      cooldown: w.cooldown,
+      transitCount: w.transitCount,
+    };
+  }
+
+  /**
    * Serializes a ship entity for snapshot broadcasting.
    */
   serializeShip(ship) {
@@ -1810,6 +3797,14 @@ export class GameRoom {
     const enemyShip = ship.id === 'alpha' ? this.ships?.omega : this.ships?.alpha;
     const r = this.updateShipSensorFlags(ship, enemyShip);
     const targetAvailable = ship.targetAvailable;
+    const flakStatus = typeof ship.weapons?.getFlakStatus === 'function'
+      ? ship.weapons.getFlakStatus(ship.powerMap)
+      : {
+        online: (ship.weapons?.flakHardware?.health ?? 100) > 0 && (ship.powerMap?.weapons_flak ?? 0) > 0 && (ship.powerMap?.coolantMap?.weapons_flak ?? 0) > 0,
+        health: ship.weapons?.flakHardware?.health ?? 100,
+        effectiveness: 1,
+        effectiveRadius: ship.weapons?.burstRadius ?? 200,
+      };
     return {
       id: ship.id,
       name: ship.name,
@@ -1846,12 +3841,14 @@ export class GameRoom {
       maxHullHp: ship.maxHullHp,
       armor: ship.armor,
       destroyed: ship.destroyed,
+      wormhole: this.serializeWormhole(ship),
       hyperspace: {
         state: hs.state || 'ready',
         charge: hs.charge || 0,
         jumpTimer: hs.jumpTimer || 0,
         jumpDuration: HYPERSPACE_JUMP_DURATION,
         rebootTimer: hs.rebootTimer || 0,
+        rebootCause: hs.rebootCause || 'hyperspace',
         rebootDuration: HYPERSPACE_REBOOT_TOTAL_SEC,
         stage1Sec: HYPERSPACE_REBOOT_STAGE1_SEC,
         stage1Online: r.enginesOnline,
@@ -1891,11 +3888,26 @@ export class GameRoom {
         hp: { ...ship.shields.hp },
         maxHp: { ...ship.shields.maxHp },
         power: { ...(ship.shields.power || {}) },
+        coolant: { ...(ship.shields.coolant || {}) },
+        discharging: {
+          fore: typeof ship.shields.isQuadrantDischarging === 'function' ? ship.shields.isQuadrantDischarging('fore') : false,
+          aft: typeof ship.shields.isQuadrantDischarging === 'function' ? ship.shields.isQuadrantDischarging('aft') : false,
+          port: typeof ship.shields.isQuadrantDischarging === 'function' ? ship.shields.isQuadrantDischarging('port') : false,
+          starboard: typeof ship.shields.isQuadrantDischarging === 'function' ? ship.shields.isQuadrantDischarging('starboard') : false,
+        },
         online: {
-          fore: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('fore') : true,
-          aft: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('aft') : true,
-          port: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('port') : true,
-          starboard: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('starboard') : true,
+          fore: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('fore')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('fore') : true),
+          aft: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('aft')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('aft') : true),
+          port: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('port')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('port') : true),
+          starboard: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('starboard')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('starboard') : true),
         },
       },
       weapons: {
@@ -1929,19 +3941,161 @@ export class GameRoom {
         laserHealth: ship.weapons.laserHardware?.health ?? 100,
         railgunHealth: ship.weapons.railgunHardware?.health ?? 100,
         stabilizerHealth: ship.weapons.stabilizerHardware?.health ?? 100,
-        stabilizerPowered: (ship.powerMap?.sas_computer || 0) > 0,
-        stabilizerPower: ship.powerMap?.sas_computer ?? 0,
+        torpedoHealth: ship.weapons.torpedoHardware?.health ?? 100,
+        flakHealth: flakStatus.health,
+        flakOnline: Boolean(r.weaponsOnline && flakStatus.online),
+        flakEffectiveness: r.weaponsOnline ? roundN(flakStatus.effectiveness, 3) : 0,
+        stabilizerPowered: Boolean(r.sasOnline),
+        stabilizerPower: r.sasOnline ? 1.0 : 0,
+        railgunMaxRange: ship.weapons.railgunMaxRange ?? 4500,
+        flakBurstRadius: (r.weaponsOnline && flakStatus.online) ? roundN(flakStatus.effectiveRadius, 1) : 0,
+        activeOrders: {
+          laserTarget: ship.weaponsInput?.laserTarget ? { ...ship.weaponsInput.laserTarget } : null,
+          railgunTarget: (ship.weaponsInput?.railgunOrderActive && ship.weaponsInput?.railgunTarget)
+            ? { ...ship.weaponsInput.railgunTarget }
+            : null,
+        },
+        ...this.serializeHeavyWeapons(ship),
       },
+      ...(ship.weapons.mainGun ? { mainGunAlignRequest: roundN(ship.mainGunAlignRequest || 0, 2) } : {}),
       leadTarget: ship.leadTarget || null,
       grid: ship.grid.serialize(),
       drones: ship.drones.drones,
       powerMap: ship.powerMap,
+      reactorCooled: Boolean(ship.powerMap?.reactorCooled ?? true),
+      claxxonStation: this.getClaxxonStation(ship.team),
+      reactorMeltdown: {
+        inDanger: Boolean(ship.reactorMeltdown?.inDanger),
+        timer: ship.reactorMeltdown?.timer ?? 0,
+        duration: ship.reactorMeltdown?.duration ?? REACTOR_MELTDOWN_SEC,
+        remaining: ship.reactorMeltdown?.remaining ?? REACTOR_MELTDOWN_SEC,
+        exploded: Boolean(ship.reactorMeltdown?.exploded),
+      },
       inNebula: Boolean(ship.inNebula),
+      ionSurgeWarning: ship.ionSurgeWarning ? { ...ship.ionSurgeWarning } : null,
+      ionScrambleAlert: ship.ionScrambleAlert
+        ? { tiles: ship.ionScrambleAlert.tiles.map(t => ({ ...t })), remaining: ship.ionScrambleAlert.remaining }
+        : null,
       dampeningFactor: ship.dampeningFactor || 0,
       inDampeningField: Boolean(ship.inDampeningField),
       turretAngle: ship.turretAngle,
       turretPitch: ship.weapons.turretPitch || 0,
     };
+  }
+
+  /** Dreadnought-only weapons fields (turret states and fixed main gun alignment). */
+  serializeHeavyWeapons(ship) {
+    const w = ship.weapons;
+    const out = {};
+    if (w.turrets) {
+      out.turrets = w.turrets.map((t) => ({
+        id: t.id,
+        yaw: roundN(t.yaw, 3),
+        elev: roundN(t.elev, 3),
+        inArc: Boolean(t.inArc),
+        onTarget: Boolean(t.onTarget),
+        firing: Boolean(t.firing),
+      }));
+    }
+    if (w.mainGun) {
+      let aimA = ship._mainGunAimOverride
+        ? ship._mainGunAimOverride.aimAngle
+        : (ship.weaponsInput?.aimAngle ?? ship.body.angle);
+      let aimP = ship._mainGunAimOverride
+        ? ship._mainGunAimOverride.aimPitch
+        : (ship.weaponsInput?.aimPitch || 0);
+      // A stale gunner aim says nothing about where the slug would go: measure against the 900 m/s lead.
+      // Only while targeting is allowed: `ship.leadTarget` is null when the enemy is hidden in a
+      // nebula, intangible (jump / wormhole) or own sensors are offline, so this never locates it.
+      if (!ship._mainGunAimOverride && (ship._aimAge ?? 999) > 0.5 && !ship.weaponsInput?.firingLaser && ship.leadTarget) {
+        const enemy = this.ships[ship.id === 'alpha' ? 'omega' : 'alpha'];
+        if (enemy && !enemy.destroyed && enemy.body) {
+          const lead = calculateLeadTarget(
+            ship.body.pos, ship.body.vel, enemy.body.pos, enemy.body.vel,
+            w.railgunMuzzleSpeed || 900
+          );
+          if (lead && Number.isFinite(lead.aimAngle)) {
+            aimA = lead.aimAngle;
+            aimP = lead.aimPitch || 0;
+          }
+        }
+      }
+      const al = w.getMainGunAlignment(ship.body, aimA, aimP);
+      out.mainGun = {
+        fixed: true,
+        coneRad: roundN(al.coneRad, 4),
+        alignErr: roundN(al.alignErr, 4),
+        inCone: al.inCone,
+      };
+    }
+    return out;
+  }
+
+  /**
+   * Fires a laser (or dreadnought turret volley), queues projectiles and emits one `laser_fired`.
+   * Non-turret hulls emit exactly the legacy event shape.
+   */
+  fireLaserAndEmit(ship, power) {
+    const aimAngle = ship._laserAimOverride ? ship._laserAimOverride.aimAngle : ship.weaponsInput.aimAngle;
+    const aimPitch = ship._laserAimOverride ? ship._laserAimOverride.aimPitch : (ship.weaponsInput.aimPitch || 0);
+    const volley = ship.weapons.fireLaserVolley(ship.body, aimAngle, power, aimPitch);
+    if (!volley.projectiles.length) return;
+    for (const proj of volley.projectiles) {
+      if (!this.projectiles.includes(proj)) this.projectiles.push(proj);
+    }
+    const ev = {
+      type: 'laser_fired',
+      shipId: ship.id,
+      pos: { ...ship.body.pos },
+      aimPitch,
+    };
+    if (ship.weapons.turrets) {
+      ev.turrets = volley.projectiles.map((p) => ({
+        id: p.turretId,
+        pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z || 0 },
+        aimAngle: p.aimAngle,
+        aimPitch: p.aimPitch || 0,
+      }));
+    }
+    this.emitEvent(ev);
+  }
+
+  /**
+   * Chooses the aim for the dreadnought laser turrets and slews them.
+   * Fresh gunner aim (or continuous fire) wins; otherwise pre-slew at the lead target.
+   */
+  updateShipTurrets(ship, enemyShip, simDt, powerMap = ship.powerMap) {
+    ship._aimAge = (ship._aimAge ?? 999) + simDt;
+    let aimA = ship._laserAimOverride ? ship._laserAimOverride.aimAngle : ship.weaponsInput.aimAngle;
+    let aimP = ship._laserAimOverride ? ship._laserAimOverride.aimPitch : (ship.weaponsInput.aimPitch || 0);
+    const lt = ship.leadTarget;
+    const fresh = Boolean(ship._laserAimOverride) || ship._aimAge <= 0.5 || ship.weaponsInput.firingLaser;
+    if (!fresh && lt) {
+      const dx = lt.x - ship.body.pos.x;
+      const dy = lt.y - ship.body.pos.y;
+      const dz = (lt.z || 0) - (ship.body.pos.z || 0);
+      aimA = Math.atan2(dy, dx);
+      aimP = Math.atan2(dz, Math.hypot(dx, dy));
+    }
+    let convergence = 1000;
+    if (ship._laserAimOverride && Number.isFinite(ship._laserAimOverride.distance)) {
+      convergence = ship._laserAimOverride.distance;
+    } else if (lt) {
+      convergence = Math.hypot(
+        lt.x - ship.body.pos.x,
+        lt.y - ship.body.pos.y,
+        (lt.z || 0) - (ship.body.pos.z || 0)
+      );
+    } else if (enemyShip && !enemyShip.destroyed) {
+      convergence = Math.hypot(
+        enemyShip.body.pos.x - ship.body.pos.x,
+        enemyShip.body.pos.y - ship.body.pos.y,
+        (enemyShip.body.pos.z || 0) - (ship.body.pos.z || 0)
+      );
+    }
+    ship.weapons.updateTurrets(simDt, ship.body, aimA, aimP, convergence, powerMap);
+    ship._turretAimA = aimA;
+    ship._turretAimP = aimP;
   }
 
   /**
@@ -1964,6 +4118,9 @@ export class GameRoom {
       }
     }
 
+    const mainFiring = Boolean(ship.body.mainDrive?.isFiring);
+    const effectiveMainThrottle = mainFiring ? (ship.body.mainDrive?.throttle ?? 0) : 0;
+
     return {
       id: ship.id,
       name: ship.name,
@@ -1978,11 +4135,12 @@ export class GameRoom {
       pitch: ship.body.pitch || 0,
       rollAngle: ship.body.rollAngle,
       rollState: ship.body.rollState,
-      mainThrottle: ship.body.mainDrive?.throttle ?? 0,
+      mainThrottle: effectiveMainThrottle,
       mainDrive: {
-        throttle: ship.body.mainDrive?.throttle ?? 0,
-        gimbalYaw: ship.body.mainDrive?.gimbalYaw ?? 0,
-        gimbalPitch: ship.body.mainDrive?.gimbalPitch ?? 0,
+        isFiring: mainFiring,
+        throttle: effectiveMainThrottle,
+        gimbalYaw: mainFiring ? (ship.body.mainDrive?.gimbalYaw ?? 0) : 0,
+        gimbalPitch: mainFiring ? (ship.body.mainDrive?.gimbalPitch ?? 0) : 0,
       },
       turretAngle: ship.turretAngle,
       turretPitch: ship.turretPitch || 0,
@@ -1991,29 +4149,50 @@ export class GameRoom {
         turretPitch: ship.turretPitch || 0,
         railgunAngle: ship.weapons?.railgunAngle ?? ship.turretAngle,
         railgunPitch: ship.weapons?.railgunPitch || 0,
+        ...(ship.weapons?.turrets
+          ? { turrets: ship.weapons.turrets.map((t) => ({ id: t.id, yaw: roundN(t.yaw, 3), elev: roundN(t.elev, 3) })) }
+          : {}),
+        // Dreadnought main gun charge, so the replay shows the Wave Motion Gun charge-up.
+        ...(ship.weapons?.mainGun
+          ? { charging: Boolean(ship.weapons.charging), chargeProgress: roundN(ship.weapons.chargeProgress || 0, 3) }
+          : {}),
       },
       thrusters,
       shields: {
         hp: { ...ship.shields.hp },
         maxHp: { ...ship.shields.maxHp },
         online: {
-          fore: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('fore') : true,
-          aft: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('aft') : true,
-          port: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('port') : true,
-          starboard: typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('starboard') : true,
+          fore: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('fore')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('fore') : true),
+          aft: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('aft')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('aft') : true),
+          port: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('port')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('port') : true),
+          starboard: typeof ship.shields.isQuadrantOnline === 'function'
+            ? ship.shields.isQuadrantOnline('starboard')
+            : (typeof ship.shields.isQuadrantPowered === 'function' ? ship.shields.isQuadrantPowered('starboard') : true),
         },
       },
       dampeningFactor: ship.dampeningFactor || 0,
       inDampeningField: Boolean(ship.inDampeningField),
+      wormhole: this.serializeWormhole(ship),
       hyperspace: {
         state: ship.hyperspace?.state || 'ready',
         charge: ship.hyperspace?.charge || 0,
         jumpTimer: ship.hyperspace?.jumpTimer || 0,
         rebootTimer: ship.hyperspace?.rebootTimer || 0,
+        rebootCause: ship.hyperspace?.rebootCause || 'hyperspace',
         originPos: ship.hyperspace?.originPos ? { ...ship.hyperspace.originPos } : null,
         destinationPos: ship.hyperspace?.destinationPos ? { ...ship.hyperspace.destinationPos } : null,
         warpHeadingAngle: ship.hyperspace?.warpHeadingAngle || 0,
         warpHeadingPitch: ship.hyperspace?.warpHeadingPitch || 0,
+      },
+      reactorMeltdown: {
+        inDanger: Boolean(ship.reactorMeltdown?.inDanger),
+        exploded: Boolean(ship.reactorMeltdown?.exploded),
       },
     };
   }
@@ -2028,6 +4207,7 @@ export class GameRoom {
     return {
       tick: this.tick,
       slowMoActive: Boolean(this.slowMoActive),
+      winner: this.winner,
       ships: {
         alpha: this.serializeReplayShip(this.ships?.alpha),
         omega: this.serializeReplayShip(this.ships?.omega),
@@ -2043,8 +4223,29 @@ export class GameRoom {
         aimPitch: p.aimPitch || 0,
         radius: p.radius,
         lifetime: p.lifetime,
+        ...(p.mainGun ? { mainGun: true } : {}),
+        ...(p.turretId ? { turretId: p.turretId } : {}),
       })),
       destroyedAsteroidIds: (this.sector?.asteroids || []).filter(a => a.destroyed).map(a => a.id),
+      sectorTime: roundN(this.sector?.time, 3),
+      asteroidMotion: (this.sector?.asteroids || []).filter(a => a.awake && !a.destroyed).map(serializeAsteroidMotion),
+      asteroidFragments: (this.sector?.asteroidFragments || []).filter(f => !f.destroyed).map(serializeAsteroidFragment),
+      debris: (this.sector?.dynamicDebrisChunks || []).map(serializeReplayDebris),
+      derelict: this.sector?.munitionsDerelict
+        ? {
+            pos: roundPos(this.sector.munitionsDerelict.pos, 1),
+            hp: roundN(this.sector.munitionsDerelict.hp, 1),
+            maxHp: this.sector.munitionsDerelict.maxHp,
+            destroyed: Boolean(this.sector.munitionsDerelict.destroyed),
+          }
+        : null,
+      nebulae: (this.sector?.ionNebulae || []).map(n => ({
+        id: n.id,
+        surgeTimer: roundN(n.surgeTimer, 2),
+        surgeInterval: roundN(n.surgeInterval, 2),
+        surgeWarningSec: n.surgeWarningSec,
+        surgeCount: n.surgeCount || 0,
+      })),
       events: events || [],
     };
   }
@@ -2075,7 +4276,9 @@ export class GameRoom {
       this._replayPendingEvents = [];
       const frame = this.captureReplayFrame(frameEvents);
       this.replayBuffer.push(frame);
-      while (this.replayBuffer.length > REPLAY_MAX_FRAMES) {
+      const anyDestroyed = Boolean(this.ships?.alpha?.destroyed || this.ships?.omega?.destroyed);
+      const replayCap = anyDestroyed ? REPLAY_MAX_FRAMES + REPLAY_DELAYED_FIRE_EXTRA_FRAMES : REPLAY_MAX_FRAMES;
+      while (this.replayBuffer.length > replayCap) {
         this.replayBuffer.shift();
       }
     }
@@ -2104,22 +4307,23 @@ export class GameRoom {
   /**
    * Returns a complete JSON-serializable snapshot of game room state.
    */
-  getSnapshot() {
-    const allDebrisChunks = [
-      ...(this.sector.debrisFields?.flatMap(f => f.debrisChunks) || []),
-      ...(this.sector.dynamicDebrisChunks || []),
-    ];
+  getSnapshot(options = {}) {
+    // Field chunks only; dynamic chunks are sent solely in sector.dynamicDebrisChunks.
+    const fieldDebrisChunks = this.sector.debrisFields?.flatMap(f => f.debrisChunks) || [];
 
     const snapshotEvents = this.recentEventsBuffer.length > 0
       ? [...this.recentEventsBuffer]
       : [...this.events];
-    this.recentEventsBuffer = [];
+    if (options.drainEvents !== false) {
+      this.recentEventsBuffer = [];
+    }
 
     return {
       id: this.id,
       state: this.state,
       tick: this.tick,
       slowMoActive: this.slowMoActive,
+      delayedFireActive: Boolean(this.delayedFireActive),
       slowMoTimer: this.slowMoTimer,
       winner: this.winner,
       aiEnabled: this.aiEnabled,
@@ -2140,14 +4344,18 @@ export class GameRoom {
         aimPitch: p.aimPitch || 0,
         radius: p.radius,
         lifetime: p.lifetime,
+        ...(p.mainGun ? { mainGun: true } : {}),
+        ...(p.turretId ? { turretId: p.turretId } : {}),
       })),
       sector: {
         arenaRadius: this.sector.arenaRadius,
-        asteroids: this.sector.asteroids,
-        debrisFields: this.sector.debrisFields,
-        debrisChunks: allDebrisChunks,
-        dynamicDebrisChunks: this.sector.dynamicDebrisChunks || [],
-        tetherMines: this.sector.tetherMines,
+        time: this.sector.time || 0,
+        asteroids: (this.sector.asteroids || []).map((a) => serializeAsteroid(a, this._asteroidWireAnchors)),
+        asteroidMotion: (this.sector.asteroids || []).filter((a) => a.awake && !a.destroyed).map(serializeAsteroidMotion),
+        asteroidFragments: (this.sector.asteroidFragments || []).map(serializeAsteroidFragment),
+        debrisFields: (this.sector.debrisFields || []).map(serializeDebrisField),
+        debrisChunks: fieldDebrisChunks.map(serializeDebrisChunk),
+        dynamicDebrisChunks: (this.sector.dynamicDebrisChunks || []).map(serializeDebrisChunk),
         gravityWells: this.sector.gravityWells,
         ionNebulae: this.sector.ionNebulae,
         munitionsDerelict: this.sector.munitionsDerelict,

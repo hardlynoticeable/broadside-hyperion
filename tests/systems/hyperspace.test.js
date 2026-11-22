@@ -19,6 +19,7 @@ import {
   createHyperspaceState,
   getHyperspaceRestrictions,
   isPointEmptySpace,
+  getHullClearanceRadius,
   findHyperspaceDestination,
   updateHyperspaceState,
 } from '../../src/systems/hyperspace.js';
@@ -381,7 +382,6 @@ describe('Empty-Space Jump Target Sampling', () => {
       ],
       debrisFields: [],
       gravityWells: [],
-      tetherMines: [],
     };
     const ship = {
       id: 'cornered_ship',
@@ -410,5 +410,18 @@ describe('Empty-Space Jump Target Sampling', () => {
     // Must not return obstructed {0,0,0}; must select higher-clearance outer rim candidate
     expect(Math.hypot(dest.x, dest.y, dest.z ?? 0)).toBeGreaterThan(250);
     expect(Math.hypot(dest.x, dest.y)).toBeLessThanOrEqual(650 - 27 - HYPERSPACE_ARENA_EDGE_MARGIN);
+  });
+});
+
+describe('Hyperspace hull clearance radius', () => {
+  it('sphere hulls keep 0.45 L and the legacy fallback', () => {
+    expect(getHullClearanceRadius({ length: 100 }, 30)).toBeCloseTo(45, 9);
+    expect(getHullClearanceRadius({}, 40)).toBe(40);
+    expect(getHullClearanceRadius({ length: 140, hull: { hitShape: 'sphere' } }, 30)).toBeCloseTo(63, 9);
+  });
+
+  it('capsule hulls cover the capsule tip (74 m for the dreadnought, not 63 m)', () => {
+    const body = { length: 140, hull: { hitShape: 'capsule', shieldCapsule: { radius: 22, tipHalfLength: 74 } } };
+    expect(getHullClearanceRadius(body, 30)).toBe(74);
   });
 });

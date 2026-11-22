@@ -60,3 +60,47 @@ export function applyGravity(body, gravityWells = [], dt, G = DEFAULT_G) {
   body.vel.z = (body.vel.z || 0) + acc.z * dt;
   return acc;
 }
+
+/**
+ * Calculates gravitational potential V at a given position from all gravity wells.
+ * V = - sum_i ( G * M_i / sqrt(|r_i|^2 + epsilon^2) )
+ *
+ * @param {object} pos - { x, y, [z] } target position
+ * @param {Array<object>} gravityWells - array of { x, y, [z], mass, epsilon }
+ * @param {number} [G=DEFAULT_G] - gravitational constant (default 50000.0)
+ * @returns {number} scalar gravitational potential (<= 0)
+ */
+export function calculateGravityPotential(pos, gravityWells = [], G = DEFAULT_G) {
+  let v = 0;
+  const pz = pos.z ?? 0;
+
+  for (const well of gravityWells) {
+    const wx = (well.pos && typeof well.pos.x === 'number') ? well.pos.x : (well.x ?? 0);
+    const wy = (well.pos && typeof well.pos.y === 'number') ? well.pos.y : (well.y ?? 0);
+    const wz = (well.pos && typeof well.pos.z === 'number') ? well.pos.z : (well.z ?? 0);
+    const rx = wx - pos.x;
+    const ry = wy - pos.y;
+    const rz = wz - pz;
+    const distSq = rx * rx + ry * ry + rz * rz;
+    const epsilon = well.epsilon ?? 15.0;
+    const mass = well.mass ?? 1000.0;
+
+    const denom = Math.sqrt(distSq + epsilon * epsilon);
+    v -= (G * mass) / denom;
+  }
+
+  return v;
+}
+
+/**
+ * Calculates escape velocity at a given position within the gravitational field.
+ * v_esc = sqrt(2 * max(0, -V))
+ *
+ * @param {object} pos - { x, y, [z] } target position
+ * @param {Array<object>} gravityWells - array of { x, y, [z], mass, epsilon }
+ * @param {number} [G=DEFAULT_G] - gravitational constant (default 50000.0)
+ * @returns {number} scalar escape velocity (m/s)
+ */
+export function calculateEscapeVelocity(pos, gravityWells = [], G = DEFAULT_G) {
+  return Math.sqrt(2 * Math.max(0, -calculateGravityPotential(pos, gravityWells, G)));
+}
