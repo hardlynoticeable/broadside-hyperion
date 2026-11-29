@@ -5,6 +5,7 @@ import {
   findTargetOccluder,
   TARGET_OCCLUSION_LOSS_SEC,
   TARGET_OCCLUSION_RADIUS_SCALE,
+  FRAGMENT_OCCLUSION_RADIUS_SCALE,
 } from '../../public/js/gunnery-targeting.js';
 
 const hadDocument = 'document' in globalThis;
@@ -235,6 +236,20 @@ describe('findTargetOccluder / collectTargetOccluders (pure)', () => {
     expect(occ.map((o) => o.key)).toEqual(['asteroid:a1', 'fragment:f1', 'derelict:depot']);
     expect(occ[2].radius).toBeGreaterThan(0);
     expect(collectTargetOccluders({ sector: { munitionsDerelict: { id: 'd', pos: { x: 0, y: 0, z: 0 }, destroyed: true } } })).toEqual([]);
+  });
+
+  it('O7: fragments block only with their solid core (0.74 x radius); asteroids keep the 0.9 rim shrink', () => {
+    expect(FRAGMENT_OCCLUSION_RADIUS_SCALE).toBeCloseTo(0.74, 5);
+    const occFor = (kind, offset) => collectTargetOccluders({
+      sector: kind === 'fragment'
+        ? { asteroidFragments: [{ id: 'f', pos: { x: 500, y: offset, z: 0 }, radius: 100 }] }
+        : { asteroids: [{ id: 'a', pos: { x: 500, y: offset, z: 0 }, radius: 100 }] },
+    });
+    // A line passing 80 m from the centre: inside an asteroid's 90 m, outside a fragment's 74 m core.
+    expect(findTargetOccluder(from, target, occFor('asteroid', 80))?.key).toBe('asteroid:a');
+    expect(findTargetOccluder(from, target, occFor('fragment', 80))).toBeNull();
+    // Through the fragment's core it still blocks.
+    expect(findTargetOccluder(from, target, occFor('fragment', 60))?.key).toBe('fragment:f');
   });
 });
 

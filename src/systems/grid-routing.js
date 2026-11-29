@@ -1,15 +1,11 @@
 /**
- * Fast, pure routing evaluator and improve-only reroute search for the 14x10 conduit grid.
+ * Fast, pure routing evaluator and improve-only reroute search for both the 14x10 conduit grid
+ * and the Dreadnought 21x11 dual joined conduit grid.
  *
  * The evaluator reproduces exactly the reachability semantics of
  * `ConduitGrid10x10.traceResourcePaths()` and `traceCoolantToReactor()` (see grid-10x10.js)
- * but uses typed arrays, port bitmasks and precomputed perimeter exits so one evaluation
- * costs microseconds instead of ~0.8 ms. Nothing here mutates the grid that is passed in.
- *
- * Routing score (higher is better):
- *   reactorCooled ? ROUTING_SCORE_COOLED : 0
- *   + for each of the 11 external systems and for each resource (power, coolant):
- *       0 reaching sides -> 0, 1 side -> ROUTING_TIER_ONE_SIDE, 2+ sides -> ROUTING_TIER_TWO_PLUS
+ * using typed arrays, Uint32 port bitmasks, and cached per-shape topology tables.
+ * Nothing here mutates the grid that is passed in.
  */
 
 import {
@@ -18,6 +14,11 @@ import {
   EXTERNAL_SYSTEMS,
   SUBSYSTEM_NODES,
   DEFAULT_GRID_LAYOUT,
+  DREADNOUGHT_GRID_ROWS,
+  DREADNOUGHT_GRID_COLS,
+  DREADNOUGHT_EXTERNAL_SYSTEMS,
+  DREADNOUGHT_SUBSYSTEM_NODES,
+  DREADNOUGHT_GRID_LAYOUT,
   parseLayoutCell,
 } from './grid-10x10.js';
 
@@ -25,52 +26,14 @@ export const ROUTING_SCORE_COOLED = 100000;
 export const ROUTING_TIER_ONE_SIDE = 700;
 export const ROUTING_TIER_TWO_PLUS = 1000;
 
-const CELLS = GRID_ROWS * GRID_COLS;
-const NUM_SYSTEMS = EXTERNAL_SYSTEMS.length;
-
 // Direction indices: 0 = N, 1 = E, 2 = S, 3 = W. Bit = 1 << index.
 const DIR_INDEX = { N: 0, E: 1, S: 2, W: 3 };
 const OPP = [2, 3, 0, 1];
 const DR = [-1, 0, 1, 0];
 const DC = [0, 1, 0, -1];
 
-// Neighbour table: NBR[idx * 4 + d] -> neighbour index or -1.
-const NBR = new Int16Array(CELLS * 4).fill(-1);
-for (let r = 0; r < GRID_ROWS; r++) {
-  for (let c = 0; c < GRID_COLS; c++) {
-    for (let d = 0; d < 4; d++) {
-      const nr = r + DR[d];
-      const nc = c + DC[d];
-      if (nr >= 0 && nr < GRID_ROWS && nc >= 0 && nc < GRID_COLS) {
-        NBR[(r * GRID_COLS + c) * 4 + d] = nr * GRID_COLS + nc;
-      }
-    }
-  }
-}
-
-// Perimeter exits per cell (CSR layout): exits for cell i are EXIT_BIT/EXIT_SYS[EXIT_START[i]..EXIT_START[i+1]).
-const EXIT_START = new Int16Array(CELLS + 1);
-const EXIT_BIT = [];
-const EXIT_SYS = [];
-{
-  for (let i = 0; i < CELLS; i++) {
-    EXIT_START[i] = EXIT_BIT.length;
-    const r = Math.floor(i / GRID_COLS);
-    const c = i % GRID_COLS;
-    EXTERNAL_SYSTEMS.forEach((sys, sIdx) => {
-      if (sys.cells.some(([cr, cc]) => cr === r && cc === c)) {
-        EXIT_BIT.push(1 << DIR_INDEX[sys.side]);
-        EXIT_SYS.push(sIdx);
-      }
-    });
-  }
-  EXIT_START[CELLS] = EXIT_BIT.length;
-}
-const EXIT_BIT_ARR = Uint8Array.from(EXIT_BIT);
-const EXIT_SYS_ARR = Uint8Array.from(EXIT_SYS);
-
 // Type codes
-const T_OTHER = 0;
+const T_OTHER = 0; // empty, void
 const T_STRAIGHT = 1;
 const T_ELBOW = 2;
 const T_TSPLIT = 3;
@@ -103,34 +66,107 @@ function normalizeOrientation(typeCode, orientation) {
   return ((o % 4) + 4) % 4;
 }
 
-// Default orientation per cell (-1 if default layout cell type differs from the live type; resolved per model).
-const DEFAULT_TYPE = new Uint8Array(CELLS);
-const DEFAULT_ORI = new Int8Array(CELLS).fill(-1);
-for (let r = 0; r < GRID_ROWS; r++) {
-  for (let c = 0; c < GRID_COLS; c++) {
-    const parsed = parseLayoutCell(DEFAULT_GRID_LAYOUT[r][c]);
-    const code = TYPE_CODE[parsed.type] ?? T_OTHER;
-    DEFAULT_TYPE[r * GRID_COLS + c] = code;
-    if (code === T_STRAIGHT || code === T_ELBOW || code === T_TSPLIT) {
-      DEFAULT_ORI[r * GRID_COLS + c] = normalizeOrientation(code, parsed.orientation);
+const TOPOLOGY_CACHE = new Map();
+
+function buildTopology(rows, cols, externalSystems, subsystemNodes, defaultLayout, disabledSystems = null) {
+  const cells = rows * cols;
+  const numSystems = externalSystems.length;
+
+  const NBR = new Int16Array(cells * 4).fill(-1);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      for (let d = 0; d < 4; d++) {
+        const nr = r + DR[d];
+        const nc = c + DC[d];
+        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+          NBR[(r * cols + c) * 4 + d] = nr * cols + nc;
+        }
+      }
     }
   }
+
+  const EXIT_START = new Int16Array(cells + 1);
+  const EXIT_BIT = [];
+  const EXIT_SYS = [];
+  for (let i = 0; i < cells; i++) {
+    EXIT_START[i] = EXIT_BIT.length;
+    const r = Math.floor(i / cols);
+    const c = i % cols;
+    externalSystems.forEach((sys, sIdx) => {
+      if (disabledSystems && disabledSystems.has(sys.key)) return;
+      if (sys.cells.some(([cr, cc]) => cr === r && cc === c)) {
+        EXIT_BIT.push(1 << DIR_INDEX[sys.side]);
+        EXIT_SYS.push(sIdx);
+      }
+    });
+  }
+  EXIT_START[cells] = EXIT_BIT.length;
+
+  const DEFAULT_TYPE = new Uint8Array(cells);
+  const DEFAULT_ORI = new Int8Array(cells).fill(-1);
+  if (Array.isArray(defaultLayout)) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const parsed = parseLayoutCell(defaultLayout[r]?.[c]);
+        const code = TYPE_CODE[parsed.type] ?? T_OTHER;
+        DEFAULT_TYPE[r * cols + c] = code;
+        if (code === T_STRAIGHT || code === T_ELBOW || code === T_TSPLIT) {
+          DEFAULT_ORI[r * cols + c] = normalizeOrientation(code, parsed.orientation);
+        }
+      }
+    }
+  }
+
+  return {
+    rows,
+    cols,
+    cells,
+    numSystems,
+    subsystemNodes,
+    NBR,
+    EXIT_START,
+    EXIT_BIT_ARR: Uint8Array.from(EXIT_BIT),
+    EXIT_SYS_ARR: Uint8Array.from(EXIT_SYS),
+    DEFAULT_TYPE,
+    DEFAULT_ORI,
+    seen: new Int32Array(cells),
+    stamp: 0,
+    queue: new Int16Array(cells),
+    isCandidateBuf: new Uint8Array(cells),
+  };
 }
 
-// Scratch buffers (module-level, reused across evaluations).
-const seen = new Int32Array(CELLS);
-let stamp = 0;
-const queue = new Int16Array(CELLS);
-const sideMasks = new Int16Array(4);
-const powerMasks = new Int16Array(4);
-
-function nextStamp() {
-  stamp++;
-  if (stamp >= 2147483000) {
-    seen.fill(0);
-    stamp = 1;
+function getTopology(grid) {
+  const rows = grid?.rows || GRID_ROWS;
+  const cols = grid?.cols || GRID_COLS;
+  const isDual = Boolean(grid?.isDualGrid || (rows === DREADNOUGHT_GRID_ROWS && cols === DREADNOUGHT_GRID_COLS));
+  const ext = grid?.externalSystems || (isDual ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const disabledSet = grid?.disabledSystems instanceof Set ? grid.disabledSystems : null;
+  const disabledKey = disabledSet && disabledSet.size > 0
+    ? Array.from(disabledSet).sort().join(',')
+    : '';
+  const key = `${rows}x${cols}:${ext.length}:${disabledKey}`;
+  let topo = TOPOLOGY_CACHE.get(key);
+  if (!topo) {
+    const nodes = grid?.subsystemNodes || (isDual ? DREADNOUGHT_SUBSYSTEM_NODES : ext.map(s => s.key));
+    const layout = grid?.defaultLayout || (isDual ? DREADNOUGHT_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
+    topo = buildTopology(rows, cols, ext, nodes, layout, disabledSet);
+    TOPOLOGY_CACHE.set(key, topo);
   }
-  return stamp;
+  return topo;
+}
+
+// Reusable 32-bit mask scratch arrays (supports up to 4 sources x 4 sides and 32 subsystems).
+const sideMasks = new Uint32Array(16);
+const powerMasks = new Uint32Array(16);
+
+function nextStamp(topo) {
+  topo.stamp++;
+  if (topo.stamp >= 2147483000) {
+    topo.seen.fill(0);
+    topo.stamp = 1;
+  }
+  return topo.stamp;
 }
 
 /**
@@ -139,22 +175,25 @@ function nextStamp() {
  * @returns {object} model
  */
 export function buildRoutingModel(grid) {
-  const ports = new Uint8Array(CELLS);
-  const nominal = new Uint8Array(CELLS);
-  const typeCode = new Uint8Array(CELLS);
-  const orient = new Uint8Array(CELLS);
+  const topo = getTopology(grid);
+  const { rows, cols, cells } = topo;
+  const ports = new Uint8Array(cells);
+  const nominal = new Uint8Array(cells);
+  const typeCode = new Uint8Array(cells);
+  const orient = new Uint8Array(cells);
+  const blocked = new Uint8Array(cells);
   const candidateList = [];
 
-  for (let r = 0; r < GRID_ROWS; r++) {
-    for (let c = 0; c < GRID_COLS; c++) {
-      const i = r * GRID_COLS + c;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
       const tile = grid.tiles[r][c];
       const code = TYPE_CODE[tile.type] ?? T_OTHER;
       typeCode[i] = code;
       const isNominal = tile.status === 'nominal' && !(tile.empTimer && tile.empTimer > 0);
       nominal[i] = isNominal ? 1 : 0;
       if (!isNominal || code === T_OTHER) {
-        // broken / EMP'd / empty: no ports
+        // broken / EMP'd / empty / void: no ports
         ports[i] = 0;
         continue;
       }
@@ -169,99 +208,168 @@ export function buildRoutingModel(grid) {
     }
   }
 
-  const reactor = grid.reactorPos.row * GRID_COLS + grid.reactorPos.col;
-  const coolant = grid.coolantPos.row * GRID_COLS + grid.coolantPos.col;
-  const reactorTile = grid.tiles[grid.reactorPos.row][grid.reactorPos.col];
-  let coolantPortBit = 0;
-  if (reactorTile && reactorTile.coolantPort) {
-    const di = DIR_INDEX[reactorTile.coolantPort];
-    coolantPortBit = di === undefined ? 255 : (1 << di); // 255 never matches an entry bit
+  const rawReactors = (grid.isDualGrid && Array.isArray(grid.reactorPositions))
+    ? grid.reactorPositions
+    : [grid.reactorPos];
+  const rawCoolants = (grid.isDualGrid && Array.isArray(grid.coolantPositions))
+    ? grid.coolantPositions
+    : [grid.coolantPos];
+
+  const reactors = [];
+  const coolantPortBits = [];
+  for (const rPos of rawReactors) {
+    const r = rPos.r !== undefined ? rPos.r : rPos.row;
+    const c = rPos.c !== undefined ? rPos.c : rPos.col;
+    const idx = r * cols + c;
+    reactors.push(idx);
+    blocked[idx] = 1;
+    const rt = grid.tiles[r]?.[c];
+    let bit = 0;
+    if (rt && rt.coolantPort) {
+      const di = DIR_INDEX[rt.coolantPort];
+      bit = di === undefined ? 255 : (1 << di);
+    }
+    coolantPortBits.push(bit);
+  }
+
+  const coolants = [];
+  for (const cPos of rawCoolants) {
+    const r = cPos.r !== undefined ? cPos.r : cPos.row;
+    const c = cPos.c !== undefined ? cPos.c : cPos.col;
+    const idx = r * cols + c;
+    coolants.push(idx);
+    blocked[idx] = 1;
   }
 
   return {
+    topo,
     ports,
     nominal,
     typeCode,
     orient,
+    blocked,
     candidates: Int16Array.from(candidateList),
-    reactor,
-    coolant,
-    coolantPortBit,
+    reactors,
+    coolants,
+    coolantPortBits,
+    reactor: reactors[0],
+    coolant: coolants[0],
+    coolantPortBit: coolantPortBits[0],
   };
 }
 
-function traceSource(model, src, forbid, outMasks) {
-  outMasks[0] = 0; outMasks[1] = 0; outMasks[2] = 0; outMasks[3] = 0;
-  const { ports, nominal } = model;
-  if (!nominal[src]) return;
-  const srcPorts = ports[src];
-  for (let d = 0; d < 4; d++) {
-    if (!(srcPorts & (1 << d))) continue;
-    const first = NBR[src * 4 + d];
-    if (first < 0 || first === forbid || !nominal[first] || !(ports[first] & (1 << OPP[d]))) continue;
+function traceSources(model, sources, outMasks) {
+  const { topo, ports, nominal, blocked } = model;
+  const { NBR, EXIT_START, EXIT_BIT_ARR, EXIT_SYS_ARR, seen, queue } = topo;
+  const totalSlots = sources.length * 4;
+  for (let i = 0; i < totalSlots; i++) outMasks[i] = 0;
 
-    const st = nextStamp();
-    seen[src] = st;
-    seen[first] = st;
-    queue[0] = first;
+  for (let si = 0; si < sources.length; si++) {
+    const src = sources[si];
+    if (!nominal[src]) continue;
+    const srcPorts = ports[src];
+    const baseSlot = si * 4;
+    for (let d = 0; d < 4; d++) {
+      if (!(srcPorts & (1 << d))) continue;
+      const first = NBR[src * 4 + d];
+      if (first < 0 || blocked[first] || !nominal[first] || !(ports[first] & (1 << OPP[d]))) continue;
+
+      const st = nextStamp(topo);
+      seen[src] = st;
+      seen[first] = st;
+      queue[0] = first;
+      let head = 0;
+      let tail = 1;
+      let mask = 0;
+      while (head < tail) {
+        const cur = queue[head++];
+        const p = ports[cur];
+        const eEnd = EXIT_START[cur + 1];
+        for (let e = EXIT_START[cur]; e < eEnd; e++) {
+          if (p & EXIT_BIT_ARR[e]) mask |= (1 << EXIT_SYS_ARR[e]);
+        }
+        for (let nd = 0; nd < 4; nd++) {
+          if (!(p & (1 << nd))) continue;
+          const n = NBR[cur * 4 + nd];
+          if (n < 0 || blocked[n] || seen[n] === st || !nominal[n]) continue;
+          if (ports[n] & (1 << OPP[nd])) {
+            seen[n] = st;
+            queue[tail++] = n;
+          }
+        }
+      }
+      outMasks[baseSlot + d] = mask >>> 0;
+    }
+  }
+  return totalSlots;
+}
+
+function traceCoolingStatus(model) {
+  const { topo, ports, nominal, blocked, reactors, coolants, coolantPortBits } = model;
+  const { NBR, seen, queue } = topo;
+
+  const nominalCoolants = [];
+  for (let i = 0; i < coolants.length; i++) {
+    if (nominal[coolants[i]]) nominalCoolants.push(coolants[i]);
+  }
+
+  let onlineCount = 0;
+  let cooledCount = 0;
+
+  for (let ri = 0; ri < reactors.length; ri++) {
+    const reactor = reactors[ri];
+    if (!nominal[reactor]) continue;
+    onlineCount++;
+    if (nominalCoolants.length === 0) continue;
+
+    const coolantPortBit = coolantPortBits[ri] || 0;
+    const st = nextStamp(topo);
     let head = 0;
-    let tail = 1;
-    let mask = 0;
-    while (head < tail) {
+    let tail = 0;
+    for (let ci = 0; ci < nominalCoolants.length; ci++) {
+      const cIdx = nominalCoolants[ci];
+      seen[cIdx] = st;
+      queue[tail++] = cIdx;
+    }
+
+    let found = false;
+    while (head < tail && !found) {
       const cur = queue[head++];
       const p = ports[cur];
-      const eEnd = EXIT_START[cur + 1];
-      for (let e = EXIT_START[cur]; e < eEnd; e++) {
-        if (p & EXIT_BIT_ARR[e]) mask |= (1 << EXIT_SYS_ARR[e]);
-      }
-      for (let nd = 0; nd < 4; nd++) {
-        if (!(p & (1 << nd))) continue;
-        const n = NBR[cur * 4 + nd];
-        if (n < 0 || n === forbid || seen[n] === st || !nominal[n]) continue;
-        if (ports[n] & (1 << OPP[nd])) {
+      for (let d = 0; d < 4; d++) {
+        if (!(p & (1 << d))) continue;
+        const n = NBR[cur * 4 + d];
+        if (n < 0) continue;
+        if (n === reactor) {
+          const entry = 1 << OPP[d];
+          if ((coolantPortBit === 0 || entry === coolantPortBit) && (ports[reactor] & entry)) {
+            found = true;
+            break;
+          }
+          continue;
+        }
+        if (blocked[n] || seen[n] === st || !nominal[n]) continue;
+        if (ports[n] & (1 << OPP[d])) {
           seen[n] = st;
           queue[tail++] = n;
         }
       }
     }
-    outMasks[d] = mask;
+    if (found) cooledCount++;
   }
+
+  const allCooled = onlineCount > 0 && cooledCount === onlineCount;
+  const cooledBonus = onlineCount === 0
+    ? 0
+    : (allCooled ? ROUTING_SCORE_COOLED : Math.floor((ROUTING_SCORE_COOLED * cooledCount) / onlineCount));
+  return { allCooled, cooledBonus };
 }
 
-function traceCooled(model) {
-  const { ports, nominal, reactor, coolant, coolantPortBit } = model;
-  if (!nominal[coolant] || !nominal[reactor]) return false;
-  const st = nextStamp();
-  seen[coolant] = st;
-  queue[0] = coolant;
-  let head = 0;
-  let tail = 1;
-  while (head < tail) {
-    const cur = queue[head++];
-    const p = ports[cur];
-    for (let d = 0; d < 4; d++) {
-      if (!(p & (1 << d))) continue;
-      const n = NBR[cur * 4 + d];
-      if (n < 0) continue;
-      if (n === reactor) {
-        const entry = 1 << OPP[d];
-        if ((coolantPortBit === 0 || entry === coolantPortBit) && (ports[reactor] & entry)) return true;
-        continue;
-      }
-      if (seen[n] === st || !nominal[n]) continue;
-      if (ports[n] & (1 << OPP[d])) {
-        seen[n] = st;
-        queue[tail++] = n;
-      }
-    }
+function tierFor(masks, slots, sys) {
+  let count = 0;
+  for (let i = 0; i < slots; i++) {
+    count += (masks[i] >>> sys) & 1;
   }
-  return false;
-}
-
-function tierFor(masks, sys) {
-  const bit = 1 << sys;
-  const count = ((masks[0] & bit) ? 1 : 0) + ((masks[1] & bit) ? 1 : 0) +
-    ((masks[2] & bit) ? 1 : 0) + ((masks[3] & bit) ? 1 : 0);
   return count;
 }
 
@@ -272,11 +380,12 @@ function tierScore(count) {
 
 /** Number-only score used inside the search loops (no allocation). */
 function scoreFast(model) {
-  let score = traceCooled(model) ? ROUTING_SCORE_COOLED : 0;
-  traceSource(model, model.reactor, model.coolant, sideMasks);
-  for (let s = 0; s < NUM_SYSTEMS; s++) score += tierScore(tierFor(sideMasks, s));
-  traceSource(model, model.coolant, model.reactor, sideMasks);
-  for (let s = 0; s < NUM_SYSTEMS; s++) score += tierScore(tierFor(sideMasks, s));
+  const numSystems = model.topo.numSystems;
+  let score = traceCoolingStatus(model).cooledBonus;
+  const pSlots = traceSources(model, model.reactors, sideMasks);
+  for (let s = 0; s < numSystems; s++) score += tierScore(tierFor(sideMasks, pSlots, s));
+  const cSlots = traceSources(model, model.coolants, sideMasks);
+  for (let s = 0; s < numSystems; s++) score += tierScore(tierFor(sideMasks, cSlots, s));
   return score;
 }
 
@@ -286,19 +395,21 @@ function scoreFast(model) {
  * @returns {{ score: number, reactorCooled: boolean, powerSides: Int8Array, coolantSides: Int8Array }}
  */
 export function scoreRoutingModel(model) {
-  const reactorCooled = traceCooled(model);
-  const powerSides = new Int8Array(NUM_SYSTEMS);
-  const coolantSides = new Int8Array(NUM_SYSTEMS);
-  let score = reactorCooled ? ROUTING_SCORE_COOLED : 0;
+  const numSystems = model.topo.numSystems;
+  const cooling = traceCoolingStatus(model);
+  const reactorCooled = cooling.allCooled;
+  const powerSides = new Int8Array(numSystems);
+  const coolantSides = new Int8Array(numSystems);
+  let score = cooling.cooledBonus;
 
-  traceSource(model, model.reactor, model.coolant, powerMasks);
-  for (let s = 0; s < NUM_SYSTEMS; s++) {
-    powerSides[s] = tierFor(powerMasks, s);
+  const pSlots = traceSources(model, model.reactors, powerMasks);
+  for (let s = 0; s < numSystems; s++) {
+    powerSides[s] = tierFor(powerMasks, pSlots, s);
     score += tierScore(powerSides[s]);
   }
-  traceSource(model, model.coolant, model.reactor, sideMasks);
-  for (let s = 0; s < NUM_SYSTEMS; s++) {
-    coolantSides[s] = tierFor(sideMasks, s);
+  const cSlots = traceSources(model, model.coolants, sideMasks);
+  for (let s = 0; s < numSystems; s++) {
+    coolantSides[s] = tierFor(sideMasks, cSlots, s);
     score += tierScore(coolantSides[s]);
   }
   return { score, reactorCooled, powerSides, coolantSides };
@@ -310,10 +421,11 @@ export function scoreRoutingModel(model) {
  * @returns {{ score: number, reactorCooled: boolean, powerSides: object, coolantSides: object }}
  */
 export function evaluateGridRouting(grid) {
-  const res = scoreRoutingModel(buildRoutingModel(grid));
+  const model = buildRoutingModel(grid);
+  const res = scoreRoutingModel(model);
   const powerSides = {};
   const coolantSides = {};
-  SUBSYSTEM_NODES.forEach((key, i) => {
+  model.topo.subsystemNodes.forEach((key, i) => {
     powerSides[key] = res.powerSides[i];
     coolantSides[key] = res.coolantSides[i];
   });
@@ -321,15 +433,15 @@ export function evaluateGridRouting(grid) {
 }
 
 /**
- * Routing score the grid would have if every healthy rotatable tile sat at its DEFAULT_GRID_LAYOUT
- * orientation (same broken / EMP state). Used as the "good enough" reference: a layout that already
- * scores at least this much needs no AI intervention. Pure.
+ * Routing score the grid would have if every healthy rotatable tile sat at its default orientation
+ * (same broken / EMP state). Used as the "good enough" reference. Pure.
  * @param {object} grid
  * @returns {number}
  */
 export function computeDefaultLayoutScore(grid) {
   const model = buildRoutingModel(grid);
-  const { ports, typeCode, candidates } = model;
+  const { topo, ports, typeCode, candidates } = model;
+  const { DEFAULT_TYPE, DEFAULT_ORI } = topo;
   for (let k = 0; k < candidates.length; k++) {
     const idx = candidates[k];
     if (DEFAULT_TYPE[idx] === typeCode[idx] && DEFAULT_ORI[idx] >= 0) {
@@ -344,20 +456,18 @@ export function computeDefaultLayoutScore(grid) {
  * tile rotations (both tiles change). Returns null when nothing improves the routing score.
  * Pure: the grid is never mutated.
  *
- * Tie-break among equal scores: more moves landing on the DEFAULT_GRID_LAYOUT orientation,
- * then lowest row, col, orientation (deterministic scan order).
- *
  * @param {object} grid
  * @param {{ allowPairs?: boolean }} [options]
  * @returns {null | { moves: Array<{ row: number, col: number, orientation: number }>, fromScore: number, toScore: number }}
  */
 export function findBestRerouteMove(grid, { allowPairs = true } = {}) {
   const model = buildRoutingModel(grid);
-  const { ports, typeCode, orient, candidates } = model;
+  const { topo, ports, typeCode, orient, candidates } = model;
+  const { cols, cells, DEFAULT_TYPE, DEFAULT_ORI, isCandidateBuf } = topo;
   const fromScore = scoreFast(model);
 
-  const isCandidate = new Uint8Array(CELLS);
-  for (let k = 0; k < candidates.length; k++) isCandidate[candidates[k]] = 1;
+  isCandidateBuf.fill(0);
+  for (let k = 0; k < candidates.length; k++) isCandidateBuf[candidates[k]] = 1;
 
   const matchesDefault = (idx, ori) => (
     DEFAULT_TYPE[idx] === typeCode[idx] && DEFAULT_ORI[idx] === ori ? 1 : 0
@@ -401,10 +511,10 @@ export function findBestRerouteMove(grid, { allowPairs = true } = {}) {
       const origA = ports[a];
       const tableA = PORT_TABLE[codeA];
       const countA = ORI_COUNT[codeA];
-      const col = a % GRID_COLS;
+      const col = a % cols;
       for (let side = 0; side < 2; side++) {
-        const b = side === 0 ? (col < GRID_COLS - 1 ? a + 1 : -1) : (a + GRID_COLS < CELLS ? a + GRID_COLS : -1);
-        if (b < 0 || !isCandidate[b]) continue;
+        const b = side === 0 ? (col < cols - 1 ? a + 1 : -1) : (a + cols < cells ? a + cols : -1);
+        if (b < 0 || !isCandidateBuf[b]) continue;
         const codeB = typeCode[b];
         const curB = orient[b];
         const origB = ports[b];
@@ -438,14 +548,14 @@ export function findBestRerouteMove(grid, { allowPairs = true } = {}) {
   if (bestA < 0) return null;
 
   const moves = [{
-    row: Math.floor(bestA / GRID_COLS),
-    col: bestA % GRID_COLS,
+    row: Math.floor(bestA / cols),
+    col: bestA % cols,
     orientation: bestOriA,
   }];
   if (bestB >= 0) {
     moves.push({
-      row: Math.floor(bestB / GRID_COLS),
-      col: bestB % GRID_COLS,
+      row: Math.floor(bestB / cols),
+      col: bestB % cols,
       orientation: bestOriB,
     });
   }
@@ -459,15 +569,18 @@ export function findBestRerouteMove(grid, { allowPairs = true } = {}) {
  * @returns {string}
  */
 export function computeGridSignature(grid) {
-  let sig = '';
-  for (let r = 0; r < GRID_ROWS; r++) {
+  const rows = grid?.rows || GRID_ROWS;
+  const cols = grid?.cols || GRID_COLS;
+  let sig = `${rows}x${cols}:`;
+  for (let r = 0; r < rows; r++) {
     const row = grid.tiles[r];
-    for (let c = 0; c < GRID_COLS; c++) {
+    for (let c = 0; c < cols; c++) {
       const t = row[c];
       sig += t.type.charAt(0) + t.orientation + (t.status === 'nominal' ? 'n' : 'b') + (t.empTimer > 0 ? 'e' : '');
     }
   }
-  const rt = grid.tiles[grid.reactorPos.row][grid.reactorPos.col];
-  return rt && rt.coolantPort ? `${sig}|${rt.coolantPort}` : sig;
+  const reactors = (grid.isDualGrid && Array.isArray(grid.reactorPositions)) ? grid.reactorPositions : [grid.reactorPos];
+  const portTags = reactors.map(rp => grid.tiles[rp.row]?.[rp.col]?.coolantPort || '').filter(Boolean);
+  return portTags.length > 0 ? `${sig}|${portTags.join(',')}` : sig;
 }
 

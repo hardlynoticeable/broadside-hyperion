@@ -268,7 +268,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
   });
 });
 
-describe('corvette and frigate meshes are unchanged by the Yamato work', () => {
+describe('frigate mesh is unchanged by the Yamato work', () => {
   // Captured from the code before the Yamato change: hullRollGroup child "type:name:childCount" lists.
   const EXPECTED_FRIGATE_PREFIX = [
     'Group:shieldGroup:4',
@@ -280,7 +280,7 @@ describe('corvette and frigate meshes are unchanged by the Yamato work', () => {
     'Group:gimbalPivotGroup:6',
   ];
 
-  for (const hc of ['corvette', 'frigate']) {
+  for (const hc of ['frigate']) {
     it(`${hc}: keeps its child layout, loft hull, legacy turret and rotating railgun`, () => {
       const renderer = new SpaceRenderer(headlessCanvas());
       const mesh = renderer.createShipMesh3D(hc, 'alpha');
@@ -313,5 +313,49 @@ describe('corvette and frigate meshes are unchanged by the Yamato work', () => {
     expect(mesh.railgunGroup.rotation.z).toBeCloseTo(-0.5, 6);
     expect(mesh.railgunGroup.rotation.y).toBeCloseTo(-0.2, 6);
     expect(mesh.turretGroup.rotation.z).toBeCloseTo(0.3, 6);
+  });
+});
+
+describe('dreadnought visual turret upgrade', () => {
+  it('all 5 turrets have 3-stage triple barrels, barbettes, high-contrast materials, and muzzle tips', () => {
+    const renderer = new SpaceRenderer(headlessCanvas());
+    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const decagonYFactor = Math.sin((2 * Math.PI) / 5);
+    const expected = {
+      laser_f1: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
+      laser_f2: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
+      laser_f3: { length: 5.057, outerOff: 0.838, rBreech: 0.33 },
+      laser_a1: { length: 5.057, outerOff: 0.838, rBreech: 0.33 },
+      laser_a2: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
+    };
+
+    for (const [id, spec] of Object.entries(expected)) {
+      const t = mesh.yamatoTurrets[id];
+      expect(t).toBeDefined();
+      expect(t.yawGroup.children[0].name).toBe(`yamatoHouse_${id}`);
+      const barbette = t.yawGroup.getObjectByName(`yamatoBarbette_${id}`);
+      expect(barbette).toBeDefined();
+      expect(barbette.geometry.getAttribute('color')).toBeDefined();
+
+      const barrels = t.elevGroup.children[0];
+      expect(barrels.name).toBe(`yamatoBarrels_${id}`);
+      barrels.geometry.computeBoundingBox();
+      const bb = barrels.geometry.boundingBox;
+      expect(bb.min.x).toBeCloseTo(0, 2);
+      expect(bb.max.x).toBeCloseTo(spec.length, 2);
+      expect(bb.max.y - bb.min.y).toBeCloseTo(2 * (spec.outerOff + spec.rBreech * decagonYFactor), 2);
+      // Barrels never overlap their neighbor (gap stays strictly positive)
+      expect(spec.rBreech * 2).toBeLessThan(spec.outerOff);
+
+      expect(barrels.material.metalness).toBeLessThanOrEqual(0.35);
+      expect(barrels.material.emissiveIntensity).toBeGreaterThan(0);
+      expect(barrels.material.emissive.getHex()).toBeGreaterThan(0);
+
+      const muzzleTips = t.elevGroup.getObjectByName(`yamatoMuzzleTips_${id}`);
+      expect(muzzleTips).toBeDefined();
+      expect(muzzleTips.material.isMeshBasicMaterial).toBe(true);
+      muzzleTips.geometry.computeBoundingBox();
+      expect(muzzleTips.geometry.boundingBox.max.x).toBeCloseTo(spec.length, 2);
+    }
   });
 });

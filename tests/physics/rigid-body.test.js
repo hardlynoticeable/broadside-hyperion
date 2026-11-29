@@ -86,9 +86,9 @@ describe('RigidBody Physics & Dynamics', () => {
       ship.setMainDriveThrottle(1.0);
       const dt = 1 / 60;
 
-      // Expected linear acceleration: a = F_main / m = 120,000 / 1000 = 120 m/s^2
+      // Expected linear acceleration: a = F_main / m = 150,000 / 1000 = 150 m/s^2
       ship.update(dt);
-      expect(ship.vel.x).toBeCloseTo(120 * dt, 4);
+      expect(ship.vel.x).toBeCloseTo(150 * dt, 4);
       expect(ship.vel.y).toBeCloseTo(0, 4);
       expect(ship.omega).toBe(0); // Main drive through CoM produces zero torque
     });
@@ -102,10 +102,10 @@ describe('RigidBody Physics & Dynamics', () => {
 
       // bowPort is at rx = +0.4 L, ry = -0.5 W, fy = +1
       // tau = rx * fy - ry * fx = (+0.4 L)(+1) - (-0.5 W)(0) = +0.4 * 40 = +16 m
-      // Force = 24,000 N -> tau = +384,000 N*m
+      // Force = 30,000 N -> tau = +480,000 N*m
       ship.fireThruster('bowPort', 1.0);
       ship.update(dt);
-      const expectedAlpha = 384000 / ship.inertia;
+      const expectedAlpha = 480000 / ship.inertia;
       expect(ship.omega).toBeCloseTo(expectedAlpha * dt, 4);
       expect(ship.omega).toBeGreaterThan(0);
 
@@ -206,8 +206,8 @@ describe('RigidBody Physics & Dynamics', () => {
       const ship = new RigidBody('corvette', { modules: { helm: 'none' } });
       const dt = 1 / 60;
 
-      // Single bank roll torque: 0.5 * W * F_rcs = 0.5 * 20 * 24,000 = 240,000 N*m
-      // rollAlpha = 240,000 / 66666.67 = 3.6 rad/s^2
+      // Single bank roll torque: 0.5 * W * F_rcs = 0.5 * 20 * 30,000 = 300,000 N*m
+      // rollAlpha = 300,000 / 66666.67 = 4.5 rad/s^2
       ship.fireThruster('dorsalRoll', 1.0);
       expect(ship.thrusters.dorsalRoll.throttle).toBe(1.0);
       expect(ship.manualRollCommanded).toBe(true);
@@ -215,7 +215,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
       ship.update(dt);
       expect(ship.thrusters.dorsalRoll.isFiring).toBe(true);
-      expect(ship.rollOmega).toBeCloseTo(3.6 * dt, 4);
+      expect(ship.rollOmega).toBeCloseTo(4.5 * dt, 4);
       expect(ship.rollOmega).toBeGreaterThan(0);
       expect(ship.rollAngle).toBeGreaterThan(0);
     });
@@ -230,7 +230,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
       ship.update(dt);
       expect(ship.thrusters.ventralRoll.isFiring).toBe(true);
-      expect(ship.rollOmega).toBeCloseTo(-3.6 * dt, 4);
+      expect(ship.rollOmega).toBeCloseTo(-4.5 * dt, 4);
       expect(ship.rollOmega).toBeLessThan(0);
       expect(ship.rollAngle).toBeLessThan(0);
     });
@@ -632,12 +632,12 @@ describe('RigidBody Physics & Dynamics', () => {
       const dt = 1 / 60;
       ship.update(dt);
 
-      // Linear acceleration a = F / m = 120,000 / 1000 = 120 m/s^2
-      // ax = 120 * cos(0) * cos(30) = 120 * sqrt(3)/2 approx 103.923
-      // az = 120 * sin(30) = 60
+      // Linear acceleration a = F / m = 150,000 / 1000 = 150 m/s^2
+      // ax = 150 * cos(0) * cos(30) = 150 * sqrt(3)/2 approx 129.904
+      // az = 150 * sin(30) = 75
       // ay = 0
-      const expectedAx = 120 * Math.cos(angle) * Math.cos(pitch);
-      const expectedAz = 120 * Math.sin(pitch);
+      const expectedAx = 150 * Math.cos(angle) * Math.cos(pitch);
+      const expectedAz = 150 * Math.sin(pitch);
       expect(ship.vel.x).toBeCloseTo(expectedAx * dt, 4);
       expect(ship.vel.y).toBeCloseTo(0, 4);
       expect(ship.vel.z).toBeCloseTo(expectedAz * dt, 4);
@@ -767,9 +767,10 @@ describe('RigidBody Physics & Dynamics', () => {
         expect(t.isFiring).toBe(false);
       }
 
-      // Gimbal steers negative yaw (CCW/port) and positive pitch (nose up)
-      expect(ship.mainDrive.gimbalYaw).toBeCloseTo(-MAX_GIMBAL_RAD, 5);
-      expect(ship.mainDrive.gimbalPitch).toBeCloseTo(MAX_GIMBAL_RAD, 5);
+      // Gimbal steers negative yaw (CCW/port) and positive pitch (nose up) at Corvette's 25° maxGimbalRad
+      expect(ship.maxGimbalRad).toBeCloseTo(MAX_GIMBAL_RAD * 1.25, 6);
+      expect(ship.mainDrive.gimbalYaw).toBeCloseTo(-ship.maxGimbalRad, 5);
+      expect(ship.mainDrive.gimbalPitch).toBeCloseTo(ship.maxGimbalRad, 5);
       expect(ship.omega).toBeLessThan(0);
       expect(ship.pitchOmega).toBeGreaterThan(0);
       expect(ship.vel.x).toBeGreaterThan(0);
@@ -797,7 +798,8 @@ describe('RigidBody Physics & Dynamics', () => {
       const shipManual = new RigidBody('corvette', { sasActive: false });
       shipManual.commandPilot({ forward: 1.0, turn: 1.0 });
       shipManual.update(dt, 1, 1, 1);
-      expect(shipManual.mainDrive.gimbalYaw).toBeCloseTo(MAX_GIMBAL_RAD, 5);
+      expect(shipManual.maxGimbalRad).toBeCloseTo(MAX_GIMBAL_RAD * 1.25, 6);
+      expect(shipManual.mainDrive.gimbalYaw).toBeCloseTo(shipManual.maxGimbalRad, 5);
       expect(shipManual.thrusters.bowPort.isFiring).toBe(true);
       expect(shipManual.omega).toBeGreaterThan(0);
     });
@@ -1068,7 +1070,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const ship = new RigidBody('corvette', { sasActive: false });
       const dt = 1 / 60;
       const maxYaw = ship.maxManualYawRate;
-      expect(maxYaw).toBe(0.96);
+      expect(maxYaw).toBe(1.2);
 
       ship.commandPilot({ forward: 1.0, turn: 1.0 });
 
@@ -1119,7 +1121,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('does not clamp or damp coasting velocity or external collision impulses when no manual input is commanded', () => {
-      // Ship given external spin 2.5 rad/s (> maxManualYawRate of 0.96)
+      // Ship given external spin 2.5 rad/s (> maxManualYawRate of 1.2)
       const ship = new RigidBody('corvette', { omega: 2.5, sasActive: false });
       const dt = 1 / 60;
 
@@ -1580,6 +1582,68 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       expect(decelOn).toBeGreaterThan(decelOff);
       expect(decelOn).toBeLessThanOrEqual(desiredMaxDecel + 1e-6);
+    });
+  });
+
+  describe('Corvette +25% engine, gimbal, and turning speed upgrades', () => {
+    const dt = 1 / 60;
+
+    it('applies +25% mainThrust, rcsThrust, maxGimbalRad, and manual rate governors on corvette while keeping 20° baseline on frigate & dreadnought', () => {
+      const corvette = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
+      const frigate = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
+      const dreadnought = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+
+      expect(corvette.mainThrust).toBe(150000);
+      expect(corvette.rcsThrust).toBe(30000);
+      expect(corvette.maxGimbalRad).toBeCloseTo(MAX_GIMBAL_RAD * 1.25, 10);
+      expect(corvette.maxManualYawRate).toBe(1.2);
+      expect(corvette.maxManualPitchRate).toBe(0.975);
+      expect(corvette.maxManualRollRate).toBe(1.65);
+
+      expect(frigate.maxGimbalRad).toBe(MAX_GIMBAL_RAD);
+      expect(dreadnought.maxGimbalRad).toBe(MAX_GIMBAL_RAD);
+    });
+
+    it('produces higher gimbal-only and RCS angular acceleration on corvette than a 20° baseline corvette and frigate', () => {
+      const corvetteUpgraded = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
+      const corvette20DegBaseline = new RigidBody('corvette', {
+        sasActive: false,
+        modules: { helm: 'none' },
+        maxGimbalRad: MAX_GIMBAL_RAD,
+      });
+      const frigate = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
+
+      // Gimbal-only turn (RCS unpowered, main drive powered)
+      corvetteUpgraded.commandPilot({ forward: 1.0, turn: 1.0, pitch: 1.0 });
+      corvette20DegBaseline.commandPilot({ forward: 1.0, turn: 1.0, pitch: 1.0 });
+      frigate.commandPilot({ forward: 1.0, turn: 1.0, pitch: 1.0 });
+
+      corvetteUpgraded.update(dt, 0, 1, 0);
+      corvette20DegBaseline.update(dt, 0, 1, 0);
+      frigate.update(dt, 0, 1, 0);
+
+      expect(corvetteUpgraded.mainDrive.gimbalYaw).toBeCloseTo(MAX_GIMBAL_RAD * 1.25, 6);
+      expect(corvette20DegBaseline.mainDrive.gimbalYaw).toBeCloseTo(MAX_GIMBAL_RAD, 6);
+      expect(frigate.mainDrive.gimbalYaw).toBeCloseTo(MAX_GIMBAL_RAD, 6);
+
+      // 25° gimbal produces strictly greater angular acceleration than 20° baseline and frigate
+      expect(corvetteUpgraded.omega).toBeGreaterThan(corvette20DegBaseline.omega);
+      expect(corvetteUpgraded.pitchOmega).toBeGreaterThan(corvette20DegBaseline.pitchOmega);
+      expect(corvetteUpgraded.omega).toBeGreaterThan(frigate.omega);
+      expect(corvetteUpgraded.pitchOmega).toBeGreaterThan(frigate.pitchOmega);
+
+      // RCS-only turn + roll (main drive unpowered): upgraded corvette out-accelerates frigate
+      const corvetteRcs = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
+      const frigateRcs = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
+
+      corvetteRcs.commandPilot({ turn: 1.0, pitch: 1.0, roll: 1.0 });
+      frigateRcs.commandPilot({ turn: 1.0, pitch: 1.0, roll: 1.0 });
+      corvetteRcs.update(dt, 1, 0, 0);
+      frigateRcs.update(dt, 1, 0, 0);
+
+      expect(corvetteRcs.omega).toBeGreaterThan(frigateRcs.omega);
+      expect(corvetteRcs.pitchOmega).toBeGreaterThan(frigateRcs.pitchOmega);
+      expect(corvetteRcs.rollOmega).toBeGreaterThan(frigateRcs.rollOmega);
     });
   });
 });

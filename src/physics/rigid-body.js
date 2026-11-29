@@ -8,6 +8,8 @@
 import {
   HULL_CLASSES,
   getThrusterMounts,
+  getRcsTranslationScale,
+  RCS_THRUSTER_KEYS,
   MAX_PITCH_RAD,
   MAX_GIMBAL_RAD,
   SHIP_PACING_SCALE,
@@ -15,6 +17,7 @@ import {
   clampAngularVelocity,
 } from './constants.js';
 import { shipHitNormal } from './hull-shape.js';
+import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export { clampAngularVelocity };
 
@@ -90,6 +93,9 @@ export class RigidBody {
     this.maxAutoOrientYawRate = options.maxAutoOrientYawRate ?? this.hull.maxAutoOrientYawRate ?? null;
     this.maxAutoOrientPitchRate = options.maxAutoOrientPitchRate ?? this.hull.maxAutoOrientPitchRate ?? null;
 
+    // Engine gimbal deflection limit (rad); defaults to hull spec or global 20° baseline
+    this.maxGimbalRad = options.maxGimbalRad ?? this.hull.maxGimbalRad ?? MAX_GIMBAL_RAD;
+
     // Optional hull flag: stack engine gimbal torque on top of full RCS during manual steering
     this.stackGimbalTorque = Boolean(options.stackGimbalTorque ?? this.hull.stackGimbalTorque);
 
@@ -100,8 +106,13 @@ export class RigidBody {
     this.stopRollActive = Boolean(options.stopRollActive);
     this.manualRollCommanded = false;
     this.manualPitchCommanded = false;
+    this.manualHeaveCommanded = false;
     this.autoOrientMode = options.autoOrientMode || null;
     this.turnAndBurn = false;
+    this.autoDodge = Boolean(options.autoDodge);
+    this.rcsTranslationScale = options.rcsTranslationScale ?? getRcsTranslationScale(
+      typeof hullClassKey === 'string' ? hullClassKey : this.hull
+    );
 
     // Drydock loadout modules
     this.modules = options.modules || {
@@ -155,16 +166,21 @@ export class RigidBody {
       heat: 0,
       maxHeat: 100,
       overheated: false,
+      unsafeTime: 0,
+      failureChance: 0,
+      failed: false,
     };
 
     // Thermal trackers for subsystems (work at reduced 0.30 effectiveness when overheated)
-    this.rcsThermal = { heat: 0, maxHeat: 100, overheated: false };
-    this.sasThermal = { heat: 0, maxHeat: 100, overheated: false };
+    this.rcsThermal = { heat: 0, maxHeat: 100, overheated: false, unsafeTime: 0, failureChance: 0, failed: false };
+    this.sasThermal = { heat: 0, maxHeat: 100, overheated: false, unsafeTime: 0, failureChance: 0, failed: false };
+    this._lastThermalFailures = [];
 
     // Commanded manual pilot inputs for engine gimbal awareness
     this.commandedTurn = 0;
     this.commandedPitch = 0;
     this.commandedStrafe = 0;
+    this.commandedHeave = 0;
     this.rcsForward = 0;
     this.manualRcsForwardCommanded = false;
 
@@ -224,10 +240,13 @@ export class RigidBody {
   }
 
   /**
-   * Helper for pilot input controls: { forward, strafe, turn, roll, pitch }.
+   * Helper for pilot input controls: { forward, rcsForward, strafe, heave, turn, roll, pitch }.
    * - forward > 0: fires main drive
+   * - rcsForward > 0 / < 0: longitudinal RCS translation (+x bow / -x stern)
    * - strafe > 0: fires bowPort + sternPort (pushes to Starboard +y)
    * - strafe < 0: fires bowStarboard + sternStarboard (pushes to Port -y)
+   * - heave > 0: dorsal translation (+z, fires bowVentral + sternVentral)
+   * - heave < 0: ventral translation (-z, fires bowDorsal + sternDorsal)
    * - turn > 0: fires bowPort + sternStarboard (positive torque, CCW / bow to Starboard)
    * - turn < 0: fires bowStarboard + sternPort (negative torque, CW / bow to Port)
    * - roll > 0: fires dorsalRoll (positive roll torque)
@@ -238,7 +257,8 @@ export class RigidBody {
   commandPilot(input = {}) {
     const forward = input.forward ?? 0;
     const rcsForward = Math.max(-1, Math.min(1, Number(input.rcsForward) || 0));
-    const strafe = input.strafe ?? 0;
+    const strafe = Math.max(-1, Math.min(1, Number(input.strafe) || 0));
+    const heave = Math.max(-1, Math.min(1, Number(input.heave) || 0));
     const turn = input.turn ?? 0;
     const roll = input.roll ?? 0;
     const pitch = input.pitch ?? 0;
@@ -248,6 +268,7 @@ export class RigidBody {
     this.commandedTurn = turn;
     this.commandedPitch = pitch;
     this.commandedStrafe = strafe;
+    this.commandedHeave = heave;
 
     // Turn-and-burn is cancelled by any steering, translation, roll or thrust input,
     // or if something else took over auto-orientation.
@@ -258,10 +279,24 @@ export class RigidBody {
         Math.abs(turn) > 0.001 ||
         Math.abs(pitch) > 0.001 ||
         Math.abs(strafe) > 0.001 ||
+        Math.abs(heave) > 0.001 ||
         Math.abs(roll) > 0.001 ||
         this.autoOrientMode !== 'retrograde'
       ) {
         this.cancelTurnAndBurn();
+      }
+    }
+
+    // Manual steering or translation cancels auto-dodge (unless emitted by the auto-dodge controller itself)
+    if (this.autoDodge && !input._fromAutoDodge) {
+      if (
+        Math.abs(turn) > 0.001 ||
+        Math.abs(pitch) > 0.001 ||
+        Math.abs(strafe) > 0.001 ||
+        Math.abs(heave) > 0.001 ||
+        Math.abs(rcsForward) > 0.001
+      ) {
+        this.cancelAutoDodge();
       }
     }
 
@@ -286,6 +321,7 @@ export class RigidBody {
     this.manualStrafeCommanded = Math.abs(strafe) > 0.001;
     this.manualRollCommanded = Math.abs(roll) > 0.001;
     this.manualPitchCommanded = Math.abs(pitch) > 0.001;
+    this.manualHeaveCommanded = Math.abs(heave) > 0.001;
 
     if (this.manualRollCommanded) {
       this.stopRollActive = false;
@@ -322,23 +358,32 @@ export class RigidBody {
     this.thrusters.dorsalRoll.throttle = roll > 0 ? Math.min(1, roll) : 0;
     this.thrusters.ventralRoll.throttle = roll < 0 ? Math.min(1, -roll) : 0;
 
-    // Pitch allocation
-    if (pitch > 0.001) {
-      this.thrusters.bowVentral.throttle = Math.min(1, Math.max(0, pitch));
-      this.thrusters.sternDorsal.throttle = Math.min(1, Math.max(0, pitch));
-      this.thrusters.bowDorsal.throttle = 0;
-      this.thrusters.sternVentral.throttle = 0;
-    } else if (pitch < -0.001) {
-      this.thrusters.bowDorsal.throttle = Math.min(1, Math.max(0, -pitch));
-      this.thrusters.sternVentral.throttle = Math.min(1, Math.max(0, -pitch));
-      this.thrusters.bowVentral.throttle = 0;
-      this.thrusters.sternDorsal.throttle = 0;
-    } else {
-      this.thrusters.bowDorsal.throttle = 0;
-      this.thrusters.bowVentral.throttle = 0;
-      this.thrusters.sternDorsal.throttle = 0;
-      this.thrusters.sternVentral.throttle = 0;
+    // Vertical Pitch + Dorsal/Ventral Heave allocation
+    let bd = 0;
+    let bv = 0;
+    let sd = 0;
+    let sv = 0;
+
+    if (heave > 0.001) {
+      bv += heave;
+      sv += heave;
+    } else if (heave < -0.001) {
+      bd += -heave;
+      sd += -heave;
     }
+
+    if (pitch > 0.001) {
+      bv += pitch;
+      sd += pitch;
+    } else if (pitch < -0.001) {
+      bd += -pitch;
+      sv += -pitch;
+    }
+
+    this.thrusters.bowDorsal.throttle = Math.min(1, Math.max(0, bd));
+    this.thrusters.bowVentral.throttle = Math.min(1, Math.max(0, bv));
+    this.thrusters.sternDorsal.throttle = Math.min(1, Math.max(0, sd));
+    this.thrusters.sternVentral.throttle = Math.min(1, Math.max(0, sv));
   }
 
   /**
@@ -395,11 +440,30 @@ export class RigidBody {
     this.turnAndBurn = false;
     const validModes = ['prograde', 'retrograde', 'target', 'anti_target', 'face_enemy', 'away_enemy', 'level', 'stabilize'];
     if (validModes.includes(mode)) {
+      this.autoDodge = false;
       this.autoOrientMode = mode;
       this.sasActive = true;
     } else {
       this.autoOrientMode = null;
     }
+  }
+
+  /**
+   * Engages auto-dodge evasive RCS mode, cancelling all other auto-steering modes.
+   */
+  startAutoDodge() {
+    this.turnAndBurn = false;
+    this.autoOrientMode = null;
+    this.autoDodge = true;
+    this.sasActive = true;
+    return true;
+  }
+
+  /**
+   * Cancels auto-dodge evasive RCS mode.
+   */
+  cancelAutoDodge() {
+    this.autoDodge = false;
   }
 
   /**
@@ -409,6 +473,7 @@ export class RigidBody {
   startTurnAndBurn() {
     const speed = Math.hypot(this.vel.x, this.vel.y, this.vel.z || 0);
     if (speed < 0.5) return false;
+    this.autoDodge = false;
     this.turnAndBurn = true;
     this.sasActive = true;
     this.autoOrientMode = 'retrograde';
@@ -652,12 +717,14 @@ export class RigidBody {
       rollOmega: this.rollOmega,
       rollState: this.rollState,
       rcsForward: this.rcsForward,
+      heave: this.commandedHeave,
       mainDrive: { ...this.mainDrive },
       thrusters: { ...this.thrusters },
       rcsThermal: { ...this.rcsThermal },
       sasThermal: { ...this.sasThermal },
       sasActive: this.sasActive,
       autoOrientMode: this.autoOrientMode,
+      autoDodge: this.autoDodge,
     };
   }
 
@@ -672,19 +739,35 @@ export class RigidBody {
    * @param {object|null} [navContext=null] - Navigation context { enemyPos, enemyKnown, coolantMap }
    */
   update(dt, rcsPowered = 1, mainDrivePowered = 1, sasPowered = 1, navContext = null) {
-    const rcsScale = typeof rcsPowered === 'number' ? Math.max(0, rcsPowered) : (rcsPowered ? 1.0 : 0.0);
-    const mainDriveScale = typeof mainDrivePowered === 'number' ? Math.max(0, mainDrivePowered) : (mainDrivePowered ? 1.0 : 0.0);
+    const rcsRawScale = typeof rcsPowered === 'number' ? Math.max(0, rcsPowered) : (rcsPowered ? 1.0 : 0.0);
+    const mainRawScale = typeof mainDrivePowered === 'number' ? Math.max(0, mainDrivePowered) : (mainDrivePowered ? 1.0 : 0.0);
     const sasScale = typeof sasPowered === 'number' ? Math.max(0, sasPowered) : (sasPowered ? 1.0 : 0.0);
+
+    const rcsScale = this.rcsThermal?.failed ? 0 : rcsRawScale;
+    const mainDriveScale = this.mainDrive?.failed ? 0 : mainRawScale;
 
     const rcsIsPowered = rcsScale > 0;
     const mainDriveIsPowered = mainDriveScale > 0;
     const sasIsPowered = sasScale > 0;
+    this._lastThermalFailures = [];
 
     if (
       this.turnAndBurn &&
-      (!mainDriveIsPowered || this.mainDrive.health <= 0 || !this.mainDrive.powered || !sasIsPowered || !rcsIsPowered)
+      (!mainDriveIsPowered || this.mainDrive.health <= 0 || !this.mainDrive.powered || this.mainDrive.failed || !sasIsPowered || !rcsIsPowered || this.rcsThermal?.failed)
     ) {
       this.cancelTurnAndBurn();
+    }
+
+    if (
+      this.autoDodge &&
+      (
+        !rcsIsPowered ||
+        this.rcsThermal?.failed ||
+        !sasIsPowered ||
+        RCS_THRUSTER_KEYS.every((k) => (this.thrusters[k]?.health ?? 0) <= 0 || this.thrusters[k]?.powered === false)
+      )
+    ) {
+      this.cancelAutoDodge();
     }
 
     // Coolant map support (defaults to 1.0 if navContext or entry omitted)
@@ -702,6 +785,10 @@ export class RigidBody {
     const rcsMultiplier = this.modules?.helm === 'overdrive_rcs' ? 1.35 : 1.0;
     const effectiveRcsThrust = this.rcsThrust * rcsMultiplier * rcsThermalEff;
     const effectiveMainThrust = this.mainThrust;
+    const rcsRateScale = 0.70 + 0.30 * Math.min(1.4, rcsScale);
+    const effectiveMaxManualYawRate = this.maxManualYawRate * rcsRateScale;
+    const effectiveMaxManualPitchRate = this.maxManualPitchRate * rcsRateScale;
+    const effectiveMaxManualRollRate = this.maxManualRollRate * rcsRateScale;
 
     let netLocalForce = { x: 0, y: 0, z: 0 };
     let netTorque = 0;
@@ -728,7 +815,7 @@ export class RigidBody {
     }
 
     const pitchBanks = ['bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral'];
-    if (!this.manualPitchCommanded) {
+    if (!this.manualPitchCommanded && !this.manualHeaveCommanded) {
       for (const bankKey of pitchBanks) {
         this.thrusters[bankKey].throttle = 0;
         this.thrusters[bankKey].isFiring = false;
@@ -750,16 +837,20 @@ export class RigidBody {
 
     const tauNominalRef = 0.8 * this.length * effectiveRcsThrust;
     const tauRcsAvail = tauNominalRef * rcsScale;
+    const mainDriveHealthFactor = Math.max(0, Math.min(1, this.mainDrive.health / 100));
+    const mainHealthMult = this.mainDrive.health > 0 ? (0.25 + 0.75 * mainDriveHealthFactor) : 0;
     const mainDriveActive =
+      !this.mainDrive.failed &&
       this.mainDrive.health > 0 &&
       this.mainDrive.powered &&
       mainDriveIsPowered &&
       this.mainDrive.throttle > 0;
     const F_main = mainDriveActive
-      ? this.mainDrive.throttle * effectiveMainThrust * mainDriveScale * mainThermalEff
+      ? this.mainDrive.throttle * effectiveMainThrust * mainDriveScale * mainThermalEff * mainHealthMult
       : 0;
+    const gimbalLimit = this.maxGimbalRad;
     const tauGimbalMax = mainDriveActive
-      ? 0.5 * this.length * F_main * Math.sin(MAX_GIMBAL_RAD)
+      ? 0.5 * this.length * F_main * Math.sin(gimbalLimit)
       : 0;
 
     // SAS PID integral windup fix: reset integral when manual command active or angular rate negligible
@@ -871,7 +962,7 @@ export class RigidBody {
 
     // Commanded steer yaw (with governor)
     if (this.manualTurnCommanded) {
-      const govYaw = getManualRateGovernorFactor(this.commandedTurn, omegaBody, this.maxManualYawRate);
+      const govYaw = getManualRateGovernorFactor(this.commandedTurn, omegaBody, effectiveMaxManualYawRate);
       steerYaw = Math.max(-1, Math.min(1, (this.commandedTurn || 0) * govYaw));
     } else if (tauDesired !== null) {
       steerYaw = tauNominalRef > 0 ? Math.max(-1, Math.min(1, tauDesired / tauNominalRef)) : (tauDesired > 0 ? 1 : (tauDesired < 0 ? -1 : 0));
@@ -879,7 +970,7 @@ export class RigidBody {
 
     // Commanded steer pitch (with governor)
     if (this.manualPitchCommanded) {
-      const govPitch = getManualRateGovernorFactor(this.commandedPitch, pitchOmegaBody, this.maxManualPitchRate);
+      const govPitch = getManualRateGovernorFactor(this.commandedPitch, pitchOmegaBody, effectiveMaxManualPitchRate);
       steerPitch = Math.max(-1, Math.min(1, (this.commandedPitch || 0) * govPitch));
     } else if (tauPitchDesired !== null) {
       steerPitch = tauNominalRef > 0 ? Math.max(-1, Math.min(1, tauPitchDesired / tauNominalRef)) : (tauPitchDesired > 0 ? 1 : (tauPitchDesired < 0 ? -1 : 0));
@@ -892,9 +983,9 @@ export class RigidBody {
     if (mainDriveActive) {
       this.mainDrive.isFiring = true;
 
-      // Deflect gimbalYaw and gimbalPitch clamped strictly to [-MAX_GIMBAL_RAD, +MAX_GIMBAL_RAD]
-      const gimbalYaw = Math.max(-MAX_GIMBAL_RAD, Math.min(MAX_GIMBAL_RAD, steerYaw * MAX_GIMBAL_RAD));
-      const gimbalPitch = Math.max(-MAX_GIMBAL_RAD, Math.min(MAX_GIMBAL_RAD, steerPitch * MAX_GIMBAL_RAD));
+      // Deflect gimbalYaw and gimbalPitch clamped strictly to [-gimbalLimit, +gimbalLimit]
+      const gimbalYaw = Math.max(-gimbalLimit, Math.min(gimbalLimit, steerYaw * gimbalLimit));
+      const gimbalPitch = Math.max(-gimbalLimit, Math.min(gimbalLimit, steerPitch * gimbalLimit));
       this.mainDrive.gimbalYaw = gimbalYaw;
       this.mainDrive.gimbalPitch = gimbalPitch;
 
@@ -921,6 +1012,12 @@ export class RigidBody {
     }
 
     // 2. Manual RCS Firings (Yaw / Lateral) & Gimbal Cooperation
+    // Normalize horizontal translation vector (rcsForward, strafe) so diagonal keyboard thrust matches circular sticks
+    const hMag = Math.hypot(this.rcsForward, this.commandedStrafe);
+    const hNorm = hMag > 1.0 ? 1 / hMag : 1.0;
+    const effStrafe = this.commandedStrafe * hNorm;
+    const effRcsForward = this.rcsForward * hNorm;
+
     let rcsTurnAssist = 1.0;
     if (!this.stackGimbalTorque && this.mainDrive.isFiring && Math.abs(tauGimbalYaw) > 1e-4) {
       const tauNominalAct = tauNominalRef * rcsScale;
@@ -930,39 +1027,59 @@ export class RigidBody {
     }
 
     const govYaw = this.manualTurnCommanded
-      ? getManualRateGovernorFactor(this.commandedTurn, omegaBody, this.maxManualYawRate)
+      ? getManualRateGovernorFactor(this.commandedTurn, omegaBody, effectiveMaxManualYawRate)
       : 1.0;
 
+    const usedBankThrottle = {};
     for (const bankKey of rcsBanks) {
       const bank = this.thrusters[bankKey];
       const mount = this.thrusterMounts[bankKey];
 
       if (bank.health > 0 && bank.powered && rcsIsPowered && bank.throttle > 0) {
-        bank.isFiring = true;
         const healthFactor = Math.max(0, Math.min(1, bank.health / 100));
-        let firingThrottle = bank.throttle;
-        if (this.manualTurnCommanded) {
-          if (!this.manualStrafeCommanded) {
-            firingThrottle = bank.throttle * govYaw * rcsTurnAssist;
-          } else {
-            const strafePart =
-              (this.commandedStrafe > 0 && (bankKey === 'bowPort' || bankKey === 'sternPort')) ? this.commandedStrafe :
-              (this.commandedStrafe < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternStarboard')) ? -this.commandedStrafe :
-              0;
-            const turnPart =
-              (this.commandedTurn > 0 && (bankKey === 'bowPort' || bankKey === 'sternStarboard')) ? this.commandedTurn :
-              (this.commandedTurn < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternPort')) ? -this.commandedTurn :
-              0;
-            firingThrottle = Math.min(1, Math.max(0, strafePart + turnPart * govYaw * rcsTurnAssist));
+        if (this.manualStrafeCommanded) {
+          const strafePart =
+            (effStrafe > 0 && (bankKey === 'bowPort' || bankKey === 'sternPort')) ? effStrafe :
+            (effStrafe < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternStarboard')) ? -effStrafe :
+            0;
+          const turnRaw = this.manualTurnCommanded
+            ? (
+                (this.commandedTurn > 0 && (bankKey === 'bowPort' || bankKey === 'sternStarboard')) ? this.commandedTurn :
+                (this.commandedTurn < 0 && (bankKey === 'bowStarboard' || bankKey === 'sternPort')) ? -this.commandedTurn :
+                0
+              ) * govYaw * rcsTurnAssist
+            : 0;
+          const turnUsed = Math.min(Math.max(0, 1 - strafePart), turnRaw);
+          const duty = Math.min(1, strafePart + turnUsed);
+          usedBankThrottle[bankKey] = duty;
+          bank.throttle = duty;
+          if (duty <= 0) {
+            bank.isFiring = false;
+            continue;
           }
+          bank.isFiring = true;
+          const F = (strafePart * this.rcsTranslationScale + turnUsed) * effectiveRcsThrust * healthFactor * rcsScale;
+          const fx = F * mount.fx;
+          const fy = F * mount.fy;
+          netLocalForce.x += fx;
+          netLocalForce.y += fy;
+          const tau = mount.rx * fy - mount.ry * fx;
+          netTorque += tau;
+        } else {
+          bank.isFiring = true;
+          let firingThrottle = bank.throttle;
+          if (this.manualTurnCommanded) {
+            firingThrottle = bank.throttle * govYaw * rcsTurnAssist;
+          }
+          usedBankThrottle[bankKey] = firingThrottle;
+          const F = firingThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+          const fx = F * mount.fx;
+          const fy = F * mount.fy;
+          netLocalForce.x += fx;
+          netLocalForce.y += fy;
+          const tau = mount.rx * fy - mount.ry * fx;
+          netTorque += tau;
         }
-        const F = firingThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-        const fx = F * mount.fx;
-        const fy = F * mount.fy;
-        netLocalForce.x += fx;
-        netLocalForce.y += fy;
-        const tau = mount.rx * fy - mount.ry * fx;
-        netTorque += tau;
       } else {
         bank.isFiring = false;
       }
@@ -976,12 +1093,12 @@ export class RigidBody {
         rcsAxialHealthFactor += Math.max(0, Math.min(1, b.health / 100)) * 0.25;
       }
     }
-    if (rcsIsPowered && Math.abs(this.rcsForward) > 1e-4 && rcsAxialHealthFactor > 0) {
-      const F_rcsAxial = this.rcsForward * 2 * effectiveRcsThrust * rcsAxialHealthFactor * rcsScale;
+    if (rcsIsPowered && Math.abs(effRcsForward) > 1e-4 && rcsAxialHealthFactor > 0) {
+      const F_rcsAxial = effRcsForward * 2 * this.rcsTranslationScale * effectiveRcsThrust * rcsAxialHealthFactor * rcsScale;
       netLocalForce.x += F_rcsAxial;
     }
 
-    // 2b. Manual Pitch RCS Firings & Gimbal Cooperation
+    // 2b. Manual Pitch & Dorsal/Ventral Heave RCS Firings & Gimbal Cooperation
     let rcsPitchAssist = 1.0;
     if (!this.stackGimbalTorque && this.mainDrive.isFiring && Math.abs(tauGimbalPitch) > 1e-4) {
       const tauPitchNominalAct = tauNominalRef * rcsScale;
@@ -990,22 +1107,54 @@ export class RigidBody {
         : 1.0;
     }
 
+    const govPitch = this.manualPitchCommanded
+      ? getManualRateGovernorFactor(this.commandedPitch, pitchOmegaBody, effectiveMaxManualPitchRate)
+      : 1.0;
+
+    const usedPitchThrottle = {};
     for (const bankKey of pitchBanks) {
       const bank = this.thrusters[bankKey];
       const mount = this.thrusterMounts[bankKey];
 
       if (bank.health > 0 && bank.powered && rcsIsPowered && bank.throttle > 0) {
-        bank.isFiring = true;
         const healthFactor = Math.max(0, Math.min(1, bank.health / 100));
-        let firingThrottle = bank.throttle;
-        if (this.manualPitchCommanded) {
-          const govPitch = getManualRateGovernorFactor(this.commandedPitch, pitchOmegaBody, this.maxManualPitchRate);
-          firingThrottle = bank.throttle * govPitch * rcsPitchAssist;
+        if (this.manualHeaveCommanded) {
+          const heavePart =
+            (this.commandedHeave > 0 && (bankKey === 'bowVentral' || bankKey === 'sternVentral')) ? this.commandedHeave :
+            (this.commandedHeave < 0 && (bankKey === 'bowDorsal' || bankKey === 'sternDorsal')) ? -this.commandedHeave :
+            0;
+          const pitchRaw = this.manualPitchCommanded
+            ? (
+                (this.commandedPitch > 0 && (bankKey === 'bowVentral' || bankKey === 'sternDorsal')) ? this.commandedPitch :
+                (this.commandedPitch < 0 && (bankKey === 'bowDorsal' || bankKey === 'sternVentral')) ? -this.commandedPitch :
+                0
+              ) * govPitch * rcsPitchAssist
+            : 0;
+          const pitchUsed = Math.min(Math.max(0, 1 - heavePart), pitchRaw);
+          const duty = Math.min(1, heavePart + pitchUsed);
+          usedPitchThrottle[bankKey] = duty;
+          bank.throttle = duty;
+          if (duty <= 0) {
+            bank.isFiring = false;
+            continue;
+          }
+          bank.isFiring = true;
+          const F = (heavePart * this.rcsTranslationScale + pitchUsed) * effectiveRcsThrust * healthFactor * rcsScale;
+          const fz = F * (mount.fz || 0);
+          netLocalForce.z += fz;
+          netPitchTorque += mount.rx * fz;
+        } else {
+          bank.isFiring = true;
+          let firingThrottle = bank.throttle;
+          if (this.manualPitchCommanded) {
+            firingThrottle = bank.throttle * govPitch * rcsPitchAssist;
+          }
+          usedPitchThrottle[bankKey] = firingThrottle;
+          const F = firingThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+          const fz = F * (mount.fz || 0);
+          netLocalForce.z += fz;
+          netPitchTorque += mount.rx * fz;
         }
-        const F = firingThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-        const fz = F * (mount.fz || 0);
-        netLocalForce.z += fz;
-        netPitchTorque += mount.rx * fz;
       } else {
         bank.isFiring = false;
       }
@@ -1042,22 +1191,30 @@ export class RigidBody {
 
           if (bpAvail || ssAvail) {
             if (bpAvail) {
-              const healthFactor = Math.max(0, Math.min(1, bp.health / 100));
-              bp.throttle = Math.max(bp.throttle, commandedThrottle);
-              bp.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fy = F * this.thrusterMounts.bowPort.fy;
-              netLocalForce.y += fy;
-              netTorque += this.thrusterMounts.bowPort.rx * fy;
+              const avail = Math.max(0, 1 - (usedBankThrottle.bowPort || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, bp.health / 100));
+                bp.throttle = Math.min(1, (usedBankThrottle.bowPort || 0) + addThrottle);
+                bp.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fy = F * this.thrusterMounts.bowPort.fy;
+                netLocalForce.y += fy;
+                netTorque += this.thrusterMounts.bowPort.rx * fy;
+              }
             }
             if (ssAvail) {
-              const healthFactor = Math.max(0, Math.min(1, ss.health / 100));
-              ss.throttle = Math.max(ss.throttle, commandedThrottle);
-              ss.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fy = F * this.thrusterMounts.sternStarboard.fy;
-              netLocalForce.y += fy;
-              netTorque += this.thrusterMounts.sternStarboard.rx * fy;
+              const avail = Math.max(0, 1 - (usedBankThrottle.sternStarboard || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, ss.health / 100));
+                ss.throttle = Math.min(1, (usedBankThrottle.sternStarboard || 0) + addThrottle);
+                ss.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fy = F * this.thrusterMounts.sternStarboard.fy;
+                netLocalForce.y += fy;
+                netTorque += this.thrusterMounts.sternStarboard.rx * fy;
+              }
             }
           } else if (this.modules?.helm === 'reaction_wheel') {
             const tauRwMax = 0.25 * (0.8 * this.length * effectiveRcsThrust);
@@ -1071,22 +1228,30 @@ export class RigidBody {
 
           if (bsAvail || spAvail) {
             if (bsAvail) {
-              const healthFactor = Math.max(0, Math.min(1, bs.health / 100));
-              bs.throttle = Math.max(bs.throttle, commandedThrottle);
-              bs.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fy = F * this.thrusterMounts.bowStarboard.fy;
-              netLocalForce.y += fy;
-              netTorque += this.thrusterMounts.bowStarboard.rx * fy;
+              const avail = Math.max(0, 1 - (usedBankThrottle.bowStarboard || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, bs.health / 100));
+                bs.throttle = Math.min(1, (usedBankThrottle.bowStarboard || 0) + addThrottle);
+                bs.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fy = F * this.thrusterMounts.bowStarboard.fy;
+                netLocalForce.y += fy;
+                netTorque += this.thrusterMounts.bowStarboard.rx * fy;
+              }
             }
             if (spAvail) {
-              const healthFactor = Math.max(0, Math.min(1, sp.health / 100));
-              sp.throttle = Math.max(sp.throttle, commandedThrottle);
-              sp.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fy = F * this.thrusterMounts.sternPort.fy;
-              netLocalForce.y += fy;
-              netTorque += this.thrusterMounts.sternPort.rx * fy;
+              const avail = Math.max(0, 1 - (usedBankThrottle.sternPort || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, sp.health / 100));
+                sp.throttle = Math.min(1, (usedBankThrottle.sternPort || 0) + addThrottle);
+                sp.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fy = F * this.thrusterMounts.sternPort.fy;
+                netLocalForce.y += fy;
+                netTorque += this.thrusterMounts.sternPort.rx * fy;
+              }
             }
           } else if (this.modules?.helm === 'reaction_wheel') {
             const tauRwMax = 0.25 * (0.8 * this.length * effectiveRcsThrust);
@@ -1112,22 +1277,30 @@ export class RigidBody {
 
           if (bvAvail || sdAvail) {
             if (bvAvail) {
-              const healthFactor = Math.max(0, Math.min(1, bv.health / 100));
-              bv.throttle = Math.max(bv.throttle, commandedThrottle);
-              bv.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fz = F * this.thrusterMounts.bowVentral.fz;
-              netLocalForce.z += fz;
-              netPitchTorque += this.thrusterMounts.bowVentral.rx * fz;
+              const avail = Math.max(0, 1 - (usedPitchThrottle.bowVentral || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, bv.health / 100));
+                bv.throttle = Math.min(1, (usedPitchThrottle.bowVentral || 0) + addThrottle);
+                bv.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fz = F * this.thrusterMounts.bowVentral.fz;
+                netLocalForce.z += fz;
+                netPitchTorque += this.thrusterMounts.bowVentral.rx * fz;
+              }
             }
             if (sdAvail) {
-              const healthFactor = Math.max(0, Math.min(1, sd.health / 100));
-              sd.throttle = Math.max(sd.throttle, commandedThrottle);
-              sd.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fz = F * this.thrusterMounts.sternDorsal.fz;
-              netLocalForce.z += fz;
-              netPitchTorque += this.thrusterMounts.sternDorsal.rx * fz;
+              const avail = Math.max(0, 1 - (usedPitchThrottle.sternDorsal || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, sd.health / 100));
+                sd.throttle = Math.min(1, (usedPitchThrottle.sternDorsal || 0) + addThrottle);
+                sd.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fz = F * this.thrusterMounts.sternDorsal.fz;
+                netLocalForce.z += fz;
+                netPitchTorque += this.thrusterMounts.sternDorsal.rx * fz;
+              }
             }
           }
         } else if (tauPitchRemaining < 0) {
@@ -1138,22 +1311,30 @@ export class RigidBody {
 
           if (bdAvail || svAvail) {
             if (bdAvail) {
-              const healthFactor = Math.max(0, Math.min(1, bd.health / 100));
-              bd.throttle = Math.max(bd.throttle, commandedThrottle);
-              bd.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fz = F * this.thrusterMounts.bowDorsal.fz;
-              netLocalForce.z += fz;
-              netPitchTorque += this.thrusterMounts.bowDorsal.rx * fz;
+              const avail = Math.max(0, 1 - (usedPitchThrottle.bowDorsal || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, bd.health / 100));
+                bd.throttle = Math.min(1, (usedPitchThrottle.bowDorsal || 0) + addThrottle);
+                bd.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fz = F * this.thrusterMounts.bowDorsal.fz;
+                netLocalForce.z += fz;
+                netPitchTorque += this.thrusterMounts.bowDorsal.rx * fz;
+              }
             }
             if (svAvail) {
-              const healthFactor = Math.max(0, Math.min(1, sv.health / 100));
-              sv.throttle = Math.max(sv.throttle, commandedThrottle);
-              sv.isFiring = true;
-              const F = commandedThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-              const fz = F * this.thrusterMounts.sternVentral.fz;
-              netLocalForce.z += fz;
-              netPitchTorque += this.thrusterMounts.sternVentral.rx * fz;
+              const avail = Math.max(0, 1 - (usedPitchThrottle.sternVentral || 0));
+              const addThrottle = Math.min(avail, commandedThrottle);
+              if (addThrottle > 0) {
+                const healthFactor = Math.max(0, Math.min(1, sv.health / 100));
+                sv.throttle = Math.min(1, (usedPitchThrottle.sternVentral || 0) + addThrottle);
+                sv.isFiring = true;
+                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
+                const fz = F * this.thrusterMounts.sternVentral.fz;
+                netLocalForce.z += fz;
+                netPitchTorque += this.thrusterMounts.sternVentral.rx * fz;
+              }
             }
           }
         }
@@ -1167,7 +1348,7 @@ export class RigidBody {
       const rollCommand = this.thrusters.dorsalRoll.throttle > 0
         ? this.thrusters.dorsalRoll.throttle
         : -this.thrusters.ventralRoll.throttle;
-      const govRoll = getManualRateGovernorFactor(rollCommand, this.rollOmega, this.maxManualRollRate);
+      const govRoll = getManualRateGovernorFactor(rollCommand, this.rollOmega, effectiveMaxManualRollRate);
 
       if (this.thrusters.dorsalRoll.throttle > 0) {
         const bank = this.thrusters.dorsalRoll;
@@ -1299,52 +1480,86 @@ export class RigidBody {
     while (this.rollAngle < -Math.PI) this.rollAngle += 2 * Math.PI;
 
     // 7. Subsystem Thermal & Overheating State Updates
+    const enableThermalFailure = Boolean(navContext?.enableThermalFailure);
+    const thermalRng = typeof navContext?.rng === 'function' ? navContext.rng : Math.random;
+
     // Main Drive thermal update
-    const mainActive = mainDriveIsPowered && this.mainDrive.health > 0 && this.mainDrive.powered && this.mainDrive.throttle > 0.05;
-    if (mainActive && mainCoolant < 0.5) {
-      const loadRate = 22 * this.mainDrive.throttle;
-      this.mainDrive.heat = Math.min(100, this.mainDrive.heat + loadRate * (1 - mainCoolant) * dt);
-    }
-    if (mainCoolant > 0 || !mainActive) {
-      this.mainDrive.heat = Math.max(0, this.mainDrive.heat - (18 * mainCoolant + (!mainActive ? 3.5 : 0)) * dt);
-    }
-    if (this.mainDrive.heat >= 100) {
-      this.mainDrive.overheated = true;
-    } else if (this.mainDrive.heat <= 75) {
-      this.mainDrive.overheated = false;
+    const mainActive = mainDriveIsPowered && !this.mainDrive.failed && this.mainDrive.health > 0 && this.mainDrive.powered && this.mainDrive.throttle > 0.05;
+    const mainHealthVal = Math.max(0, Math.min(100, this.mainDrive.health ?? 0));
+    const mainDamageHeatMult = mainHealthVal < 100 ? (1 + 0.75 * (1 - mainHealthVal / 100)) : 1.0;
+    const mainRes = stepThermalSafety(this.mainDrive, {
+      dt,
+      active: mainActive,
+      effectivePower: mainActive ? this.mainDrive.throttle * mainDriveScale : 0,
+      coolant: mainCoolant,
+      health: mainHealthVal,
+      heatLoadMult: mainDamageHeatMult,
+      enableThermalFailure,
+      rng: thermalRng,
+    });
+    if (mainRes.failedNow) {
+      this.mainDrive.health = 0;
+      this.mainDrive.throttle = 0;
+      this.mainDrive.isFiring = false;
+      this.cancelTurnAndBurn();
+      this._lastThermalFailures.push({ system: 'main_drive', heat: this.mainDrive.heat });
     }
 
     // RCS Thrusters thermal update
-    const anyRcsFiring =
-      Object.values(this.thrusters).some(t => t.isFiring && t.throttle > 0.05) ||
-      (rcsIsPowered && Math.abs(this.rcsForward) > 0.05 && rcsAxialHealthFactor > 0);
-    const rcsActive = rcsIsPowered && anyRcsFiring;
-    if (rcsActive && rcsCoolant < 0.5) {
-      const loadRate = 22;
-      this.rcsThermal.heat = Math.min(100, this.rcsThermal.heat + loadRate * (1 - rcsCoolant) * dt);
+    let maxRcsThrottle = (rcsIsPowered && Math.abs(this.rcsForward) > 0.05 && rcsAxialHealthFactor > 0)
+      ? Math.min(1, Math.abs(this.rcsForward))
+      : 0;
+    let rcsAnyHealthy = false;
+    let rcsHealthSum = 0;
+    let rcsCount = 0;
+    for (const k of RCS_THRUSTER_KEYS) {
+      const bank = this.thrusters[k];
+      if (!bank) continue;
+      const h = Math.max(0, Math.min(100, bank.health ?? 0));
+      if (h > 0) rcsAnyHealthy = true;
+      rcsHealthSum += h;
+      rcsCount++;
+      if (bank.isFiring && (bank.throttle ?? 0) > maxRcsThrottle) {
+        maxRcsThrottle = Math.min(1, bank.throttle);
+      }
     }
-    if (rcsCoolant > 0 || !rcsActive) {
-      this.rcsThermal.heat = Math.max(0, this.rcsThermal.heat - (18 * rcsCoolant + (!rcsActive ? 3.5 : 0)) * dt);
-    }
-    if (this.rcsThermal.heat >= 100) {
-      this.rcsThermal.overheated = true;
-    } else if (this.rcsThermal.heat <= 75) {
-      this.rcsThermal.overheated = false;
+    const anyRcsFiring = maxRcsThrottle > 0.05;
+    const rcsActive = rcsIsPowered && !this.rcsThermal.failed && anyRcsFiring;
+    const rcsAvgHealth = rcsCount > 0 ? (rcsHealthSum / rcsCount) : 100;
+    const rcsDamageHeatMult = rcsAvgHealth < 100 ? (1 + 0.5 * (1 - rcsAvgHealth / 100)) : 1.0;
+    const rcsRes = stepThermalSafety(this.rcsThermal, {
+      dt,
+      active: rcsActive,
+      effectivePower: rcsActive ? maxRcsThrottle * rcsScale : 0,
+      coolant: rcsCoolant,
+      isHealthy: rcsAnyHealthy,
+      heatLoadMult: rcsDamageHeatMult,
+      enableThermalFailure,
+      rng: thermalRng,
+    });
+    if (rcsRes.failedNow) {
+      for (const k of RCS_THRUSTER_KEYS) {
+        if (this.thrusters[k]) {
+          this.thrusters[k].health = 0;
+          this.thrusters[k].throttle = 0;
+          this.thrusters[k].isFiring = false;
+        }
+      }
+      this.rcsForward = 0;
+      this.cancelAutoDodge();
+      this.cancelTurnAndBurn();
+      this._lastThermalFailures.push({ system: 'rcs_thrusters', heat: this.rcsThermal.heat });
     }
 
     // SAS Computer thermal update
     const sasActive = sasIsPowered && (this.sasActive || Boolean(this.autoOrientMode)) && (!this.manualTurnCommanded || !this.manualPitchCommanded) && (Math.abs(this.omega) > 0.01 || Math.abs(this.pitchOmega) > 0.01 || Boolean(this.autoOrientMode));
-    if (sasActive && sasCoolant < 0.5) {
-      const loadRate = 22;
-      this.sasThermal.heat = Math.min(100, this.sasThermal.heat + loadRate * (1 - sasCoolant) * dt);
-    }
-    if (sasCoolant > 0 || !sasActive) {
-      this.sasThermal.heat = Math.max(0, this.sasThermal.heat - (18 * sasCoolant + (!sasActive ? 3.5 : 0)) * dt);
-    }
-    if (this.sasThermal.heat >= 100) {
-      this.sasThermal.overheated = true;
-    } else if (this.sasThermal.heat <= 75) {
-      this.sasThermal.overheated = false;
-    }
+    stepThermalSafety(this.sasThermal, {
+      dt,
+      active: sasActive,
+      effectivePower: sasActive ? Math.min(1.0, sasScale) : 0,
+      coolant: sasCoolant,
+      health: 100,
+      enableThermalFailure: false,
+    });
   }
 }

@@ -12,6 +12,11 @@ import {
   TURRET_ELEV_EPS,
   TURRET_LASER_DAMAGE,
   TURRET_LASER_HEAT,
+  TURRET_LASER_COOLDOWN,
+  TURRET_LASER_OVERHEAT_COOLDOWN,
+  TURRET_LASER_LIFETIME,
+  DREADNOUGHT_LASER_MAX_RANGE,
+  DREADNOUGHT_LASER_SYSTEM_KEYS,
   bodyToWorld,
   worldToBody,
   wrapAngle,
@@ -101,10 +106,10 @@ describe('dreadnought turret arcs', () => {
     expect(r.yaw).toBeCloseTo(100 * DEG, 12);
   });
 
-  it('fore turret at yaw 120 deg is out of arc and clamps to 110 deg', () => {
+  it('fore turret at yaw 120 deg is out of arc and clamps to 100 deg', () => {
     const r = clampToArc(fore, 120 * DEG, 20 * DEG);
     expect(r.inArc).toBe(false);
-    expect(r.yaw).toBeCloseTo(110 * DEG, 12);
+    expect(r.yaw).toBeCloseTo(100 * DEG, 12);
   });
 
   it('aft turret at yaw 180 deg is in arc, at 0 deg is out of arc', () => {
@@ -122,7 +127,7 @@ describe('dreadnought turret arcs', () => {
     const r = clampToArc(aft, 0, 90 * DEG);
     expect(r.inArc).toBe(true);
     expect(r.elev).toBeCloseTo(90 * DEG, 12);
-    // Dead zone is behind the aft turret's rest yaw (pi); the nearest arc edge is rest + 110 deg.
+    // Dead zone is behind the aft turret's rest yaw (pi); the nearest arc edge is rest + 100 deg.
     expect(Math.abs(r.yaw)).toBeCloseTo(Math.PI - aft.yawHalfArc, 9);
   });
 
@@ -209,7 +214,12 @@ describe('dreadnought constants', () => {
     expect(DREADNOUGHT_TURRET_TRUNNION.main).toHaveLength(3);
     expect(DREADNOUGHT_TURRET_TRUNNION.secondary).toHaveLength(3);
     expect(TURRET_ON_TARGET_TOL).toBeCloseTo(2 * DEG, 12);
-    expect(TURRET_LASER_DAMAGE).toBe(7.2);
-    expect(TURRET_LASER_HEAT).toBe(1.5);
+    expect(TURRET_LASER_DAMAGE).toBe(21.6);
+    expect(TURRET_LASER_HEAT).toBe(12.0);
+    expect(TURRET_LASER_COOLDOWN).toBe(0.5);
+    expect(TURRET_LASER_OVERHEAT_COOLDOWN).toBe(1.3);
+    expect(TURRET_LASER_LIFETIME).toBe(1.5);
+    expect(DREADNOUGHT_LASER_MAX_RANGE).toBe(1800);
+    expect(DREADNOUGHT_TURRETS.map(t => t.systemKey)).toEqual(DREADNOUGHT_LASER_SYSTEM_KEYS);
   });
 });

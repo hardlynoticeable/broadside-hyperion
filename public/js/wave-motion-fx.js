@@ -389,7 +389,7 @@ export class WaveMotionFx {
   }
 
   static isMainGunShip(ship) {
-    return Boolean(ship && (ship.hullClass === 'dreadnought' || ship.weapons?.mainGun?.fixed));
+    return Boolean(ship && (ship.hullClass === 'dreadnought' || ship.weapons?.mainGun?.waveMotion === true));
   }
 
   // ---------------------------------------------------------------------------------------------

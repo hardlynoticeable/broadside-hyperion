@@ -230,18 +230,18 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
       expect(powerMap.weapons_railgun).toBe(SIDE_SUPPLY_RATIO); // 0.70
     });
 
-    it('boosting a system with only 1 side connected keeps it capped at 0.70, while 2+ sides on both Power and Coolant yields 1.20 Power and 1.20 Coolant', () => {
+    it('boosting a system with only 1 side connected keeps it capped at 0.70, while 2+ sides on Power yields 1.20 Power and Coolant stays capped at 1.00', () => {
       // weapons_railgun has 1 side on Power and 1 side on Coolant: boost is capped at 0.70 on both
       grid.setSystemBoost('weapons_railgun', true);
       let powerMap = grid.solvePowerFlow();
       expect(powerMap.weapons_railgun).toBe(SIDE_SUPPLY_RATIO); // 0.70
       expect(powerMap.coolantMap.weapons_railgun).toBe(SIDE_SUPPLY_RATIO); // 0.70
 
-      // weapons_flak has 3 sides on Power and 2 sides on Coolant: boost unlocks 1.20 on both
+      // weapons_flak has 3 sides on Power and 2 sides on Coolant: boost unlocks 1.20 on Power while Coolant caps at 1.00
       grid.setSystemBoost('weapons_flak', true);
       powerMap = grid.solvePowerFlow();
       expect(powerMap.weapons_flak).toBe(1.20);
-      expect(powerMap.coolantMap.weapons_flak).toBe(BOOST_TARGET_RATIO); // 1.20
+      expect(powerMap.coolantMap.weapons_flak).toBe(1.0);
     });
 
     it('zeros all power if reactor is broken or EMP-disabled', () => {
@@ -678,7 +678,7 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
         const powerMap = grid.solvePowerFlow();
 
         expect(powerMap.weapons_flak).toBe(1.2);
-        expect(powerMap.coolantMap.weapons_flak).toBe(1.2);
+        expect(powerMap.coolantMap.weapons_flak).toBe(1.0);
 
         // Boost claims 1.2 first; 5 one-side systems stay at 0.70 (3.5); remaining
         // 8.8 - 1.2 - 3.5 = 4.1 water-fills across the 5 unboosted two-side systems (0.82 each)
@@ -1030,15 +1030,15 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
   });
 
   describe('9. Reactor Output Pool Limit (8.80 = 80% x 11) & Priority Water-Filling', () => {
-    it('defines canonical constants BASE_RESOURCE_POOL === 8.8 and HULL_REACTOR_CAPS === 8.8 across all hull classes', () => {
+    it('defines canonical constants BASE_RESOURCE_POOL === 8.8 and per-hull HULL_REACTOR_CAPS (12.8 on dreadnought)', () => {
       expect(BASE_RESOURCE_POOL).toBe(8.8);
       expect(HULL_REACTOR_CAPS.corvette).toBe(8.8);
       expect(HULL_REACTOR_CAPS.frigate).toBe(8.8);
-      expect(HULL_REACTOR_CAPS.dreadnought).toBe(8.8);
+      expect(HULL_REACTOR_CAPS.dreadnought).toBe(12.8);
 
       expect(new ConduitGrid10x10('corvette').defaultReactorCap).toBe(8.8);
       expect(new ConduitGrid10x10('frigate').defaultReactorCap).toBe(8.8);
-      expect(new ConduitGrid10x10('dreadnought').defaultReactorCap).toBe(8.8);
+      expect(new ConduitGrid10x10('dreadnought').defaultReactorCap).toBe(12.8);
     });
 
     it('11 systems with 2+ sides connected and 0 boosts -> every system gets exact 0.8, totalPower === 8.8, poolLimited === true', () => {
@@ -1116,11 +1116,11 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
       expect(powerMap.totalPower).toBeCloseTo(8.8, 5);
       expect(powerMap.poolLimited).toBe(true);
 
-      // Coolant has NO pool limit: 2 boosted * 1.2 + 9 unboosted * 1.0 = 2.4 + 9.0 = 11.4 > 8.8!
-      expect(powerMap.coolantMap.main_drive).toBe(1.2);
-      expect(powerMap.coolantMap.weapons_laser).toBe(1.2);
+      // Coolant has NO pool limit, and is capped at 1.0 per system even when boosted: 11 * 1.0 = 11.0 > 8.8
+      expect(powerMap.coolantMap.main_drive).toBe(1.0);
+      expect(powerMap.coolantMap.weapons_laser).toBe(1.0);
       expect(powerMap.coolantMap.weapons_flak).toBe(1.0);
-      expect(powerMap.totalCoolant).toBe(11.4);
+      expect(powerMap.totalCoolant).toBe(11);
       expect(powerMap.totalCoolant).toBeGreaterThan(8.8);
     });
 
@@ -1349,11 +1349,11 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
           }
         }
 
-        // Coolant remains uncapped across all 0..11 boosts
+        // Coolant remains uncapped by the reactor pool and capped at 1.0 per system across all 0..11 boosts
         for (const k of SUBSYSTEM_NODES) {
-          expect(pm.coolantMap[k]).toBe(boosted.has(k) ? 1.2 : 1.0);
+          expect(pm.coolantMap[k]).toBe(1.0);
         }
-        expect(pm.totalCoolant).toBe(cleanFloat(11 + 0.2 * b));
+        expect(pm.totalCoolant).toBe(11);
       }
     });
 

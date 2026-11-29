@@ -20,6 +20,7 @@ import {
   MIN_SHIELD_COOLANT,
   SHIELD_RECHARGE_PERCENT_PER_SEC,
   SHIELD_DISCHARGE_PERCENT_PER_SEC,
+  SHIELD_BOOST_REGEN_MULT,
   DEFAULT_QUADRANT_SUBSYSTEMS,
 } from '../../src/combat/shields.js';
 import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
@@ -91,8 +92,8 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       expect(proj).not.toBeNull();
       expect(proj.type).toBe('laser');
-      // No velocity inheritance: muzzle speed (600) along aim angle, independent of ship vel
-      expect(proj.vel.x).toBeCloseTo(600, 3);
+      // No velocity inheritance: muzzle speed (1200) along aim angle, independent of ship vel
+      expect(proj.vel.x).toBeCloseTo(1200, 3);
       expect(proj.vel.y).toBeCloseTo(0, 3);
       expect(proj.vel.z).toBeCloseTo(0, 3);
       expect(proj.pos.x).toBe(100);
@@ -166,8 +167,8 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(weapons.charging).toBe(true);
       expect(weapons.chargeProgress).toBe(0);
 
-      // Advance by 0.6s with railgun power
-      weapons.update(0.6, { weapons_railgun: 2.0 });
+      // Advance by 0.6s with railgun power (1.0x baseline)
+      weapons.update(0.6, { weapons_railgun: 1.0 });
       expect(weapons.chargeProgress).toBeCloseTo(0.5, 2);
 
       // Attempt to release early fails
@@ -175,7 +176,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(earlySlug).toBeNull();
 
       // Complete 1.2s charge
-      weapons.update(0.65, { weapons_railgun: 2.0 });
+      weapons.update(0.65, { weapons_railgun: 1.0 });
       expect(weapons.chargeProgress).toBe(1.0);
 
       // Successfully releases 900 m/s slug
@@ -227,8 +228,8 @@ describe('Combat Systems: Weapons & Shields', () => {
       const shipAngle = 0;
       const desiredAngle = Math.PI / 2; // 90 deg away
 
-      // 1 second update with full power
-      const state = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 2.0 });
+      // 1 second update with baseline 1.0x power
+      const state = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 1.0 });
 
       expect(state.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE, 4);
       expect(state.railgunLocalAngle).toBeCloseTo(RAILGUN_MAX_SLEW_RATE, 4);
@@ -237,10 +238,10 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('slows railgun traverse when damaged and jams completely at health <= 15', () => {
-      // 50% health reduces slew rate
+      // 50% health reduces slew rate (healthSlewFactor = 0.4 + 0.6 * 0.5 = 0.7)
       weapons.railgunHardware.health = 50;
-      weapons.updateRailgunTraverse(1.0, 0, Math.PI / 2, { weapons_railgun: 2.0 });
-      expect(weapons.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE * 0.5, 4);
+      weapons.updateRailgunTraverse(1.0, 0, Math.PI / 2, { weapons_railgun: 1.0 });
+      expect(weapons.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE * 0.7, 4);
       expect(weapons.railgunJammed).toBe(false);
 
       // Lock current local angle
@@ -248,16 +249,16 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       // Damage below threshold <= 15
       weapons.railgunHardware.health = 10;
-      const jammedState = weapons.updateRailgunTraverse(1.0, 0, Math.PI / 2, { weapons_railgun: 2.0 });
+      const jammedState = weapons.updateRailgunTraverse(1.0, 0, Math.PI / 2, { weapons_railgun: 1.0 });
 
       expect(jammedState.railgunJammed).toBe(true);
       expect(jammedState.railgunSlewRate).toBe(0);
       expect(jammedState.railgunLocalAngle).toBeCloseTo(lockedLocalAngle, 4);
 
-      // When jammed, firing releases along the stuck railgunAngle
+      // When jammed, firing releases along the stuck railgunAngle (centered rng removes barrel dispersion)
       weapons.chargeProgress = 1.0;
       weapons.railgunCooldown = 0;
-      const slug = weapons.releaseRailgun(testShip, jammedState.railgunAngle, 1.0);
+      const slug = weapons.releaseRailgun(testShip, jammedState.railgunAngle, 1.0, 0, () => 0.5);
       expect(slug).not.toBeNull();
       const fireAngle = Math.atan2(slug.vel.y, slug.vel.x);
       expect(fireAngle).toBeCloseTo(jammedState.railgunAngle, 3);
@@ -488,17 +489,17 @@ describe('Combat Systems: Weapons & Shields', () => {
   });
 
   describe('Point-Defense Flak Cannon', () => {
-    it('destroys enemy torpedoes within 200m radius at 100% power/coolant/health', () => {
+    it('destroys enemy torpedoes within 300m radius at 100% power/coolant/health', () => {
       const weapons = new WeaponSystem('frigate');
       const ship = { id: 'my_ship', pos: { x: 0, y: 0 } };
 
       const projectiles = [
         // Friendly torpedo (should NOT be destroyed)
         { id: 'p1', shooterId: 'my_ship', type: 'torpedo', pos: { x: 50, y: 0 }, destroyed: false },
-        // Enemy torpedo within 200m (SHOULD be destroyed)
+        // Enemy torpedo within 300m (SHOULD be destroyed)
         { id: 'p2', shooterId: 'enemy', type: 'torpedo', pos: { x: 120, y: 50 }, destroyed: false },
-        // Enemy torpedo far away (should NOT be destroyed)
-        { id: 'p3', shooterId: 'enemy', type: 'torpedo', pos: { x: 350, y: 0 }, destroyed: false },
+        // Enemy torpedo beyond 375m collateral radius (should NOT be destroyed)
+        { id: 'p3', shooterId: 'enemy', type: 'torpedo', pos: { x: 400, y: 0 }, destroyed: false },
       ];
 
       const res = weapons.fireFlak(ship, projectiles);
@@ -524,13 +525,16 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(t1.destroyed).toBe(false);
       expect(derelict.hp).toBe(300);
 
-      // 2. Zero coolant
+      // 2. Zero coolant still fires, sets cooldown, and accumulates heat
       const wNoCol = new WeaponSystem('frigate');
-      const resNoCol = wNoCol.fireFlak(ship, [t1], derelict, { power: 1, coolant: 0 });
-      expect(resNoCol.fired).toBe(false);
-      expect(wNoCol.flakCooldown).toBe(0);
-      expect(t1.destroyed).toBe(false);
-      expect(derelict.hp).toBe(300);
+      const tNoCol = { id: 't_nocol', shooterId: 'enemy', type: 'torpedo', pos: { x: 50, y: 0, z: 0 }, destroyed: false };
+      const dNoCol = { id: 'd_nocol', pos: { x: 50, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const resNoCol = wNoCol.fireFlak(ship, [tNoCol], dNoCol, { power: 1, coolant: 0 });
+      expect(resNoCol.fired).toBe(true);
+      expect(wNoCol.flakCooldown).toBeGreaterThan(0);
+      expect(wNoCol.flakHeat).toBeGreaterThan(0);
+      expect(tNoCol.destroyed).toBe(true);
+      expect(dNoCol.hp).toBe(240);
 
       // 3. Zero health
       const wBroken = new WeaponSystem('frigate');
@@ -545,59 +549,59 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('scales effective radius, torpedo intercept chance, and derelict damage by health% and power%', () => {
       const ship = { id: 'my_ship', pos: { x: 0, y: 0, z: 0 } };
 
-      // 50% health, 100% power -> radius 100m, chance 0.5, derelict damage 30
+      // 50% health, 100% power -> eff 0.5 -> radius 217.5m (collateral 271.875m), chance 0.675, derelict damage 30
       const wHalf = new WeaponSystem('frigate');
       wHalf.flakHardware.health = 50;
-      const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 120, y: 0, z: 0 }, destroyed: false };
+      const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 280, y: 0, z: 0 }, destroyed: false };
       const nearTorpMiss = { id: 'near_m', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
       const derelict1 = { id: 'd1', pos: { x: 120, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const resMiss = wHalf.fireFlak(ship, [farTorp, nearTorpMiss], derelict1, {
         power: 1.0,
         coolant: 1.0,
-        rng: () => 0.51, // >= 0.5 -> misses
+        rng: () => 0.68, // >= 0.675 -> misses
       });
       expect(resMiss.fired).toBe(true);
-      expect(resMiss.effectiveRadius).toBeCloseTo(100, 5);
-      expect(resMiss.interceptChance).toBeCloseTo(0.5, 5);
+      expect(resMiss.effectiveRadius).toBeCloseTo(217.5, 5);
+      expect(resMiss.interceptChance).toBeCloseTo(0.675, 5);
       expect(farTorp.destroyed).toBe(false);
       expect(nearTorpMiss.destroyed).toBe(false);
-      expect(derelict1.hp).toBe(270); // 120 <= 100 + 50, took 30 damage
+      expect(derelict1.hp).toBe(270); // 120 <= 217.5 + 50, took 30 damage
 
       wHalf.flakCooldown = 0;
       const nearTorpHit = { id: 'near_h', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
       const resHit = wHalf.fireFlak(ship, [nearTorpHit], null, {
         power: 1.0,
         coolant: 1.0,
-        rng: () => 0.49, // < 0.5 -> destroys
+        rng: () => 0.67, // < 0.675 -> destroys
       });
       expect(resHit.destroyedProjectiles).toHaveLength(1);
       expect(nearTorpHit.destroyed).toBe(true);
 
-      // 70% power, 100% health -> radius 140m, chance 0.7, derelict damage 42
+      // 70% power, 100% health -> eff 0.7 -> radius 250.5m, chance 0.805, derelict damage 42
       const wSingleSide = new WeaponSystem('frigate');
       const d2 = { id: 'd2', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r70 = wSingleSide.fireFlak(ship, [], d2, { power: 0.7, coolant: 1.0 });
-      expect(r70.effectiveRadius).toBeCloseTo(140, 5);
-      expect(r70.interceptChance).toBeCloseTo(0.7, 5);
+      expect(r70.effectiveRadius).toBeCloseTo(250.5, 5);
+      expect(r70.interceptChance).toBeCloseTo(0.805, 5);
       expect(d2.hp).toBeCloseTo(258, 5);
 
-      // 120% boost, 100% health -> radius 240m, chance capped at 1.0, derelict damage 72
+      // 120% boost, 100% health -> eff 1.2 -> radius 333m, chance capped at 1.0, derelict damage 72
       const wBoost = new WeaponSystem('frigate');
-      const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 230, y: 0, z: 0 }, destroyed: false };
+      const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 320, y: 0, z: 0 }, destroyed: false };
       const d3 = { id: 'd3', pos: { x: 200, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r120 = wBoost.fireFlak(ship, [boostTorp], d3, { power: 1.2, coolant: 1.0 });
-      expect(r120.effectiveRadius).toBeCloseTo(240, 5);
+      expect(r120.effectiveRadius).toBeCloseTo(333, 5);
       expect(r120.interceptChance).toBe(1.0);
       expect(boostTorp.destroyed).toBe(true);
       expect(d3.hp).toBeCloseTo(228, 5);
 
-      // Combined: 50% health + 120% boost -> effectiveness 0.6 -> radius 120m, chance 0.6, derelict damage 36
+      // Combined: 50% health + 120% boost -> effectiveness 0.6 -> radius 234m, chance 0.74, derelict damage 36
       const wCombined = new WeaponSystem('frigate');
       wCombined.flakHardware.health = 50;
       const d4 = { id: 'd4', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const rCombo = wCombined.fireFlak(ship, [], d4, { power: 1.2, coolant: 1.0 });
-      expect(rCombo.effectiveRadius).toBeCloseTo(120, 5);
-      expect(rCombo.interceptChance).toBeCloseTo(0.6, 5);
+      expect(rCombo.effectiveRadius).toBeCloseTo(234, 5);
+      expect(rCombo.interceptChance).toBeCloseTo(0.74, 5);
       expect(d4.hp).toBeCloseTo(264, 5);
     });
 
@@ -608,8 +612,8 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(w.flakCooldown).toBeCloseTo(1.6, 5);
 
       w.flakCooldown = 2.0;
-      w.update(1.0, { coolantMap: { weapons_flak: 1.2 } }); // eff = 1.12
-      expect(w.flakCooldown).toBeCloseTo(0.88, 5);
+      w.update(1.0, { coolantMap: { weapons_flak: 1.2 } }); // coolant clamped to 1.0 -> eff = 1.0
+      expect(w.flakCooldown).toBeCloseTo(1.0, 5);
     });
   });
 
@@ -691,26 +695,26 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(s.getEffectiveHp('fore')).toBe(50);
     });
 
-    it('recharges quadrants proportional to allocated power (1% per second base rate)', () => {
+    it('recharges quadrants proportional to allocated power (2.5% per second base rate + boost mult)', () => {
       shields.hp.fore = 20;
       shields.hp.aft = 40;
 
-      // Fore power: 2.0, Aft power: 1.0 (recharge rate = 1% maxHp/s = 1.0 HP/s per unit power)
+      // Fore power: 2.0 (boostMult = 1.35), Aft power: 1.0 (boostMult = 1.0)
       shields.recharge(1.0, { shields_fore: 2.0, shields_aft: 1.0 });
 
-      expect(shields.hp.fore).toBe(20 + 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 2.0 * 1.0); // 22
-      expect(shields.hp.aft).toBe(40 + 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 1.0 * 1.0);  // 41
+      expect(shields.hp.fore).toBeCloseTo(20 + 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 2.0 * SHIELD_BOOST_REGEN_MULT, 5); // 26.75
+      expect(shields.hp.aft).toBeCloseTo(40 + 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 1.0, 5);  // 42.5
     });
 
     it('scales shield recharge with thermal coolant efficiency when coolantMap is provided', () => {
       shields.hp.fore = 20;
-      // Fore power: 2.0, Fore coolant: 0.8 -> eff = 0.4 + 0.6 * 0.8 = 0.88
+      // Fore power: 2.0 (boostMult = 1.35), Fore coolant: 0.8 -> eff = 0.4 + 0.6 * 0.8 = 0.88
       shields.recharge(1.0, {
         shields_fore: 2.0,
         coolantMap: { shields_fore: 0.8 },
       });
 
-      const expectedRecharge = 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 2.0 * (0.4 + 0.6 * 0.8) * 1.0; // 1.76
+      const expectedRecharge = 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 2.0 * SHIELD_BOOST_REGEN_MULT * (0.4 + 0.6 * 0.8); // 5.94
       expect(shields.hp.fore).toBeCloseTo(20 + expectedRecharge, 4);
     });
 
@@ -846,7 +850,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(s.hp.fore).toBeCloseTo(45, 5);
       expect(s.hp.aft).toBeCloseTo(45, 5);
       expect(s.hp.port).toBeCloseTo(45, 5);
-      expect(s.hp.starboard).toBeCloseTo(51, 5); // Both supplied -> +1%/s regen
+      expect(s.hp.starboard).toBeCloseTo(52.5, 5); // Both supplied -> +2.5%/s regen
 
       expect(s.isQuadrantPowered('fore')).toBe(false);
       expect(s.isQuadrantCooled('aft')).toBe(false);
@@ -862,14 +866,14 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(snap1.online.fore).toBe(true);
       expect(s.getEffectiveHp('fore')).toBeCloseTo(45, 5);
 
-      // Discharging shield still absorbs incoming hits while hp > 0
-      const res = s.absorbDamage(30, 0, 0, 0);
+      // Discharging shield still absorbs incoming hits while hp > 0 (hardness = 0.545 at 0.09 power -> maxBlockable 24.525)
+      const res = s.absorbDamage(20, 0, 0, 0);
       expect(res.active).toBe(true);
       expect(res.powered).toBe(false);
-      expect(res.absorbed).toBe(30);
+      expect(res.absorbed).toBe(20);
       expect(res.overflow).toBe(0);
       expect(res.shieldDepleted).toBe(false);
-      expect(s.hp.fore).toBeCloseTo(15, 5);
+      expect(s.hp.fore).toBeCloseTo(45 - 20 / 0.545, 5);
 
       // Drain remaining HP past 0 -> clamps at 0 and flips online/discharging to false
       s.recharge(5.0, {
@@ -905,11 +909,13 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(s.isQuadrantSupplied('fore')).toBe(true);
       expect(s.isQuadrantDischarging('fore')).toBe(false);
       expect(s.isQuadrantOnline('fore')).toBe(true);
-      expect(s.hp.fore).toBeCloseTo(0.8, 5);
+      // emitterHealth.fore dropped from 100 to 97 during emptyRes (overflow 20 * 0.15 = 3)
+      // -> emitterFactor = 0.35 + 0.65 * 0.97 = 0.9805 -> 100 * 0.025 * 0.8 * 0.9805 = 1.961
+      expect(s.hp.fore).toBeCloseTo(1.961, 5);
     });
 
     it('absorbs Railgun and Torpedo impacts while discharging (> 0 HP), then bypasses once drained or system offline', () => {
-      // 1. Railgun vs discharging Frigate shield with remaining HP -> absorbs remaining HP and collapses to 0
+      // 1. Railgun vs discharging Frigate shield with remaining HP -> hardness 0.525 at 5% power -> absorbs 105, overflows 145
       const frigateShields = new ShieldSystem('frigate');
       frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff, still holds 200 HP
       expect(frigateShields.isQuadrantPowered('fore')).toBe(false);
@@ -921,9 +927,9 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       const railRes = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
       expect(railRes.powered).toBe(false);
-      expect(railRes.absorbed).toBe(200);
-      expect(railRes.overflow).toBe(50);
-      expect(targetFrigate.hullHp).toBe(950);
+      expect(railRes.absorbed).toBeCloseTo(105, 5);
+      expect(railRes.overflow).toBeCloseTo(145, 5);
+      expect(targetFrigate.hullHp).toBeCloseTo(855, 5);
       expect(frigateShields.hp.fore).toBe(0);
       expect(frigateShields.isQuadrantOnline('fore')).toBe(false);
 
@@ -931,9 +937,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       const railResEmpty = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
       expect(railResEmpty.absorbed).toBe(0);
       expect(railResEmpty.overflow).toBe(250);
-      expect(targetFrigate.hullHp).toBe(700);
+      expect(targetFrigate.hullHp).toBeCloseTo(605, 5);
 
-      // 2. Torpedo vs discharging Dreadnought shield with remaining HP, vs systemOnline === false
+      // 2. Torpedo vs discharging Dreadnought shield with remaining HP (hardness 0.5 at 0% power -> absorbs 130, overflows 20), vs systemOnline === false
       const dreadShields = new ShieldSystem('dreadnought');
       dreadShields.updatePower({ shields_fore: 0.0 }); // 0% power, still holds 260 HP
       expect(dreadShields.isQuadrantPowered('fore')).toBe(false);
@@ -944,9 +950,9 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       const torpRes = applyTorpedoImpact(torp, targetDread, dreadShields, null);
       expect(torpRes.powered).toBe(false);
-      expect(torpRes.absorbed).toBe(150);
-      expect(torpRes.overflow).toBe(0);
-      expect(targetDread.hullHp).toBe(2000);
+      expect(torpRes.absorbed).toBe(130);
+      expect(torpRes.overflow).toBe(20);
+      expect(targetDread.hullHp).toBe(1980);
       expect(dreadShields.hp.fore).toBe(0);
 
       // System offline (hyperspace/ion reboot) bypasses even with stored HP
@@ -957,29 +963,33 @@ describe('Combat Systems: Weapons & Shields', () => {
       const offlineRes = applyTorpedoImpact(aftTorp, targetDread, dreadShields, null);
       expect(offlineRes.absorbed).toBe(0);
       expect(offlineRes.overflow).toBe(150);
-      expect(targetDread.hullHp).toBe(1850);
+      expect(targetDread.hullHp).toBe(1830);
       expect(dreadShields.hp.aft).toBe(260);
     });
 
     it('treats shields at exactly 10% power (MIN_SHIELD_POWER = 0.1) as powered and active', () => {
       const s = new ShieldSystem(100);
-      s.hp.fore = 50;
+      s.hp.fore = 5; // below capHp (100 * 0.1 = 10)
       s.updatePower({ shields_fore: 0.1 });
 
       expect(s.isQuadrantPowered('fore')).toBe(true);
-      expect(s.getEffectiveHp('fore')).toBe(50);
+      expect(s.getEffectiveHp('fore')).toBe(5);
 
-      // Regenerates at 1% of maxHp scaled by 0.1 power
+      // Regenerates at 2.5% of maxHp scaled by 0.1 power: 5 + 100 * 0.025 * 0.1 = 5.25
       s.recharge(1.0, { shields_fore: 0.1 });
-      // 50 + 100 * 0.01 * 0.1 * 1.0 = 50.1
-      expect(s.hp.fore).toBeCloseTo(50.1, 5);
+      expect(s.hp.fore).toBeCloseTo(5.25, 5);
 
-      // Absorbs damage normally
+      // Above capHp (50 > 10), decays gently at overcapDecayRate (2%/s -> 50 -> 48) and absorbs normally
+      s.hp.fore = 50;
+      s.recharge(1.0, { shields_fore: 0.1 });
+      expect(s.hp.fore).toBeCloseTo(48, 5);
+
       const res = s.absorbDamage(20, 0, 0, 0);
       expect(res.powered).toBe(true);
       expect(res.absorbed).toBe(20);
       expect(res.overflow).toBe(0);
-      expect(s.hp.fore).toBeCloseTo(30.1, 5);
+      // hardness at 0.1 power is 0.55 -> shieldDrain = 20 / 0.55
+      expect(s.hp.fore).toBeCloseTo(48 - 20 / 0.55, 5);
     });
   });
 
@@ -1057,20 +1067,20 @@ describe('Combat Systems: Weapons & Shields', () => {
       const desiredAngle = 0;
       const desiredPitch = (60 * Math.PI) / 180; // 60 deg pitch up
 
-      // Step 1.0s at full power: pitch should increase by at most RAILGUN_MAX_SLEW_RATE (20 deg)
-      const state1 = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 2.0 }, shipPitch, desiredPitch);
+      // Step 1.0s at baseline 1.0x power: pitch should increase by at most RAILGUN_MAX_SLEW_RATE (20 deg)
+      const state1 = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 1.0 }, shipPitch, desiredPitch);
       expect(state1.railgunPitch).toBeCloseTo(RAILGUN_MAX_SLEW_RATE, 4);
       expect(state1.railgunLocalPitch).toBeCloseTo(RAILGUN_MAX_SLEW_RATE, 4);
       expect(state1.railgunJammed).toBe(false);
 
       // Step another 1.0s: pitch should reach 2 * RAILGUN_MAX_SLEW_RATE (40 deg)
-      const state2 = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 2.0 }, shipPitch, desiredPitch);
+      const state2 = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 1.0 }, shipPitch, desiredPitch);
       expect(state2.railgunPitch).toBeCloseTo(2 * RAILGUN_MAX_SLEW_RATE, 4);
 
       // Damage railgunHardware to <= 15 (jammed threshold)
       weapons.railgunHardware.health = 10;
       const jammedPitch = weapons.railgunPitch;
-      const jammedState = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 2.0 }, shipPitch, desiredPitch);
+      const jammedState = weapons.updateRailgunTraverse(1.0, shipAngle, desiredAngle, { weapons_railgun: 1.0 }, shipPitch, desiredPitch);
       expect(jammedState.railgunJammed).toBe(true);
       expect(jammedState.railgunSlewRate).toBe(0);
       expect(jammedState.railgunPitch).toBeCloseTo(jammedPitch, 4);
@@ -1342,7 +1352,7 @@ describe('Combat Systems: Weapons & Shields', () => {
         coolantMap: { shields_fore: 0.2 },
       };
 
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 55; i++) {
         shields.hp.fore = 50; // keep actively regenerating
         shields.recharge(dt, shieldLowCoolant);
       }
@@ -1353,9 +1363,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       shields.hp.fore = 50;
       shields.recharge(1.0, shieldLowCoolant);
       const overheatedRegen = shields.hp.fore - 50;
-      // Nominal regen at 100% power and full coolant: 200 * 0.01 * 1.0 = 2.0 HP/s
-      // Overheated (0.25x) and coolantEff = 0.4 + 0.6 * 0.2 = 0.52 -> 200 * 0.01 * 0.52 * 0.25 = 0.26 HP/s
-      expect(overheatedRegen).toBeCloseTo(0.26, 2);
+      // Nominal regen at 100% power and full coolant: 200 * 0.025 * 1.0 = 5.0 HP/s
+      // Overheated (0.25x) and coolantEff = 0.4 + 0.6 * 0.2 = 0.52 -> 200 * 0.025 * 0.52 * 0.25 = 0.65 HP/s
+      expect(overheatedRegen).toBeCloseTo(0.65, 2);
 
       // Cool shield down below 75 heat
       const shieldFullCoolant = { shields_fore: 0, coolantMap: { shields_fore: 1.0 } };
@@ -1420,23 +1430,23 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(weapons.heat).toBeCloseTo(60 - 14.4, 4);
     });
 
-    it('boosts railgun slew rate (1.12x), charge speed (1.12x) and slug damage (300) with 1.2 power and 1.2 coolant', () => {
+    it('boosts railgun slew rate (1.16x), charge speed (1.10x) and slug damage (300) with 1.2 power', () => {
       const weapons = new WeaponSystem('frigate');
 
-      // 1.2 coolant yields 1.12x slew rate
+      // 1.2 power yields 1.16x slew rate (0.2 + 0.8 * 1.2)
       weapons.updateRailgunTraverse(1 / 60, 0, Math.PI / 2, {
-        weapons_railgun: 1.0,
-        coolantMap: { weapons_railgun: 1.2 },
+        weapons_railgun: 1.2,
+        coolantMap: { weapons_railgun: 1.0 },
       });
-      expect(weapons.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE * 1.12, 5);
+      expect(weapons.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE * 1.16, 5);
 
-      // 1.2 coolant yields 1.12x charge speed (0.56 after 0.6s)
+      // 1.2 power yields 1.10x charge speed (0.5 + 0.5 * 1.2 -> 0.55 after 0.6s)
       weapons.startRailgunCharge();
       weapons.update(0.6, {
-        weapons_railgun: 1.0,
-        coolantMap: { weapons_railgun: 1.2 },
+        weapons_railgun: 1.2,
+        coolantMap: { weapons_railgun: 1.0 },
       });
-      expect(weapons.chargeProgress).toBeCloseTo(0.56, 3);
+      expect(weapons.chargeProgress).toBeCloseTo(0.55, 3);
 
       // 1.2 power yields 300 slug damage (250 * 1.2)
       weapons.chargeProgress = 1.0;
@@ -1445,64 +1455,72 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(slug.damage).toBe(300);
     });
 
-    it('boosts torpedo damage (480) and turn rate (2.4) with 1.2 power, speeds cooldown recovery with 1.2 coolant, and retains baseline at <= 1.0 power', () => {
+    it('boosts torpedo damage (480) and turn rate (1.8) with 1.2 power, clamps coolant cooldown recovery at 1.0, and scales <= 1.0 power', () => {
       const weapons = new WeaponSystem('frigate');
 
-      // 1.2 power scales damage to 480 (400 * 1.2) and turnRate to 1.44 (2.0 * SHIP_PACING_SCALE * 1.2)
+      // 1.2 power scales damage to 480 (400 * 1.2) and turnRate to 1.8 (2.5 * SHIP_PACING_SCALE * 1.2)
       const boostedTorp = weapons.launchTorpedo(testShip, 0, 'enemy1', 1.2);
       expect(boostedTorp).not.toBeNull();
       expect(boostedTorp.damage).toBe(480);
-      expect(boostedTorp.turnRate).toBeCloseTo(2.4 * SHIP_PACING_SCALE, 4);
+      expect(boostedTorp.turnRate).toBeCloseTo(2.5 * SHIP_PACING_SCALE * 1.2, 4);
 
-      // power <= 1.0 retains baseline damage (400) and turn rate (1.2 = 2.0 * SHIP_PACING_SCALE)
+      // power 0.8 retains baseline damage (400) and scales turn rate via 0.5 + 0.5 * 0.8 = 0.9
       weapons.torpedoCooldown = 0;
       const baselineTorp = weapons.launchTorpedo(testShip, 0, 'enemy1', 0.8);
       expect(baselineTorp).not.toBeNull();
       expect(baselineTorp.damage).toBe(400);
-      expect(baselineTorp.turnRate).toBeCloseTo(2.0 * SHIP_PACING_SCALE, 4);
+      expect(baselineTorp.turnRate).toBeCloseTo(2.5 * SHIP_PACING_SCALE * 0.9, 4);
 
-      // 1.2 coolant yields 1.12x cooldown recovery rate
+      // Coolant > 1.0 clamps torpThermalEff to 1.0 (recovers by 0.5 in 0.5s)
       weapons.torpedoCooldown = 1.0;
       weapons.update(0.5, { coolantMap: { weapons_torpedo: 1.2 } });
-      expect(weapons.torpedoCooldown).toBeCloseTo(1.0 - 0.5 * 1.12, 4);
+      expect(weapons.torpedoCooldown).toBeCloseTo(0.5, 4);
     });
 
-    it('boosts shield recharge rate to 1.344x and cooling to 1.2x with 1.2 power and 1.2 coolant', () => {
+    it('boosts shield recharge rate with 1.2 power (4.05 HP/s), cools at 1.0 power, and heats in overdrive', () => {
       const shields = new ShieldSystem(100);
       shields.hp.fore = 20;
 
-      // 1.2 power & 1.2 coolant: 100 * 0.01 * 1.2 * (0.4 + 0.6 * 1.2) = 1.344 HP/s
+      // 1.2 power & 1.2 coolant (clamped to 1.0): 100 * 0.025 * 1.2 * 1.35 * 1.0 = 4.05 HP/s
       shields.recharge(1.0, {
         shields_fore: 1.2,
         coolantMap: { shields_fore: 1.2 },
       });
-      expect(shields.hp.fore).toBeCloseTo(20 + 1.344, 4);
+      expect(shields.hp.fore).toBeCloseTo(20 + 100 * SHIELD_RECHARGE_PERCENT_PER_SEC * 1.2 * SHIELD_BOOST_REGEN_MULT, 4);
 
-      // 1.2 coolant cools shields at 14.4 heat/s (12.0 * 1.2)
+      // At 1.0 power and full HP (idle), cools at 14.0 heat/s (coolRateBase 12 * 1.0 + idleCoolBonus 2.0)
+      shields.thermal.fore.heat = 50;
       shields.heat.fore = 50;
-      shields.hp.fore = 100; // full hp prevents active regeneration
+      shields.hp.fore = 100;
+      shields.recharge(1.0, {
+        shields_fore: 1.0,
+        coolantMap: { shields_fore: 1.0 },
+      });
+      expect(shields.heat.fore).toBeCloseTo(50 - 14.0, 4);
+
+      // In boosted overdrive (1.2 power > 1.0 safe limit), shield heats at 4.8 heat/s (24 * 0.2)
       shields.recharge(1.0, {
         shields_fore: 1.2,
         coolantMap: { shields_fore: 1.2 },
       });
-      expect(shields.heat.fore).toBeCloseTo(50 - 14.4, 4);
+      expect(shields.heat.fore).toBeCloseTo(36 + 4.8, 4);
     });
   });
 
   describe('Phase 19 Slice 1: Weapon Torpedo Speed & Railgun/Torpedo Cooldown Scaling', () => {
-    it('scales torpedo muzzle speed (150 m/s), railgun cooldown (2.5s), torpedo cooldown (5/3s), and lifetime (50/3s) by SHIP_PACING_SCALE', () => {
+    it('scales torpedo muzzle speed (150 m/s), railgun cooldown (2.5s), torpedo cooldown (5/3s), and lifetime (25.0s) by SHIP_PACING_SCALE', () => {
       expect(TORPEDO_MUZZLE_SPEED).toBe(150);
       expect(RAILGUN_COOLDOWN_SEC).toBe(2.5);
       expect(TORPEDO_COOLDOWN_SEC).toBeCloseTo(5 / 3, 5);
-      expect(TORPEDO_LIFETIME_SEC).toBeCloseTo(50 / 3, 5);
+      expect(TORPEDO_LIFETIME_SEC).toBeCloseTo(25.0, 5);
 
       const weapons = new WeaponSystem('frigate');
       const ship = { id: 'ship1', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
 
-      // Torpedo launch sets muzzle speed to 150, cooldown to 5/3, lifetime to 50/3
+      // Torpedo launch sets muzzle speed to 150, cooldown to 5/3, lifetime to 25.0
       const torp = weapons.launchTorpedo(ship, 0, 'target1');
       expect(torp.speed).toBe(150);
-      expect(torp.lifetime).toBeCloseTo(50 / 3, 5);
+      expect(torp.lifetime).toBeCloseTo(25.0, 5);
       expect(weapons.torpedoCooldown).toBeCloseTo(5 / 3, 5);
 
       // Railgun release sets cooldown to 2.5s
@@ -1517,12 +1535,12 @@ describe('Combat Systems: Weapons & Shields', () => {
       weapons.update(0.5, { coolantMap: { weapons_torpedo: 1.0 } }); // torpThermalEff = 1.0
       expect(weapons.torpedoCooldown).toBeCloseTo(beforeCd - 0.5, 4);
 
-      // Boosted torpedo at power 1.2 scales turnRate to 2.0 * SHIP_PACING_SCALE * 1.2 = 1.44
+      // Boosted torpedo at power 1.2 scales muzzle speed (150 * 1.06 = 159), damage (480), and turnRate (1.8)
       weapons.torpedoCooldown = 0;
       const boostedTorp = weapons.launchTorpedo(ship, 0, 'target2', 1.2);
-      expect(boostedTorp.speed).toBe(150);
+      expect(boostedTorp.speed).toBeCloseTo(159, 4);
       expect(boostedTorp.damage).toBe(480);
-      expect(boostedTorp.turnRate).toBeCloseTo(2.4 * SHIP_PACING_SCALE, 4);
+      expect(boostedTorp.turnRate).toBeCloseTo(2.5 * SHIP_PACING_SCALE * 1.2, 4);
     });
   });
 

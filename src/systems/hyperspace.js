@@ -12,6 +12,7 @@
  */
 
 import { SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
+import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const HYPERSPACE_CHARGE_DURATION_100 = 10.0;
 export const HYPERSPACE_BASE_CHARGE_RATE = 0.1;
@@ -19,6 +20,10 @@ export const HYPERSPACE_CHARGE_DECAY_RATE = 0.1;
 export const HYPERSPACE_JUMP_DURATION = 2.2;
 export const HYPERSPACE_REBOOT_STAGE1_SEC = 4.0;
 export const HYPERSPACE_REBOOT_TOTAL_SEC = 7.0;
+export const HYPERSPACE_BOOST_STAGE1_SEC = 3.0;
+export const HYPERSPACE_BOOST_TOTAL_SEC = 5.5;
+export const HYPERSPACE_DAMAGED_STAGE1_SEC = 5.0;
+export const HYPERSPACE_DAMAGED_TOTAL_SEC = 8.5;
 export const HYPERSPACE_MIN_JUMP_DIST = 1200;
 export const HYPERSPACE_MAX_JUMP_DIST = 4200;
 export const HYPERSPACE_FORWARD_HALF_ANGLE = Math.PI / 3; // 60 deg half-angle cone (cos >= 0.5)
@@ -41,11 +46,38 @@ export function createHyperspaceState() {
     pendingIonScrambleTiles: [],
     health: 100,
     maxHealth: 100,
+    heat: 0,
+    maxHeat: 100,
+    overheated: false,
+    unsafeTime: 0,
+    failureChance: 0,
+    failed: false,
     originPos: null,
     destinationPos: null,
     warpHeadingAngle: 0,
     warpHeadingPitch: 0,
     jumpCount: 0,
+  };
+}
+
+/**
+ * Computes Stage 1 and Stage 2 reboot durations based on Hyperspace drive health
+ * and grid power (boosted overdrive trims reboot; damaged <50% health lengthens it).
+ *
+ * @param {object} ship
+ * @returns {{ stage1Sec: number, totalSec: number }}
+ */
+export function getHyperspaceRebootDurations(ship) {
+  const hs = ship?.hyperspace || ship || {};
+  const health = Math.max(0, Number(hs.health ?? 100));
+  const power = Math.max(0, Number(ship?.powerMap?.hyperspace ?? 1.0));
+  const boostTrim1 = power > 1.0001 ? 1.0 : 0;
+  const boostTrim2 = power > 1.0001 ? 1.5 : 0;
+  const dmgPen1 = health < 50 ? 1.0 : 0;
+  const dmgPen2 = health < 50 ? 1.5 : 0;
+  return {
+    stage1Sec: HYPERSPACE_REBOOT_STAGE1_SEC - boostTrim1 + dmgPen1,
+    totalSec: HYPERSPACE_REBOOT_TOTAL_SEC - boostTrim2 + dmgPen2,
   };
 }
 
@@ -115,7 +147,8 @@ export function getHyperspaceRestrictions(ship) {
   }
 
   if (state === 'rebooting') {
-    const stage1Done = rebootTimer >= (HYPERSPACE_REBOOT_STAGE1_SEC - 1e-6);
+    const { stage1Sec, totalSec } = getHyperspaceRebootDurations(ship);
+    const stage1Done = rebootTimer >= (stage1Sec - 1e-6);
     return {
       state: 'rebooting',
       jumping: false,
@@ -130,8 +163,8 @@ export function getHyperspaceRestrictions(ship) {
       sensorsOnline: false,
       dronesOnline: false,
       hyperspaceOnline: false,
-      stage1RemainingSec: Math.max(0, HYPERSPACE_REBOOT_STAGE1_SEC - rebootTimer),
-      stage2RemainingSec: Math.max(0, HYPERSPACE_REBOOT_TOTAL_SEC - rebootTimer),
+      stage1RemainingSec: Math.max(0, stage1Sec - rebootTimer),
+      stage2RemainingSec: Math.max(0, totalSec - rebootTimer),
     };
   }
 
@@ -148,7 +181,7 @@ export function getHyperspaceRestrictions(ship) {
     targetingOnline: true,
     sensorsOnline: true,
     dronesOnline: true,
-    hyperspaceOnline: true,
+    hyperspaceOnline: !hs.failed && (hs.health ?? 100) > 0,
     stage1RemainingSec: 0,
     stage2RemainingSec: 0,
   };
@@ -571,28 +604,55 @@ export function findHyperspaceDestination(ship, sector = null, otherShips = [], 
  * @param {function} [context.rng]
  * @returns {Array<string>} emitted state transition event types
  */
-export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.random } = {}) {
+export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.random, enableThermalFailure = false } = {}) {
   const hs = ship?.hyperspace;
   if (!hs) return [];
 
   const events = [];
 
-  if (hs.state === 'charging') {
-    const power = Math.max(0, Number(ship.powerMap?.hyperspace ?? 0));
-    const coolant = Math.max(0, Number(ship.powerMap?.coolantMap?.hyperspace ?? 1.0));
-    const health = Math.max(0, Number(hs.health ?? 100));
+  const power = Math.max(0, Number(ship.powerMap?.hyperspace ?? 0));
+  const coolant = Math.max(0, Number(ship.powerMap?.coolantMap?.hyperspace ?? 1.0));
+  const health = Math.max(0, Number(hs.health ?? 100));
 
+  const isChargingActive = hs.state === 'charging' && !hs.failed && power > 0 && health > 0;
+  const hsDamageHeatMult = health < 100 ? (1 + 0.5 * (1 - health / 100)) : 1.0;
+  const thermalRes = stepThermalSafety(hs, {
+    dt,
+    active: isChargingActive,
+    effectivePower: isChargingActive ? power : 0,
+    coolant,
+    health,
+    heatLoadMult: hsDamageHeatMult,
+    heatGainScale: 24,
+    coolRateBase: 14,
+    idleCoolBonus: 3.5,
+    enableThermalFailure,
+    rng,
+  });
+  if (thermalRes.failedNow) {
+    hs.health = 0;
+    hs.charge = 0;
+    hs.state = 'ready';
+    events.push('hyperspace_failed');
+  }
+
+  if (hs.state === 'charging') {
+    const postHealth = Math.max(0, Number(hs.health ?? 100));
     // Nominal cooling (coolant >= 0.5) gives coolantFactor = 1.0
     // Severed/low cooling (coolant < 0.5) degrades coolantFactor = 0.4 + 1.2 * coolant
     const coolantFactor = coolant >= 0.5 ? 1.0 : (0.4 + 1.2 * coolant);
+    const overheatMult = hs.overheated ? 0.5 : 1.0;
 
-    if (power > 0 && health > 0) {
-      hs.charge = Math.min(1.0, hs.charge + HYPERSPACE_BASE_CHARGE_RATE * power * coolantFactor * (health / 100) * dt);
+    if (!hs.failed && power > 0 && postHealth > 0) {
+      hs.charge = Math.min(1.0, hs.charge + HYPERSPACE_BASE_CHARGE_RATE * power * coolantFactor * overheatMult * (postHealth / 100) * dt);
+    } else if (hs.failed) {
+      hs.charge = 0;
+      hs.state = 'ready';
     } else {
       hs.charge = Math.max(0, hs.charge - HYPERSPACE_CHARGE_DECAY_RATE * dt);
     }
 
-    if (hs.charge >= 1.0 - 1e-6) {
+    if (hs.state === 'charging' && hs.charge >= 1.0 - 1e-6) {
       hs.state = 'jumping';
       hs.jumpTimer = 0;
       hs.originPos = {
@@ -618,12 +678,13 @@ export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.
       events.push('exit_hyperspace');
     }
   } else if (hs.state === 'rebooting') {
+    const { stage1Sec, totalSec } = getHyperspaceRebootDurations(ship);
     const prevTimer = hs.rebootTimer;
     hs.rebootTimer += dt;
-    if (prevTimer < (HYPERSPACE_REBOOT_STAGE1_SEC - 1e-6) && hs.rebootTimer >= (HYPERSPACE_REBOOT_STAGE1_SEC - 1e-6)) {
+    if (prevTimer < (stage1Sec - 1e-6) && hs.rebootTimer >= (stage1Sec - 1e-6)) {
       events.push('reboot_stage1');
     }
-    if (hs.rebootTimer >= (HYPERSPACE_REBOOT_TOTAL_SEC - 1e-6)) {
+    if (hs.rebootTimer >= (totalSec - 1e-6)) {
       hs.state = 'ready';
       hs.rebootTimer = 0;
       events.push('reboot_complete');

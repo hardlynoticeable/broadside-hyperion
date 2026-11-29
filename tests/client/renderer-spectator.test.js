@@ -2140,6 +2140,12 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         expect(mesh.turretGroup.visible).toBe(false);
         expect(mesh.userData.fixedMainGun).toBe(true);
         expect(mesh.railgunGroup.position.x).toBeCloseTo(70, 3);
+      } else if (hullClass === 'corvette') {
+        // Rocinante: legacy ventral turret is hidden, bow railgun is fixed, and 6 PDC turrets articulate.
+        expect(mesh.turretGroup.visible).toBe(false);
+        expect(mesh.userData.fixedMainGun).toBe(true);
+        expect(mesh.rocinantePdcs.length).toBe(6);
+        expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(3);
       } else {
         expect(mesh.turretGroup.children.length).toBeGreaterThanOrEqual(4); // collar, housing, mantlet, sensorBox, recoilGroup
         expect(mesh.barrelRecoilGroup.children.length).toBeGreaterThanOrEqual(6); // 2 barrels, 2 shrouds, 2 muzzle collars
@@ -2599,6 +2605,347 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(renderer.cameraPos.x).toBeCloseTo(renderer.bsgReplayCam.lookAt.x, 2);
       expect(renderer.cameraPos.y).toBeCloseTo(-renderer.bsgReplayCam.lookAt.y, 2);
     });
+  });
+});
+
+describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
+  function projectToNdc(cam, simPos) {
+    const p = new THREE.Vector3(simPos.x, -simPos.y, simPos.z || 0);
+    cam.updateMatrixWorld(true);
+    p.project(cam);
+    return p;
+  }
+
+  it('initializes lastPass, isTie, and _lastReplayPass defaults and resets them cleanly', () => {
+    const renderer = new SpaceRenderer(createMockCanvas());
+    expect(renderer._lastReplayPass).toBe(0);
+    expect(renderer.bsgReplayCam.lastPass).toBe(1);
+    expect(renderer.bsgReplayCam.isTie).toBe(false);
+
+    renderer.bsgReplayCam.lastPass = 3;
+    renderer.bsgReplayCam.isTie = true;
+    renderer.resetBsgReplayCamera();
+    expect(renderer.bsgReplayCam.lastPass).toBe(1);
+    expect(renderer.bsgReplayCam.isTie).toBe(false);
+  });
+
+  it('produces genuinely distinct camera positions, lookAts, or FOVs across Pass 1, Pass 2, and Pass 3 for the same replayProgress', () => {
+    const baseSnap = {
+      tick: 120,
+      winner: 'alpha',
+      ships: {
+        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -450, y: -100, z: 0 }, angle: 0.2, hullHp: 850, maxHullHp: 1000 },
+        omega: { team: 'omega', hullClass: 'dreadnought', pos: { x: 450, y: 120, z: 40 }, angle: Math.PI, destroyed: true, hullHp: 0, maxHullHp: 2400 },
+      },
+      projectiles: [
+        { id: 'torp_9', type: 'torpedo', shooterId: 'alpha', pos: { x: 0, y: 0, z: 10 }, vel: { x: 250, y: 50, z: 0 } },
+      ],
+    };
+
+    const samplePass = (replayPass, progress) => {
+      const r = new SpaceRenderer(createMockCanvas());
+      const snap = replayPass === undefined
+        ? { ...baseSnap, replayProgress: progress }
+        : { ...baseSnap, replayPass, replayProgress: progress };
+      r.updateBsgReplayCamera3D(snap, 1 / 60);
+      return {
+        pos: r.camera3d.position.clone(),
+        lookAt: r.bsgReplayCam.lookAt.clone(),
+        fov: r.camera3d.fov,
+        lastPass: r.bsgReplayCam.lastPass,
+      };
+    };
+
+    // Omitting replayPass matches Pass 1 identically
+    const omitBeat0 = samplePass(undefined, 0.10);
+    const pass1Beat0 = samplePass(1, 0.10);
+    expect(omitBeat0.lastPass).toBe(1);
+    expect(omitBeat0.pos.distanceTo(pass1Beat0.pos)).toBeLessThan(1e-4);
+
+    for (const progress of [0.10, 0.40, 0.70, 0.90]) {
+      const p1 = samplePass(1, progress);
+      const p2 = samplePass(2, progress);
+      const p3 = samplePass(3, progress);
+
+      expect(p1.lastPass).toBe(1);
+      expect(p2.lastPass).toBe(2);
+      expect(p3.lastPass).toBe(3);
+
+      const diff12 = p1.pos.distanceTo(p2.pos) + p1.lookAt.distanceTo(p2.lookAt) + Math.abs(p1.fov - p2.fov);
+      const diff13 = p1.pos.distanceTo(p3.pos) + p1.lookAt.distanceTo(p3.lookAt) + Math.abs(p1.fov - p3.fov);
+      const diff23 = p2.pos.distanceTo(p3.pos) + p2.lookAt.distanceTo(p3.lookAt) + Math.abs(p2.fov - p3.fov);
+
+      expect(diff12).toBeGreaterThan(25);
+      expect(diff13).toBeGreaterThan(25);
+      expect(diff23).toBeGreaterThan(25);
+    }
+  });
+
+  it('frames tie matches (winner: "tie" and both ships destroyed) with individual early beats and two-ship NDC framing in shared beats', () => {
+    const scenarios = [
+      {
+        name: 'winner tie',
+        winner: 'tie',
+        alphaDead: false,
+        omegaDead: false,
+      },
+      {
+        name: 'both destroyed',
+        winner: undefined,
+        alphaDead: true,
+        omegaDead: true,
+      },
+    ];
+
+    for (const sc of scenarios) {
+      const alphaPos = { x: -500, y: -80, z: 20 };
+      const omegaPos = { x: 520, y: 110, z: -15 };
+      const baseSnap = {
+        tick: 240,
+        winner: sc.winner,
+        ships: {
+          alpha: {
+            team: 'alpha',
+            hullClass: 'frigate',
+            pos: alphaPos,
+            destroyed: sc.alphaDead,
+            hullHp: sc.alphaDead ? 0 : 120,
+            maxHullHp: 1000,
+          },
+          omega: {
+            team: 'omega',
+            hullClass: 'dreadnought',
+            pos: omegaPos,
+            destroyed: sc.omegaDead,
+            hullHp: sc.omegaDead ? 0 : 150,
+            maxHullHp: 2400,
+          },
+        },
+        projectiles: [],
+      };
+
+      // Pass 1: Beat 0 covers s1 (alpha), Beat 1 covers s2 (omega), Beats 2 & 3 frame both in NDC [-1, 1]
+      const r1 = new SpaceRenderer(createMockCanvas(1280, 720));
+      r1.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 1, replayProgress: 0.10 });
+      expect(r1.bsgReplayCam.isTie).toBe(true);
+      expect(r1.bsgReplayCam.pos.distanceTo(new THREE.Vector3(alphaPos.x, -alphaPos.y, alphaPos.z)))
+        .toBeLessThan(r1.bsgReplayCam.pos.distanceTo(new THREE.Vector3(omegaPos.x, -omegaPos.y, omegaPos.z)));
+
+      r1.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 1, replayProgress: 0.40 });
+      expect(r1.bsgReplayCam.pos.distanceTo(new THREE.Vector3(omegaPos.x, -omegaPos.y, omegaPos.z)))
+        .toBeLessThan(r1.bsgReplayCam.pos.distanceTo(new THREE.Vector3(alphaPos.x, -alphaPos.y, alphaPos.z)));
+
+      for (const prog of [0.70, 0.90]) {
+        r1.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 1, replayProgress: prog });
+        const ndcA = projectToNdc(r1.camera3d, alphaPos);
+        const ndcO = projectToNdc(r1.camera3d, omegaPos);
+        expect(Math.abs(ndcA.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcA.y)).toBeLessThanOrEqual(1);
+        expect(ndcA.z).toBeLessThan(1);
+        expect(Math.abs(ndcO.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcO.y)).toBeLessThanOrEqual(1);
+        expect(ndcO.z).toBeLessThan(1);
+      }
+
+      // Pass 2: Beat 0 covers s2 (omega), Beat 1 covers s1 (alpha), Beats 2 & 3 frame both in NDC [-1, 1]
+      const r2 = new SpaceRenderer(createMockCanvas(1280, 720));
+      r2.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 2, replayProgress: 0.10 });
+      expect(r2.bsgReplayCam.pos.distanceTo(new THREE.Vector3(omegaPos.x, -omegaPos.y, omegaPos.z)))
+        .toBeLessThan(r2.bsgReplayCam.pos.distanceTo(new THREE.Vector3(alphaPos.x, -alphaPos.y, alphaPos.z)));
+
+      r2.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 2, replayProgress: 0.40 });
+      expect(r2.bsgReplayCam.pos.distanceTo(new THREE.Vector3(alphaPos.x, -alphaPos.y, alphaPos.z)))
+        .toBeLessThan(r2.bsgReplayCam.pos.distanceTo(new THREE.Vector3(omegaPos.x, -omegaPos.y, omegaPos.z)));
+
+      for (const prog of [0.70, 0.90]) {
+        r2.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 2, replayProgress: prog });
+        const ndcA = projectToNdc(r2.camera3d, alphaPos);
+        const ndcO = projectToNdc(r2.camera3d, omegaPos);
+        expect(Math.abs(ndcA.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcA.y)).toBeLessThanOrEqual(1);
+        expect(ndcA.z).toBeLessThan(1);
+        expect(Math.abs(ndcO.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcO.y)).toBeLessThanOrEqual(1);
+        expect(ndcO.z).toBeLessThan(1);
+      }
+
+      // Pass 3: All 4 beats frame both ships inside NDC [-1, 1]
+      const r3 = new SpaceRenderer(createMockCanvas(1280, 720));
+      for (const prog of [0.10, 0.40, 0.70, 0.90]) {
+        r3.updateBsgReplayCamera3D({ ...baseSnap, replayPass: 3, replayProgress: prog });
+        const ndcA = projectToNdc(r3.camera3d, alphaPos);
+        const ndcO = projectToNdc(r3.camera3d, omegaPos);
+        expect(Math.abs(ndcA.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcA.y)).toBeLessThanOrEqual(1);
+        expect(ndcA.z).toBeLessThan(1);
+        expect(Math.abs(ndcO.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcO.y)).toBeLessThanOrEqual(1);
+        expect(ndcO.z).toBeLessThan(1);
+      }
+    }
+  });
+
+  it('calls clearEffects3D and resetBsgReplayCamera on replayPass 1 -> 2 -> 3 transitions so explosions re-trigger cleanly', () => {
+    const renderer = new SpaceRenderer(createMockCanvas());
+    const clearSpy = vi.spyOn(renderer, 'clearEffects3D');
+    const resetSpy = vi.spyOn(renderer, 'resetBsgReplayCamera');
+    const triggerSpy = vi.spyOn(renderer, 'triggerShipExplosion3D');
+
+    const makeReplaySnap = (replayPass, tick, omegaDestroyed, events = []) => ({
+      state: 'playing',
+      tick,
+      replayActive: true,
+      replayPass,
+      replayProgress: omegaDestroyed ? 0.85 : 0.25,
+      ships: {
+        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -250, y: 0, z: 0 }, angle: 0, destroyed: false, hullHp: 900 },
+        omega: { team: 'omega', hullClass: 'frigate', pos: { x: 250, y: 0, z: 0 }, angle: Math.PI, destroyed: omegaDestroyed, hullHp: omegaDestroyed ? 0 : 120 },
+      },
+      sector: { time: tick / 60 },
+      projectiles: [],
+      events,
+    });
+
+    // Pass 1 start -> climax
+    renderer.render(makeReplaySnap(1, 100, false));
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(renderer._lastReplayPass).toBe(1);
+
+    triggerSpy.mockClear();
+    renderer.render(makeReplaySnap(1, 150, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(renderer.explodedShips.has('omega')).toBe(true);
+    expect(renderer.explosions3D.length).toBe(1);
+
+    // Seed per-pass tracking states to verify clearEffects3D resets them on pass transition
+    const sparkEv = { type: 'laser_hit' };
+    const muzzleEv = { type: 'weapon_fire', weapon: 'main_gun' };
+    renderer._sparkEventSeen.add(sparkEv);
+    if (!renderer._muzzleEventSeen) renderer._muzzleEventSeen = new WeakSet();
+    renderer._muzzleEventSeen.add(muzzleEv);
+    renderer._shipHyperspaceStates.set('alpha', 'charging');
+    renderer._shipWormholeStates.set('alpha', 'transit');
+    renderer._sectorClock = 42;
+
+    // Transition Pass 1 -> Pass 2
+    renderer.render(makeReplaySnap(2, 100, false));
+    expect(clearSpy).toHaveBeenCalledTimes(2);
+    expect(resetSpy).toHaveBeenCalledTimes(2);
+    expect(renderer._lastReplayPass).toBe(2);
+    expect(renderer.explodedShips.size).toBe(0);
+    expect(renderer.explosions3D.length).toBe(0);
+    expect(renderer._sparkEventSeen.has(sparkEv)).toBe(false);
+    expect(renderer._muzzleEventSeen.has(muzzleEv)).toBe(false);
+    expect(renderer._shipHyperspaceStates.size).toBe(0);
+    expect(renderer._shipWormholeStates.size).toBe(0);
+    // clearEffects3D cleared _sectorClock = undefined so syncAsteroids3D re-anchored it to Pass 2's sector.time (100/60) instead of stale 42
+    expect(renderer._sectorClock).toBeCloseTo(100 / 60, 5);
+
+    // Climax on Pass 2 re-triggers ship explosion cleanly
+    triggerSpy.mockClear();
+    renderer.render(makeReplaySnap(2, 150, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(renderer.explodedShips.has('omega')).toBe(true);
+    expect(renderer.explosions3D.length).toBe(1);
+
+    // Transition Pass 2 -> Pass 3 (even when tick does not decrease!)
+    renderer.render(makeReplaySnap(3, 151, false));
+    expect(clearSpy).toHaveBeenCalledTimes(3);
+    expect(resetSpy).toHaveBeenCalledTimes(3);
+    expect(renderer._lastReplayPass).toBe(3);
+    expect(renderer.explodedShips.size).toBe(0);
+    expect(renderer.explosions3D.length).toBe(0);
+
+    // Climax on Pass 3 re-triggers ship explosion cleanly
+    triggerSpy.mockClear();
+    renderer.render(makeReplaySnap(3, 180, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(renderer.explodedShips.has('omega')).toBe(true);
+    expect(renderer.explosions3D.length).toBe(1);
+  });
+
+  it('computeTwoShipFrame keeps both ships inside NDC [-1, 1] across wide (6000m), vertical (1200m), and portrait tablet (768x1024) viewports', () => {
+    const configs = [
+      {
+        name: 'wide 6000m X/Y separation (1280x720)',
+        width: 1280,
+        height: 720,
+        alphaPos: { x: -2400, y: -1800, z: 40 },
+        omegaPos: { x: 2400, y: 1800, z: -40 },
+      },
+      {
+        name: 'vertical 1200m Z separation (1280x720)',
+        width: 1280,
+        height: 720,
+        alphaPos: { x: -40, y: -30, z: -600 },
+        omegaPos: { x: 40, y: 30, z: 600 },
+      },
+      {
+        name: 'wide 6000m X/Y separation on portrait tablet (768x1024)',
+        width: 768,
+        height: 1024,
+        alphaPos: { x: -2400, y: -1800, z: 40 },
+        omegaPos: { x: 2400, y: 1800, z: -40 },
+      },
+      {
+        name: 'vertical 1200m Z separation on portrait tablet (768x1024)',
+        width: 768,
+        height: 1024,
+        alphaPos: { x: -40, y: -30, z: -600 },
+        omegaPos: { x: 40, y: 30, z: 600 },
+      },
+    ];
+
+    const sharedBeats = [
+      { replayPass: 1, progress: 0.70 },
+      { replayPass: 1, progress: 0.90 },
+      { replayPass: 2, progress: 0.70 },
+      { replayPass: 2, progress: 0.90 },
+      { replayPass: 3, progress: 0.10 },
+      { replayPass: 3, progress: 0.40 },
+      { replayPass: 3, progress: 0.70 },
+      { replayPass: 3, progress: 0.90 },
+    ];
+
+    for (const cfg of configs) {
+      const baseSnap = {
+        tick: 300,
+        winner: 'tie',
+        ships: {
+          alpha: {
+            team: 'alpha',
+            hullClass: 'dreadnought',
+            pos: cfg.alphaPos,
+            destroyed: true,
+            hullHp: 0,
+            maxHullHp: 2400,
+          },
+          omega: {
+            team: 'omega',
+            hullClass: 'dreadnought',
+            pos: cfg.omegaPos,
+            destroyed: true,
+            hullHp: 0,
+            maxHullHp: 2400,
+          },
+        },
+        projectiles: [],
+      };
+
+      for (const { replayPass, progress } of sharedBeats) {
+        const renderer = new SpaceRenderer(createMockCanvas(cfg.width, cfg.height));
+        renderer.updateBsgReplayCamera3D({ ...baseSnap, replayPass, replayProgress: progress });
+        const ndcA = projectToNdc(renderer.camera3d, cfg.alphaPos);
+        const ndcO = projectToNdc(renderer.camera3d, cfg.omegaPos);
+        expect(Math.abs(ndcA.x), `${cfg.name} pass=${replayPass} p=${progress} A.x`).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcA.y), `${cfg.name} pass=${replayPass} p=${progress} A.y`).toBeLessThanOrEqual(1);
+        expect(ndcA.z, `${cfg.name} pass=${replayPass} p=${progress} A.z`).toBeLessThan(1);
+        expect(Math.abs(ndcO.x), `${cfg.name} pass=${replayPass} p=${progress} O.x`).toBeLessThanOrEqual(1);
+        expect(Math.abs(ndcO.y), `${cfg.name} pass=${replayPass} p=${progress} O.y`).toBeLessThanOrEqual(1);
+        expect(ndcO.z, `${cfg.name} pass=${replayPass} p=${progress} O.z`).toBeLessThan(1);
+      }
+    }
   });
 });
 
@@ -3647,8 +3994,101 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
       const exp2 = renderer.explosions3D[0];
       const coreMat2 = vi.spyOn(exp2.core.material, 'dispose');
+      const ring0Mat2 = vi.spyOn(exp2.rings[0].material, 'dispose');
+      const fireballMat2 = vi.spyOn(exp2.fireball.material, 'dispose');
+      const shockMat2 = vi.spyOn(exp2.shock.material, 'dispose');
+      const smoke0Mat2 = vi.spyOn(exp2.smoke[0].mesh.material, 'dispose');
       renderer.clearEffects3D();
       expect(coreMat2).toHaveBeenCalled();
+      expect(ring0Mat2).toHaveBeenCalled();
+      expect(fireballMat2).toHaveBeenCalled();
+      expect(shockMat2).toHaveBeenCalled();
+      expect(smoke0Mat2).toHaveBeenCalled();
+      expect(texSpy).not.toHaveBeenCalled();
+      texSpy.mockRestore();
+    });
+
+    it('uses ShaderMaterial on plasma spheres, TorusGeometry rings, shock shell, and smoke clouds', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      const exp = renderer.explosions3D[0];
+
+      expect(exp.core.material.isShaderMaterial).toBe(true);
+      expect(exp.fireball.material.isShaderMaterial).toBe(true);
+      expect(exp.climaxCore.material.isShaderMaterial).toBe(true);
+      expect(exp.shock.material.isShaderMaterial).toBe(true);
+      expect(exp.puffs.length).toBeGreaterThan(0);
+      for (const puff of exp.puffs) {
+        expect(puff.mesh.material.isShaderMaterial).toBe(true);
+      }
+      expect(exp.secondaries.length).toBe(9);
+      for (const sec of exp.secondaries) {
+        expect(sec.mesh.material.isShaderMaterial).toBe(true);
+      }
+      expect(exp.rings.length).toBe(4);
+      for (const ring of exp.rings) {
+        expect(ring.material.isShaderMaterial).toBe(true);
+        expect(ring.geometry.type).toBe('TorusGeometry');
+      }
+      expect(exp.smoke.length).toBe(6);
+      for (const s of exp.smoke) {
+        expect(s.mesh.material.isShaderMaterial).toBe(true);
+      }
+    });
+
+    it('advances uTime and uProgress uniforms on rings, fireball, shock, and smoke across climax', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      const exp = renderer.explosions3D[0];
+
+      expect(exp.rings[0].material.uniforms.uTime.value).toBe(0);
+      expect(exp.rings[0].material.uniforms.uProgress.value).toBe(0);
+      expect(exp.fireball.material.uniforms.uTime.value).toBe(0);
+      expect(exp.fireball.material.uniforms.uProgress.value).toBe(0);
+      expect(exp.shock.material.uniforms.uTime.value).toBe(0);
+      expect(exp.shock.material.uniforms.uProgress.value).toBe(0);
+      expect(exp.smoke[0].mesh.material.uniforms.uTime.value).toBe(0);
+      expect(exp.smoke[0].mesh.material.uniforms.uProgress.value).toBe(0);
+
+      // Before climax (t = 1.0s): initial rings & fireball advance; climax shock & smoke wait
+      stepExplosions(renderer, 1.0);
+      expect(exp.rings[0].material.uniforms.uTime.value).toBeCloseTo(1.0, 5);
+      expect(exp.rings[0].material.uniforms.uProgress.value).toBeCloseTo(1.0 / 3.5, 4);
+      expect(exp.fireball.material.uniforms.uTime.value).toBeCloseTo(1.0, 5);
+      expect(exp.fireball.material.uniforms.uProgress.value).toBeCloseTo(1.0 / 4.6, 4);
+      expect(exp.rings[2].material.uniforms.uProgress.value).toBe(0);
+      expect(exp.shock.material.uniforms.uProgress.value).toBe(0);
+      expect(exp.smoke[0].mesh.material.uniforms.uProgress.value).toBe(0);
+
+      // Past climax (t = 2.0s): climax rings, shock shell, and smoke advance uTime & uProgress
+      stepExplosions(renderer, 1.0);
+      expect(exp.climaxFired).toBe(true);
+      expect(exp.rings[2].material.uniforms.uTime.value).toBeGreaterThan(0);
+      expect(exp.rings[2].material.uniforms.uProgress.value).toBeCloseTo(0.4 / 2.4, 4);
+      expect(exp.shock.material.uniforms.uTime.value).toBeGreaterThan(0);
+      expect(exp.shock.material.uniforms.uProgress.value).toBeCloseTo(0.4 / 1.6, 4);
+      expect(exp.smoke[0].mesh.material.uniforms.uTime.value).toBeGreaterThan(0);
+      expect(exp.smoke[0].mesh.material.uniforms.uProgress.value).toBeGreaterThan(0);
+      expect(exp.smoke[0].mesh.material.opacity).toBeGreaterThan(0);
+    });
+
+    it('disposes ring, fireball, shock, and smoke ShaderMaterials on expiry', () => {
+      const renderer = new SpaceRenderer(createMockCanvas());
+      const debrisMap = getDebrisSkinBitmaps().map;
+      const texSpy = vi.spyOn(debrisMap, 'dispose');
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      const exp = renderer.explosions3D[0];
+      const ring0MatSpy = vi.spyOn(exp.rings[0].material, 'dispose');
+      const fireballMatSpy = vi.spyOn(exp.fireball.material, 'dispose');
+      const shockMatSpy = vi.spyOn(exp.shock.material, 'dispose');
+      const smoke0MatSpy = vi.spyOn(exp.smoke[0].mesh.material, 'dispose');
+
+      stepExplosions(renderer, 7.2);
+      expect(renderer.explosions3D.length).toBe(0);
+      expect(ring0MatSpy).toHaveBeenCalled();
+      expect(fireballMatSpy).toHaveBeenCalled();
+      expect(shockMatSpy).toHaveBeenCalled();
+      expect(smoke0MatSpy).toHaveBeenCalled();
       expect(texSpy).not.toHaveBeenCalled();
       texSpy.mockRestore();
     });

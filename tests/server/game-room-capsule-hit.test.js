@@ -15,6 +15,9 @@ function makeRoom() {
   alpha.body.omega = 0;
   omega.body.pos = { x: 3000, y: 3000, z: 0 };
   omega.body.vel = { x: 0, y: 0, z: 0 };
+  for (const q of ['fore', 'aft', 'port', 'starboard']) {
+    alpha.shields.hp[q] = alpha.shields.getQuadrantCapHp(q);
+  }
   return { room, alpha, omega };
 }
 

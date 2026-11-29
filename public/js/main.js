@@ -11,9 +11,11 @@ import { WeaponsController } from './controls-weapons.js';
 import { EngineerController } from './controls-engineer.js';
 import { SpaceRenderer } from './renderer.js';
 import { initPwa } from './pwa.js';
+import { DrydockLcarsController } from './drydock-lcars.js';
 import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
 import { SnapshotDeltaDecoder } from './snapshot-delta.js';
 import { SnapshotInterpolator } from './snapshot-interpolator.js';
+import { evaluateRailgunThreat } from './threat-warning.js';
 import {
   QualityController, detectTabletDevice, getDefaultQualityStorage, loadQualityPrefs, saveQualityPrefs,
   parseQualityUrlOverride, frameCapMinIntervalMs, shouldRenderFrame, FrameCapGate,
@@ -173,6 +175,104 @@ export class SoundSynth {
 
       osc.start(now);
       osc.stop(now + 0.24);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Urgent descending fault chirp when a ship subsystem suffers thermal failure.
+   */
+  playSystemFailedAlert() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(780, now);
+      osc.frequency.setValueAtTime(520, now + 0.09);
+      osc.frequency.setValueAtTime(360, now + 0.18);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2200, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.015);
+      gain.gain.setValueAtTime(0.1, now + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.dest(ctx));
+
+      osc.start(now);
+      osc.stop(now + 0.36);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Helm RWR warning beep when an enemy railgun or Wave Motion Gun is charging
+   * in range. Pitch and harmonic bite rise with chargeProgress, while repetition
+   * frequency rises as own ship enters the enemy's sights.
+   */
+  playEnemyRailgunWarningBeep(threat) {
+    const ctx = this.initContext();
+    if (!ctx || this.muted || !threat?.active) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const dur = Math.max(0.03, Number(threat.beepDurationSec) || 0.055);
+      const baseHz = Math.max(200, Number(threat.toneHz) || 640);
+      const targetGain = Math.max(0.02, Number(threat.gain) || 0.08);
+      const charge = Math.max(0, Math.min(1, Number(threat.chargeProgress) || 0));
+      const harmMix = Math.max(0, Math.min(1, Number(threat.harmonicMix) || 0));
+
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(baseHz, now);
+      if (threat.armed && typeof osc.frequency.linearRampToValueAtTime === 'function') {
+        osc.frequency.linearRampToValueAtTime(baseHz * 1.04, now + dur);
+      }
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(targetGain, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+
+      let inputNode = gain;
+      if (typeof ctx.createBiquadFilter === 'function') {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(900 + 3600 * charge, now);
+        filter.connect(gain);
+        inputNode = filter;
+      }
+
+      osc.connect(inputNode);
+      gain.connect(this.dest(ctx));
+
+      if (harmMix > 0.02) {
+        const harmOsc = ctx.createOscillator();
+        harmOsc.type = threat.armed ? 'sawtooth' : 'square';
+        harmOsc.frequency.setValueAtTime(baseHz * (threat.armed ? 1.505 : 2.0), now);
+        const harmGain = ctx.createGain();
+        harmGain.gain.setValueAtTime(Math.max(0.0001, targetGain * 0.42 * harmMix), now);
+        harmOsc.connect(harmGain);
+        harmGain.connect(inputNode);
+        harmOsc.start(now);
+        harmOsc.stop(now + dur + 0.015);
+      }
+
+      osc.start(now);
+      osc.stop(now + dur + 0.015);
       return true;
     } catch (e) {
       return false;
@@ -805,6 +905,58 @@ export class SoundSynth {
 
       osc.start(now);
       osc.stop(now + 0.05);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Star Trek LCARS console dual-tone chirp for drawer open/close and pill selection.
+   */
+  playLcarsChirp(variant = 'select') {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime || 0;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+
+      let f1 = 1480;
+      let f2 = 1760;
+      let dur = 0.05;
+      let peakGain = 0.07;
+
+      if (variant === 'open') {
+        f1 = 1040;
+        f2 = 1380;
+        dur = 0.055;
+        peakGain = 0.065;
+      } else if (variant === 'close') {
+        f1 = 1220;
+        f2 = 880;
+        dur = 0.048;
+        peakGain = 0.06;
+      }
+
+      osc.frequency.setValueAtTime(f1, now);
+      osc.frequency.setValueAtTime(f2, now + dur * 0.45);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      if (typeof gain.gain.linearRampToValueAtTime === 'function') {
+        gain.gain.linearRampToValueAtTime(peakGain, now + 0.006);
+      } else {
+        gain.gain.setValueAtTime(peakGain, now + 0.006);
+      }
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(gain);
+      gain.connect(this.dest(ctx));
+
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
       return true;
     } catch (e) {
       return false;
@@ -2912,11 +3064,16 @@ export class BroadsideClient {
     this.running = false;
     this._listeners = [];
     this.pwa = null;
+    this.drydockLcars = null;
 
     // Replay tracking & camera state
     this._wasReplayActive = false;
+    this._lastReplayPass = 0;
+    this._lastLoopReplayPass = 0;
     this._lastReplayFrameIndex = -1;
+    this._lastReplayFrameKey = null;
     this._lastReplayAudioFrameIndex = -1;
+    this._lastReplayAudioKey = null;
     this.replayCamera = { x: 0, y: 0, z: 0, zoom: 0.25 };
     this._replayCamInitialized = false;
 
@@ -3242,6 +3399,12 @@ export class BroadsideClient {
         if (tabBtn && !buttons.includes(tabBtn)) {
           buttons.push(tabBtn);
         }
+        const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
+        for (const pill of lcarsPills) {
+          if (pill && pill.dataset?.lcarsStation === station && !buttons.includes(pill)) {
+            buttons.push(pill);
+          }
+        }
       }
     }
     if (options.sourceBtn && !buttons.includes(options.sourceBtn)) {
@@ -3281,6 +3444,12 @@ export class BroadsideClient {
     if (typeof document !== 'undefined') {
       const slotOrTabs = document.querySelectorAll?.('.btn-station-slot, .station-tab-btn') || [];
       for (const btn of slotOrTabs) {
+        if (btn?.classList?.contains?.('btn-pending') || btn?.classList?.contains?.('is-pending')) {
+          this.clearButtonPending(btn);
+        }
+      }
+      const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
+      for (const btn of lcarsPills) {
         if (btn?.classList?.contains?.('btn-pending') || btn?.classList?.contains?.('is-pending')) {
           this.clearButtonPending(btn);
         }
@@ -3634,12 +3803,14 @@ export class BroadsideClient {
       lobbyOverlay.classList.add('active');
       lobbyOverlay.style.display = 'flex';
     }
+    document.body?.classList?.add?.('drydock-open');
     if (btnOpenLobby) {
       btnOpenLobby.classList.add('active');
     }
     if (this.currentSnapshot) {
       this.updateLobbyUI(this.currentSnapshot);
     }
+    this.drydockLcars?.syncAll?.();
     this.syncStationControllers();
   }
 
@@ -3649,12 +3820,14 @@ export class BroadsideClient {
   closeLobby(options = {}) {
     if (typeof document === 'undefined') return;
     if (!options?.force && this.isConfirmedUnseated()) return;
+    this.drydockLcars?.closeAll?.({ silent: true });
     const lobbyOverlay = document.getElementById('lobby-overlay');
     const btnOpenLobby = document.getElementById('btn-open-lobby');
     if (lobbyOverlay) {
       lobbyOverlay.classList.remove('active');
       lobbyOverlay.style.display = 'none';
     }
+    document.body?.classList?.remove?.('drydock-open');
     if (btnOpenLobby) {
       btnOpenLobby.classList.remove('active');
     }
@@ -3780,9 +3953,13 @@ export class BroadsideClient {
       return snapshot;
     }
     const rf = snapshot.replayFrame;
-    const isNewFrame = rf.frameIndex !== this._lastReplayFrameIndex;
+    const replayPass = Math.max(1, Math.round(Number(snapshot.replayPass) || 1));
+    const frameIdx = rf.frameIndex !== undefined ? rf.frameIndex : rf.tick;
+    const frameKey = `${replayPass}:${frameIdx}`;
+    const isNewFrame = frameIdx !== this._lastReplayFrameIndex || frameKey !== this._lastReplayFrameKey;
     if (isNewFrame) {
-      this._lastReplayFrameIndex = rf.frameIndex;
+      this._lastReplayFrameIndex = frameIdx;
+      this._lastReplayFrameKey = frameKey;
     }
 
     const sector = applyReplayFrameToSector(snapshot.sector, rf, { stickyDestroyed: false });
@@ -3878,16 +4055,32 @@ export class BroadsideClient {
    */
   updateReplayBanner(snapshot) {
     const isReplay = Boolean(snapshot?.replayActive);
+    const replayPass = isReplay ? Math.max(1, Math.round(Number(snapshot?.replayPass) || 1)) : 0;
+    const passChanged = isReplay && this._wasReplayActive && replayPass !== this._lastReplayPass;
 
-    if (isReplay && !this._wasReplayActive) {
-      if (typeof this.closeLobby === 'function') {
+    if ((isReplay && !this._wasReplayActive) || passChanged) {
+      if (isReplay && !this._wasReplayActive && typeof this.closeLobby === 'function') {
         this.closeLobby({ force: true });
       }
       this._lastReplayFrameIndex = -1;
+      this._lastReplayFrameKey = null;
       this._lastReplayAudioFrameIndex = -1;
+      this._lastReplayAudioKey = null;
+      this._replayCamInitialized = false;
+      if (Array.isArray(this._carryRenderEvents)) {
+        this._carryRenderEvents = [];
+      }
+      this.replayInterpolator?.reset?.();
+      this._lastReplayInterpFrame = undefined;
+    } else if (!isReplay && this._wasReplayActive) {
+      this._lastReplayFrameIndex = -1;
+      this._lastReplayFrameKey = null;
+      this._lastReplayAudioFrameIndex = -1;
+      this._lastReplayAudioKey = null;
       this._replayCamInitialized = false;
     }
     this._wasReplayActive = isReplay;
+    this._lastReplayPass = replayPass;
 
     if (typeof document !== 'undefined') {
       document.body?.classList?.toggle('replay-mode', isReplay);
@@ -3899,6 +4092,14 @@ export class BroadsideClient {
         } else {
           banner.classList.add('hidden');
         }
+      }
+
+      const label = banner?.querySelector?.('.replay-banner-label') || document.querySelector?.('.replay-banner-label');
+      if (label) {
+        const totalPasses = Math.round(Number(snapshot?.replayTotalPasses) || 0);
+        label.textContent = (isReplay && replayPass >= 1 && totalPasses > 1)
+          ? `INSTANT REPLAY — CAMERA ${replayPass}/${totalPasses}`
+          : 'INSTANT REPLAY — FINAL IMPACT';
       }
 
       const fill = document.getElementById('replay-progress-fill');
@@ -4029,6 +4230,28 @@ export class BroadsideClient {
         if (modEngineer && document.activeElement !== modEngineer && teamConfig.modules?.engineer) {
           modEngineer.value = teamConfig.modules.engineer;
         }
+      }
+      this.drydockLcars?.syncAll?.();
+    }
+
+    // 4. Sync integrated LCARS top-bar ship badge and active station pills
+    const lcarsShipBadge = document.getElementById('lcars-ship-badge');
+    if (lcarsShipBadge) {
+      const teamKey = this.team === 'omega' ? 'omega' : 'alpha';
+      const teamLabel = teamKey === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      const hullName = (
+        snapshot.drydock?.[teamKey]?.hullClass ||
+        snapshot.ships?.[teamKey]?.hullClass ||
+        'frigate'
+      ).toUpperCase();
+      lcarsShipBadge.textContent = `${teamLabel} (${hullName})`;
+      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${teamKey}`;
+    }
+
+    const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
+    for (const pill of lcarsPills) {
+      if (pill?.classList) {
+        pill.classList.toggle('active', pill.dataset?.lcarsStation === this.station);
       }
     }
   }
@@ -4255,6 +4478,50 @@ export class BroadsideClient {
       this._ionKlaxonBeatAt = -Infinity;
       this.sound.stopIonScrambleKlaxon?.(true);
     }
+  }
+
+  /**
+   * Evaluates enemy railgun / Wave Motion Gun charge & aim threat for the Helm
+   * station and triggers an immediate warning beep when active.
+   */
+  updateHelmThreatWarning(myShip, enemyShip, snapshot, nowMs) {
+    const activeSeat = this.station === 'helm' &&
+      !this.isConfirmedUnseated?.(snapshot) &&
+      !this._isLobbyOpen?.() &&
+      !this._isBattleEndedOrReplay?.(snapshot);
+    if (!activeSeat) {
+      this._activeRailgunThreat = null;
+      this._lastThreatBeepAt = -Infinity;
+      return;
+    }
+
+    const threat = evaluateRailgunThreat(myShip, enemyShip, snapshot);
+    if (!threat?.active) {
+      this._activeRailgunThreat = null;
+      this._lastThreatBeepAt = -Infinity;
+      return;
+    }
+
+    this._activeRailgunThreat = threat;
+    this.driveHelmThreatBeep(nowMs);
+  }
+
+  /**
+   * Fires the periodic Helm enemy-railgun warning tone according to the current
+   * threat repetition interval.
+   */
+  driveHelmThreatBeep(nowMs) {
+    const threat = this._activeRailgunThreat;
+    if (!threat?.active || this.station !== 'helm') return false;
+    const now = Number.isFinite(nowMs)
+      ? nowMs
+      : ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
+    const last = this._lastThreatBeepAt ?? -Infinity;
+    const intervalMs = Math.max(50, Number(threat.beepIntervalMs) || 500);
+    if (now - last < intervalMs) return false;
+
+    this._lastThreatBeepAt = now;
+    return Boolean(this.sound?.playEnemyRailgunWarningBeep?.(threat));
   }
 
   /**
@@ -4601,6 +4868,17 @@ export class BroadsideClient {
     };
     if (this.playIonOrDerelictEventSound(ev)) return;
 
+    if (ev.type === 'system_failed') {
+      if (ev.shipId === this.team) {
+        if (typeof this.sound.playSystemFailedAlert === 'function') {
+          this.sound.playSystemFailedAlert();
+        } else {
+          this.sound.playRcsFaultAlert?.();
+        }
+      }
+      return;
+    }
+
     // Wave Motion Gun: full volume for every crew of both ships, live and in replay.
     if (ev.mainGun === true && (ev.type === 'railgun_fired' || ev.type === 'railgun_hit')) {
       if (ev.type === 'railgun_fired') {
@@ -4746,8 +5024,16 @@ export class BroadsideClient {
     // 2. Process one-shot audio events (own ship at full volume, enemy ship fainter)
     if (snapshot.replayActive && snapshot.replayFrame) {
       const rf = snapshot.replayFrame;
-      if (rf.frameIndex !== this._lastReplayAudioFrameIndex) {
-        this._lastReplayAudioFrameIndex = rf.frameIndex;
+      const replayPass = Math.max(1, Math.round(Number(snapshot.replayPass) || 1));
+      const frameIdx = rf.frameIndex !== undefined ? rf.frameIndex : rf.tick;
+      if (typeof rf?.frameIndex === 'number' && typeof this._lastReplayAudioFrameIndex === 'number' && rf.frameIndex < this._lastReplayAudioFrameIndex) {
+        this._lastReplayAudioFrameIndex = -1;
+        this._lastReplayAudioKey = null;
+      }
+      const audioKey = `${replayPass}:${frameIdx}`;
+      if (frameIdx !== this._lastReplayAudioFrameIndex && audioKey !== this._lastReplayAudioKey) {
+        this._lastReplayAudioFrameIndex = frameIdx;
+        this._lastReplayAudioKey = audioKey;
         if (Array.isArray(rf.events)) {
           for (const ev of rf.events) this.playWeaponEventSound(ev);
         }
@@ -4771,8 +5057,9 @@ export class BroadsideClient {
       if (!live) {
         this.sound.stopRailgunCharge?.();
       }
-      // Dreadnought: the main gun charge has its own whine; suppress the generic railgun charge hum.
-      const isMainGunShip = Boolean(myShip && (myShip.hullClass === 'dreadnought' || myShip.weapons?.mainGun?.fixed));
+      // Dreadnought: the Wave Motion Gun charge has its own whine; suppress the generic railgun charge hum.
+      // Corvette fixed bow railgun uses the standard railgun charge hum (waveMotion is false).
+      const isMainGunShip = Boolean(myShip && (myShip.hullClass === 'dreadnought' || myShip.weapons?.mainGun?.waveMotion === true));
       this.sound.mainGunShip = isMainGunShip;
       // Stays on through full charge (the ready tone) until the gun fires or charging is cancelled.
       const mainGunCharged = (myShip?.weapons?.chargeProgress ?? 0) >= 1.0;
@@ -4844,6 +5131,12 @@ export class BroadsideClient {
     this.updateResupplyUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateIonSurgeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateIonAudio(myShip, snapshot);
+    this.updateHelmThreatWarning(
+      myShip,
+      snapshot?.ships?.[this.team === 'alpha' ? 'omega' : 'alpha'],
+      snapshot,
+      this.lastSnapshotTime,
+    );
     this.updateBattleOutcomeOverlay(snapshot);
     this.updateReactorMeltdownUI(snapshot);
     this.reconcileServerSeat(snapshot);
@@ -4862,6 +5155,13 @@ export class BroadsideClient {
       const teamLabel = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
       nameEl.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
       nameEl.className = `badge-value text-team-${this.team}`;
+    }
+
+    const lcarsShipBadge = document.getElementById('lcars-ship-badge');
+    if (lcarsShipBadge) {
+      const teamLabel = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      lcarsShipBadge.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
+      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${this.team}`;
     }
 
     // Hull integrity bar
@@ -4955,6 +5255,9 @@ export class BroadsideClient {
 
   bindUI() {
     this.bindQualityControls();
+    if (typeof document !== 'undefined') {
+      document.body?.classList?.toggle?.('drydock-open', this._isLobbyOpen());
+    }
     // 1. Station switching buttons
     const stations = ['helm', 'weapons', 'engineer'];
     for (const st of stations) {
@@ -4971,6 +5274,23 @@ export class BroadsideClient {
           }
         });
       }
+    }
+
+    const lcarsStationPills = document.querySelectorAll?.('.lcars-station-pill') || [];
+    for (const pill of lcarsStationPills) {
+      pill.addEventListener('click', (e) => {
+        e.preventDefault?.();
+        this.sound?.playLcarsChirp?.('select');
+        const st = pill.dataset?.lcarsStation;
+        if (!st) return;
+        if (this.playerId) {
+          this.requestStation(this.team, st, { sourceBtn: pill, includeTab: true });
+          pill.blur?.();
+        } else {
+          this.switchStation(st, true);
+          this.closeLobby();
+        }
+      });
     }
 
     // 2. Lobby modal overlay toggle
@@ -5057,10 +5377,22 @@ export class BroadsideClient {
     this.bindDrydockSelects('alpha');
     this.bindDrydockSelects('omega');
 
+    // Enhance Drydock controls into Star Trek LCARS pill drawers (headless-safe)
+    if (!this.drydockLcars || !this.drydockLcars._initialized) {
+      this.drydockLcars?.destroy?.();
+      this.drydockLcars = new DrydockLcarsController({
+        onSound: (kind) => this.sound?.playLcarsChirp?.(kind),
+      });
+      this.drydockLcars.init();
+    } else {
+      this.drydockLcars.syncAll();
+    }
+
     // 5. Match Launch / Restart / AI Bot controls
     const toggleBots = document.getElementById('toggle-ai-bots');
     if (toggleBots) {
       toggleBots.addEventListener('change', () => {
+        this.sound?.playLcarsChirp?.('select');
         this.send({
           type: 'toggle_bots',
           enabled: toggleBots.checked,
@@ -5134,6 +5466,10 @@ export class BroadsideClient {
     if (!['helm', 'weapons', 'engineer'].includes(newStation)) return;
     this.station = newStation;
     if (newStation !== 'engineer') this.sound?.stopIonScrambleKlaxon?.(true);
+    if (newStation !== 'helm') {
+      this._activeRailgunThreat = null;
+      this._lastThreatBeepAt = -Infinity;
+    }
 
     // Update switcher tabs and console visibility if DOM is present
     if (typeof document !== 'undefined') {
@@ -5159,6 +5495,13 @@ export class BroadsideClient {
           else consoleEl.classList.remove('active');
         }
       });
+
+      const lcarsStationPills = document.querySelectorAll?.('.lcars-station-pill') || [];
+      for (const pill of lcarsStationPills) {
+        if (pill?.classList) {
+          pill.classList.toggle('active', pill.dataset?.lcarsStation === newStation);
+        }
+      }
     }
 
     if (newStation !== 'weapons') {
@@ -5231,6 +5574,7 @@ export class BroadsideClient {
       const capActive = (this._frameMinIntervalMs || 0) > 0 && capFps > 0;
       if (capActive ? !gate.shouldRender(now, lastRenderTime, capFps) : !shouldRenderFrame(now, lastRenderTime, this._frameMinIntervalMs || 0)) {
         this.updateReactorMeltdownPulse(now);
+        this.driveHelmThreatBeep(now);
         requestAnimationFrame(loop);
         return;
       }
@@ -5247,18 +5591,29 @@ export class BroadsideClient {
             this.renderer?.resize();
           }
           this._wasReplayActive = true;
+          const replayPass = Math.max(1, Math.round(Number(this.currentSnapshot.replayPass) || 1));
           if (!this._interpReplayMode) {
             this._interpReplayMode = true;
             this._qualityReplayStartAt = now;
+            this._lastLoopReplayPass = replayPass;
             this.interpolator.reset();
             this.replayInterpolator.reset();
             this._lastReplayInterpFrame = undefined;
+          } else if (replayPass !== this._lastLoopReplayPass) {
+            this._lastLoopReplayPass = replayPass;
+            this._qualityReplayStartAt = now;
+            this.replayInterpolator?.reset?.();
+            this._lastReplayInterpFrame = undefined;
+            this._replayCamInitialized = false;
+            this._lastReplayFrameIndex = -1;
+            this._lastReplayFrameKey = null;
           }
           const builtSnap = this.buildReplayRenderSnapshot(this.currentSnapshot);
           const rfNow = this.currentSnapshot.replayFrame;
           const frameKey = rfNow.frameIndex !== undefined ? rfNow.frameIndex : rfNow.tick;
-          if (frameKey !== this._lastReplayInterpFrame) {
-            this._lastReplayInterpFrame = frameKey;
+          const passFrameKey = `${replayPass}:${frameKey}`;
+          if (passFrameKey !== this._lastReplayInterpFrame) {
+            this._lastReplayInterpFrame = passFrameKey;
             const replayTick = rfNow.frameIndex !== undefined ? rfNow.frameIndex * 2 : rfNow.tick;
             this.replayInterpolator.push(builtSnap, replayTick, now);
           }
@@ -5285,6 +5640,7 @@ export class BroadsideClient {
           this.weapons?.clearTargetingOverlay?.();
         } else {
           this._wasReplayActive = false;
+          this._lastLoopReplayPass = 0;
           if (this._interpReplayMode) {
             this._interpReplayMode = false;
             this.interpolator.reset();
@@ -5308,6 +5664,7 @@ export class BroadsideClient {
             // Advance helm throttle ramping & controls step
             if (this.station === 'helm' && this.helm) {
               this.helm.step(dt);
+              this.driveHelmThreatBeep(now);
             }
 
             // Sync weapons context and update free-look orientation
@@ -5450,6 +5807,7 @@ export class BroadsideClient {
     if (typeof document !== 'undefined') {
       document.body?.classList?.remove('replay-mode');
       document.body?.classList?.remove('engineer-mode');
+      document.body?.classList?.remove('drydock-open');
     }
     if (this.ws) {
       try { this.ws.close(); } catch (e) {}
@@ -5475,6 +5833,8 @@ export class BroadsideClient {
       this.engineer.setActive(false);
       this.engineer.destroy();
     }
+    this._activeRailgunThreat = null;
+    this._lastThreatBeepAt = -Infinity;
     if (this.sound) {
       this.sound.stopAllLoops?.();
       if (typeof this.sound.updateWarpChargeSound === 'function') {
@@ -5487,6 +5847,10 @@ export class BroadsideClient {
     if (this.pwa) {
       this.pwa.destroy();
       this.pwa = null;
+    }
+    if (this.drydockLcars) {
+      this.drydockLcars.destroy();
+      this.drydockLcars = null;
     }
   }
 }

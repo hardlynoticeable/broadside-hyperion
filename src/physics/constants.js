@@ -8,6 +8,11 @@ import {
   DREADNOUGHT_TURRETS,
   DREADNOUGHT_MAIN_GUN,
 } from '../../public/js/dreadnought-spec.js';
+import {
+  CORVETTE_FIXED_RAILGUN,
+  CORVETTE_PDC_MOUNTS,
+  CORVETTE_HAS_LASERS,
+} from '../../public/js/corvette-spec.js';
 
 export const MAX_PITCH_RAD = (80 * Math.PI) / 180;
 export const MAX_GIMBAL_RAD = (20 * Math.PI) / 180;
@@ -19,6 +24,43 @@ export const MAX_SPIN_RATE = Math.PI; // 1 revolution every 2 seconds (~3.14159 
 export const DAMPENING_FIELD_WIDTH = 750; // outer 750m spherical shell inside ARENA_RADIUS (4500m..5250m)
 export const DAMPENING_FIELD_MAX_RATE = 0.10; // up to 10% per second decay at arena edge
 
+export const RCS_THRUSTER_KEYS = Object.freeze([
+  'bowPort',
+  'bowStarboard',
+  'sternPort',
+  'sternStarboard',
+  'dorsalRoll',
+  'ventralRoll',
+  'bowDorsal',
+  'bowVentral',
+  'sternDorsal',
+  'sternVentral',
+]);
+
+export const RCS_TRANSLATION_SCALE = Object.freeze({
+  corvette: 1.15,
+  frigate: 0.80,
+  dreadnought: 0.55,
+});
+
+/**
+ * Returns the translational RCS thrust multiplier for a hull class or spec object.
+ * Guarantees strict Corvette > Frigate > Dreadnought translational agility separation
+ * while keeping rotational torque constants unchanged.
+ */
+export function getRcsTranslationScale(hullClassKey = 'corvette') {
+  if (typeof hullClassKey === 'object' && hullClassKey !== null) {
+    if (Number.isFinite(hullClassKey.rcsTranslationScale)) {
+      return hullClassKey.rcsTranslationScale;
+    }
+    if (typeof hullClassKey.hullClassKey === 'string' && RCS_TRANSLATION_SCALE[hullClassKey.hullClassKey] !== undefined) {
+      return RCS_TRANSLATION_SCALE[hullClassKey.hullClassKey];
+    }
+    return 1.0;
+  }
+  return RCS_TRANSLATION_SCALE[hullClassKey] ?? 1.0;
+}
+
 export const HULL_CLASSES = {
   corvette: {
     mass: 1000,
@@ -29,14 +71,15 @@ export const HULL_CLASSES = {
     pitchInertia: (1 / 12) * 1000 * (40 * 40 + 12 * 12), // 145,333.33 kg*m^2
     armor: 40,
     maxHullHp: 600,
-    rcsThrust: 24000,
-    mainThrust: 120000,
+    rcsThrust: 30000,
+    mainThrust: 150000,
     maxReactorPower: 8.8,
     maxTorpedoes: 6,
     rollMomentOfInertia: (1 / 6) * 1000 * (20 * 20), // 66,666.67 kg*m^2
-    maxManualYawRate: 0.96,
-    maxManualPitchRate: 0.78,
-    maxManualRollRate: 1.32,
+    maxManualYawRate: 1.2,
+    maxManualPitchRate: 0.975,
+    maxManualRollRate: 1.65,
+    maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
   },
   frigate: {
     mass: 1800,
@@ -67,7 +110,7 @@ export const HULL_CLASSES = {
     maxHullHp: 2400,
     rcsThrust: 72000,
     mainThrust: 288000,
-    maxReactorPower: 8.8,
+    maxReactorPower: 12.8,
     maxTorpedoes: 12,
     rollMomentOfInertia: 860000, // explicit override (Yamato roll inertia), read by RigidBody
     maxManualYawRate: 0.18,
@@ -80,8 +123,36 @@ export const HULL_CLASSES = {
     shieldCapsule: DREADNOUGHT_SHIELD_CAPSULE,
     turrets: DREADNOUGHT_TURRETS,
     mainGun: DREADNOUGHT_MAIN_GUN,
+    dualFlak: true,
   },
 };
+
+export const CORVETTE_ARMAMENT = Object.freeze({
+  hasLasers: CORVETTE_HAS_LASERS,
+  mainGun: CORVETTE_FIXED_RAILGUN,
+  pdcMounts: CORVETTE_PDC_MOUNTS,
+});
+
+export const DREADNOUGHT_ARMAMENT = Object.freeze({
+  hasLasers: true,
+  mainGun: DREADNOUGHT_MAIN_GUN,
+  turrets: DREADNOUGHT_TURRETS,
+  dualFlak: true,
+});
+
+const DEFAULT_ARMAMENT = Object.freeze({
+  hasLasers: true,
+  mainGun: null,
+});
+
+/**
+ * Returns the armament profile for a hull class key without mutating HULL_CLASSES.
+ */
+export function getHullArmament(hullClassKey = 'frigate') {
+  if (hullClassKey === 'corvette') return CORVETTE_ARMAMENT;
+  if (hullClassKey === 'dreadnought') return DREADNOUGHT_ARMAMENT;
+  return DEFAULT_ARMAMENT;
+}
 
 export const SHIP_EXPLOSION_SPECS = {
   corvette: { radius: 450, maxDamage: 450, impulse: 120000 },

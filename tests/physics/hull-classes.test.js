@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { HULL_CLASSES } from '../../src/physics/constants.js';
+import { HULL_CLASSES, MAX_GIMBAL_RAD } from '../../src/physics/constants.js';
 
 describe('HULL_CLASSES specs', () => {
-  it('keeps the corvette entry exactly as it was', () => {
+  it('defines the upgraded corvette entry with +25% engine, gimbal, and turning specs', () => {
     expect(HULL_CLASSES.corvette).toEqual({
       mass: 1000,
       length: 40,
@@ -12,14 +12,15 @@ describe('HULL_CLASSES specs', () => {
       pitchInertia: 145333.3333333333,
       armor: 40,
       maxHullHp: 600,
-      rcsThrust: 24000,
-      mainThrust: 120000,
+      rcsThrust: 30000,
+      mainThrust: 150000,
       maxReactorPower: 8.8,
       maxTorpedoes: 6,
       rollMomentOfInertia: 66666.66666666666,
-      maxManualYawRate: 0.96,
-      maxManualPitchRate: 0.78,
-      maxManualRollRate: 1.32,
+      maxManualYawRate: 1.2,
+      maxManualPitchRate: 0.975,
+      maxManualRollRate: 1.65,
+      maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
     });
   });
 
@@ -57,7 +58,7 @@ describe('HULL_CLASSES specs', () => {
     expect(d.maxHullHp).toBe(2400);
     expect(d.rcsThrust).toBe(72000);
     expect(d.mainThrust).toBe(288000);
-    expect(d.maxReactorPower).toBe(8.8);
+    expect(d.maxReactorPower).toBe(12.8);
     expect(d.maxTorpedoes).toBe(12);
     expect(d.maxManualYawRate).toBe(0.18);
     expect(d.maxManualPitchRate).toBe(0.16);
@@ -76,7 +77,7 @@ describe('HULL_CLASSES specs', () => {
     expect(d.mainGun.id).toBe('main_gun');
   });
 
-  it('does not add capsule, turret, or auto-orient override fields to the corvette or frigate', () => {
+  it('does not add capsule, turret, gimbal, or auto-orient override fields to frigate (and keeps dreadnought/corvette separation)', () => {
     for (const key of ['corvette', 'frigate']) {
       const h = HULL_CLASSES[key];
       expect(h.hitShape).toBeUndefined();
@@ -87,5 +88,7 @@ describe('HULL_CLASSES specs', () => {
       expect(h.maxAutoOrientPitchRate).toBeUndefined();
       expect(h.stackGimbalTorque).toBeUndefined();
     }
+    expect(HULL_CLASSES.frigate.maxGimbalRad).toBeUndefined();
+    expect(HULL_CLASSES.dreadnought.maxGimbalRad).toBeUndefined();
   });
 });

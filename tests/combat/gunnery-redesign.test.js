@@ -182,14 +182,14 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
   });
 
   it('computes Red / Yellow / Green range states for ALL 4 weapons including +50% Dreadnought Main Gun range', () => {
-    // 1. Flak (200m max, 150m green; derelict uses surface dist max(0, d - 50))
-    expect(getFlakRangeState(201, 'torpedo')).toMatchObject({ state: 'red', inRange: false, maxRange: 200 });
-    expect(getFlakRangeState(180, 'torpedo')).toMatchObject({ state: 'yellow', inRange: true, maxRange: 200 });
-    expect(getFlakRangeState(150, 'torpedo')).toMatchObject({ state: 'green', inRange: true, maxRange: 200 });
+    // 1. Flak (300m max, 225m green; derelict uses surface dist max(0, d - 50))
+    expect(getFlakRangeState(301, 'torpedo')).toMatchObject({ state: 'red', inRange: false, maxRange: 300 });
+    expect(getFlakRangeState(260, 'torpedo')).toMatchObject({ state: 'yellow', inRange: true, maxRange: 300 });
+    expect(getFlakRangeState(225, 'torpedo')).toMatchObject({ state: 'green', inRange: true, maxRange: 300 });
 
-    expect(getFlakRangeState(260, 'derelict')).toMatchObject({ state: 'red', inRange: false, effectiveDist: 210 });
-    expect(getFlakRangeState(220, 'derelict')).toMatchObject({ state: 'yellow', inRange: true, effectiveDist: 170 });
-    expect(getFlakRangeState(190, 'derelict')).toMatchObject({ state: 'green', inRange: true, effectiveDist: 140 });
+    expect(getFlakRangeState(360, 'derelict')).toMatchObject({ state: 'red', inRange: false, effectiveDist: 310 });
+    expect(getFlakRangeState(320, 'derelict')).toMatchObject({ state: 'yellow', inRange: true, effectiveDist: 270 });
+    expect(getFlakRangeState(275, 'derelict')).toMatchObject({ state: 'green', inRange: true, effectiveDist: 225 });
 
     // 2. Pulse Lasers (1500m max, 1125m green)
     expect(getWeaponRangeState('laser', 1501, 'enemy')).toMatchObject({ state: 'red', inRange: false, maxRange: 1500 });
@@ -382,9 +382,9 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
       railgunOrder: { targetType: 'asteroid', targetId: 'ast_target' },
     });
     expect(a2.weaponsInput.railgunOrderActive).toBe(true);
-    // Step ~5 seconds for slew (90 deg @ 20 deg/s = 4.5s) + charge (1.2s)
+    // Step up to 10 seconds for Turn-0 0.70 power/coolant slew + charge
     let fired = false;
-    for (let i = 0; i < 360; i++) {
+    for (let i = 0; i < 600; i++) {
       room2.step(DT);
       if (room2.projectiles.some((p) => p.type === 'railgun' && p.shooterId === 'alpha')) {
         fired = true;
@@ -411,12 +411,12 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     });
     expect(room.projectiles.length).toBe(0);
 
-    // Enemy torpedo projectile at 230m -> laser/railgun/torpedo disallowed, flak disallowed (>200m)
+    // Enemy torpedo projectile at 330m -> laser/railgun/torpedo disallowed, flak disallowed (>300m)
     const enemyTorp = {
       id: 'torp_in_1',
       type: 'torpedo',
       shooterId: 'omega',
-      pos: { x: 230, y: 0, z: 0 },
+      pos: { x: 330, y: 0, z: 0 },
       vel: { x: -150, y: 0, z: 0 },
       radius: 8,
       lifetime: 10,
@@ -433,14 +433,14 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     alpha.powerMap.weapons_flak = 1.0;
     if (alpha.powerMap.coolantMap) alpha.powerMap.coolantMap.weapons_flak = 1.0;
 
-    // Out-of-range (230m > 200m) flak on torpedo rejected
+    // Out-of-range (330m > 300m) flak on torpedo rejected
     room.handleClientMessage('gunner_a', { action: 'weapons_input', fireFlak: true, targetType: 'torpedo', targetId: 'torp_in_1' });
     expect(alpha.weapons.flakCooldown).toBe(0);
     expect(enemyTorp.destroyed).toBeFalsy();
 
-    // Move torpedo to 180m (Yellow, in range at 100% flak power) -> flak fires and destroys it
+    // Move torpedo to 260m (Yellow 225..300m, in range at 100% flak power) -> flak fires and destroys it
     alpha.powerMap.weapons_flak = 1.0;
-    enemyTorp.pos.x = 180;
+    enemyTorp.pos.x = 260;
     room.handleClientMessage('gunner_a', { action: 'weapons_input', fireFlak: true, targetType: 'torpedo', targetId: 'torp_in_1' });
     expect(alpha.weapons.flakCooldown).toBeGreaterThan(0);
     expect(enemyTorp.destroyed).toBe(true);
@@ -667,7 +667,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
             torpedoHardware: { health: 100 },
             flakHardware: { health: 100 },
             railgunMaxRange: hullClass === 'dreadnought' ? 6750 : 4500,
-            flakBurstRadius: 200,
+            flakBurstRadius: 300,
             magazine: 6,
             maxMagazine: 8,
             flakCooldown: 0,
@@ -727,31 +727,45 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     for (let i = 0; i < 4; i++) wc.updateTargetingOverlay(0.1, snap);
     expect(wc.trackedTargets.get('torpedo:t_in').acquired).toBe(true);
 
-    // Torpedo at 260m (hypot ~= 278.6m) -> RED: tapping does NOT fire and does NOT open the box
-    snap = makeSnap(260, 1800, 'frigate');
+    // Disarm the initial green flak order before testing out-of-range / yellow / cooldown taps
+    wc.cancelWeaponOrder('flak', 't_in');
+    sent.length = 0;
+
+    // Torpedo at 330m (hypot(330, -100) ~= 344.8m > 300m) -> RED: tapping arms flakOrder without fireFlak; tapping again cancels it
+    snap = makeSnap(330, 1800, 'frigate');
     wc.updateTargetingOverlay(0.1, snap);
     let torpNow = wc.trackedTargets.get('torpedo:t_in');
     wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
-    expect(sent).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'weapons_input', flakOrder: { targetId: 't_in' } }]);
     expect(boxesEl.children).toHaveLength(0);
     expect(wc.selectedTargetKey).toBeNull();
+    sent.length = 0;
 
-    // Approach to x=150 (hypot(150, -100) ~= 180.3m) -> YELLOW: tapping fires flak
-    snap = makeSnap(150, 1800, 'frigate');
+    wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
+    expect(sent).toEqual([{ type: 'weapons_input', flakOrder: { targetId: 't_in', cancel: true } }]);
+    sent.length = 0;
+
+    // Approach to x=250 (hypot(250, -100) ~= 269.3m) -> YELLOW (225m..300m): tapping arms and fires flak
+    snap = makeSnap(250, 1800, 'frigate');
     wc.updateTargetingOverlay(0.1, snap);
     torpNow = wc.trackedTargets.get('torpedo:t_in');
     wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
     expect(sent.some((m) => m.fireFlak === true && m.targetId === 't_in')).toBe(true);
     expect(boxesEl.children).toHaveLength(0);
+    wc.cancelWeaponOrder('flak', 't_in');
     sent.length = 0;
 
-    // Flak not ready (cooldown) -> tapping an in-range torpedo does nothing
+    // Flak not ready (cooldown) -> tapping an in-range torpedo arms flakOrder without fireFlak; tapping again cancels it
     snap = makeSnap(100, 1800, 'frigate');
     snap.ships.alpha.weapons.flakCooldown = 0.8;
     wc.updateTargetingOverlay(0.1, snap);
     torpNow = wc.trackedTargets.get('torpedo:t_in');
     wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
-    expect(sent).toHaveLength(0);
+    expect(sent).toEqual([{ type: 'weapons_input', flakOrder: { targetId: 't_in' } }]);
+    sent.length = 0;
+    wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
+    expect(sent).toEqual([{ type: 'weapons_input', flakOrder: { targetId: 't_in', cancel: true } }]);
+    sent.length = 0;
 
     snap = makeSnap(100, 1800, 'frigate');
     wc.updateTargetingOverlay(0.1, snap);
@@ -805,13 +819,13 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(actionsEl.children[1].classList.contains('range-yellow')).toBe(true);
     expect(actionsEl.children[1].disabled).toBe(false);
 
-    // 4. Weapons Depot (derelict) displays all 4 weapons & surface-distance flak colors (260 red, 220 yellow, 190 green)
+    // 4. Weapons Depot (derelict) displays all 4 weapons & surface-distance flak colors (360 red, 320 yellow, 275 green)
     const snapWithDepot = (depotDist) => {
       const s = makeSnap(110, 900, 'frigate');
       s.sector.munitionsDerelict = { id: 'depot_box', pos: { x: depotDist, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       return s;
     };
-    let dSnap = snapWithDepot(260);
+    let dSnap = snapWithDepot(360);
     for (let i = 0; i < 9; i++) wc.updateTargetingOverlay(0.1, dSnap);
     wc.selectTarget('derelict:depot_box');
     // A second pinned box opens; the enemy box stays open
@@ -822,12 +836,12 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(depotActions.children[3].classList.contains('flak-range-red')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(true);
 
-    dSnap = snapWithDepot(220);
+    dSnap = snapWithDepot(320);
     wc.updateTargetingOverlay(0.1, dSnap);
     expect(depotActions.children[3].classList.contains('flak-range-yellow')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(false);
 
-    dSnap = snapWithDepot(190);
+    dSnap = snapWithDepot(275);
     wc.updateTargetingOverlay(0.1, dSnap);
     expect(depotActions.children[3].classList.contains('flak-range-green')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(false);
@@ -965,8 +979,9 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       fireLaser: false,
       railgunOrder: null,
       stopRailgunCharge: true,
+      flakOrder: null,
     });
-    expect(wc._activeOrdersCache).toEqual({ laserTarget: null, railgunTarget: null });
+    expect(wc._activeOrdersCache).toEqual({ laserTarget: null, railgunTarget: null, flakTargets: [] });
 
     // Once server snapshot confirms cleared orders, HUD hides
     myShip.weapons.activeOrders = { laserTarget: null, railgunTarget: null };

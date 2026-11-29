@@ -22,7 +22,7 @@
   }
   </script>
 </head>
-<body class="theme-dark">
+<body class="theme-dark drydock-open">
 
   <!-- REACTOR MELTDOWN FULL-SCREEN PULSING BORDER OVERLAY -->
   <div id="reactor-meltdown-border" class="reactor-meltdown-border hidden" aria-hidden="true"></div>
@@ -198,6 +198,10 @@
           <div class="enemy-vector-head">
             <span id="helm-enemy-status" class="enemy-vector-status">TRACKING</span>
           </div>
+          <div id="helm-railgun-threat" class="helm-railgun-threat hidden" role="status">
+            <span id="helm-railgun-threat-label" class="threat-label">RAILGUN CHARGE</span>
+            <span id="helm-railgun-threat-detail" class="threat-detail">0%</span>
+          </div>
           <div class="enemy-vector-body">
             <div class="enemy-vector-arrow-wrap" aria-hidden="true">
               <div id="helm-enemy-arrow" class="enemy-vector-arrow"></div>
@@ -274,49 +278,90 @@
           </div>
         </div>
 
-        <!-- Helm Controls: SAS, Physical Roll & Auto-Orient Action Bar -->
-        <div class="helm-actions-bar glass-card">
-          <!-- Physical Roll RCS & SAS Buttons -->
-          <button id="btn-toggle-sas" class="btn-tactical sas-btn active" type="button">
-            <span class="btn-sub">STABILITY ASSIST [Z]</span>
-            <span class="btn-main">SAS ACTIVE</span>
-          </button>
-          <button id="btn-roll-port" class="btn-tactical roll-btn" type="button">
-            <span class="btn-sub">VENTRAL RCS [R]</span>
-            <span class="btn-main">ROLL PORT</span>
-          </button>
-          <button id="btn-stop-roll" class="btn-tactical roll-btn" type="button">
-            <span class="btn-sub">ROLL DAMPER [X]</span>
-            <span class="btn-main">STOP ROLL</span>
-          </button>
-          <button id="btn-roll-starboard" class="btn-tactical roll-btn" type="button">
-            <span class="btn-sub">DORSAL RCS [T]</span>
-            <span class="btn-main">ROLL STBD</span>
-          </button>
+        <!-- Helm Controls: LCARS 2.0 Open Holographic Flight & Attitude Deck -->
+        <div class="helm-actions-bar helm-lcars-deck">
+          <!-- Cluster 1: Motion Orientation Split-Circle Pod -->
+          <div class="lcars-orient-pod lcars-orient-motion">
+            <button id="btn-orient-prograde" class="btn-tactical orient-btn lcars-dome-top" data-orient="prograde" type="button" title="Face Velocity Vector [1]">
+              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="5,11 12,5 19,11"/>
+                <polyline points="7,7 12,2 17,7"/>
+              </svg>
+              <span class="btn-main">FACE</span>
+              <span class="btn-sub">[1]</span>
+            </button>
+            <span class="lcars-orient-axis" aria-hidden="true">MOTION</span>
+            <button id="btn-orient-retrograde" class="btn-tactical orient-btn lcars-dome-bottom" data-orient="retrograde" type="button" title="Oppose Velocity Vector [2]">
+              <span class="btn-main">OPP</span>
+              <span class="btn-sub">[2]</span>
+              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="5,3 12,9 19,3"/>
+                <polyline points="7,7 12,12 17,7"/>
+              </svg>
+            </button>
+          </div>
 
-          <!-- Automatic Orientation Flight Computer Buttons -->
-          <button id="btn-orient-prograde" class="btn-tactical orient-btn" data-orient="prograde" type="button">
-            <span class="btn-sub">AUTO-ORIENT [1]</span>
-            <span class="btn-main">FACE MOTION</span>
-          </button>
-          <button id="btn-orient-retrograde" class="btn-tactical orient-btn" data-orient="retrograde" type="button">
-            <span class="btn-sub">AUTO-ORIENT [2]</span>
-            <span class="btn-main">OPP. MOTION</span>
-          </button>
-          <button id="btn-orient-target" class="btn-tactical orient-btn" data-orient="target" type="button">
-            <span class="btn-sub">AUTO-ORIENT [3]</span>
-            <span class="btn-main">FACE ENEMY</span>
-          </button>
-          <button id="btn-orient-anti-target" class="btn-tactical orient-btn" data-orient="anti_target" type="button">
-            <span class="btn-sub">AUTO-ORIENT [4]</span>
-            <span class="btn-main">OPP. ENEMY</span>
-          </button>
-          <button id="btn-turn-and-burn" class="btn-tactical turn-burn-btn" type="button">
-            <span class="btn-sub">FLIP &amp; BRAKE [B]</span>
-            <span class="btn-main">TURN AND BURN</span>
-          </button>
-          <button id="btn-hyperspace" class="btn-tactical btn-hyperspace" type="button" title="Engage Hyperspace Jump [H]">HYPERSPACE [H]</button>
+          <!-- Cluster 2: Curved 3-Part Roll Attitude Ring -->
+          <div class="lcars-roll-cluster">
+            <button id="btn-roll-port" class="btn-tactical roll-btn lcars-roll-wing lcars-roll-port" type="button" title="Roll Port via Ventral RCS [R]">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 14 5 A 6 6 0 1 0 15 13"/>
+                <polyline points="11,3 14,5 12,8"/>
+              </svg>
+              <span class="btn-main">PORT</span>
+              <span class="btn-sub">[R]</span>
+            </button>
+            <button id="btn-stop-roll" class="btn-tactical roll-btn lcars-roll-hub" type="button" title="Stop Roll / Damper [X]">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="10" r="6"/>
+                <line x1="5" y1="10" x2="15" y2="10"/>
+              </svg>
+              <span class="btn-main">STOP</span>
+              <span class="btn-sub">[X]</span>
+            </button>
+            <button id="btn-roll-starboard" class="btn-tactical roll-btn lcars-roll-wing lcars-roll-stbd" type="button" title="Roll Starboard via Dorsal RCS [T]">
+              <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 6 5 A 6 6 0 1 1 5 13"/>
+                <polyline points="9,3 6,5 8,8"/>
+              </svg>
+              <span class="btn-main">STBD</span>
+              <span class="btn-sub">[T]</span>
+            </button>
+          </div>
+
+          <!-- Cluster 3: Tactical Maneuver LCARS Pill Stack -->
+          <div class="lcars-tactical-stack">
+            <button id="btn-turn-and-burn" class="btn-tactical turn-burn-btn lcars-tactical-pill" type="button" title="Flip Retrograde and Brake [B]"><span class="btn-main">TURN AND BURN</span><span class="btn-sub">[B]</span></button>
+            <button id="btn-auto-dodge" class="btn-tactical auto-dodge-btn lcars-tactical-pill" type="button" title="Evasive Auto-Dodge RCS [5]"><span class="btn-main">AUTO-DODGE</span><span class="btn-sub">[5]</span></button>
+            <button id="btn-hyperspace" class="btn-tactical btn-hyperspace" type="button" title="Engage Hyperspace Jump [H]">HYPERSPACE [H]</button>
+          </div>
+
+          <!-- Cluster 4: Enemy Orientation Split-Circle Pod -->
+          <div class="lcars-orient-pod lcars-orient-enemy">
+            <button id="btn-orient-target" class="btn-tactical orient-btn lcars-dome-top" data-orient="target" type="button" title="Face Enemy Vessel [3]">
+              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="7" r="4"/>
+                <polyline points="5,11 12,4 19,11"/>
+              </svg>
+              <span class="btn-main">FACE</span>
+              <span class="btn-sub">[3]</span>
+            </button>
+            <span class="lcars-orient-axis" aria-hidden="true">ENEMY</span>
+            <button id="btn-orient-anti-target" class="btn-tactical orient-btn lcars-dome-bottom" data-orient="anti_target" type="button" title="Oppose Enemy Vessel [4]">
+              <span class="btn-main">OPP</span>
+              <span class="btn-sub">[4]</span>
+              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M 8 5 A 4 4 0 0 1 16 5"/>
+                <polyline points="5,3 12,10 19,3"/>
+              </svg>
+            </button>
+          </div>
         </div>
+
+        <button id="btn-toggle-sas" class="btn-tactical sas-btn lcars-sas-micropill active" type="button" title="Toggle Stability Assist [Z]">
+          <span class="btn-main">SAS ACTIVE</span>
+          <span class="btn-sub">[Z]</span>
+        </button>
 
         <!-- Multi-Touch Dual Virtual Thumbsticks (For Tablets & Mobile) -->
         <div id="stick-left-zone" class="virtual-stick-zone stick-left" aria-label="Thrust and Strafe Joystick">
@@ -324,7 +369,7 @@
             <div class="stick-crosshair"></div>
             <div class="stick-knob"></div>
           </div>
-          <span class="stick-label">TRANSLATION (WASD)</span>
+          <span class="stick-label">TRANSLATION (WS/QE/FC)</span>
         </div>
 
         <div id="stick-right-zone" class="virtual-stick-zone stick-right" aria-label="Steering and Torque Joystick">
@@ -580,173 +625,243 @@
     <button id="btn-station-request-cancel" class="btn btn-secondary hidden" type="button" tabindex="-1">CANCEL</button>
   </div>
 
-  <!-- LOBBY & DRYDOCK MODAL OVERLAY -->
+  <!-- LOBBY & DRYDOCK MODAL OVERLAY (STAR TREK LCARS CONSOLE) -->
   <div id="lobby-overlay" class="modal-overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
-    <div class="modal-window glass-card">
-      <div class="modal-header">
-        <div>
-          <span class="panel-tag">DRYDOCK STATION ACCESS</span>
-          <h2 id="lobby-title" class="modal-title">TACTICAL COMMAND & FLEET OUTFITTING</h2>
+    <div class="modal-window glass-card lcars-window">
+      <div class="modal-header lcars-header">
+        <div class="lcars-elbow-top" aria-hidden="true">
+          <span class="lcars-elbow-code">LCARS 47-810</span>
         </div>
-        <div class="modal-header-actions">
-          <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">INSTALL APP</button>
-          <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Close Lobby">GO TO STATION</button>
+        <div class="lcars-header-bar">
+          <div class="lcars-header-title-wrap">
+            <h2 id="lobby-title" class="modal-title">BROADSIDE HYPERION</h2>
+            <div class="lcars-header-subrow">
+              <span class="panel-tag">DRYDOCK COMMAND</span>
+              <span id="lcars-ship-badge" class="lcars-ship-badge lcars-ship-alpha">UNS HYPERION (FRIGATE)</span>
+            </div>
+          </div>
+          <div class="lcars-header-controls">
+            <nav class="lcars-station-nav" aria-label="Drydock Station Switcher">
+              <button type="button" class="lcars-nav-pill lcars-station-pill active" data-lcars-station="helm">
+                <span class="lcars-nav-code">HLM</span>
+                <span class="lcars-nav-title">HELM</span>
+              </button>
+              <button type="button" class="lcars-nav-pill lcars-station-pill" data-lcars-station="weapons">
+                <span class="lcars-nav-code">GUN</span>
+                <span class="lcars-nav-title">GUNNERY</span>
+              </button>
+              <button type="button" class="lcars-nav-pill lcars-station-pill" data-lcars-station="engineer">
+                <span class="lcars-nav-code">ENG</span>
+                <span class="lcars-nav-title">ENGINEERING</span>
+              </button>
+            </nav>
+            <div class="modal-header-actions">
+              <a id="lcars-link-spectate" href="/spectate" target="_blank" rel="noopener" class="lcars-nav-pill lcars-pill-spectate">SPECTATE</a>
+              <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">INSTALL APP</button>
+              <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Close Lobby">GO TO STATION</button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Player Callsign Identification -->
-      <div class="callsign-bar">
-        <label for="player-name-input" class="callsign-label">PLAYER CALLSIGN:</label>
-        <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander">
-        <div id="graphics-settings" class="graphics-settings">
-          <label for="quality-graphics-select" class="callsign-label">GRAPHICS:</label>
-          <select id="quality-graphics-select" class="select-box"><option value="auto" selected>AUTO</option><option value="high">HIGH</option><option value="medium">MEDIUM</option><option value="low">LOW</option><option value="minimal">MINIMAL</option></select>
-          <label for="quality-fps-select" class="callsign-label">FRAME RATE:</label>
-          <select id="quality-fps-select" class="select-box"><option value="auto" selected>AUTO</option><option value="unlimited">UNLIMITED</option><option value="30">30 FPS</option></select>
-          <label for="quality-pips-select" class="callsign-label">HELM PIPS:</label>
-          <select id="quality-pips-select" class="select-box"><option value="auto" selected>AUTO</option><option value="on">ON</option><option value="off">OFF</option></select>
-          <span id="quality-active-readout" class="graphics-active-readout">ACTIVE: HIGH</span>
-        </div>
-      </div>
-
-      <div id="ios-install-hint" class="ios-install-hint hidden" role="note">
-        <span class="ios-hint-text">INSTALL APP ON IPAD / IPHONE: TAP SAFARI SHARE, THEN ADD TO HOME SCREEN</span>
-        <button id="btn-dismiss-ios-hint" class="btn-dismiss-hint" type="button">DISMISS</button>
-      </div>
-
-      <!-- Dual Team Stations & Drydock Cards -->
-      <div class="teams-container">
-        <!-- TEAM ALPHA CARD -->
-        <div class="team-card alpha-team-card">
-          <div class="team-card-header">
-            <h3 class="team-title text-team-alpha">UNS HYPERION (ALPHA)</h3>
-            <span class="team-badge badge-alpha">TERRAN SECTOR COMMAND</span>
-          </div>
-
-          <!-- Station Assignment Buttons -->
-          <div class="station-slots">
-            <button class="btn-station-slot" data-team="alpha" data-station="helm" type="button">
-              <span class="slot-role">HELM</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
-            <button class="btn-station-slot" data-team="alpha" data-station="weapons" type="button">
-              <span class="slot-role">GUNNERY</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
-            <button class="btn-station-slot" data-team="alpha" data-station="engineer" type="button">
-              <span class="slot-role">ENGINEERING</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
-          </div>
-
-          <!-- Team Alpha Drydock Customizer -->
-          <div class="drydock-options">
-            <div class="drydock-row">
-              <label for="alpha-hull-select">HULL CLASS:</label>
-              <select id="alpha-hull-select" class="select-box">
-                <option value="corvette">CORVETTE (FAST / 600 HP)</option>
-                <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
-                <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
-              </select>
-            </div>
-            <div class="drydock-row">
-              <label for="alpha-mod-helm">HELM MODULE:</label>
-              <select id="alpha-mod-helm" class="select-box">
-                <option value="overdrive_rcs" selected>OVERDRIVE RCS (+35% THRUST)</option>
-                <option value="reinforced_prow">REINFORCED PROW (+150% RAM DAMAGE)</option>
-                <option value="reaction_wheel">REACTION WHEEL (INTERNAL TORQUE)</option>
-              </select>
-            </div>
-            <div class="drydock-row">
-              <label for="alpha-mod-weapons">GUNNERY MODULE:</label>
-              <select id="alpha-mod-weapons" class="select-box">
-                <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
-                <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
-                <option value="swarm_missiles">SWARM MISSILES (16 MISSILES)</option>
-              </select>
-            </div>
-            <div class="drydock-row">
-              <label for="alpha-mod-engineer">ENGINEERING MODULE:</label>
-              <select id="alpha-mod-engineer" class="select-box">
-                <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
-                <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
-                <option value="capacitor_batteries">CAPACITOR BATTERIES (+2.0 POOL SURGE)</option>
-              </select>
-            </div>
-          </div>
+      <div class="lcars-workspace">
+        <div class="lcars-spine" aria-hidden="true">
+          <div class="lcars-spine-block lcars-tone-apricot"><span class="lcars-spine-code">01-CMD</span></div>
+          <div class="lcars-spine-block lcars-tone-lilac"><span class="lcars-spine-code">02-SYS</span></div>
+          <div class="lcars-spine-block lcars-tone-sky"><span class="lcars-spine-code">03-ALP</span></div>
+          <div class="lcars-spine-block lcars-tone-coral"><span class="lcars-spine-code">04-OMG</span></div>
+          <div class="lcars-spine-block lcars-spine-flex lcars-tone-butterscotch"><span class="lcars-spine-code">05-DOC</span></div>
         </div>
 
-        <!-- TEAM OMEGA CARD -->
-        <div class="team-card omega-team-card">
-          <div class="team-card-header">
-            <h3 class="team-title text-team-omega">KRS VANGUARD (OMEGA)</h3>
-            <span class="team-badge badge-omega">KORATH COMBAT FLOTILLA</span>
+        <div class="lcars-main-content">
+          <!-- Player Callsign Identification & Sliding Display Drawer -->
+          <div class="callsign-bar">
+            <div class="lcars-callsign-group">
+              <label for="player-name-input" class="callsign-label">PLAYER CALLSIGN:</label>
+              <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander">
+            </div>
+            <div id="graphics-settings" class="graphics-settings lcars-graphics-drawer" data-open="false">
+              <button id="btn-toggle-graphics-drawer" class="lcars-graphics-trigger" type="button" aria-expanded="false" aria-controls="lcars-graphics-tray">
+                <span class="lcars-pill-code">SYS</span>
+                <span class="lcars-pill-label">DISPLAY</span>
+                <span id="quality-active-readout" class="graphics-active-readout">ACTIVE: HIGH</span>
+                <span class="lcars-pill-endcap" aria-hidden="true"><span class="lcars-chevron"></span></span>
+              </button>
+              <div id="lcars-graphics-tray" class="lcars-drawer-tray lcars-graphics-tray" aria-hidden="true">
+                <div class="lcars-drawer-clip">
+                  <div class="lcars-drawer-tray-inner lcars-graphics-tray-inner">
+                    <div class="lcars-graphics-row" data-lcars-tone="lilac">
+                      <label for="quality-graphics-select" class="callsign-label">GRAPHICS:</label>
+                      <select id="quality-graphics-select" class="select-box"><option value="auto" selected>AUTO</option><option value="high">HIGH</option><option value="medium">MEDIUM</option><option value="low">LOW</option><option value="minimal">MINIMAL</option></select>
+                    </div>
+                    <div class="lcars-graphics-row" data-lcars-tone="periwinkle">
+                      <label for="quality-fps-select" class="callsign-label">FRAME RATE:</label>
+                      <select id="quality-fps-select" class="select-box"><option value="auto" selected>AUTO</option><option value="unlimited">UNLIMITED</option><option value="30">30 FPS</option></select>
+                    </div>
+                    <div class="lcars-graphics-row" data-lcars-tone="sky">
+                      <label for="quality-pips-select" class="callsign-label">HELM PIPS:</label>
+                      <select id="quality-pips-select" class="select-box"><option value="auto" selected>AUTO</option><option value="on">ON</option><option value="off">OFF</option></select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <!-- Station Assignment Buttons -->
-          <div class="station-slots">
-            <button class="btn-station-slot" data-team="omega" data-station="helm" type="button">
-              <span class="slot-role">HELM</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
-            <button class="btn-station-slot" data-team="omega" data-station="weapons" type="button">
-              <span class="slot-role">GUNNERY</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
-            <button class="btn-station-slot" data-team="omega" data-station="engineer" type="button">
-              <span class="slot-role">ENGINEERING</span>
-              <span class="slot-occupant">UNASSIGNED (AI)</span>
-            </button>
+          <div id="ios-install-hint" class="ios-install-hint hidden" role="note">
+            <span class="ios-hint-text">INSTALL APP ON IPAD / IPHONE: TAP SAFARI SHARE, THEN ADD TO HOME SCREEN</span>
+            <button id="btn-dismiss-ios-hint" class="btn-dismiss-hint" type="button">DISMISS</button>
           </div>
 
-          <!-- Team Omega Drydock Customizer -->
-          <div class="drydock-options">
-            <div class="drydock-row">
-              <label for="omega-hull-select">HULL CLASS:</label>
-              <select id="omega-hull-select" class="select-box">
-                <option value="corvette">CORVETTE (FAST / 600 HP)</option>
-                <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
-                <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
-              </select>
+          <!-- Dual Team Stations & Drydock Cards -->
+          <div class="teams-container">
+            <!-- TEAM ALPHA CARD -->
+            <div class="team-card alpha-team-card">
+              <div class="team-card-header">
+                <h3 class="team-title text-team-alpha">UNS HYPERION (ALPHA)</h3>
+                <span class="team-badge badge-alpha">TERRAN SECTOR COMMAND</span>
+              </div>
+
+              <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
+
+              <!-- Station Assignment Buttons -->
+              <div class="station-slots">
+                <button class="btn-station-slot" data-team="alpha" data-station="helm" type="button">
+                  <span class="slot-role">HELM</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+                <button class="btn-station-slot" data-team="alpha" data-station="weapons" type="button">
+                  <span class="slot-role">GUNNERY</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+                <button class="btn-station-slot" data-team="alpha" data-station="engineer" type="button">
+                  <span class="slot-role">ENGINEERING</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+              </div>
+
+              <div class="lcars-section-divider" aria-hidden="true"><span>SHIP OUTFITTING</span></div>
+
+              <!-- Team Alpha Drydock Customizer -->
+              <div class="drydock-options">
+                <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="01" data-lcars-tone="amber">
+                  <label for="alpha-hull-select">HULL CLASS:</label>
+                  <select id="alpha-hull-select" class="select-box">
+                    <option value="corvette">CORVETTE (FAST / 600 HP)</option>
+                    <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
+                    <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="02" data-lcars-tone="sky">
+                  <label for="alpha-mod-helm">HELM MODULE:</label>
+                  <select id="alpha-mod-helm" class="select-box">
+                    <option value="overdrive_rcs" selected>OVERDRIVE RCS (+35% THRUST)</option>
+                    <option value="reinforced_prow">REINFORCED PROW (+150% RAM DAMAGE)</option>
+                    <option value="reaction_wheel">REACTION WHEEL (INTERNAL TORQUE)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="03" data-lcars-tone="lilac">
+                  <label for="alpha-mod-weapons">GUNNERY MODULE:</label>
+                  <select id="alpha-mod-weapons" class="select-box">
+                    <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
+                    <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
+                    <option value="swarm_missiles">SWARM MISSILES (16 MISSILES)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="04" data-lcars-tone="periwinkle">
+                  <label for="alpha-mod-engineer">ENGINEERING MODULE:</label>
+                  <select id="alpha-mod-engineer" class="select-box">
+                    <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
+                    <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
+                    <option value="capacitor_batteries">CAPACITOR BATTERIES (+2.0 POOL SURGE)</option>
+                  </select>
+                </div>
+              </div>
             </div>
-            <div class="drydock-row">
-              <label for="omega-mod-helm">HELM MODULE:</label>
-              <select id="omega-mod-helm" class="select-box">
-                <option value="overdrive_rcs" selected>OVERDRIVE RCS (+35% THRUST)</option>
-                <option value="reinforced_prow">REINFORCED PROW (+150% RAM DAMAGE)</option>
-                <option value="reaction_wheel">REACTION WHEEL (INTERNAL TORQUE)</option>
-              </select>
-            </div>
-            <div class="drydock-row">
-              <label for="omega-mod-weapons">GUNNERY MODULE:</label>
-              <select id="omega-mod-weapons" class="select-box">
-                <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
-                <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
-                <option value="swarm_missiles">SWARM MISSILES (16 MISSILES)</option>
-              </select>
-            </div>
-            <div class="drydock-row">
-              <label for="omega-mod-engineer">ENGINEERING MODULE:</label>
-              <select id="omega-mod-engineer" class="select-box">
-                <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
-                <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
-                <option value="capacitor_batteries">CAPACITOR BATTERIES (+2.0 POOL SURGE)</option>
-              </select>
+
+            <!-- TEAM OMEGA CARD -->
+            <div class="team-card omega-team-card">
+              <div class="team-card-header">
+                <h3 class="team-title text-team-omega">KRS VANGUARD (OMEGA)</h3>
+                <span class="team-badge badge-omega">KORATH COMBAT FLOTILLA</span>
+              </div>
+
+              <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
+
+              <!-- Station Assignment Buttons -->
+              <div class="station-slots">
+                <button class="btn-station-slot" data-team="omega" data-station="helm" type="button">
+                  <span class="slot-role">HELM</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+                <button class="btn-station-slot" data-team="omega" data-station="weapons" type="button">
+                  <span class="slot-role">GUNNERY</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+                <button class="btn-station-slot" data-team="omega" data-station="engineer" type="button">
+                  <span class="slot-role">ENGINEERING</span>
+                  <span class="slot-occupant">UNASSIGNED (AI)</span>
+                </button>
+              </div>
+
+              <div class="lcars-section-divider" aria-hidden="true"><span>SHIP OUTFITTING</span></div>
+
+              <!-- Team Omega Drydock Customizer -->
+              <div class="drydock-options">
+                <div class="drydock-row" data-lcars-group="omega" data-lcars-code="01" data-lcars-tone="coral">
+                  <label for="omega-hull-select">HULL CLASS:</label>
+                  <select id="omega-hull-select" class="select-box">
+                    <option value="corvette">CORVETTE (FAST / 600 HP)</option>
+                    <option value="frigate" selected>FRIGATE (BALANCED / 1000 HP)</option>
+                    <option value="dreadnought">DREADNOUGHT (HEAVY / 2400 HP)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="omega" data-lcars-code="02" data-lcars-tone="apricot">
+                  <label for="omega-mod-helm">HELM MODULE:</label>
+                  <select id="omega-mod-helm" class="select-box">
+                    <option value="overdrive_rcs" selected>OVERDRIVE RCS (+35% THRUST)</option>
+                    <option value="reinforced_prow">REINFORCED PROW (+150% RAM DAMAGE)</option>
+                    <option value="reaction_wheel">REACTION WHEEL (INTERNAL TORQUE)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="omega" data-lcars-code="03" data-lcars-tone="amber">
+                  <label for="omega-mod-weapons">GUNNERY MODULE:</label>
+                  <select id="omega-mod-weapons" class="select-box">
+                    <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
+                    <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
+                    <option value="swarm_missiles">SWARM MISSILES (16 MISSILES)</option>
+                  </select>
+                </div>
+                <div class="drydock-row" data-lcars-group="omega" data-lcars-code="04" data-lcars-tone="lilac">
+                  <label for="omega-mod-engineer">ENGINEERING MODULE:</label>
+                  <select id="omega-mod-engineer" class="select-box">
+                    <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
+                    <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
+                    <option value="capacitor_batteries">CAPACITOR BATTERIES (+2.0 POOL SURGE)</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
       <!-- Match Launch & AI Controls -->
-      <div class="lobby-footer">
-        <label class="toggle-control">
-          <input type="checkbox" id="toggle-ai-bots" checked>
-          <span class="toggle-switch"></span>
-          <span class="toggle-text">AI AUTO-CREW BOTS (MAN UNATTENDED STATIONS)</span>
-        </label>
-        <div class="lobby-action-buttons">
-          <button id="btn-restart-match" class="btn-lobby-secondary" type="button">RESTART MATCH</button>
-          <button id="btn-start-match" class="btn-lobby-primary" type="button">LAUNCH MATCH</button>
+      <div class="lobby-footer lcars-footer">
+        <div class="lcars-elbow-bottom" aria-hidden="true">
+          <span class="lcars-elbow-code">DOC-1701</span>
+        </div>
+        <div class="lcars-footer-bar">
+          <label class="toggle-control">
+            <input type="checkbox" id="toggle-ai-bots" checked>
+            <span class="toggle-switch"></span>
+            <span class="toggle-text">AI AUTO-CREW BOTS (MAN UNATTENDED STATIONS)</span>
+          </label>
+          <div class="lcars-footer-spacer" aria-hidden="true"></div>
+          <div class="lobby-action-buttons">
+            <button id="btn-restart-match" class="btn-lobby-secondary" type="button">RESTART MATCH</button>
+            <button id="btn-start-match" class="btn-lobby-primary" type="button">LAUNCH MATCH</button>
+          </div>
         </div>
       </div>
     </div>

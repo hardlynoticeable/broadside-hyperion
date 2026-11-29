@@ -40,7 +40,7 @@ describe('Dreadnought laser turrets', () => {
     expect(new WeaponSystem('corvette').turrets).toBeUndefined();
   });
 
-  it('broadside to starboard and slightly up: 5 bolts', () => {
+  it('broadside to starboard and slightly up: 5 bolts, total damage 108', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(Math.PI / 2, Math.atan2(50, 1000));
     settle(weapons, body, aim, 4);
@@ -48,25 +48,25 @@ describe('Dreadnought laser turrets', () => {
     expect(out.projectiles).toHaveLength(5);
     expect(out.turretIds.sort()).toEqual(['laser_a1', 'laser_a2', 'laser_f1', 'laser_f2', 'laser_f3']);
     const sum = out.projectiles.reduce((s, p) => s + p.damage, 0);
-    expect(sum).toBeCloseTo(36, 6);
+    expect(sum).toBeCloseTo(108, 6);
   });
 
-  it('dead ahead slightly above: 3 bolts (f1, f2, f3), damage 21.6', () => {
+  it('dead ahead slightly above: 3 bolts (f1, f2, f3), damage 64.8', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(0, 0.05);
     settle(weapons, body, aim, 4);
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
     expect(out.turretIds.sort()).toEqual(['laser_f1', 'laser_f2', 'laser_f3']);
-    expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(21.6, 6);
+    expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(64.8, 6);
   });
 
-  it('dead astern slightly above: 2 bolts (a1, a2), damage 14.4', () => {
+  it('dead astern slightly above: 2 bolts (a1, a2), damage 43.2', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(Math.PI, 0.05);
     settle(weapons, body, aim, 4);
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
     expect(out.turretIds.sort()).toEqual(['laser_a1', 'laser_a2']);
-    expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(14.4, 6);
+    expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(43.2, 6);
   });
 
   it('target 200 m below the deck plane: 0 bolts, turrets clamp to elevation 0', () => {
@@ -105,11 +105,12 @@ describe('Dreadnought laser turrets', () => {
     }
   });
 
-  it('5-turret volleys from cold overheat after about 5.6 s', () => {
+  it('5-turret volleys from cold overheat after about 5.2 s', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(Math.PI / 2, Math.atan2(50, 1000));
     settle(weapons, body, aim, 4);
     weapons.heat = 0;
+    for (const tr of weapons.turrets) { tr.heat = 0; if (tr.thermal) tr.thermal.heat = 0; }
     let t = 0;
     while (!weapons.overheated && t < 20) {
       weapons.update(DT, POWER);
@@ -118,26 +119,33 @@ describe('Dreadnought laser turrets', () => {
       t += DT;
     }
     expect(weapons.overheated).toBe(true);
-    expect(t).toBeGreaterThan(5.0);
-    expect(t).toBeLessThan(6.2);
+    expect(t).toBeGreaterThan(4.5);
+    expect(t).toBeLessThan(6.0);
   });
 
-  it('a 2-turret stream never overheats over 30 s', () => {
+  it('firing astern isolates thermal buildup to aft turrets and throttled 1 Hz bursts never overheat over 30 s', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(Math.PI, 0.05);
     settle(weapons, body, aim, 4);
     weapons.heat = 0;
+    for (const tr of weapons.turrets) { tr.heat = 0; if (tr.thermal) tr.thermal.heat = 0; }
     let fired = 0;
     for (let i = 0; i < 30 / DT; i++) {
       weapons.update(DT, POWER);
       weapons.updateTurrets(DT, body, aim.angle, aim.pitch, 1000, POWER);
-      fired += weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch).projectiles.length;
+      // Fire 1 Hz bursts so per-turret cooling keeps heat well under 100
+      if (i % 65 === 0) {
+        fired += weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch).projectiles.length;
+      }
       expect(weapons.overheated).toBe(false);
     }
-    expect(fired).toBeGreaterThan(200);
+    expect(fired).toBeGreaterThanOrEqual(54);
+    for (const fid of ['laser_f1', 'laser_f2', 'laser_f3']) {
+      expect(weapons.turrets.find(tr => tr.id === fid).heat).toBe(0);
+    }
   });
 
-  it('overheated volleys do half damage with a 0.65 s cooldown', () => {
+  it('overheated volleys do half damage (10.8) with a 1.3 s cooldown', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(0, 0.05);
     settle(weapons, body, aim, 4);
@@ -145,15 +153,15 @@ describe('Dreadnought laser turrets', () => {
     weapons.overheatTimer = 3;
     weapons.heat = 90;
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
-    expect(out.projectiles[0].damage).toBeCloseTo(3.6, 6);
-    expect(weapons.cooldown).toBe(0.65);
+    expect(out.projectiles[0].damage).toBeCloseTo(10.8, 6);
+    expect(weapons.cooldown).toBe(1.3);
   });
 
   it('bolt origins are the centre-barrel muzzles (trunnion plus barrel length along the barrel) under a rolled and pitched pose', () => {
     const { body, weapons } = makeShip({ x: 100, y: -50, z: 20, angle: 0.7, pitch: 0.3 });
     body.rollAngle = 1.1;
     const pose = { angle: body.angle, pitch: body.pitch, rollAngle: body.rollAngle };
-    const bd = { x: 0.2, y: 1, z: 0.5 };
+    const bd = { x: 0.05, y: 1, z: 0.5 };
     const wd = bodyToWorld(bd, pose);
     const aim = aimAt(Math.atan2(wd.y, wd.x), Math.atan2(wd.z, Math.hypot(wd.x, wd.y)));
     settle(weapons, body, aim, 6);
@@ -176,14 +184,20 @@ describe('Dreadnought laser turrets', () => {
         y: m.y + tr[0] * Math.sin(t.yaw),
         z: m.z + tr[2],
       }, pose);
-      const dv = { x: p.vel.x / 600, y: p.vel.y / 600, z: p.vel.z / 600 };
+      const dv = {
+        x: p.vel.x / weapons.laserMuzzleSpeed,
+        y: p.vel.y / weapons.laserMuzzleSpeed,
+        z: p.vel.z / weapons.laserMuzzleSpeed,
+      };
       const ahead = (p.pos.x - body.pos.x - tw.x) * dv.x + (p.pos.y - body.pos.y - tw.y) * dv.y + (p.pos.z - body.pos.z - tw.z) * dv.z;
       expect(ahead).toBeGreaterThanOrEqual(len - 1e-6);
       expect(p.pos.x).toBeCloseTo(body.pos.x + w.x, 9);
       expect(p.pos.y).toBeCloseTo(body.pos.y + w.y, 9);
       expect(p.pos.z).toBeCloseTo(body.pos.z + w.z, 9);
-      // not inheriting ship velocity: speed equals laser muzzle speed
-      expect(Math.hypot(p.vel.x, p.vel.y, p.vel.z)).toBeCloseTo(600, 6);
+      // not inheriting ship velocity: speed equals laser muzzle speed and range is 1800 m (1.5s * 1200 m/s)
+      expect(Math.hypot(p.vel.x, p.vel.y, p.vel.z)).toBeCloseTo(weapons.laserMuzzleSpeed, 6);
+      expect(p.lifetime).toBe(1.5);
+      expect(p.speed * p.lifetime).toBe(1800);
       expect(p.type).toBe('laser');
       expect(p.shooterId).toBe('alpha');
     }
@@ -195,7 +209,7 @@ describe('Dreadnought laser turrets', () => {
 });
 
 describe('fireLaserVolley on non-turret hulls', () => {
-  for (const hull of ['corvette', 'frigate']) {
+  for (const hull of ['frigate']) {
     it(`${hull} output deep-equals fireLaser`, () => {
       const a = new WeaponSystem(hull);
       const b = new WeaponSystem(hull);

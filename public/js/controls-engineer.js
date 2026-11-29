@@ -8,6 +8,8 @@
  * pointer drag-and-drop drone assignment, conduit rotation, capacitor discharge, and live telemetry.
  */
 
+import { getSafeControlFraction } from './thermal-safety.js';
+
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 820;
 export const CANVAS_SIZE = 1280;
@@ -22,6 +24,21 @@ export const WE_BOX_W = 204;
 export const WE_BOX_H = TILE_SIZE * 2;
 export const BOX_GAP = 8;
 export const PROTRUSION = 112;
+
+export const DREADNOUGHT_CANVAS_WIDTH = 1480;
+export const DREADNOUGHT_CANVAS_HEIGHT = 820;
+export const DREADNOUGHT_GRID_ROWS = 11;
+export const DREADNOUGHT_GRID_COLS = 21;
+export const DREADNOUGHT_TILE_SIZE = 44;
+export const DREADNOUGHT_BRIDGE_COL = 10;
+export const DREADNOUGHT_BRIDGE_ROWS = [2, 5, 8];
+export const DREADNOUGHT_NS_BOX_W = 120;
+export const DREADNOUGHT_NS_BOX_H = 122;
+export const DREADNOUGHT_WE_BOX_W = 160;
+export const DREADNOUGHT_WE_BOX_H = 116;
+export const DREADNOUGHT_BOX_GAP = 10;
+export const DREADNOUGHT_DRONE_BOX_W = 180;
+
 export const DOT_SPACING = 28;
 export const DOT_SPEED = 48;
 export const DOT_RADIUS = 3.5;
@@ -45,6 +62,28 @@ export const EXTERNAL_SYSTEMS = [
   { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
   { key: 'shields_starboard', label: 'SHIELD STBD', short: 'SHD STBD', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
   { key: 'weapons_railgun', label: 'WPN RAILGUN', short: 'RAILGUN', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
+];
+
+/**
+ * 16 perimeter systems arranged around the dual 10x11 joined Dreadnought matrix (21x11).
+ */
+export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
+  { key: 'weapons_laser_f1', label: 'LASER FORE 1', short: 'LSR F1', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 4], [0, 5]], droneAnchor: { row: 0, col: 4.5 } },
+  { key: 'weapons_laser_f2', label: 'LASER FORE 2', short: 'LSR F2', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
+  { key: 'weapons_laser_a1', label: 'LASER AFT 1', short: 'LSR A1', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 15], [0, 16]], droneAnchor: { row: 0, col: 15.5 } },
+  { key: 'weapons_laser_a2', label: 'LASER AFT 2', short: 'LSR A2', side: 'N', cells: [[0, 18], [0, 19]], droneAnchor: { row: 0, col: 18.5 } },
+  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'W', cells: [[2, 0], [3, 0]], droneAnchor: { row: 2.5, col: 0 } },
+  { key: 'shields_port', label: 'SHIELD PORT', short: 'SHD PORT', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'E', cells: [[2, 20], [3, 20]], droneAnchor: { row: 2.5, col: 20 } },
+  { key: 'shields_starboard', label: 'SHIELD STBD', short: 'SHD STBD', side: 'E', cells: [[7, 20], [8, 20]], droneAnchor: { row: 7.5, col: 20 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[10, 1], [10, 2]], droneAnchor: { row: 10, col: 1.5 } },
+  { key: 'weapons_laser_f3', label: 'LASER FORE 3', short: 'LSR F3', side: 'S', cells: [[10, 4], [10, 5]], droneAnchor: { row: 10, col: 4.5 } },
+  { key: 'weapons_railgun', label: 'MAIN GUN', short: 'MAIN GUN', side: 'S', cells: [[10, 7], [10, 8]], droneAnchor: { row: 10, col: 7.5 } },
+  { key: 'shields_aft', label: 'SHIELD AFT', short: 'SHD AFT', side: 'S', cells: [[10, 12], [10, 13]], droneAnchor: { row: 10, col: 12.5 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'S', cells: [[10, 15], [10, 16]], droneAnchor: { row: 10, col: 15.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
 const DRONE_TARGET_ALIASES = new Map([
@@ -79,6 +118,8 @@ export function resolveDroneTargetSystemKey(target) {
  */
 export const SUBSYSTEM_LABELS = {
   weapons_flak: 'FLAK CANNONS',
+  weapons_flak_port: 'PORT FLAK CANNONS',
+  weapons_flak_starboard: 'STARBOARD FLAK CANNONS',
   shields_fore: 'FORE SHIELDS',
   rcs_thrusters: 'RCS THRUSTERS',
   shields_aft: 'AFT SHIELDS',
@@ -86,54 +127,67 @@ export const SUBSYSTEM_LABELS = {
   weapons_torpedo: 'TORPEDO TUBES',
   shields_port: 'PORT SHIELDS',
   weapons_laser: 'PULSE LASERS',
+  weapons_laser_f1: 'FORE LASER 1',
+  weapons_laser_f2: 'FORE LASER 2',
+  weapons_laser_f3: 'FORE LASER 3',
+  weapons_laser_a1: 'AFT LASER 1',
+  weapons_laser_a2: 'AFT LASER 2',
   hyperspace: 'HYPERSPACE DRIVE',
   shields_starboard: 'STARBOARD SHIELDS',
   weapons_railgun: 'RAILGUN',
 };
 
 /**
- * Computes bounding rectangle for an external perimeter box protruding outside the 14x10 border.
+ * Computes bounding rectangle for an external perimeter box protruding outside the conduit border.
  *
  * @param {object} sys - External system definition
  * @param {number} [gridOffsetX=GRID_OFFSET_X]
  * @param {number} [gridOffsetY=GRID_OFFSET_Y]
  * @param {number} [tileSize=TILE_SIZE]
  * @param {number} [protrusion=PROTRUSION]
+ * @param {object|null} [dims=null]
  * @returns {{ x: number, y: number, width: number, height: number }|null}
  */
-export function getPerimeterBoxRect(sys, gridOffsetX = GRID_OFFSET_X, gridOffsetY = GRID_OFFSET_Y, tileSize = TILE_SIZE, protrusion = PROTRUSION) {
+export function getPerimeterBoxRect(sys, gridOffsetX = GRID_OFFSET_X, gridOffsetY = GRID_OFFSET_Y, tileSize = TILE_SIZE, protrusion = PROTRUSION, dims = null) {
+  const gridRows = dims?.gridRows ?? GRID_ROWS;
+  const gridCols = dims?.gridCols ?? GRID_COLS;
+  const nsBoxW = dims?.nsBoxW ?? NS_BOX_W;
+  const nsBoxH = dims?.nsBoxH ?? NS_BOX_H;
+  const weBoxW = dims?.weBoxW ?? WE_BOX_W;
+  const weBoxH = dims?.weBoxH ?? WE_BOX_H;
+  const boxGap = dims?.boxGap ?? BOX_GAP;
   const side = sys.side;
   if (side === 'N') {
     const midCol = (sys.cells[0][1] + sys.cells[1][1]) / 2 + 0.5;
     return {
-      x: gridOffsetX + midCol * tileSize - NS_BOX_W / 2,
-      y: gridOffsetY - BOX_GAP - NS_BOX_H,
-      width: NS_BOX_W,
-      height: NS_BOX_H,
+      x: gridOffsetX + midCol * tileSize - nsBoxW / 2,
+      y: gridOffsetY - boxGap - nsBoxH,
+      width: nsBoxW,
+      height: nsBoxH,
     };
   } else if (side === 'S') {
     const midCol = (sys.cells[0][1] + sys.cells[1][1]) / 2 + 0.5;
     return {
-      x: gridOffsetX + midCol * tileSize - NS_BOX_W / 2,
-      y: gridOffsetY + GRID_ROWS * tileSize + BOX_GAP,
-      width: NS_BOX_W,
-      height: NS_BOX_H,
+      x: gridOffsetX + midCol * tileSize - nsBoxW / 2,
+      y: gridOffsetY + gridRows * tileSize + boxGap,
+      width: nsBoxW,
+      height: nsBoxH,
     };
   } else if (side === 'W') {
     const midRow = (sys.cells[0][0] + sys.cells[1][0]) / 2 + 0.5;
     return {
-      x: gridOffsetX - BOX_GAP - WE_BOX_W,
-      y: gridOffsetY + midRow * tileSize - WE_BOX_H / 2,
-      width: WE_BOX_W,
-      height: WE_BOX_H,
+      x: gridOffsetX - boxGap - weBoxW,
+      y: gridOffsetY + midRow * tileSize - weBoxH / 2,
+      width: weBoxW,
+      height: weBoxH,
     };
   } else if (side === 'E') {
     const midRow = (sys.cells[0][0] + sys.cells[1][0]) / 2 + 0.5;
     return {
-      x: gridOffsetX + GRID_COLS * tileSize + BOX_GAP,
-      y: gridOffsetY + midRow * tileSize - WE_BOX_H / 2,
-      width: WE_BOX_W,
-      height: WE_BOX_H,
+      x: gridOffsetX + gridCols * tileSize + boxGap,
+      y: gridOffsetY + midRow * tileSize - weBoxH / 2,
+      width: weBoxW,
+      height: weBoxH,
     };
   }
   return null;
@@ -146,10 +200,22 @@ export function getPerimeterBoxRect(sys, gridOffsetX = GRID_OFFSET_X, gridOffset
  * @param {number} droneIndex
  * @param {number} [canvasWidth=CANVAS_WIDTH]
  * @param {number} [canvasHeight=CANVAS_HEIGHT]
+ * @param {number|null} [boxWidth=null]
  * @returns {{ x: number, y: number, width: number, height: number, corner: string }}
  */
-export function getCornerDroneBoxRect(droneIndex, canvasWidth = CANVAS_WIDTH, canvasHeight = CANVAS_HEIGHT) {
+export function getCornerDroneBoxRect(droneIndex, canvasWidth = CANVAS_WIDTH, canvasHeight = CANVAS_HEIGHT, boxWidth = null) {
   const index = Number(droneIndex) % 4;
+  if (boxWidth != null || canvasWidth > CANVAS_WIDTH) {
+    const w = boxWidth ?? DREADNOUGHT_DRONE_BOX_W;
+    const h = 116;
+    const margin = 16;
+    const topY = 20;
+    const botY = canvasHeight - 20 - h;
+    if (index === 0) return { x: margin, y: botY, width: w, height: h, corner: 'BL' };
+    if (index === 1) return { x: canvasWidth - margin - w, y: botY, width: w, height: h, corner: 'BR' };
+    if (index === 2) return { x: margin, y: topY, width: w, height: h, corner: 'TL' };
+    return { x: canvasWidth - margin - w, y: topY, width: w, height: h, corner: 'TR' };
+  }
   if (index === 0) {
     return { x: 22, y: canvasHeight - 112, width: 204, height: 104, corner: 'BL' };
   } else if (index === 1) {
@@ -285,7 +351,16 @@ export function computeDualCarrierSegments(powerInput, coolantInput, geometry = 
     ? coolantInput
     : Object.values(coolantInput || {}).map(p => buildPathPolyline(p, { row: 2, col: 10 }, gridOffsetX, gridOffsetY, tileSize, gridCols, gridRows));
 
-  if (geometry.reactorCoolantPath?.cells?.length > 1) {
+  if (Array.isArray(geometry.reactorCoolantPaths) && geometry.reactorCoolantPaths.length > 0) {
+    for (const rp of geometry.reactorCoolantPaths) {
+      if (rp?.cells?.length > 1) {
+        const rPoly = buildReactorCoolantPolyline(rp, gridOffsetX, gridOffsetY, tileSize);
+        if (rPoly) {
+          coolantPolylines.push(rPoly);
+        }
+      }
+    }
+  } else if (geometry.reactorCoolantPath?.cells?.length > 1) {
     const rPoly = buildReactorCoolantPolyline(geometry.reactorCoolantPath, gridOffsetX, gridOffsetY, tileSize);
     if (rPoly) {
       coolantPolylines.push(rPoly);
@@ -439,12 +514,15 @@ export function getComponentHealth(ship, subsystemKey) {
   let rawHealth = 100;
   if (subsystemKey === 'weapons_flak') {
     rawHealth = ship.weapons?.flakHealth ?? ship.weapons?.flakHardware?.health ?? 100;
+  } else if (subsystemKey === 'weapons_flak_port' || subsystemKey === 'weapons_flak_starboard') {
+    const side = subsystemKey === 'weapons_flak_port' ? 'port' : 'starboard';
+    rawHealth = ship.weapons?.flakSides?.[side]?.health ?? ship.weapons?.flakHealth ?? ship.weapons?.flakHardware?.health ?? 100;
   } else if (subsystemKey.startsWith('shields_')) {
     const q = subsystemKey.replace('shields_', '');
     const maxHp = typeof ship.shields?.maxHp === 'object'
       ? (ship.shields.maxHp[q] || 100)
       : (ship.shields?.maxHp || 100);
-    rawHealth = ship.shields?.subsystemHealth?.[q] ?? (
+    rawHealth = ship.shields?.emitterHealth?.[q] ?? ship.shields?.subsystemHealth?.[q] ?? (
       ship.shields?.hp?.[q] !== undefined ? (ship.shields.hp[q] / maxHp) * 100 : 100
     );
   } else if (subsystemKey === 'rcs_thrusters') {
@@ -458,6 +536,11 @@ export function getComponentHealth(ship, subsystemKey) {
     rawHealth = ship.mainDrive?.health ?? 100;
   } else if (subsystemKey === 'weapons_torpedo') {
     rawHealth = ship.weapons?.torpedoHealth ?? 100;
+  } else if (subsystemKey.startsWith('weapons_laser_')) {
+    const turret = Array.isArray(ship.weapons?.turrets)
+      ? ship.weapons.turrets.find(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
+      : null;
+    rawHealth = turret ? (turret.health ?? turret.hardware?.health ?? 100) : (ship.weapons?.laserHealth ?? 100);
   } else if (subsystemKey === 'weapons_laser') {
     rawHealth = ship.weapons?.laserHealth ?? 100;
   } else if (subsystemKey === 'weapons_railgun') {
@@ -466,6 +549,117 @@ export function getComponentHealth(ship, subsystemKey) {
     rawHealth = ship.hyperspace?.health ?? ship.ship?.hyperspace?.health ?? 100;
   }
   return Math.max(0, Math.min(100, Math.round(rawHealth)));
+}
+
+/**
+ * Resolves overheated & failed thermal flags for a perimeter subsystem key.
+ *
+ * @param {object|null|undefined} ship
+ * @param {string} subsystemKey
+ * @returns {{ overheated: boolean, failed: boolean }}
+ */
+function getSubsystemThermalFlags(ship, subsystemKey) {
+  if (!ship) return { overheated: false, failed: false };
+  const t = ship.thermal || {};
+  if (subsystemKey === 'weapons_flak_port' || subsystemKey === 'weapons_flak_starboard') {
+    const side = subsystemKey === 'weapons_flak_port' ? 'port' : 'starboard';
+    const sideObj = ship.weapons?.flakSides?.[side];
+    const sThermal = t.flak?.[side] || sideObj?.thermal;
+    if (sideObj || sThermal) {
+      return {
+        overheated: Boolean(sideObj?.overheated || sThermal?.overheated),
+        failed: Boolean(sideObj?.failed || sThermal?.failed),
+      };
+    }
+    return {
+      overheated: Boolean(t.flak?.overheated || ship.weapons?.flakOverheated),
+      failed: Boolean(t.flak?.failed),
+    };
+  }
+  if (subsystemKey === 'weapons_flak') {
+    return {
+      overheated: Boolean(t.flak?.overheated || ship.weapons?.flakOverheated),
+      failed: Boolean(t.flak?.failed),
+    };
+  }
+  if (subsystemKey.startsWith('weapons_laser_')) {
+    const turret = Array.isArray(ship.weapons?.turrets)
+      ? ship.weapons.turrets.find(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
+      : null;
+    if (turret) {
+      return {
+        overheated: Boolean(turret.overheated || turret.thermal?.overheated),
+        failed: Boolean(turret.failed || turret.thermal?.failed),
+      };
+    }
+  }
+  if (subsystemKey === 'weapons_laser') {
+    return {
+      overheated: Boolean(t.laser?.overheated || ship.weapons?.overheated),
+      failed: Boolean(t.laser?.failed),
+    };
+  }
+  if (subsystemKey === 'weapons_railgun') {
+    return {
+      overheated: Boolean(t.railgun?.overheated || ship.weapons?.railgunOverheated),
+      failed: Boolean(t.railgun?.failed),
+    };
+  }
+  if (subsystemKey === 'weapons_torpedo') {
+    return {
+      overheated: Boolean(t.torpedo?.overheated || ship.weapons?.torpedoOverheated),
+      failed: Boolean(t.torpedo?.failed),
+    };
+  }
+  if (subsystemKey === 'main_drive') {
+    return {
+      overheated: Boolean(t.mainDrive?.overheated || ship.mainDrive?.overheated),
+      failed: Boolean(t.mainDrive?.failed || ship.mainDrive?.failed),
+    };
+  }
+  if (subsystemKey === 'rcs_thrusters') {
+    return {
+      overheated: Boolean(t.rcs?.overheated),
+      failed: Boolean(t.rcs?.failed),
+    };
+  }
+  if (subsystemKey === 'hyperspace') {
+    return {
+      overheated: Boolean(t.hyperspace?.overheated || ship.hyperspace?.overheated),
+      failed: Boolean(t.hyperspace?.failed || ship.hyperspace?.failed),
+    };
+  }
+  if (subsystemKey.startsWith('shields_')) {
+    const q = subsystemKey.replace('shields_', '');
+    const shOver = t.shields?.overheated;
+    const overheated = Boolean(
+      t.shields?.[q]?.overheated ||
+      (shOver && typeof shOver === 'object' ? shOver[q] : shOver)
+    );
+    const failed = Boolean(ship.shields?.failed?.[q] || t.shields?.[q]?.failed);
+    return { overheated, failed };
+  }
+  return { overheated: false, failed: false };
+}
+
+/**
+ * Summarizes individual RCS jet damage counts across all thruster banks on a ship.
+ *
+ * @param {object} ship
+ * @returns {{ total: number, intact: number, damaged: number, broken: number }}
+ */
+export function getRcsThrusterDamageSummary(ship) {
+  const thrusters = Object.values(ship?.thrusters || {});
+  let intact = 0;
+  let damaged = 0;
+  let broken = 0;
+  for (const t of thrusters) {
+    const h = t?.health ?? 100;
+    if (h <= 0) broken++;
+    else if (h < 100) damaged++;
+    else intact++;
+  }
+  return { total: thrusters.length, intact, damaged, broken };
 }
 
 /**
@@ -541,6 +735,16 @@ export class EngineerController {
     this.gridRows = GRID_ROWS;
     this.gridCols = GRID_COLS;
     this.protrusion = PROTRUSION;
+    this.isDualGrid = false;
+    this.bridgeCol = null;
+    this.bridgeRows = null;
+    this.nsBoxW = NS_BOX_W;
+    this.nsBoxH = NS_BOX_H;
+    this.weBoxW = WE_BOX_W;
+    this.weBoxH = WE_BOX_H;
+    this.boxGap = BOX_GAP;
+    this.droneBoxW = 204;
+    this.externalSystems = EXTERNAL_SYSTEMS;
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       this.bind();
@@ -549,6 +753,91 @@ export class EngineerController {
     if (this.isActive) {
       this.startAnimationLoop();
     }
+  }
+
+  _getBoxDims() {
+    return {
+      gridRows: this.gridRows,
+      gridCols: this.gridCols,
+      nsBoxW: this.nsBoxW,
+      nsBoxH: this.nsBoxH,
+      weBoxW: this.weBoxW,
+      weBoxH: this.weBoxH,
+      boxGap: this.boxGap,
+    };
+  }
+
+  /**
+   * Switches canvas dimensions, box geometry, and system list dynamically between
+   * standard 14x10 hulls and Dreadnought 21x11 dual joined matrices.
+   */
+  _syncGridGeometry(gridData) {
+    const isDual = Boolean(
+      gridData?.isDualGrid ||
+      (gridData?.cols === DREADNOUGHT_GRID_COLS && gridData?.rows === DREADNOUGHT_GRID_ROWS)
+    );
+    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : GRID_COLS;
+    if (isDual === this.isDualGrid && this.gridCols === targetCols) {
+      return false;
+    }
+
+    this.isDualGrid = isDual;
+    if (isDual) {
+      this.canvasWidth = DREADNOUGHT_CANVAS_WIDTH;
+      this.canvasHeight = DREADNOUGHT_CANVAS_HEIGHT;
+      this.canvasSize = DREADNOUGHT_CANVAS_WIDTH;
+      this.gridRows = DREADNOUGHT_GRID_ROWS;
+      this.gridCols = DREADNOUGHT_GRID_COLS;
+      this.tileSize = DREADNOUGHT_TILE_SIZE;
+      this.gridOffsetX = (DREADNOUGHT_CANVAS_WIDTH - DREADNOUGHT_GRID_COLS * DREADNOUGHT_TILE_SIZE) / 2;
+      this.gridOffsetY = (DREADNOUGHT_CANVAS_HEIGHT - DREADNOUGHT_GRID_ROWS * DREADNOUGHT_TILE_SIZE) / 2;
+      this.bridgeCol = gridData?.bridgeCol ?? DREADNOUGHT_BRIDGE_COL;
+      this.bridgeRows = Array.isArray(gridData?.bridgeRows) ? gridData.bridgeRows : DREADNOUGHT_BRIDGE_ROWS;
+      this.nsBoxW = DREADNOUGHT_NS_BOX_W;
+      this.nsBoxH = DREADNOUGHT_NS_BOX_H;
+      this.weBoxW = DREADNOUGHT_WE_BOX_W;
+      this.weBoxH = DREADNOUGHT_WE_BOX_H;
+      this.boxGap = DREADNOUGHT_BOX_GAP;
+      this.droneBoxW = DREADNOUGHT_DRONE_BOX_W;
+      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
+    } else {
+      this.canvasWidth = CANVAS_WIDTH;
+      this.canvasHeight = CANVAS_HEIGHT;
+      this.canvasSize = CANVAS_WIDTH;
+      this.gridRows = GRID_ROWS;
+      this.gridCols = GRID_COLS;
+      this.tileSize = TILE_SIZE;
+      this.gridOffsetX = GRID_OFFSET_X;
+      this.gridOffsetY = GRID_OFFSET_Y;
+      this.bridgeCol = null;
+      this.bridgeRows = null;
+      this.nsBoxW = NS_BOX_W;
+      this.nsBoxH = NS_BOX_H;
+      this.weBoxW = WE_BOX_W;
+      this.weBoxH = WE_BOX_H;
+      this.boxGap = BOX_GAP;
+      this.droneBoxW = 204;
+      this.externalSystems = EXTERNAL_SYSTEMS;
+    }
+
+    this._staticLayerKey = null;
+    this._flowCache = null;
+
+    if (typeof document !== 'undefined') {
+      const canvas = typeof document.getElementById === 'function' ? document.getElementById('engineer-grid-canvas') : null;
+      if (canvas) {
+        if (canvas.width !== this.canvasWidth) canvas.width = this.canvasWidth;
+        if (canvas.height !== this.canvasHeight) canvas.height = this.canvasHeight;
+        canvas.classList?.toggle?.('dreadnought-grid', isDual);
+      }
+      const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
+      if (titleEl) {
+        titleEl.textContent = isDual
+          ? 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX'
+          : '14x10 POWER CONDUIT MATRIX';
+      }
+    }
+    return true;
   }
 
   /**
@@ -890,10 +1179,12 @@ export class EngineerController {
     const H = this.canvasHeight;
     const drones = this.drones || [];
 
+    const boxDims = this._getBoxDims();
+
     // Check corner drone boxes
     for (let i = 0; i < drones.length && i < 4; i++) {
       const drone = drones[i];
-      const box = getCornerDroneBoxRect(i, W, H);
+      const box = getCornerDroneBoxRect(i, W, H, this.droneBoxW);
       if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
         // Recall button sub-rect at bottom of corner box
         const recallRect = {
@@ -943,8 +1234,10 @@ export class EngineerController {
 
       this.hoveredSubsystemKey = null;
       if (this.draggedDrone.isDragging) {
-        for (const sys of EXTERNAL_SYSTEMS) {
-          const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize);
+        const boxDims = this._getBoxDims();
+        for (const sys of this.externalSystems) {
+          if (this.isSystemDisabled(sys.key)) continue;
+          const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize, this.protrusion, boxDims);
           if (box && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
             this.hoveredSubsystemKey = sys.key;
             break;
@@ -963,8 +1256,10 @@ export class EngineerController {
       const { droneId, droneIndex, isDragging } = this.draggedDrone;
       if (isDragging) {
         let droppedOnSys = false;
-        for (const sys of EXTERNAL_SYSTEMS) {
-          const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize);
+        const boxDims = this._getBoxDims();
+        for (const sys of this.externalSystems) {
+          if (this.isSystemDisabled(sys.key)) continue;
+          const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize, this.protrusion, boxDims);
           if (box && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
             this.assignDroneToSubsystem(droneId, sys.key);
             droppedOnSys = true;
@@ -974,7 +1269,7 @@ export class EngineerController {
 
         if (!droppedOnSys) {
           const drone = this.drones?.find(d => d.id === droneId);
-          const box = getCornerDroneBoxRect(droneIndex, this.canvasWidth, this.canvasHeight);
+          const box = getCornerDroneBoxRect(droneIndex, this.canvasWidth, this.canvasHeight, this.droneBoxW);
           if (drone && (drone.state === 'moving' || drone.state === 'repairing')) {
             if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
               this.recallDrone(droneId);
@@ -1014,9 +1309,13 @@ export class EngineerController {
     }
 
     // 1. Check external perimeter system boxes
-    for (const sys of EXTERNAL_SYSTEMS) {
-      const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize);
+    const boxDims = this._getBoxDims();
+    for (const sys of this.externalSystems) {
+      const box = getPerimeterBoxRect(sys, this.gridOffsetX, this.gridOffsetY, this.tileSize, this.protrusion, boxDims);
       if (box && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) {
+        if (this.isSystemDisabled(sys.key)) {
+          return false;
+        }
         if (this.selectedDroneId !== null) {
           this.assignDroneToSubsystem(this.selectedDroneId, sys.key);
           return true;
@@ -1027,7 +1326,7 @@ export class EngineerController {
       }
     }
 
-    // 2. Check 14x10 internal grid
+    // 2. Check internal conduit matrix
     if (
       x < this.gridOffsetX ||
       x >= this.gridOffsetX + this.gridCols * this.tileSize ||
@@ -1046,7 +1345,7 @@ export class EngineerController {
 
     if (!this.grid || !this.grid.tiles || !this.grid.tiles[row]) return false;
     const tile = this.grid.tiles[row][col];
-    if (!tile) return false;
+    if (!tile || tile.type === 'void') return false;
 
     // Broken tiles cannot be repaired by player interaction
     if (tile.status === 'broken') {
@@ -1132,6 +1431,7 @@ export class EngineerController {
       ? (arg1 || this.findFirstAvailableDroneId())
       : (this.selectedDroneId || this.findFirstAvailableDroneId());
     const subsystemKey = arg2 !== undefined ? arg2 : arg1;
+    if (this.isSystemDisabled(subsystemKey)) return false;
     this.send({
       type: 'engineer_input',
       action: 'assign_drone_subsystem',
@@ -1174,7 +1474,7 @@ export class EngineerController {
       this.draggedDrone = null;
       return false;
     }
-    if (!subsystemKey) return false;
+    if (!subsystemKey || this.isSystemDisabled(subsystemKey)) return false;
     const payload = {
       type: 'engineer_input',
       action: 'toggle_boost',
@@ -1210,6 +1510,24 @@ export class EngineerController {
     this.selectedDroneId = droneId;
     this._forceRenderNextRaf = true;
     this.renderDroneCards();
+  }
+
+  /**
+   * Returns true if a perimeter subsystem is disabled/unequipped on the current hull
+   * (e.g. `weapons_laser` on Corvette, or any key in `grid.disabledSystems`).
+   *
+   * @param {string} subsystemKey
+   * @returns {boolean}
+   */
+  isSystemDisabled(subsystemKey) {
+    if (!subsystemKey) return false;
+    const ds = this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems;
+    if (ds instanceof Set && ds.has(subsystemKey)) return true;
+    if (Array.isArray(ds) && ds.includes(subsystemKey)) return true;
+    if ((this.ship?.hullClass === 'corvette' || this.grid?.hullClass === 'corvette') && subsystemKey === 'weapons_laser') {
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1256,6 +1574,7 @@ export class EngineerController {
     this.drones = ship.drones || [];
     this.powerMap = ship.powerMap || ship.grid?.lastPowerMap || {};
     this.coolantMap = this.powerMap.coolantMap || this.powerMap.coolant || ship.coolantMap || {};
+    this._syncGridGeometry(this.grid);
 
     if (typeof document === 'undefined') return;
 
@@ -1307,7 +1626,7 @@ export class EngineerController {
         this._syncPill('output', outputEl, 'PWR POOL: OFFLINE', ['alert'], removeOutput);
       } else {
         const used = this.powerMap?.reactorOutputUsed ?? this.powerMap?.totalPower ?? 0;
-        const cap = this.powerMap?.reactorPoolCap ?? 8.8;
+        const cap = this.powerMap?.reactorPoolCap ?? (this.isDualGrid ? 12.8 : 8.8);
         const usedPct = Math.round(used * 100);
         const capPct = Math.round(cap * 100);
         const statusCls = Boolean(this.powerMap?.poolLimited) ? 'warning' : 'nominal';
@@ -1545,7 +1864,18 @@ export class EngineerController {
     const powerMap = this.powerMap || {};
     const coolantMap = this.coolantMap || powerMap.coolantMap || powerMap.coolant || {};
 
-    const subsystems = EXTERNAL_SYSTEMS.map(s => s.key);
+    const subsystems = this.externalSystems
+      .filter(s => !this.isSystemDisabled(s.key))
+      .map(s => s.key);
+    const activeSet = new Set(subsystems);
+    if (container.children) {
+      for (const child of Array.from(container.children)) {
+        const subKey = child?.dataset?.subsystem || (typeof child?.getAttribute === 'function' ? child.getAttribute('data-subsystem') : null);
+        if (subKey && !activeSet.has(subKey) && typeof child.remove === 'function') {
+          child.remove();
+        }
+      }
+    }
     const fallbackShare = 0.8;
 
     for (const key of subsystems) {
@@ -1703,6 +2033,7 @@ export class EngineerController {
     const powerPaths = this.powerMap?.powerPaths || null;
     const coolantPaths = this.powerMap?.coolantPaths || null;
     const reactorCoolantPath = this.powerMap?.reactorCoolantPath || null;
+    const reactorCoolantPaths = this.powerMap?.reactorCoolantPaths || null;
     const offX = this.gridOffsetX;
     const offY = this.gridOffsetY;
     const size = this.tileSize;
@@ -1716,6 +2047,7 @@ export class EngineerController {
       cached.powerPathsRef === powerPaths &&
       cached.coolantPathsRef === coolantPaths &&
       cached.reactorCoolantPathRef === reactorCoolantPath &&
+      cached.reactorCoolantPathsRef === reactorCoolantPaths &&
       cached.geomKey === geomKey
     ) {
       return cached;
@@ -1728,6 +2060,7 @@ export class EngineerController {
       gridCols: cols,
       gridRows: rows,
       reactorCoolantPath,
+      reactorCoolantPaths,
     });
     const dotSegments = buildCarrierDotSegments(
       dualRes.powerPolylines,
@@ -1740,6 +2073,7 @@ export class EngineerController {
       powerPathsRef: powerPaths,
       coolantPathsRef: coolantPaths,
       reactorCoolantPathRef: reactorCoolantPath,
+      reactorCoolantPathsRef: reactorCoolantPaths,
       geomKey,
       dualRes,
       dotSegments,
@@ -1794,20 +2128,30 @@ export class EngineerController {
     const coolantMap = this.coolantMap || powerMap.coolantMap || powerMap.coolant || {};
     const boostedArr = this.grid?.boostedSystems || powerMap.boostedSystems || this.ship?.grid?.boostedSystems || [];
     const boostedStr = Array.isArray(boostedArr) ? boostedArr.join(',') : '';
+    const ds = this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems;
+    const disabledStr = ds instanceof Set ? Array.from(ds).join(',') : (Array.isArray(ds) ? ds.join(',') : '');
+    const hullStr = this.ship?.hullClass || this.grid?.hullClass || '';
 
-    let key = `${W},${H},${this.gridOffsetX},${this.gridOffsetY},${this.tileSize},${this.gridRows},${this.gridCols},${this.protrusion}|`;
+    let key = `${W},${H},${this.isDualGrid ? 1 : 0},${this.gridOffsetX},${this.gridOffsetY},${this.tileSize},${this.gridRows},${this.gridCols},${this.protrusion},${hullStr},${disabledStr}|`;
     key += `${powerMap.reactorOnline !== false ? 1 : 0},${powerMap.poolLimited ? 1 : 0},${boostedStr}|`;
 
-    for (let i = 0; i < EXTERNAL_SYSTEMS.length; i++) {
-      const k = EXTERNAL_SYSTEMS[i].key;
-      const pwrPct = Math.round((powerMap[k] || 0) * 100);
-      const colPct = Math.round((coolantMap[k] || 0) * 100);
+    for (let i = 0; i < this.externalSystems.length; i++) {
+      const k = this.externalSystems[i].key;
+      const isDisabled = this.isSystemDisabled(k);
+      const pwr = powerMap[k] || 0;
+      const col = coolantMap[k] || 0;
+      const pwrPct = Math.round(pwr * 100);
+      const colPct = Math.round(col * 100);
       const pSides = powerMap.powerSides?.[k] || 0;
       const cSides = powerMap.coolantSides?.[k] || 0;
       const cap = powerMap.powerCaps?.[k] ?? '';
       const hp = this.getComponentHealth(k);
-      key += `${pwrPct},${colPct},${pSides},${cSides},${cap},${hp};`;
+      const tf = getSubsystemThermalFlags(this.ship, k);
+      const { unsafe } = getSafeControlFraction(pwr, col);
+      key += `${isDisabled ? 1 : 0},${pwrPct},${colPct},${pSides},${cSides},${cap},${hp},${tf.overheated ? 1 : 0},${tf.failed ? 1 : 0},${unsafe ? 1 : 0};`;
     }
+    const rcsSum = getRcsThrusterDamageSummary(this.ship);
+    key += `${rcsSum.broken},${rcsSum.damaged}|`;
 
     const dragSig = this.draggedDrone?.isDragging
       ? `${this.draggedDrone.droneId}:${this.hoveredSubsystemKey || ''}`
@@ -1834,6 +2178,10 @@ export class EngineerController {
           const tile = row[c];
           if (!tile) {
             key += '.;';
+            continue;
+          }
+          if (tile.type === 'void') {
+            key += 'V;';
             continue;
           }
           if (tile.type === 'reactor' || tile.type === 'coolant') {
@@ -1874,11 +2222,13 @@ export class EngineerController {
 
     // Subtle non-blurred pulsing warning ring for critically damaged (<= 50% HP) perimeter systems
     const pulseAlpha = 0.2 + 0.45 * (0.5 + 0.5 * Math.sin((this._animTime || 0) * 6));
-    for (let i = 0; i < EXTERNAL_SYSTEMS.length; i++) {
-      const sys = EXTERNAL_SYSTEMS[i];
+    const boxDims = this._getBoxDims();
+    for (let i = 0; i < this.externalSystems.length; i++) {
+      const sys = this.externalSystems[i];
+      if (this.isSystemDisabled(sys.key)) continue;
       const hp = this.getComponentHealth(sys.key);
       if (hp > 50) continue;
-      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion);
+      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion, boxDims);
       if (!box) continue;
       const isWE = sys.side === 'W' || sys.side === 'E';
       const padX = isWE ? 10 : 6;
@@ -1898,11 +2248,48 @@ export class EngineerController {
   }
 
   /**
-   * Renders the 1280x820 perimeter grid canvas.
+   * Renders outer frame strokes around the 14x10 matrix or dual 10x11 sub-grids + bridges.
+   */
+  _drawMatrixBorders(ctx, offX, offY, size) {
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    if (!this.isDualGrid) {
+      ctx.strokeRect(offX, offY, this.gridCols * size, this.gridRows * size);
+      return;
+    }
+
+    const bCol = this.bridgeCol ?? DREADNOUGHT_BRIDGE_COL;
+    const bRows = Array.isArray(this.bridgeRows) ? this.bridgeRows : DREADNOUGHT_BRIDGE_ROWS;
+    const gridH = this.gridRows * size;
+    // Left 10x11 sub-grid border + Right 10x11 sub-grid border
+    ctx.strokeRect(offX, offY, bCol * size, gridH);
+    ctx.strokeRect(offX + (bCol + 1) * size, offY, (this.gridCols - bCol - 1) * size, gridH);
+
+    // Bridge corridor top/bottom collars in seam column 10
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.5;
+    const bx0 = offX + bCol * size;
+    const bx1 = bx0 + size;
+    for (const r of bRows) {
+      const yTop = offY + r * size;
+      const yBot = yTop + size;
+      ctx.beginPath();
+      ctx.moveTo(bx0, yTop);
+      ctx.lineTo(bx1, yTop);
+      ctx.moveTo(bx0, yBot);
+      ctx.lineTo(bx1, yBot);
+      ctx.stroke();
+    }
+  }
+
+  /**
+   * Renders the conduit perimeter grid canvas (1280x820 standard or 1480x820 Dreadnought dual grid).
    */
   renderCanvas() {
+    if (!this.grid || !this.grid.tiles) return;
+    this._syncGridGeometry(this.grid);
     const canvas = document.getElementById('engineer-grid-canvas');
-    if (!canvas || !this.grid || !this.grid.tiles) return;
+    if (!canvas) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -1927,29 +2314,26 @@ export class EngineerController {
         sCtx.clearRect(0, 0, W, H);
         this._isBakingStatic = true;
         try {
-          // 1. Draw 11 External Perimeter System Boxes & Stubs
+          // 1. Draw External Perimeter System Boxes & Stubs
           this.drawPerimeterSystems(sCtx);
 
           // 2. Draw 4 Corner Drone Boxes
           this.drawCornerDroneBoxes(sCtx);
 
-          // 3. Draw 14x10 Grid Tiles & Conduits (Reactor & Coolant draw dynamically)
+          // 3. Draw Grid Tiles & Conduits (Reactor & Coolant draw dynamically; void skipped)
           for (let r = 0; r < this.gridRows; r++) {
             const row = this.grid.tiles[r];
             if (!row) continue;
             for (let c = 0; c < this.gridCols; c++) {
               const tile = row[c];
-              if (!tile || tile.type === 'reactor' || tile.type === 'coolant') continue;
+              if (!tile || tile.type === 'void' || tile.type === 'reactor' || tile.type === 'coolant') continue;
               const x = offX + c * size;
               const y = offY + r * size;
               this.drawTile(sCtx, tile, x, y, size);
             }
           }
 
-          // Outer grid border line
-          sCtx.strokeStyle = '#334155';
-          sCtx.lineWidth = 2;
-          sCtx.strokeRect(offX, offY, this.gridCols * size, this.gridRows * size);
+          this._drawMatrixBorders(sCtx, offX, offY, size);
         } finally {
           this._isBakingStatic = false;
         }
@@ -1968,16 +2352,14 @@ export class EngineerController {
         if (!row) continue;
         for (let c = 0; c < this.gridCols; c++) {
           const tile = row[c];
-          if (!tile) continue;
+          if (!tile || tile.type === 'void') continue;
           const x = offX + c * size;
           const y = offY + r * size;
           this.drawTile(ctx, tile, x, y, size);
         }
       }
 
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(offX, offY, this.gridCols * size, this.gridRows * size);
+      this._drawMatrixBorders(ctx, offX, offY, size);
     }
 
     // 3b. Ion surge scrambled-tile red flash overlay
@@ -2019,7 +2401,7 @@ export class EngineerController {
 
     // 6. Draw Active Drag Tether & Floating Drone Glyph
     if (this.draggedDrone && this.draggedDrone.isDragging) {
-      const box = getCornerDroneBoxRect(this.draggedDrone.droneIndex, W, H);
+      const box = getCornerDroneBoxRect(this.draggedDrone.droneIndex, W, H, this.droneBoxW);
       const startCenterX = box.x + box.width / 2;
       const startCenterY = box.y + box.height / 2;
       const curX = this.draggedDrone.currentX;
@@ -2073,11 +2455,79 @@ export class EngineerController {
     const boostedArr = this.grid?.boostedSystems || this.powerMap?.boostedSystems || this.ship?.grid?.boostedSystems || [];
     const boostedSet = new Set(Array.isArray(boostedArr) ? boostedArr : []);
 
-    for (const sys of EXTERNAL_SYSTEMS) {
-      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion);
+    const boxDims = this._getBoxDims();
+    for (const sys of this.externalSystems) {
+      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion, boxDims);
       if (!box) continue;
 
       const isWE = sys.side === 'W' || sys.side === 'E';
+      if (this.isSystemDisabled(sys.key)) {
+        // Muted stub lines into the grid border cells
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#1e293b';
+        for (const [cr, cc] of sys.cells) {
+          const cellCenterX = offX + cc * size + size / 2;
+          const cellCenterY = offY + cr * size + size / 2;
+          ctx.beginPath();
+          if (sys.side === 'N') {
+            ctx.moveTo(cellCenterX, box.y + box.height);
+            ctx.lineTo(cellCenterX, cellCenterY);
+          } else if (sys.side === 'S') {
+            ctx.moveTo(cellCenterX, box.y);
+            ctx.lineTo(cellCenterX, cellCenterY);
+          } else if (sys.side === 'W') {
+            ctx.moveTo(box.x + box.width, cellCenterY);
+            ctx.lineTo(cellCenterX, cellCenterY);
+          } else if (sys.side === 'E') {
+            ctx.moveTo(box.x, cellCenterY);
+            ctx.lineTo(cellCenterX, cellCenterY);
+          }
+          ctx.stroke();
+        }
+
+        // Muted box fill & border (no boost/hover/alarm)
+        ctx.fillStyle = '#090e1a';
+        ctx.fillRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+
+        const padX = isWE ? 10 : 6;
+        const leftX = box.x + padX;
+        const dotRadius = isWE ? 21 : 17;
+        const dotX = box.x + box.width - (isWE ? padX : 5) - dotRadius;
+        const dotY = isWE ? box.y + 28 : box.y + 24;
+        const maxLeftTextW = Math.max(20, dotX - dotRadius - leftX - (isWE ? 6 : 4));
+
+        const headerY = isWE ? box.y + 18 : box.y + 16;
+        ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
+        ctx.fillStyle = '#475569';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(sys.short || sys.label, leftX, headerY, maxLeftTextW);
+
+        const statusY = isWE ? box.y + 37 : box.y + 33;
+        ctx.font = isWE ? 'bold 11px monospace' : 'bold 9px monospace';
+        ctx.fillStyle = '#475569';
+        ctx.fillText('UNEQUIPPED', leftX, statusY, maxLeftTextW);
+
+        ctx.save();
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#64748b';
+        ctx.font = isWE ? 'bold 13px monospace' : 'bold 10px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('N/A', dotX, dotY, dotRadius * 1.75);
+        ctx.restore();
+        continue;
+      }
+
       const pwr = powerMap[sys.key] || 0;
       const col = coolantMap[sys.key] || 0;
       const powerSides = powerMap.powerSides?.[sys.key] || 0;
@@ -2087,6 +2537,9 @@ export class EngineerController {
       const isBoosted = boostedSet.has(sys.key);
       const isDisconnected = !isPowerActive && !isCoolantActive;
       const hp = this.getComponentHealth(sys.key);
+      const thermalFlags = getSubsystemThermalFlags(this.ship, sys.key);
+      const { safeLimit, unsafe } = getSafeControlFraction(pwr, col);
+      const isUnsafe = unsafe && pwr > 0;
       const pwrCap = powerMap.powerCaps?.[sys.key];
       const isPowerPoolThrottled = isBoosted &&
         powerSides >= 2 &&
@@ -2194,6 +2647,7 @@ export class EngineerController {
         d.targetType === 'subsystem' &&
         resolveDroneTargetSystemKey(d.target) === sys.key
       ));
+      const rcsSum = sys.key === 'rcs_thrusters' ? getRcsThrusterDamageSummary(this.ship) : null;
 
       if (activeDrone) {
         const isRepairing = activeDrone.state === 'repairing';
@@ -2201,8 +2655,23 @@ export class EngineerController {
         ctx.save();
         ctx.globalAlpha = pulse;
         ctx.fillStyle = isRepairing ? '#4ade80' : '#3b82f6';
-        ctx.fillText(isRepairing ? 'REPAIRING' : 'DRONE INBOUND', leftX, statusY, maxLeftTextW);
+        const label = isRepairing
+          ? (rcsSum && (rcsSum.broken + rcsSum.damaged > 0) ? `REPAIRING ${rcsSum.intact}/${rcsSum.total}` : 'REPAIRING')
+          : 'DRONE INBOUND';
+        ctx.fillText(label, leftX, statusY, maxLeftTextW);
         ctx.restore();
+      } else if (thermalFlags.failed) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillText('FAILED', leftX, statusY, maxLeftTextW);
+      } else if (rcsSum && rcsSum.broken > 0) {
+        ctx.fillStyle = '#f87171';
+        ctx.fillText(`${rcsSum.broken} JET${rcsSum.broken > 1 ? 'S' : ''} DOWN`, leftX, statusY, maxLeftTextW);
+      } else if (rcsSum && rcsSum.damaged > 0) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillText(`${rcsSum.damaged} JET${rcsSum.damaged > 1 ? 'S' : ''} DMG`, leftX, statusY, maxLeftTextW);
+      } else if (thermalFlags.overheated) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillText('OVERHEATED', leftX, statusY, maxLeftTextW);
       } else if (isBoosted) {
         const canBoost = (powerSides >= 2 || coolantSides >= 2);
         if (isPowerPoolThrottled) {
@@ -2215,6 +2684,9 @@ export class EngineerController {
           ctx.fillStyle = '#b45309';
           ctx.fillText('NEED 2 SIDES', leftX, statusY, maxLeftTextW);
         }
+      } else if (isUnsafe) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillText('UNSAFE', leftX, statusY, maxLeftTextW);
       } else if (isPoolStarved) {
         ctx.fillStyle = '#f87171';
         ctx.fillText('POOL STARVED', leftX, statusY, maxLeftTextW);
@@ -2269,10 +2741,17 @@ export class EngineerController {
       ctx.lineWidth = 1;
       ctx.strokeRect(trackX, pwrY, trackW, barH);
 
-      const pwrRatio = Math.max(0, Math.min(1.0, pwr / 1.20));
-      if (pwrRatio > 0) {
-        ctx.fillStyle = pwr > 1.0 ? '#f59e0b' : '#3b82f6';
-        ctx.fillRect(trackX, pwrY, trackW * pwrRatio, barH);
+      const clampedPwr = Math.max(0, Math.min(1.20, pwr));
+      const safePart = Math.min(clampedPwr, Math.min(1.0, safeLimit));
+      const safeRatio = safePart / 1.20;
+      const pwrRatio = clampedPwr / 1.20;
+      if (safeRatio > 0) {
+        ctx.fillStyle = '#3b82f6';
+        ctx.fillRect(trackX, pwrY, trackW * safeRatio, barH);
+      }
+      if (pwrRatio > safeRatio + 1e-6) {
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(trackX + trackW * safeRatio, pwrY, trackW * (pwrRatio - safeRatio), barH);
       }
 
       const tick70X = trackX + trackW * (0.70 / 1.20);
@@ -2295,7 +2774,7 @@ export class EngineerController {
       ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = pwr > 1.0 ? '#fbbf24' : (pwr > 0 ? '#3b82f6' : '#64748b');
+      ctx.fillStyle = isUnsafe ? '#ef4444' : (pwr > 1.0 ? '#fbbf24' : (pwr > 0 ? '#3b82f6' : '#64748b'));
       ctx.fillText(`${pwrPct}%`, box.x + box.width - (isWE ? 6 : 5), pwrY + barH / 2);
 
       // COL Bar
@@ -2350,7 +2829,7 @@ export class EngineerController {
 
     for (let i = 0; i < drones.length && i < 4; i++) {
       const drone = drones[i];
-      const box = getCornerDroneBoxRect(i, W, H);
+      const box = getCornerDroneBoxRect(i, W, H, this.droneBoxW);
       const isSelected = this.selectedDroneId === drone.id;
       const isDraggingThis = this.draggedDrone && this.draggedDrone.droneId === drone.id && this.draggedDrone.isDragging;
 
@@ -2410,7 +2889,7 @@ export class EngineerController {
         let tgtName = 'UNKNOWN';
         if (drone.targetType === 'subsystem' && drone.target) {
           const resolvedKey = resolveDroneTargetSystemKey(drone.target);
-          const sys = EXTERNAL_SYSTEMS.find(s => s.key === resolvedKey);
+          const sys = this.externalSystems.find(s => s.key === resolvedKey);
           tgtName = sys ? (sys.short || sys.label) : String(drone.target).toUpperCase();
         } else if (drone.target) {
           tgtName = String(drone.target).toUpperCase();
@@ -2457,6 +2936,7 @@ export class EngineerController {
    * Draws a single conduit tile on the 14x10 matrix.
    */
   drawTile(ctx, tile, x, y, size) {
+    if (!tile || tile.type === 'void') return;
     ctx.fillStyle = '#0b1120';
     ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
 
@@ -2491,7 +2971,12 @@ export class EngineerController {
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        const isCooled = Boolean(this.powerMap?.reactorCooled ?? this.ship?.powerMap?.reactorCooled ?? true);
+        const rStatus = Array.isArray(this.powerMap?.reactorCoolingStatus)
+          ? this.powerMap.reactorCoolingStatus.find(r => r && r.row === tile.row && r.col === tile.col)
+          : null;
+        const isCooled = rStatus
+          ? (rStatus.online === false ? true : Boolean(rStatus.cooled))
+          : Boolean(this.powerMap?.reactorCooled ?? this.ship?.powerMap?.reactorCooled ?? true);
         ctx.fillStyle = isCooled ? '#10b981' : '#f59e0b';
         ctx.beginPath();
         ctx.arc(x + size - 3, cy, 3.5, 0, Math.PI * 2);
@@ -2501,7 +2986,7 @@ export class EngineerController {
         ctx.stroke();
 
         const meltdown = this.ship?.reactorMeltdown;
-        if (meltdown?.inDanger) {
+        if (meltdown?.inDanger && (!isCooled || !rStatus)) {
           const remaining = Math.max(0, meltdown.remaining ?? 10);
           const dangerPulse = 0.7 + 0.3 * Math.sin(this._animTime * 8);
           ctx.strokeStyle = `rgba(239, 68, 68, ${dangerPulse})`;
@@ -2521,7 +3006,7 @@ export class EngineerController {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('REACTOR', cx, cy - 2);
-        } else if (this.powerMap && this.powerMap.reactorCooled === false) {
+        } else if (!isCooled) {
           ctx.strokeStyle = '#f59e0b';
           ctx.lineWidth = 2;
           ctx.beginPath();

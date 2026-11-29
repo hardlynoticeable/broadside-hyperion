@@ -189,19 +189,28 @@ describe('GameRoom — destructible munitions derelict', () => {
     expect(derelict.hp).toBe(210);
     expect(alpha.weapons.flakCooldown).toBe(0);
 
-    // Zero coolant blocks flak
+    // Zero coolant still fires flak (builds heat toward thermal failure)
     alpha.powerMap.weapons_flak = 1.0;
     alpha.powerMap.coolantMap.weapons_flak = 0;
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(210);
+    expect(derelict.hp).toBe(150);
+    expect(alpha.weapons.flakCooldown).toBeGreaterThan(0);
+    expect(alpha.weapons.flakHeat).toBeGreaterThan(0);
+
+    // Zero health blocks flak
+    alpha.weapons.flakCooldown = 0;
+    alpha.weapons.flakHardware.health = 0;
+    room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
+    expect(derelict.hp).toBe(150);
     expect(alpha.weapons.flakCooldown).toBe(0);
 
     // Out of range does not damage derelict
+    alpha.weapons.flakHardware.health = 100;
     alpha.powerMap.coolantMap.weapons_flak = 1.0;
     alpha.weapons.flakCooldown = 0;
     alpha.body.pos = { x: derelict.pos.x + 2000, y: 0, z: 0 };
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(210);
+    expect(derelict.hp).toBe(150);
   });
 
   it('snapshot carries derelict hp/maxHp/destroyed and a new match resets it', () => {

@@ -7,12 +7,14 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { GameRoom, REPLAY_MAX_FRAMES, REPLAY_FPS, REPLAY_EVENT_TYPES, DELAYED_FIRE_MAX_SEC, REPLAY_DELAYED_FIRE_EXTRA_FRAMES } from '../../src/server/game-room.js';
+import { GameRoom, REPLAY_MAX_FRAMES, REPLAY_FPS, REPLAY_TOTAL_PASSES, REPLAY_EVENT_TYPES, DELAYED_FIRE_MAX_SEC, REPLAY_DELAYED_FIRE_EXTRA_FRAMES } from '../../src/server/game-room.js';
 import { AIHelm, AIWeapons, AIEngineer, runAICrewForShip, hasLineOfSight, evaluateTacticalSituation, findTacticalShatterAsteroid, selectOptimalSubsystemTarget, COOLANT_REACTOR_CORRIDOR } from '../../src/server/ai-crew.js';
 import { REACTOR_MELTDOWN_SEC, SUBSYSTEM_NODES, cleanFloat } from '../../src/systems/grid-10x10.js';
 import { evaluateGridRouting } from '../../src/systems/grid-routing.js';
 import { HULL_CLASSES, SHIP_EXPLOSION_SPECS } from '../../src/physics/constants.js';
-import { calculateLeadTarget } from '../../src/combat/weapons.js';
+import { calculateLeadTarget, LASER_MUZZLE_SPEED, FLAK_BASE_BURST_RADIUS } from '../../src/combat/weapons.js';
+import { SHIELD_RECHARGE_PERCENT_PER_SEC } from '../../src/combat/shields.js';
+import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
 import { createAppServer, getLanAddresses } from '../../src/server/app.js';
 import { WebSocket } from 'ws';
 import fs from 'fs';
@@ -408,7 +410,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     }
 
     const coolantEff = 0.4 + 0.6 * (alpha.powerMap?.coolantMap?.weapons_railgun ?? 1.0);
-    const expectedTraverse = ((20 * Math.PI) / 180) * coolantEff * 0.5;
+    const powerSlewFactor = 0.2 + 0.8 * Math.min(1.4, alpha.powerMap?.weapons_railgun ?? 1.0);
+    const expectedTraverse = ((20 * Math.PI) / 180) * powerSlewFactor * coolantEff * 0.5;
     expect(alpha.weapons.railgunAngle).toBeCloseTo(Math.PI / 2 + expectedTraverse, 2);
     expect(alpha.weapons.railgunLocalAngle).toBeCloseTo(expectedTraverse, 2);
     expect(alpha.weapons.railgunJammed).toBe(false);
@@ -639,7 +642,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     expect(alpha.destroyed).toBe(false);
   });
 
-  it('regenerates damaged powered shields slowly at ~1%/s scaled by power & coolant during step(dt)', () => {
+  it('regenerates damaged powered shields slowly at ~2.5%/s scaled by power & coolant during step(dt)', () => {
     const testRoom = new GameRoom({ id: 'test_shield_regen', seed: 42, aiEnabled: false });
     testRoom.startMatch(42);
     const alpha = testRoom.ships.alpha;
@@ -652,7 +655,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
 
     const power = alpha.powerMap.shields_fore || 0.8;
     const coolantEff = alpha.powerMap.coolantMap ? (0.4 + 0.6 * (alpha.powerMap.coolantMap.shields_fore ?? 0)) : 1.0;
-    const expectedRegen = alpha.shields.maxHp.fore * 0.01 * power * coolantEff * 1.0;
+    const expectedRegen = alpha.shields.maxHp.fore * SHIELD_RECHARGE_PERCENT_PER_SEC * power * coolantEff * 1.0;
 
     expect(alpha.shields.hp.fore).toBeGreaterThan(100);
     expect(alpha.shields.hp.fore).toBeCloseTo(100 + expectedRegen, 3);
@@ -693,7 +696,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     };
     const absorbedCollisionHullDmg = testRoom.applyCollisionDamage(alpha, contactPoint, 60);
     expect(absorbedCollisionHullDmg).toBe(0);
-    expect(alpha.shields.hp.fore).toBe(140);
+    // Unpowered shield hardness is 0.5, so 60 collision damage drains 120 shield HP (200 -> 80)
+    expect(alpha.shields.hp.fore).toBe(80);
     expect(alpha.hullHp).toBe(initialHull);
 
     testRoom.projectiles.push({
@@ -713,8 +717,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
       lifetime: 5,
     });
     testRoom.step(1 / 60);
-    // Shield absorbed 36 laser shield damage and hull took 0
-    expect(alpha.shields.hp.fore).toBeCloseTo(104 - 200 * 0.05 * (1 / 60), 2);
+    // Shield absorbed 36 laser shield damage at 0.5 hardness (72 HP drain: 80 -> 8) minus 1/60s discharge
+    expect(alpha.shields.hp.fore).toBeCloseTo(8 - 200 * 0.05 * (1 / 60), 2);
     expect(alpha.hullHp).toBe(initialHull);
 
     // 2. Drain fore shield completely to 0 over 20s -> flips online.fore === false and discharging.fore === false
@@ -805,12 +809,21 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     alpha.grid.damageTile(4, 0);
     alpha.grid.damageTile(5, 0);
 
-    // 1s -> port drops by 5% (10 HP -> 190), not 10% (20 HP); other quadrants remain 200
+    // Sync powerMap post-break and set connected quadrants to their equilibrium capHp so they neither regen nor decay
+    alpha.powerMap = alpha.grid.solvePowerFlow(alpha.hull?.maxReactorPower || alpha.grid.defaultReactorCap, 0);
+    alpha.shields.updatePower(alpha.powerMap);
+    const connectedCap = {};
+    for (const q of ['fore', 'aft', 'starboard']) {
+      connectedCap[q] = alpha.shields.getQuadrantCapHp(q);
+      alpha.shields.hp[q] = connectedCap[q];
+    }
+
+    // 1s -> port drops by 5% (10 HP -> 190), not 10% (20 HP); other quadrants remain unchanged
     testRoom.step(1.0);
     expect(alpha.shields.hp.port).toBeCloseTo(190, 4);
-    expect(alpha.shields.hp.fore).toBe(200);
-    expect(alpha.shields.hp.aft).toBe(200);
-    expect(alpha.shields.hp.starboard).toBe(200);
+    expect(alpha.shields.hp.fore).toBeCloseTo(connectedCap.fore, 4);
+    expect(alpha.shields.hp.aft).toBeCloseTo(connectedCap.aft, 4);
+    expect(alpha.shields.hp.starboard).toBeCloseTo(connectedCap.starboard, 4);
 
     // Drain remaining 19s -> clamped to 0, online === false
     for (let i = 0; i < 19; i++) {
@@ -1109,9 +1122,13 @@ describe('AI Auto-Crew Automation', () => {
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
 
-    // Start 1800m apart: AIHelm should burn forward to close distance with pursuit throttle (0.85)
+    // Start 1800m apart: AIHelm burns forward clamped to thermally safe main_drive fraction
     AIHelm.update(alpha, omega, room, 1 / 60);
-    expect(alpha.body.mainDrive.throttle).toBe(0.85);
+    const { safeFraction } = getSafeControlFraction(
+      alpha.powerMap?.main_drive ?? 1.0,
+      alpha.powerMap?.coolantMap?.main_drive ?? 1.0
+    );
+    expect(alpha.body.mainDrive.throttle).toBeCloseTo(Math.min(0.85, safeFraction), 5);
     expect(alpha.body.sasActive).toBe(true);
   });
 
@@ -1341,8 +1358,12 @@ describe('AI Auto-Crew Automation', () => {
 
     AIHelm.update(alpha, room.ships.omega, room, 1 / 60);
 
-    // AIHelm should burn forward away from well
-    expect(alpha.body.mainDrive.throttle).toBe(1.0);
+    // AIHelm should burn forward away from well, clamped to thermally safe fraction
+    const { safeFraction } = getSafeControlFraction(
+      alpha.powerMap?.main_drive ?? 1.0,
+      alpha.powerMap?.coolantMap?.main_drive ?? 1.0
+    );
+    expect(alpha.body.mainDrive.throttle).toBeCloseTo(Math.min(1.0, safeFraction), 5);
   });
 
   it('AIWeapons launches torpedoes when clear of nebula, but holds fire when in nebula', () => {
@@ -1555,7 +1576,7 @@ describe('AI Auto-Crew Automation', () => {
       room.ships.alpha.body.vel,
       room.ships.omega.body.pos,
       room.ships.omega.body.vel,
-      600
+      LASER_MUZZLE_SPEED
     );
     expect(alphaSnap.leadTarget.z).toBeCloseTo(expectedLead.z, 2);
     expect(alphaSnap.leadTarget.aimPitch).toBeGreaterThan(0);
@@ -1622,9 +1643,15 @@ describe('AI Auto-Crew Automation', () => {
     omega.body.pos = { x: 1200, y: 0, z: 600 };
     AIHelm.update(alpha, omega, room, 1 / 60);
 
-    // AIHelm should pitch UP (pitch > 0) toward target and command 0.85 pursuit throttle
+    const { safeFraction } = getSafeControlFraction(
+      alpha.powerMap?.main_drive ?? 1.0,
+      alpha.powerMap?.coolantMap?.main_drive ?? 1.0
+    );
+    const expectedPursuitThrottle = Math.min(0.85, safeFraction);
+
+    // AIHelm should pitch UP (pitch > 0) toward target and command pursuit throttle (clamped to thermal safe fraction)
     expect(alpha.helmInput.pitch).toBeGreaterThan(0);
-    expect(alpha.body.mainDrive.throttle).toBeCloseTo(0.85, 2);
+    expect(alpha.body.mainDrive.throttle).toBeCloseTo(expectedPursuitThrottle, 2);
 
     // 2. Target depressed in -Z at distance > 900.
     // Each step is an independent target, so reset the helm's aim memory (the aim slews
@@ -1634,9 +1661,9 @@ describe('AI Auto-Crew Automation', () => {
     delete alpha.aiHelmState;
     AIHelm.update(alpha, omega, room, 1 / 60);
 
-    // AIHelm should pitch DOWN (pitch < 0) toward target and command 0.85 pursuit throttle
+    // AIHelm should pitch DOWN (pitch < 0) toward target and command pursuit throttle
     expect(alpha.helmInput.pitch).toBeLessThan(0);
-    expect(alpha.body.mainDrive.throttle).toBeCloseTo(0.85, 2);
+    expect(alpha.body.mainDrive.throttle).toBeCloseTo(expectedPursuitThrottle, 2);
 
     // 3. Target in optimal engagement range (500-900m) uses 0.35 cruise throttle
     omega.body.pos = { x: 700, y: 0, z: 100 };
@@ -1905,7 +1932,7 @@ describe('AI Auto-Crew Automation', () => {
       expect(snapInitial.weapons.stabilizerPowered).toBe(true);
       expect(snapInitial.weapons.flakOnline).toBe(true);
       expect(snapInitial.weapons.flakEffectiveness).toBeCloseTo(5.3 / 6, 3);
-      expect(snapInitial.weapons.flakBurstRadius).toBeCloseTo(200 * (5.3 / 6), 1);
+      expect(snapInitial.weapons.flakBurstRadius).toBeCloseTo(FLAK_BASE_BURST_RADIUS * (0.45 + 0.55 * snapInitial.weapons.flakEffectiveness), 1);
       expect(snapInitial.grid.boostedSystems).toEqual([]);
 
       // Boost weapons_flak (3 power sides -> 1.20)
@@ -1919,18 +1946,18 @@ describe('AI Auto-Crew Automation', () => {
       expect(snapBoosted.weapons.stabilizerPowered).toBe(true);
       expect(snapBoosted.powerMap.weapons_flak).toBeCloseTo(1.20, 5);
       expect(snapBoosted.weapons.flakEffectiveness).toBeCloseTo(1.20, 5);
-      expect(snapBoosted.weapons.flakBurstRadius).toBeCloseTo(240, 1);
+      expect(snapBoosted.weapons.flakBurstRadius).toBeCloseTo(FLAK_BASE_BURST_RADIUS * (0.45 + 0.55 * 1.20), 1);
       expect(snapBoosted.grid.boostedSystems).toContain('weapons_flak');
 
       // Also verify top-level getSnapshot exposes it
       const roomSnap = room.getSnapshot();
       expect(roomSnap.ships.alpha.weapons.stabilizerPower).toBe(1.00);
       expect(roomSnap.ships.alpha.weapons.flakEffectiveness).toBeCloseTo(1.20, 5);
-      expect(roomSnap.ships.alpha.weapons.flakBurstRadius).toBeCloseTo(240, 1);
+      expect(roomSnap.ships.alpha.weapons.flakBurstRadius).toBeCloseTo(FLAK_BASE_BURST_RADIUS * (0.45 + 0.55 * 1.20), 1);
       expect(roomSnap.ships.alpha.grid.boostedSystems).toContain('weapons_flak');
     });
 
-    it('boosted weapons_torpedo (1.20) fires a torpedo with 480 damage and 2.4 turnRate through GameRoom', () => {
+    it('boosted weapons_torpedo (1.20) fires a torpedo with 480 damage and 1.8 turnRate through GameRoom', () => {
       const room = new GameRoom({ id: 'boosted_torpedo_room', seed: 505 });
       room.startMatch(505);
       room.addPlayer('eng_p', 'Engineer', { team: 'alpha', station: 'engineer' });
@@ -1957,8 +1984,8 @@ describe('AI Auto-Crew Automation', () => {
       expect(torp.type).toBe('torpedo');
       // Base heavy torpedo damage is 400; with 1.20 power: 400 * 1.2 = 480
       expect(torp.damage).toBeCloseTo(480, 4);
-      // Base turnRate is 2.0 * SHIP_PACING_SCALE (1.20); with 1.20 power: 1.20 * 1.2 = 1.44
-      expect(torp.turnRate).toBeCloseTo(1.44, 4);
+      // Base turnRate is 2.5 * SHIP_PACING_SCALE (0.60) = 1.50; with 1.20 power: 1.50 * 1.2 = 1.80
+      expect(torp.turnRate).toBeCloseTo(1.8, 4);
     });
 
     it('boosted main_drive, rcs_thrusters, and weapons_flak scale in step() while SAS stays nominally powered', () => {
@@ -1993,13 +2020,12 @@ describe('AI Auto-Crew Automation', () => {
 
       // SAS is always nominally powered outside hyperspace/wormhole blackouts
       expect(capturedSasPower).toBeCloseTo(1.0, 4);
-      // rcs_thrusters has 1 side on Power (0.70) and 1 side on Coolant (0.70) -> 0.70 * 0.82 = 0.574
-      expect(capturedRcsPower).toBeCloseTo(0.70 * (0.4 + 0.6 * 0.70), 4);
-      // main_drive has 2 sides on Power (1.20 boosted) and 1 side on Coolant (0.70) -> 1.20 * 0.82 = 0.984
-      expect(capturedMainPower).toBeCloseTo(1.20 * (0.4 + 0.6 * 0.70), 4);
-      // weapons_flak has 3 sides on Power (1.20 boosted) and 2 sides on Coolant (1.20 boosted)
+      // GameRoom passes raw rcsPower (0.70) and mainPower (1.20) to RigidBody.update; coolantMap handles thermal safety
+      expect(capturedRcsPower).toBeCloseTo(0.70, 4);
+      expect(capturedMainPower).toBeCloseTo(1.20, 4);
+      // weapons_flak has 3 sides on Power (1.20 boosted) and coolant capped at 1.0
       expect(alpha.powerMap.weapons_flak).toBeCloseTo(1.20, 4);
-      expect(alpha.powerMap.coolantMap.weapons_flak).toBeCloseTo(1.20, 4);
+      expect(alpha.powerMap.coolantMap.weapons_flak).toBeCloseTo(1.0, 4);
     });
   });
 
@@ -2481,6 +2507,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
   it('exposes replay constants and initializes default replay state', () => {
     expect(REPLAY_MAX_FRAMES).toBe(180);
     expect(REPLAY_FPS).toBe(30);
+    expect(REPLAY_TOTAL_PASSES).toBe(3);
     expect(REPLAY_EVENT_TYPES).toBeInstanceOf(Set);
     expect(REPLAY_EVENT_TYPES.has('laser_fired')).toBe(true);
     expect(REPLAY_EVENT_TYPES.has('killing_blow')).toBe(true);
@@ -2490,6 +2517,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.replayFrames).toEqual([]);
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(0);
     expect(room.replayCursor).toBe(0);
     expect(room.replayElapsed).toBe(0);
     expect(room._replayPendingEvents).toEqual([]);
@@ -2654,9 +2682,12 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.state).toBe('gameover');
     expect(room.slowMoActive).toBe(false);
 
-    // Replay must now be activated!
+    expect(REPLAY_TOTAL_PASSES).toBe(3);
+
+    // Replay must now be activated on pass 1!
     expect(room.replayActive).toBe(true);
     expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(1);
     expect(room.replayCursor).toBe(0);
     expect(room.replayFrames.length).toBeGreaterThan(0);
     expect(room.replayBuffer.length).toBe(0); // Cleared into replayFrames
@@ -2665,6 +2696,8 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     let snap = room.getSnapshot();
     expect(snap.replayActive).toBe(true);
     expect(snap.replayComplete).toBe(false);
+    expect(snap.replayPass).toBe(1);
+    expect(snap.replayTotalPasses).toBe(3);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayFrameCount).toBe(room.replayFrames.length);
     expect(snap.replayProgress).toBe(0);
@@ -2681,20 +2714,45 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(snap.replayFrame).toEqual(room.replayFrames[1]);
     expect(snap.replayProgress).toBeCloseTo(1 / (room.replayFrames.length - 1), 4);
 
-    // Step through the entire replay duration
-    const totalReplayTicks = Math.ceil((room.replayFrames.length / REPLAY_FPS) * 60) + 10;
-    for (let i = 0; i < totalReplayTicks; i++) {
+    // Finish pass 1 and advance to pass 2
+    const passTicks = Math.ceil((room.replayFrames.length / REPLAY_FPS) * 60) + 2;
+    for (let i = 0; i < passTicks; i++) {
+      room.step(1 / 60);
+    }
+    expect(room.replayActive).toBe(true);
+    expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(2);
+    snap = room.getSnapshot();
+    expect(snap.replayPass).toBe(2);
+    expect(snap.replayTotalPasses).toBe(3);
+
+    // Finish pass 2 and advance to pass 3
+    for (let i = 0; i < passTicks; i++) {
+      room.step(1 / 60);
+    }
+    expect(room.replayActive).toBe(true);
+    expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(3);
+    snap = room.getSnapshot();
+    expect(snap.replayPass).toBe(3);
+    expect(snap.replayTotalPasses).toBe(3);
+
+    // Finish pass 3 -> replay completes
+    for (let i = 0; i < passTicks; i++) {
       room.step(1 / 60);
     }
 
     // Replay should now be complete
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(true);
+    expect(room.replayPass).toBe(3);
     expect(room.replayCursor).toBe(room.replayFrames.length - 1);
 
     snap = room.getSnapshot();
     expect(snap.replayActive).toBe(false);
     expect(snap.replayComplete).toBe(true);
+    expect(snap.replayPass).toBe(3);
+    expect(snap.replayTotalPasses).toBe(3);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayProgress).toBe(1);
     expect(snap.replayFrame).toBeNull();
@@ -2705,6 +2763,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.events.length).toBe(0);
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(true);
+    expect(room.replayPass).toBe(3);
   });
 
   it('handles empty replay buffer gracefully without crashing', () => {
@@ -2713,11 +2772,14 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
 
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(true);
+    expect(room.replayPass).toBe(0);
     expect(room.replayFrames.length).toBe(0);
 
     const snap = room.getSnapshot();
     expect(snap.replayActive).toBe(false);
     expect(snap.replayComplete).toBe(true);
+    expect(snap.replayPass).toBe(0);
+    expect(snap.replayTotalPasses).toBe(3);
     expect(snap.replayFrameCount).toBe(0);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayProgress).toBe(1);
@@ -2733,6 +2795,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     room.replayFrames = [{ frame: 2 }];
     room.replayActive = true;
     room.replayComplete = true;
+    room.replayPass = 2;
     room.replayCursor = 42;
     room.replayElapsed = 5.5;
     room._replayPendingEvents = [{ type: 'laser_fired' }];
@@ -2742,6 +2805,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.replayFrames).toEqual([]);
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(0);
     expect(room.replayCursor).toBe(0);
     expect(room.replayElapsed).toBe(0);
     expect(room._replayPendingEvents).toEqual([]);
@@ -2751,6 +2815,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     room.replayFrames = [{ frame: 4 }];
     room.replayActive = true;
     room.replayComplete = true;
+    room.replayPass = 3;
     room.replayCursor = 10;
     room.replayElapsed = 2.0;
     room._replayPendingEvents = [{ type: 'railgun_fired' }];
@@ -2760,9 +2825,65 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.replayFrames).toEqual([]);
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(false);
+    expect(room.replayPass).toBe(0);
     expect(room.replayCursor).toBe(0);
     expect(room.replayElapsed).toBe(0);
     expect(room._replayPendingEvents).toEqual([]);
+  });
+
+  it('resets replayPass to 0, replayActive to false, and replayComplete to false when restartMatch() is called mid-replay', () => {
+    room.startMatch(3333);
+    room.aiEnabled = false;
+    for (let i = 0; i < 10; i++) room.step(1 / 60);
+    room.destroyShip(room.ships.omega, { cause: 'combat', killerId: 'alpha' });
+    while (room.slowMoActive) room.step(1 / 60);
+
+    expect(room.state).toBe('gameover');
+    expect(room.replayActive).toBe(true);
+    expect(room.replayPass).toBe(1);
+
+    const passTicks = Math.ceil((room.replayFrames.length / REPLAY_FPS) * 60) + 2;
+    for (let i = 0; i < passTicks; i++) room.step(1 / 60);
+    expect(room.replayActive).toBe(true);
+    expect(room.replayPass).toBe(2);
+
+    room.restartMatch(4444);
+    expect(room.state).toBe('playing');
+    expect(room.replayPass).toBe(0);
+    expect(room.replayActive).toBe(false);
+    expect(room.replayComplete).toBe(false);
+    expect(room.replayFrames).toEqual([]);
+  });
+
+  it('preserves winner === "tie" across all 3 replay passes on mutual destruction', () => {
+    room.startMatch(5555);
+    room.aiEnabled = false;
+    for (let i = 0; i < 10; i++) room.step(1 / 60);
+
+    room.destroyShip(room.ships.alpha, { cause: 'combat', killerId: 'omega' });
+    room.destroyShip(room.ships.omega, { cause: 'combat', killerId: 'alpha' });
+    expect(room.winner).toBe('tie');
+
+    while (room.slowMoActive) room.step(1 / 60);
+    expect(room.state).toBe('gameover');
+    expect(room.replayActive).toBe(true);
+    expect(room.replayPass).toBe(1);
+    expect(room.getSnapshot().winner).toBe('tie');
+
+    const passTicks = Math.ceil((room.replayFrames.length / REPLAY_FPS) * 60) + 2;
+    for (let pass = 1; pass <= REPLAY_TOTAL_PASSES; pass++) {
+      const snap = room.getSnapshot();
+      expect(snap.replayActive).toBe(true);
+      expect(snap.replayPass).toBe(pass);
+      expect(snap.winner).toBe('tie');
+      for (let i = 0; i < passTicks; i++) room.step(1 / 60);
+    }
+
+    const finalSnap = room.getSnapshot();
+    expect(finalSnap.replayActive).toBe(false);
+    expect(finalSnap.replayComplete).toBe(true);
+    expect(finalSnap.replayPass).toBe(REPLAY_TOTAL_PASSES);
+    expect(finalSnap.winner).toBe('tie');
   });
 
   it('executes full end-to-end GameRoom Hyperspace cycle (toggle, charge, jump intangibility, forward clear relocation, staged reboot, replay)', () => {
@@ -4033,21 +4154,21 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
   });
 
   describe('GameRoom — Reactor Output Pool Limit (Phase 24 Slice 2)', () => {
-    it('HULL_CLASSES.{corvette,frigate,dreadnought}.maxReactorPower === 8.8, and newly created ships in GameRoom have powerMap.reactorPoolCap === 8.8', () => {
+    it('HULL_CLASSES.{corvette,frigate}.maxReactorPower === 8.8 and dreadnought === 12.8 in GameRoom', () => {
       expect(HULL_CLASSES.corvette.maxReactorPower).toBe(8.8);
       expect(HULL_CLASSES.frigate.maxReactorPower).toBe(8.8);
-      expect(HULL_CLASSES.dreadnought.maxReactorPower).toBe(8.8);
+      expect(HULL_CLASSES.dreadnought.maxReactorPower).toBe(12.8);
 
       const room = new GameRoom({ id: 'pool_limit_init_test', seed: 42 });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
       expect(room.ships.omega.powerMap.reactorPoolCap).toBe(8.8);
 
-      // Drydock configuration preserves 8.8 pool limit across all hull classes
+      // Drydock configuration sets 8.8 on Corvette/Frigate and 12.8 on Dreadnought
       room.configureDrydock('alpha', { hullClass: 'corvette' });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
 
       room.configureDrydock('alpha', { hullClass: 'dreadnought' });
-      expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
+      expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(12.8);
 
       room.configureDrydock('alpha', { hullClass: 'frigate' });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
@@ -4143,8 +4264,8 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       }
       expect(ship.powerMap.totalPower).toBe(8.8);
       expect(ship.powerMap.poolLimited).toBe(true);
-      expect(ship.powerMap.coolantMap.weapons_laser).toBe(1.20);
-      expect(ship.powerMap.totalCoolant).toBe(11.20);
+      expect(ship.powerMap.coolantMap.weapons_laser).toBe(1.0);
+      expect(ship.powerMap.totalCoolant).toBe(11.0);
 
       // Authoritative 60Hz step keeps the same allocation
       room.step(1 / 60);
@@ -4156,8 +4277,8 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       }
       expect(ship.powerMap.totalPower).toBe(8.8);
       expect(ship.powerMap.poolLimited).toBe(true);
-      expect(ship.powerMap.coolantMap.weapons_laser).toBe(1.20);
-      expect(ship.powerMap.totalCoolant).toBe(11.20);
+      expect(ship.powerMap.coolantMap.weapons_laser).toBe(1.0);
+      expect(ship.powerMap.totalCoolant).toBe(11.0);
 
       // Rotating a tile or discharging capacitor also preserves this cap and updates shields
       const rotRes = room.handleClientMessage('eng_alice', {
@@ -4172,7 +4293,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(ship.shields.power.fore).toBe(0.76); // shields_fore power updated from powerMap!
     });
 
-    it('over-subscribing boosts via real conduit rerouting and engineer_input throttles boosted power below 120% within 8.8 cap while keeping coolant uncapped', () => {
+    it('over-subscribing boosts via real conduit rerouting and engineer_input throttles boosted power below 120% within 8.8 cap while keeping coolant capped at 1.0', () => {
       const room = new GameRoom({ id: 'pool_limit_overboost_test', seed: 303, aiEnabled: false });
       room.startMatch(303);
       room.addPlayer('eng_bob', 'Bob', { team: 'alpha', station: 'engineer' });
@@ -4212,14 +4333,14 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
 
       for (const k of boosted9) {
         expect(ship.powerMap[k]).toBe(expected9);
-        expect(ship.powerMap.coolantMap[k]).toBe(1.2);
+        expect(ship.powerMap.coolantMap[k]).toBe(1.0);
       }
       expect(ship.powerMap.shields_starboard).toBe(0);
       expect(ship.powerMap.weapons_railgun).toBe(0);
       expect(ship.shields.power.starboard).toBe(0);
       expect(ship.powerMap.coolantMap.shields_starboard).toBe(1.0);
       expect(ship.powerMap.coolantMap.weapons_railgun).toBe(1.0);
-      expect(ship.powerMap.totalCoolant).toBe(cleanFloat(9 * 1.2 + 2 * 1.0));
+      expect(ship.powerMap.totalCoolant).toBe(11.0);
 
       // Step simulation: allocation holds across 60Hz ticks
       room.step(1 / 60);
@@ -4227,7 +4348,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(ship.powerMap.shields_starboard).toBe(0);
       expect(ship.shields.power.starboard).toBe(0);
 
-      // Boost the remaining 2 systems -> all 11 boosted share 8.8 / 11 = 0.80 power, while coolant reaches 13.2
+      // Boost the remaining 2 systems -> all 11 boosted share 8.8 / 11 = 0.80 power, while coolant stays capped at 11.0
       expect(room.handleClientMessage('eng_bob', {
         type: 'engineer_input',
         action: 'toggle_boost',
@@ -4244,13 +4365,13 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(ship.powerMap.poolLimited).toBe(true);
       for (const k of SUBSYSTEM_NODES) {
         expect(ship.powerMap[k]).toBe(0.8);
-        expect(ship.powerMap.coolantMap[k]).toBe(1.2);
+        expect(ship.powerMap.coolantMap[k]).toBe(1.0);
       }
-      expect(ship.powerMap.totalCoolant).toBe(13.2);
+      expect(ship.powerMap.totalCoolant).toBe(11.0);
 
       room.step(1 / 60);
       expect(ship.powerMap.totalPower).toBe(8.8);
-      expect(ship.powerMap.totalCoolant).toBe(13.2);
+      expect(ship.powerMap.totalCoolant).toBe(11.0);
       for (const k of SUBSYSTEM_NODES) {
         expect(ship.powerMap[k]).toBe(0.8);
       }

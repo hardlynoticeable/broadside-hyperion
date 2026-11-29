@@ -138,24 +138,109 @@ function mergeSimple(geos) {
 }
 
 const _barrelGeos = {};
+const _muzzleTipGeos = {};
+const _barbetteGeos = {};
+
 /**
- * Merged triple barrel for a template, lying along +X in turret-elevation space
- * (origin at the trunnion), each barrel at its lateral offset.
+ * Merged 3-stage Shock Cannon triple barrel for a template, lying along +X
+ * in turret-elevation space (origin at the trunnion), each barrel at its
+ * original lateral offset so muzzle flashes and barrel spacing stay aligned.
  */
 export function getYamatoBarrelGeometry(type) {
   if (!_barrelGeos[type]) {
     const b = YAMATO_MODEL.templates[type].barrels;
+    const isMain = type === 'main';
+    const rBreech = isMain ? 0.48 : 0.33;
+    const rMid = isMain ? 0.42 : 0.29;
+    const rTip = isMain ? 0.34 : 0.24;
+    const len = b.length;
+    const len1 = len * 0.34;
+    const len2 = len * 0.56;
+    const len3 = len * 0.10;
     const parts = [];
     for (const off of b.offsets) {
-      const g = new THREE.CylinderGeometry(b.radius, b.radius, b.length, 8);
-      g.rotateZ(-Math.PI / 2);
-      g.translate(b.length / 2, off, 0);
-      parts.push(g);
+      const breech = new THREE.CylinderGeometry(rMid, rBreech, len1, 10);
+      breech.rotateZ(-Math.PI / 2);
+      breech.translate(len1 * 0.5, off, 0);
+      parts.push(breech);
+
+      const tube = new THREE.CylinderGeometry(rTip, rMid, len2, 10);
+      tube.rotateZ(-Math.PI / 2);
+      tube.translate(len * 0.34 + len2 * 0.5, off, 0);
+      parts.push(tube);
+
+      const brake = new THREE.CylinderGeometry(rTip * 1.05, rTip * 1.26, len3, 10);
+      brake.rotateZ(-Math.PI / 2);
+      brake.translate(len * 0.90 + len3 * 0.5, off, 0);
+      parts.push(brake);
     }
     _barrelGeos[type] = mergeSimple(parts);
     for (const g of parts) g.dispose();
   }
   return _barrelGeos[type];
+}
+
+/**
+ * Merged emitter rings/caps at the muzzle end (`x = b.length`) of all three
+ * barrels for a Yamato turret template.
+ */
+export function getYamatoMuzzleTipsGeometry(type) {
+  if (!_muzzleTipGeos[type]) {
+    const b = YAMATO_MODEL.templates[type].barrels;
+    const isMain = type === 'main';
+    const rTip = isMain ? 0.34 : 0.24;
+    const tipLen = isMain ? 0.32 : 0.22;
+    const parts = [];
+    for (const off of b.offsets) {
+      const cap = new THREE.CylinderGeometry(rTip * 1.09, rTip * 1.14, tipLen, 10);
+      cap.rotateZ(-Math.PI / 2);
+      cap.translate(b.length - tipLen * 0.5, off, 0);
+      parts.push(cap);
+    }
+    _muzzleTipGeos[type] = mergeSimple(parts);
+    for (const g of parts) g.dispose();
+  }
+  return _muzzleTipGeos[type];
+}
+
+/**
+ * Armored barbette collar and rangefinder ears framing each Yamato turret
+ * house so turrets read clearly against the dark steel hull deck.
+ */
+export function getYamatoBarbetteGeometry(type) {
+  if (!_barbetteGeos[type]) {
+    const isMain = type === 'main';
+    const topR = isMain ? 2.35 : 1.50;
+    const botR = isMain ? 2.65 : 1.72;
+    const ring = new THREE.CylinderGeometry(topR, botR, 0.60, 14);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(-0.20, 0, -0.05);
+
+    const earY = isMain ? 2.85 : 1.75;
+    const earZ = isMain ? 0.85 : 0.95;
+    const earX = isMain ? -0.75 : -0.45;
+    const earDims = isMain ? [0.95, 0.72, 0.55] : [0.65, 0.50, 0.42];
+    const earPort = new THREE.BoxGeometry(earDims[0], earDims[1], earDims[2]);
+    earPort.translate(earX, earY, earZ);
+    const earStbd = new THREE.BoxGeometry(earDims[0], earDims[1], earDims[2]);
+    earStbd.translate(earX, -earY, earZ);
+
+    const merged = mergeSimple([ring, earPort, earStbd]);
+    ring.dispose();
+    earPort.dispose();
+    earStbd.dispose();
+
+    const vCount = merged.getAttribute('position').count;
+    const colors = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      colors[i * 3] = 0.76;
+      colors[i * 3 + 1] = 0.82;
+      colors[i * 3 + 2] = 0.90;
+    }
+    merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    _barbetteGeos[type] = merged;
+  }
+  return _barbetteGeos[type];
 }
 
 let _flakGeo = null;
@@ -292,7 +377,7 @@ export function sampleYamatoDeckZAtY(x, yTarget, side = 1) {
  * shared house mesh; `elevGroup` sits at the template trunnion and holds the merged
  * barrels (rotation.y = -elev raises the muzzle toward +Z).
  */
-export function buildYamatoTurrets(houseMaterial, barrelMaterials) {
+export function buildYamatoTurrets(houseMaterial, barrelMaterials, muzzleTipMaterial = null) {
   const turrets = {};
   for (const def of YAMATO_MODEL.turrets) {
     const tmpl = YAMATO_MODEL.templates[def.type];
@@ -304,7 +389,12 @@ export function buildYamatoTurrets(houseMaterial, barrelMaterials) {
 
     const house = new THREE.Mesh(getYamatoHouseGeometry(def.type), houseMaterial);
     house.name = `yamatoHouse_${def.id}`;
+    house.scale.set(1.06, 1.06, 1.15);
     yawGroup.add(house);
+
+    const barbette = new THREE.Mesh(getYamatoBarbetteGeometry(def.type), houseMaterial);
+    barbette.name = `yamatoBarbette_${def.id}`;
+    yawGroup.add(barbette);
 
     const elevGroup = new THREE.Group();
     elevGroup.name = `yamatoElev_${def.id}`;
@@ -313,6 +403,11 @@ export function buildYamatoTurrets(houseMaterial, barrelMaterials) {
     const barrels = new THREE.Mesh(getYamatoBarrelGeometry(def.type), barrelMaterials[def.type]);
     barrels.name = `yamatoBarrels_${def.id}`;
     elevGroup.add(barrels);
+    if (muzzleTipMaterial) {
+      const muzzleTips = new THREE.Mesh(getYamatoMuzzleTipsGeometry(def.type), muzzleTipMaterial);
+      muzzleTips.name = `yamatoMuzzleTips_${def.id}`;
+      elevGroup.add(muzzleTips);
+    }
     yawGroup.add(elevGroup);
 
     turrets[def.id] = { yawGroup, elevGroup, def };

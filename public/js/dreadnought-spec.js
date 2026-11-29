@@ -11,14 +11,27 @@ export const DEG = Math.PI / 180;
 /**
  * Movable laser turrets. Pivots are in the physics body frame (metres).
  * restYaw is the heading of the turret at rest (fore 0, aft PI).
- * Yaw is limited to +/- yawHalfArc around restYaw; elevation is 0..90 deg.
+ * Yaw is limited to +/- 100 deg (200 deg total) around restYaw; elevation is 0..90 deg.
  */
 export const DREADNOUGHT_TURRETS = Object.freeze([
-  Object.freeze({ id: 'laser_f1', kind: 'main', x: 17.618, y: 0, z: 5.893, restYaw: 0, yawHalfArc: 110 * DEG, elevMin: 0, elevMax: 90 * DEG }),
-  Object.freeze({ id: 'laser_f2', kind: 'main', x: 8.188, y: 0, z: 6.941, restYaw: 0, yawHalfArc: 110 * DEG, elevMin: 0, elevMax: 90 * DEG }),
-  Object.freeze({ id: 'laser_f3', kind: 'secondary', x: -0.256, y: 0, z: 10.084, restYaw: 0, yawHalfArc: 110 * DEG, elevMin: 0, elevMax: 90 * DEG }),
-  Object.freeze({ id: 'laser_a1', kind: 'secondary', x: -33.684, y: 0, z: 10.084, restYaw: Math.PI, yawHalfArc: 110 * DEG, elevMin: 0, elevMax: 90 * DEG }),
-  Object.freeze({ id: 'laser_a2', kind: 'main', x: -42.123, y: 0, z: 6.941, restYaw: Math.PI, yawHalfArc: 110 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+  Object.freeze({ id: 'laser_f1', systemKey: 'weapons_laser_f1', kind: 'main', x: 17.618, y: 0, z: 5.893, restYaw: 0, yawHalfArc: 100 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+  Object.freeze({ id: 'laser_f2', systemKey: 'weapons_laser_f2', kind: 'main', x: 8.188, y: 0, z: 6.941, restYaw: 0, yawHalfArc: 100 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+  Object.freeze({ id: 'laser_f3', systemKey: 'weapons_laser_f3', kind: 'secondary', x: -0.256, y: 0, z: 10.084, restYaw: 0, yawHalfArc: 100 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+  Object.freeze({ id: 'laser_a1', systemKey: 'weapons_laser_a1', kind: 'secondary', x: -33.684, y: 0, z: 10.084, restYaw: Math.PI, yawHalfArc: 100 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+  Object.freeze({ id: 'laser_a2', systemKey: 'weapons_laser_a2', kind: 'main', x: -42.123, y: 0, z: 6.941, restYaw: Math.PI, yawHalfArc: 100 * DEG, elevMin: 0, elevMax: 90 * DEG }),
+]);
+
+export const DREADNOUGHT_LASER_SYSTEM_KEYS = Object.freeze([
+  'weapons_laser_f1',
+  'weapons_laser_f2',
+  'weapons_laser_f3',
+  'weapons_laser_a1',
+  'weapons_laser_a2',
+]);
+
+export const DREADNOUGHT_FLAK_SYSTEM_KEYS = Object.freeze([
+  'weapons_flak_port',
+  'weapons_flak_starboard',
 ]);
 
 /**
@@ -69,8 +82,13 @@ export const TURRET_YAW_SLEW = 40 * DEG;
 export const TURRET_ELEV_SLEW = 30 * DEG;
 export const TURRET_ON_TARGET_TOL = 2 * DEG;
 export const TURRET_ELEV_EPS = 1 * DEG;
-export const TURRET_LASER_DAMAGE = 7.2;
-export const TURRET_LASER_HEAT = 1.5;
+export const TURRET_LASER_DAMAGE = 21.6;
+export const TURRET_LASER_HEAT = 12.0;
+export const TURRET_LASER_COOLDOWN = 0.5;
+export const TURRET_LASER_OVERHEAT_COOLDOWN = 1.3;
+export const TURRET_LASER_LIFETIME = 1.5;
+export const DREADNOUGHT_LASER_MAX_RANGE = 1800;
+export const FLAK_CENTERLINE_OVERLAP_M = 15;
 
 /**
  * Rotates a body-frame vector into world coordinates.

@@ -31,6 +31,15 @@ export const SPECTATOR_MUSIC_TRACKS = [
 export const DEFAULT_MUSIC_VOLUME = 0.5;
 export const MUSIC_VOLUME_STEP = 0.05;
 
+function formatReplayBannerLabel(snapshot) {
+  const replayPass = Math.round(Number(snapshot?.replayPass) || 0);
+  const totalPasses = Math.round(Number(snapshot?.replayTotalPasses) || 0);
+  if (snapshot?.replayActive && replayPass >= 1 && totalPasses > 1) {
+    return `INSTANT REPLAY — CAMERA ${replayPass}/${totalPasses}`;
+  }
+  return 'INSTANT REPLAY — FINAL IMPACT';
+}
+
 /**
  * How many of the most recently played tracks are excluded from the next random pick:
  * half the playlist (6 tracks -> the last 3 are blocked), never the whole list.
@@ -91,6 +100,7 @@ class SpectatorApp {
 
     // Replay Tracking State
     this._wasReplayActive = false;
+    this._lastReplayPass = 0;
     this._lastReplayFrameIndex = -1;
     this._lastRenderReplayFrameIndex = -1;
     this._lastFrameTime = 0;
@@ -626,7 +636,7 @@ class SpectatorApp {
     const base = this.lastSnapshot;
     const rf = base.replayFrame;
 
-    const sector = applyReplayFrameToSector(base.sector, rf, { stickyDestroyed: true });
+    const sector = applyReplayFrameToSector(base.sector, rf, { stickyDestroyed: false });
 
     const merged = {
       ...base,
@@ -638,9 +648,11 @@ class SpectatorApp {
       sector,
     };
     // Interpolate between 30Hz replay frames (timeline: 2 server ticks per frame); push once per frame.
+    const replayPass = Math.max(1, Math.round(Number(base.replayPass) || 1));
     const frameKey = rf.frameIndex !== undefined ? rf.frameIndex : rf.tick;
-    if (frameKey !== this._lastReplayInterpFrame) {
-      this._lastReplayInterpFrame = frameKey;
+    const passFrameKey = `${replayPass}:${frameKey}`;
+    if (passFrameKey !== this._lastReplayInterpFrame) {
+      this._lastReplayInterpFrame = passFrameKey;
       const replayTick = rf.frameIndex !== undefined ? rf.frameIndex * 2 : rf.tick;
       this.replayInterpolator.push(merged, replayTick, now);
     }
@@ -668,11 +680,19 @@ class SpectatorApp {
     }
 
     const isReplay = Boolean(snapshot.replayActive);
-    if (isReplay && !this._wasReplayActive) {
+    const replayPass = isReplay ? Math.max(1, Math.round(Number(snapshot.replayPass) || 1)) : 0;
+    const passChanged = isReplay && this._wasReplayActive && replayPass !== this._lastReplayPass;
+    if ((isReplay && !this._wasReplayActive) || passChanged) {
       this._qualityReplayStartAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.renderer?.clearEffects3D?.();
+      if (passChanged) {
+        this.renderer?.resetBsgReplayCamera?.();
+      }
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
+      if (Array.isArray(this._carryRenderEvents)) {
+        this._carryRenderEvents = [];
+      }
       this.interpolator.reset();
       this.replayInterpolator.reset();
       this._lastReplayInterpFrame = undefined;
@@ -680,6 +700,9 @@ class SpectatorApp {
       this.renderer?.resetBsgReplayCamera?.();
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
+      if (Array.isArray(this._carryRenderEvents)) {
+        this._carryRenderEvents = [];
+      }
       this.interpolator.reset();
       this.replayInterpolator.reset();
       this._lastReplayInterpFrame = undefined;
@@ -688,6 +711,7 @@ class SpectatorApp {
       this._lastReplayFrameIndex = snapshot.replayFrame.frameIndex;
     }
     this._wasReplayActive = isReplay;
+    this._lastReplayPass = replayPass;
 
     // Update Top Match Status & Controls
     this.updateMatchStatus(snapshot);
@@ -704,7 +728,7 @@ class SpectatorApp {
     const label = this.elMatchStatus.querySelector('.status-label');
 
     if (snapshot.replayActive) {
-      if (label) label.textContent = 'INSTANT REPLAY — FINAL IMPACT';
+      if (label) label.textContent = formatReplayBannerLabel(snapshot);
       if (this.btnStartDemo) {
         this.btnStartDemo.classList.add('hidden');
       }
@@ -773,6 +797,7 @@ class SpectatorApp {
     }
     if (this.elReplayBanner) {
       this.elReplayBanner.classList.toggle('hidden', !snapshot.replayActive);
+      this.elReplayBanner.textContent = formatReplayBannerLabel(snapshot);
     }
   }
 
@@ -952,7 +977,8 @@ class SpectatorApp {
     if (prev.replayActive && prev.replayFrame) {
       const rf = prev.replayFrame;
       const fi = rf.frameIndex !== undefined ? rf.frameIndex : (rf.tick !== undefined ? rf.tick : 0);
-      if (fi !== this._lastRenderReplayFrameIndex) events = rf.events;
+      const passFi = `${prev.replayPass || 1}:${fi}`;
+      if (passFi !== this._lastRenderReplayFrameIndex) events = rf.events;
     } else {
       events = prev.events;
     }
@@ -1006,10 +1032,11 @@ class SpectatorApp {
       if (this.lastSnapshot?.replayActive && this.lastSnapshot?.replayFrame) {
         const rf = this.lastSnapshot.replayFrame;
         const frameIndex = rf.frameIndex !== undefined ? rf.frameIndex : (rf.tick !== undefined ? rf.tick : 0);
-        if (frameIndex === this._lastRenderReplayFrameIndex) {
+        const passFrameKey = `${this.lastSnapshot.replayPass || 1}:${frameIndex}`;
+        if (passFrameKey === this._lastRenderReplayFrameIndex) {
           renderSnapshot = { ...activeSnapshot, events: [] };
         } else {
-          this._lastRenderReplayFrameIndex = frameIndex;
+          this._lastRenderReplayFrameIndex = passFrameKey;
           renderSnapshot = { ...activeSnapshot, events: rf.events || [] };
         }
       }

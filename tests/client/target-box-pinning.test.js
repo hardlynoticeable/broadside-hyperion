@@ -331,15 +331,25 @@ describe('pinned target boxes (C1-C12)', () => {
     wc.destroy();
   });
 
-  it('C7: a target crossing into the rear hemisphere closes its box; rear-opened boxes survive until they cross', () => {
+  // Target behind the gunner's camera: the real renderer reports depth <= 0 (not visible).
+  const behindCamera = (proj) => {
+    proj.override = (pos) => (pos.x === 900 && pos.y === 100
+      ? { visible: false, inFrustum: false, screenX: -9999, screenY: -9999, screenRadius: 0, depth: -900 }
+      : null);
+  };
+
+  it('C7: a target in the ship rear AND behind the gunner camera for 0.5 s closes its box; rear-opened boxes survive until they cross', () => {
     const bearing = Math.atan2(100, 900);
     const behindAngle = bearing - (120 * Math.PI) / 180;
 
     {
-      const { wc } = createHarness();
+      const { wc, proj } = createHarness();
       frames(wc, makeSnap(), 3);
       tap(wc, 'enemy:omega');
       const el = wc.openTargetBoxes.get('enemy:omega').el;
+      behindCamera(proj);
+      frames(wc, makeSnap({ angle: behindAngle }), 4, 0.1);
+      expect(wc.openTargetBoxes.get('enemy:omega').closing).toBeNull();
       frames(wc, makeSnap({ angle: behindAngle }), 1, 0.1);
       expect(el.classList.contains('target-box-flash-out-of-view')).toBe(true);
       frames(wc, makeSnap({ angle: behindAngle }), 4, 0.1);
@@ -348,20 +358,48 @@ describe('pinned target boxes (C1-C12)', () => {
     }
 
     {
-      const { wc } = createHarness();
+      const { wc, proj } = createHarness();
       const rear = makeSnap({ angle: behindAngle });
       frames(wc, rear, 3);
       tap(wc, 'enemy:omega');
+      behindCamera(proj);
       frames(wc, rear, 10, 0.1);
       expect(wc.openTargetBoxes.get('enemy:omega').closing).toBeNull();
 
       frames(wc, makeSnap({ angle: 0 }), 1, 0.1);
       expect(wc.openTargetBoxes.get('enemy:omega').wasInFront).toBe(true);
       expect(wc.openTargetBoxes.get('enemy:omega').closing).toBeNull();
-      frames(wc, rear, 1, 0.1);
+      frames(wc, rear, 5, 0.1);
       expect(wc.openTargetBoxes.get('enemy:omega').closing).not.toBeNull();
       wc.destroy();
     }
+  });
+
+  it('C7b: the hull turning away never closes the box of a target the gunner is looking at', () => {
+    const bearing = Math.atan2(100, 900);
+    const { wc } = createHarness();
+    frames(wc, makeSnap(), 3);
+    tap(wc, 'enemy:omega');
+    // Gunner keeps the camera on the enemy (default mock: on screen, depth > 0) while the helm
+    // swings the nose 120 and then 180 degrees away for several seconds.
+    frames(wc, makeSnap({ angle: bearing - (120 * Math.PI) / 180 }), 30, 0.1);
+    frames(wc, makeSnap({ angle: bearing + Math.PI }), 30, 0.1);
+    expect(wc.openTargetBoxes.get('enemy:omega').closing).toBeNull();
+    wc.destroy();
+  });
+
+  it('C7c: a target flickering across the beam (shorter than the dwell) keeps its box', () => {
+    const bearing = Math.atan2(100, 900);
+    const { wc, proj } = createHarness();
+    frames(wc, makeSnap(), 3);
+    tap(wc, 'enemy:omega');
+    behindCamera(proj);
+    for (let i = 0; i < 10; i++) {
+      frames(wc, makeSnap({ angle: bearing - (95 * Math.PI) / 180 }), 4, 0.1); // 0.4 s just behind
+      frames(wc, makeSnap({ angle: bearing - (85 * Math.PI) / 180 }), 1, 0.1); // back in front
+    }
+    expect(wc.openTargetBoxes.get('enemy:omega').closing).toBeNull();
+    wc.destroy();
   });
 
   function openFive() {

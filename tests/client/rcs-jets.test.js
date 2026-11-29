@@ -8,6 +8,7 @@ import { SpaceRenderer, RCS_JET_SPECS } from '../../public/js/renderer.js';
 import { getRcsGasJetBitmap } from '../../public/js/textures.js';
 import { getShipHullProfile, sampleShipHull } from '../../public/js/ship-hull.js';
 import { getYamatoHullGeometry } from '../../public/js/yamato-mesh.js';
+import { getRocinanteHullGeometry } from '../../public/js/rocinante-mesh.js';
 
 const HULL_DIMS = {
   corvette: { L: 40, W: 20, H: 10 },
@@ -191,10 +192,10 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
     }
   });
 
-  it('seats all emitters flush on the Corvette and Frigate superellipse hull and clears the dorsal railgun', () => {
+  it('seats all emitters flush on the Frigate superellipse hull and clears the dorsal railgun', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
 
-    for (const hullClass of ['corvette', 'frigate']) {
+    for (const hullClass of ['frigate']) {
       const { L, W, H } = HULL_DIMS[hullClass];
       const profile = getShipHullProfile(hullClass);
       const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
@@ -232,6 +233,29 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
         const worldY = bowDorsal.group.position.y + nozzle.position.y;
         expect(Math.abs(worldY)).toBeGreaterThan(2.6);
       }
+    }
+  });
+
+  it('seats all Rocinante corvette emitters flush (< 0.15m) on the hull mesh with twin bowDorsal vents', () => {
+    const renderer = new SpaceRenderer(createMockCanvas());
+    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const rociGeo = getRocinanteHullGeometry();
+
+    for (const [, pod] of mesh.rcsPods.entries()) {
+      for (const nozzle of pod.nozzles) {
+        const x = pod.group.position.x + nozzle.position.x;
+        const y = pod.group.position.y + nozzle.position.y;
+        const z = pod.group.position.z + nozzle.position.z;
+        const dist = nearestTriangleDistance(rociGeo, x, y, z);
+        expect(dist).toBeLessThan(0.15);
+      }
+    }
+
+    const bowDorsal = mesh.rcsPods.get('bowDorsal');
+    expect(bowDorsal.plumes.length).toBe(2);
+    for (const nozzle of bowDorsal.nozzles) {
+      const worldY = bowDorsal.group.position.y + nozzle.position.y;
+      expect(Math.abs(worldY)).toBeGreaterThan(2.6);
     }
   });
 

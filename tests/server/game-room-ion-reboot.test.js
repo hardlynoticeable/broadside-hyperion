@@ -4,6 +4,7 @@ import {
   getHyperspaceRestrictions,
   beginIonSurgeReboot,
   HYPERSPACE_REBOOT_TOTAL_SEC,
+  HYPERSPACE_DAMAGED_TOTAL_SEC,
 } from '../../src/systems/hyperspace.js';
 import {
   ION_SURGE_WARNING_SEC,
@@ -100,12 +101,23 @@ describe('GameRoom — ion surge reboot, scramble alert & warning (WI-4b)', () =
     expect(getHyperspaceRestrictions(alpha).enginesOnline).toBe(true);
     expect(getHyperspaceRestrictions(alpha).weaponsOnline).toBe(false);
 
-    // Real progression: complete in 7 s regardless of hyperspace drive health/power
+    // Real progression: healthy drive completes in 7 s; damaged (0 HP) takes HYPERSPACE_DAMAGED_TOTAL_SEC (8.5 s)
+    alpha.hyperspace.rebootTimer = 0;
+    alpha.hyperspace.health = 100;
+    alpha.hyperspace.state = 'rebooting';
+    nebula.surgeTimer = 0;
+    stepFor(room, HYPERSPACE_REBOOT_TOTAL_SEC + 0.1);
+    expect(alpha.hyperspace.state).toBe('ready');
+    expect(getHyperspaceRestrictions(alpha).weaponsOnline).toBe(true);
+
     alpha.hyperspace.rebootTimer = 0;
     alpha.hyperspace.health = 0;
     alpha.hyperspace.state = 'rebooting';
     nebula.surgeTimer = 0;
     stepFor(room, HYPERSPACE_REBOOT_TOTAL_SEC + 0.1);
+    expect(alpha.hyperspace.state).toBe('rebooting');
+    expect(getHyperspaceRestrictions(alpha).weaponsOnline).toBe(false);
+    stepFor(room, HYPERSPACE_DAMAGED_TOTAL_SEC - HYPERSPACE_REBOOT_TOTAL_SEC);
     expect(alpha.hyperspace.state).toBe('ready');
     expect(getHyperspaceRestrictions(alpha).weaponsOnline).toBe(true);
   });

@@ -49,8 +49,55 @@ export const CONDUIT_TYPES = [
 export const HULL_REACTOR_CAPS = {
   corvette: BASE_RESOURCE_POOL,
   frigate: BASE_RESOURCE_POOL,
-  dreadnought: BASE_RESOURCE_POOL,
+  dreadnought: 12.8,
 };
+
+export const DREADNOUGHT_GRID_ROWS = 11;
+export const DREADNOUGHT_GRID_COLS = 21;
+export const DREADNOUGHT_BRIDGE_COL = 10;
+export const DREADNOUGHT_BRIDGE_ROWS = Object.freeze([2, 5, 8]);
+export const DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS = 16;
+export const DREADNOUGHT_BASE_RESOURCE_POOL = Math.round((DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
+HULL_REACTOR_CAPS.dreadnought = DREADNOUGHT_BASE_RESOURCE_POOL;
+
+export const DREADNOUGHT_REACTOR_POSITIONS = Object.freeze([
+  Object.freeze({ row: 3, col: 4 }),
+  Object.freeze({ row: 3, col: 16 }),
+]);
+
+export const DREADNOUGHT_COOLANT_POSITIONS = Object.freeze([
+  Object.freeze({ row: 7, col: 4 }),
+  Object.freeze({ row: 7, col: 16 }),
+]);
+
+export const DREADNOUGHT_CAPACITOR_POSITIONS = Object.freeze([
+  Object.freeze({ row: 5, col: 4 }),
+  Object.freeze({ row: 5, col: 16 }),
+]);
+
+/**
+ * 16 perimeter systems around the dual 10x11 joined Dreadnought matrix (cols 0..9 and 11..20).
+ */
+export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
+  { key: 'weapons_laser_f1', label: 'LASER FORE 1', short: 'LSR F1', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 4], [0, 5]], droneAnchor: { row: 0, col: 4.5 } },
+  { key: 'weapons_laser_f2', label: 'LASER FORE 2', short: 'LSR F2', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
+  { key: 'weapons_laser_a1', label: 'LASER AFT 1', short: 'LSR A1', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 15], [0, 16]], droneAnchor: { row: 0, col: 15.5 } },
+  { key: 'weapons_laser_a2', label: 'LASER AFT 2', short: 'LSR A2', side: 'N', cells: [[0, 18], [0, 19]], droneAnchor: { row: 0, col: 18.5 } },
+  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'W', cells: [[2, 0], [3, 0]], droneAnchor: { row: 2.5, col: 0 } },
+  { key: 'shields_port', label: 'SHIELD PORT', short: 'SHD PORT', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'E', cells: [[2, 20], [3, 20]], droneAnchor: { row: 2.5, col: 20 } },
+  { key: 'shields_starboard', label: 'SHIELD STBD', short: 'SHD STBD', side: 'E', cells: [[7, 20], [8, 20]], droneAnchor: { row: 7.5, col: 20 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[10, 1], [10, 2]], droneAnchor: { row: 10, col: 1.5 } },
+  { key: 'weapons_laser_f3', label: 'LASER FORE 3', short: 'LSR F3', side: 'S', cells: [[10, 4], [10, 5]], droneAnchor: { row: 10, col: 4.5 } },
+  { key: 'weapons_railgun', label: 'MAIN GUN', short: 'MAIN GUN', side: 'S', cells: [[10, 7], [10, 8]], droneAnchor: { row: 10, col: 7.5 } },
+  { key: 'shields_aft', label: 'SHIELD AFT', short: 'SHD AFT', side: 'S', cells: [[10, 12], [10, 13]], droneAnchor: { row: 10, col: 12.5 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'S', cells: [[10, 15], [10, 16]], droneAnchor: { row: 10, col: 15.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
+];
+
+export const DREADNOUGHT_SUBSYSTEM_NODES = DREADNOUGHT_EXTERNAL_SYSTEMS.map(s => s.key);
 
 export const PORT_DIRECTIONS = ['N', 'E', 'S', 'W'];
 
@@ -88,6 +135,82 @@ export const DEFAULT_GRID_LAYOUT = [
 ];
 
 /**
+ * Left 10x11 sub-grid for the Dreadnought dual joined matrix.
+ * Mirrors horizontally across col 10 (where rows 2, 5, 8 have straight E-W bridge tiles 'S1' and
+ * remaining rows are 'V' void cells). On Turn 0, every external system receives 1 side power
+ * and 1 side coolant, and both Reactors are cooled.
+ */
+const DREADNOUGHT_LEFT_LAYOUT = [
+  ['E1', 'T3', 'T3', 'T2', 'T3', 'T3', 'S1', 'T3', 'T3', 'E2'],
+  ['T0', 'X',  'T1', 'T2', 'T0', 'T1', 'X',  'T1', 'X',  'T2'],
+  ['T2', 'T1', 'E3', 'E2', 'T3', 'T0', 'T3', 'E1', 'T1', 'T2'],
+  ['T2', 'X',  'T1', 'T1', 'REC', 'T1', 'X',  'T2', 'T0', 'T2'],
+  ['T0', 'E3', 'T0', 'E2', 'S0', 'T0', 'E3', 'T0', 'E1', 'T2'],
+  ['T0', 'T3', 'X',  'T2', 'X',  'T0', 'X',  'T3', 'T1', 'T2'],
+  ['T0', 'E2', 'T0', 'E3', 'S0', 'T0', 'E2', 'T0', 'E0', 'T2'],
+  ['T2', 'X',  'T3', 'T3', 'COL', 'T3', 'X',  'T2', 'T0', 'T2'],
+  ['T2', 'T3', 'E2', 'E3', 'T1', 'T0', 'T1', 'E0', 'T3', 'T2'],
+  ['T0', 'X',  'T3', 'T2', 'T0', 'T3', 'X',  'T3', 'X',  'T2'],
+  ['E0', 'T1', 'T1', 'T2', 'T1', 'T1', 'S1', 'T1', 'T1', 'E3'],
+];
+
+const MIRROR_CELL_MAP = {
+  E0: 'E3',
+  E3: 'E0',
+  E1: 'E2',
+  E2: 'E1',
+  T0: 'T2',
+  T2: 'T0',
+};
+
+function mirrorDreadnoughtCell(code) {
+  return MIRROR_CELL_MAP[code] || code;
+}
+
+export const DREADNOUGHT_GRID_LAYOUT = DREADNOUGHT_LEFT_LAYOUT.map((leftRow, r) => [
+  ...leftRow,
+  DREADNOUGHT_BRIDGE_ROWS.includes(r) ? 'S1' : 'V',
+  ...Array.from({ length: 10 }, (_, c) => mirrorDreadnoughtCell(leftRow[9 - c])),
+]);
+
+/**
+ * Returns the conduit matrix topology specification for a hull class.
+ * @param {string} hullClass
+ */
+export function getGridConfigForHull(hullClass = 'frigate') {
+  if (hullClass === 'dreadnought') {
+    return {
+      isDualGrid: true,
+      rows: DREADNOUGHT_GRID_ROWS,
+      cols: DREADNOUGHT_GRID_COLS,
+      bridgeCol: DREADNOUGHT_BRIDGE_COL,
+      bridgeRows: DREADNOUGHT_BRIDGE_ROWS,
+      layout: DREADNOUGHT_GRID_LAYOUT,
+      externalSystems: DREADNOUGHT_EXTERNAL_SYSTEMS,
+      subsystemNodes: DREADNOUGHT_SUBSYSTEM_NODES,
+      reactorPositions: DREADNOUGHT_REACTOR_POSITIONS,
+      coolantPositions: DREADNOUGHT_COOLANT_POSITIONS,
+      capacitorPositions: DREADNOUGHT_CAPACITOR_POSITIONS,
+      baseResourcePool: DREADNOUGHT_BASE_RESOURCE_POOL,
+    };
+  }
+  return {
+    isDualGrid: false,
+    rows: GRID_ROWS,
+    cols: GRID_COLS,
+    bridgeCol: null,
+    bridgeRows: null,
+    layout: DEFAULT_GRID_LAYOUT,
+    externalSystems: EXTERNAL_SYSTEMS,
+    subsystemNodes: SUBSYSTEM_NODES,
+    reactorPositions: [{ row: 2, col: 3 }],
+    coolantPositions: [{ row: 2, col: 10 }],
+    capacitorPositions: [{ row: 3, col: 4 }, { row: 4, col: 4 }],
+    baseResourcePool: BASE_RESOURCE_POOL,
+  };
+}
+
+/**
  * Parses shorthand string cell code into { type, orientation }
  * @param {string} code
  * @returns {{ type: string, orientation: number }}
@@ -95,6 +218,9 @@ export const DEFAULT_GRID_LAYOUT = [
 export function parseLayoutCell(code) {
   if (!code || code === '.') {
     return { type: 'empty', orientation: 0 };
+  }
+  if (code === 'V' || code === 'VOID') {
+    return { type: 'void', orientation: 0 };
   }
   if (code === 'REC') {
     return { type: 'reactor', orientation: 0 };
@@ -115,12 +241,12 @@ export function parseLayoutCell(code) {
 
 /**
  * Returns directional ports available on a tile based on type and orientation.
- * Broken tiles and EMP-disabled tiles return [] (blocking all conduction).
+ * Broken tiles, void tiles, and EMP-disabled tiles return [] (blocking all conduction).
  * @param {object} tile
  * @returns {Array<string>} list of open port directions ['N', 'E', 'S', 'W']
  */
 export function getTilePorts(tile) {
-  if (!tile || !tile.type || tile.type === 'empty') return [];
+  if (!tile || !tile.type || tile.type === 'empty' || tile.type === 'void') return [];
   if (tile.status === 'broken' || (tile.empTimer && tile.empTimer > 0)) return [];
 
   switch (tile.type) {
@@ -234,8 +360,10 @@ export function allocateResourcePool(
   boostedSystems,
   boostTarget = BOOST_TARGET_RATIO,
   nominalCap = NOMINAL_CAP_RATIO,
-  systemCaps = null
+  systemCaps = null,
+  subsystemNodes = SUBSYSTEM_NODES
 ) {
+  const nodes = Array.isArray(subsystemNodes) && subsystemNodes.length > 0 ? subsystemNodes : SUBSYSTEM_NODES;
   const isConnected = (key) => Boolean(reachedSet && reachedSet.has(key));
   const isBoosted = (key) => {
     if (!boostedSystems) return false;
@@ -250,7 +378,7 @@ export function allocateResourcePool(
 
   let b = 0;
   let u = 0;
-  for (const key of SUBSYSTEM_NODES) {
+  for (const key of nodes) {
     if (isConnected(key)) {
       if (isBoosted(key)) {
         b++;
@@ -279,7 +407,7 @@ export function allocateResourcePool(
   }
 
   const allocations = {};
-  for (const key of SUBSYSTEM_NODES) {
+  for (const key of nodes) {
     if (!isConnected(key)) {
       allocations[key] = 0;
     } else if (isBoosted(key)) {
@@ -305,12 +433,14 @@ export function allocateResourcePool(
  * Single-side connection: 0.70 (SIDE_SUPPLY_RATIO), even if boosted.
  * Two or more sides: 1.20 (BOOST_TARGET_RATIO) if boosted or surging on 2+ sides, else 1.00 (NOMINAL_CAP_RATIO).
  *
- * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4)
+ * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4+)
  * @param {Set<string>|Array<string>|null} boostedSystems - Set or array of boosted system keys
  * @param {number} [surgeCount=0] - Number of surging capacitors
+ * @param {Array<string>} [subsystemNodes=SUBSYSTEM_NODES] - List of system keys
  * @returns {object} Map of systemKey -> allocated ratio
  */
-export function allocateSideSupply(sideCounts, boostedSystems, surgeCount = 0) {
+export function allocateSideSupply(sideCounts, boostedSystems, surgeCount = 0, subsystemNodes = SUBSYSTEM_NODES) {
+  const nodes = Array.isArray(subsystemNodes) && subsystemNodes.length > 0 ? subsystemNodes : SUBSYSTEM_NODES;
   const isBoosted = (key) => {
     if (!boostedSystems) return false;
     if (boostedSystems instanceof Set || typeof boostedSystems.has === 'function') {
@@ -323,7 +453,7 @@ export function allocateSideSupply(sideCounts, boostedSystems, surgeCount = 0) {
   };
 
   const allocations = {};
-  for (const sysKey of SUBSYSTEM_NODES) {
+  for (const sysKey of nodes) {
     const sides = sideCounts?.[sysKey] || 0;
     if (sides <= 0) {
       allocations[sysKey] = 0;
@@ -353,16 +483,18 @@ export function allocateSideSupply(sideCounts, boostedSystems, surgeCount = 0) {
  * Allocates reactor power from a finite output pool using priority water-filling.
  * Boosted subsystems have strict priority over unboosted subsystems up to their per-side caps.
  *
- * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4)
- * @param {number} totalPool - Available reactor pool limit (e.g. 8.8)
+ * @param {object} sideCounts - Map of systemKey -> count of connected sides (0..4+)
+ * @param {number} totalPool - Available reactor pool limit (e.g. 8.8 or 12.8)
  * @param {Set<string>|Array<string>|null} boostedSystems - Set or array of boosted system keys
  * @param {number} [surgeCount=0] - Number of surging capacitors
+ * @param {Array<string>} [subsystemNodes=SUBSYSTEM_NODES] - List of system keys
  * @returns {object} Subsystem power allocations with attached metadata
  */
-export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCount = 0) {
-  const powerCaps = allocateSideSupply(sideCounts, boostedSystems, surgeCount);
+export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCount = 0, subsystemNodes = SUBSYSTEM_NODES) {
+  const nodes = Array.isArray(subsystemNodes) && subsystemNodes.length > 0 ? subsystemNodes : SUBSYSTEM_NODES;
+  const powerCaps = allocateSideSupply(sideCounts, boostedSystems, surgeCount, nodes);
   const allocations = {};
-  for (const k of SUBSYSTEM_NODES) {
+  for (const k of nodes) {
     allocations[k] = 0;
   }
 
@@ -383,7 +515,7 @@ export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCo
     const boostedItems = [];
     const unboostedItems = [];
 
-    for (const key of SUBSYSTEM_NODES) {
+    for (const key of nodes) {
       const cap = powerCaps[key] || 0;
       if (cap > 0) {
         if (isBoosted(key)) {
@@ -399,7 +531,7 @@ export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCo
   }
 
   const poolCap = cleanFloat(Math.max(0, pool));
-  const rawOutputUsed = cleanFloat(SUBSYSTEM_NODES.reduce((s, k) => s + (allocations[k] || 0), 0));
+  const rawOutputUsed = cleanFloat(nodes.reduce((s, k) => s + (allocations[k] || 0), 0));
   const reactorOutputUsed = (rawOutputUsed > poolCap && rawOutputUsed - poolCap <= 1e-7) ? poolCap : rawOutputUsed;
   const poolRemaining = cleanFloat(Math.max(0, poolCap - reactorOutputUsed));
 
@@ -442,13 +574,26 @@ export class ConduitGrid10x10 {
   constructor(hullClass = 'frigate', drydockModules = {}) {
     this.hullClass = hullClass;
     this.drydockModules = { ...drydockModules };
-    this.defaultReactorCap = HULL_REACTOR_CAPS[hullClass] ?? BASE_RESOURCE_POOL;
+    const cfg = getGridConfigForHull(hullClass);
+    this.isDualGrid = cfg.isDualGrid;
+    this.rows = cfg.rows;
+    this.cols = cfg.cols;
+    this.bridgeCol = cfg.bridgeCol;
+    this.bridgeRows = cfg.bridgeRows ? [...cfg.bridgeRows] : null;
+    this.defaultLayout = cfg.layout;
+    this.externalSystems = cfg.externalSystems;
+    this.subsystemNodes = cfg.subsystemNodes;
+    this.reactorPositions = cfg.reactorPositions.map(p => ({ ...p }));
+    this.coolantPositions = cfg.coolantPositions.map(p => ({ ...p }));
+    this.capacitorPositions = cfg.capacitorPositions.map(p => ({ ...p }));
+    this.baseResourcePool = cfg.baseResourcePool;
+    this.defaultReactorCap = HULL_REACTOR_CAPS[hullClass] ?? cfg.baseResourcePool ?? BASE_RESOURCE_POOL;
 
-    this.reactorPos = { row: 2, col: 3 };
-    this.coolantPos = { row: 2, col: 10 };
+    this.reactorPos = { ...this.reactorPositions[0] };
+    this.coolantPos = { ...this.coolantPositions[0] };
 
     this.subsystemLocations = {};
-    for (const sys of EXTERNAL_SYSTEMS) {
+    for (const sys of this.externalSystems) {
       this.subsystemLocations[sys.key] = {
         row: sys.droneAnchor.row,
         col: sys.droneAnchor.col,
@@ -456,12 +601,13 @@ export class ConduitGrid10x10 {
     }
 
     this.boostedSystems = new Set();
+    this.disabledSystems = new Set(hullClass === 'corvette' ? ['weapons_laser'] : []);
     this.lastPowerMap = null;
     this.initGrid();
   }
 
   /**
-   * Initialize 10x10 grid with default layout and optional capacitor drydock modules
+   * Initialize grid with default layout and optional capacitor drydock modules
    */
   initGrid() {
     if (this.boostedSystems) {
@@ -470,9 +616,9 @@ export class ConduitGrid10x10 {
       this.boostedSystems = new Set();
     }
 
-    this.tiles = Array.from({ length: GRID_ROWS }, (_, r) =>
-      Array.from({ length: GRID_COLS }, (_, c) => {
-        const parsed = parseLayoutCell(DEFAULT_GRID_LAYOUT[r][c]);
+    this.tiles = Array.from({ length: this.rows }, (_, r) =>
+      Array.from({ length: this.cols }, (_, c) => {
+        const parsed = parseLayoutCell(this.defaultLayout[r][c]);
         return {
           id: `${r}_${c}`,
           row: r,
@@ -493,29 +639,29 @@ export class ConduitGrid10x10 {
     );
 
     // Explicitly confirm reactor and coolant placements
-    this.setTile(this.reactorPos.row, this.reactorPos.col, {
-      type: 'reactor',
-      orientation: 0,
-    });
-    this.setTile(this.coolantPos.row, this.coolantPos.col, {
-      type: 'coolant',
-      orientation: 0,
-    });
+    for (const rPos of this.reactorPositions) {
+      this.setTile(rPos.row, rPos.col, {
+        type: 'reactor',
+        orientation: 0,
+      });
+    }
+    for (const cPos of this.coolantPositions) {
+      this.setTile(cPos.row, cPos.col, {
+        type: 'coolant',
+        orientation: 0,
+      });
+    }
 
-    // Capacitor batteries module: replace slots [3, 4] and [4, 4] with capacitors
+    // Capacitor batteries module: [3,4]/[4,4] on 14x10; [5,4]/[5,16] center spines on Dreadnought
     if (this.drydockModules?.engineer === 'capacitor_batteries') {
-      this.setTile(3, 4, {
-        type: 'capacitor',
-        orientation: 0,
-        charge: 20,
-        maxCharge: 20,
-      });
-      this.setTile(4, 4, {
-        type: 'capacitor',
-        orientation: 0,
-        charge: 20,
-        maxCharge: 20,
-      });
+      for (const capPos of this.capacitorPositions) {
+        this.setTile(capPos.row, capPos.col, {
+          type: 'capacitor',
+          orientation: 0,
+          charge: 20,
+          maxCharge: 20,
+        });
+      }
     }
   }
 
@@ -523,7 +669,7 @@ export class ConduitGrid10x10 {
    * Get tile by coordinates
    */
   getTile(row, col) {
-    if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) {
+    if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) {
       return null;
     }
     return this.tiles[row][col];
@@ -533,7 +679,7 @@ export class ConduitGrid10x10 {
    * Set or update tile at coordinates
    */
   setTile(row, col, tileData) {
-    if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) {
+    if (row < 0 || row >= this.rows || col < 0 || col >= this.cols) {
       return null;
     }
     const current = this.tiles[row][col];
@@ -548,13 +694,20 @@ export class ConduitGrid10x10 {
 
   /**
    * Rotate a rotatable conduit tile 90 degrees clockwise.
-   * Rejects rotation on reactor, coolant, capacitor, empty, or broken tiles.
+   * Rejects rotation on reactor, coolant, capacitor, empty, void, cross_bridge, or broken tiles.
    */
   rotateTile(row, col) {
     const tile = this.getTile(row, col);
     if (!tile) return false;
     if (tile.status === 'broken') return false;
-    if (tile.type === 'reactor' || tile.type === 'coolant' || tile.type === 'capacitor' || tile.type === 'empty' || tile.type === 'cross_bridge') {
+    if (
+      tile.type === 'reactor' ||
+      tile.type === 'coolant' ||
+      tile.type === 'capacitor' ||
+      tile.type === 'empty' ||
+      tile.type === 'void' ||
+      tile.type === 'cross_bridge'
+    ) {
       return false;
     }
 
@@ -591,7 +744,7 @@ export class ConduitGrid10x10 {
    * @returns {boolean} True if systemKey is valid, false otherwise
    */
   setSystemBoost(systemKey, enabled = true) {
-    if (!SUBSYSTEM_NODES.includes(systemKey)) {
+    if (this.disabledSystems?.has(systemKey) || !this.subsystemNodes.includes(systemKey)) {
       return false;
     }
     if (enabled) {
@@ -608,7 +761,7 @@ export class ConduitGrid10x10 {
    * @returns {boolean} True if systemKey is valid, false otherwise
    */
   toggleSystemBoost(systemKey) {
-    if (!SUBSYSTEM_NODES.includes(systemKey)) {
+    if (this.disabledSystems?.has(systemKey) || !this.subsystemNodes.includes(systemKey)) {
       return false;
     }
     if (this.boostedSystems.has(systemKey)) {
@@ -636,11 +789,12 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * Damage tile: broken tiles block all conduction and cannot be rotated
+   * Damage tile: broken tiles block all conduction and cannot be rotated.
+   * Void seam tiles are non-existent structural gaps and cannot be broken.
    */
   damageTile(row, col) {
     const tile = this.getTile(row, col);
-    if (!tile) return false;
+    if (!tile || tile.type === 'void') return false;
     tile.status = 'broken';
     return true;
   }
@@ -656,14 +810,14 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * Damage random eligible non-source tiles (excludes empty, reactor, coolant, and already broken)
+   * Damage random eligible non-source tiles (excludes empty, void, reactor, coolant, and already broken)
    */
   damageRandomTiles(count = 1, rng = Math.random) {
     const candidates = [];
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
         const t = this.tiles[r][c];
-        if (t.type !== 'empty' && t.type !== 'reactor' && t.type !== 'coolant' && t.status !== 'broken') {
+        if (t.type !== 'empty' && t.type !== 'void' && t.type !== 'reactor' && t.type !== 'coolant' && t.status !== 'broken') {
           candidates.push(t);
         }
       }
@@ -686,8 +840,8 @@ export class ConduitGrid10x10 {
    */
   applyIonStormSurge(rng = Math.random) {
     const rotatables = [];
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
         const t = this.tiles[r][c];
         if (['straight', 'elbow', 't_split'].includes(t.type) && t.status !== 'broken') {
           rotatables.push(t);
@@ -708,13 +862,13 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * Finds a tile whose orientation !== DEFAULT_GRID_LAYOUT[r][c].orientation (only rotatable pipes)
+   * Finds a tile whose orientation !== defaultLayout[r][c].orientation (only rotatable pipes)
    * and restores its default orientation, returning true, else false.
    */
   repairOneMisalignedTile() {
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
-        const defaultParsed = parseLayoutCell(DEFAULT_GRID_LAYOUT[r][c]);
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
+        const defaultParsed = parseLayoutCell(this.defaultLayout[r][c]);
         if (['straight', 'elbow', 't_split'].includes(defaultParsed.type)) {
           const tile = this.tiles[r][c];
           if (tile.type === defaultParsed.type && tile.orientation !== defaultParsed.orientation) {
@@ -728,13 +882,14 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * EMP Blast: disables conduction in a 3x3 region for `duration` seconds
+   * EMP Blast: disables conduction in a 3x3 region for `duration` seconds (skips void gaps)
    */
   applyEmpBlast(centerRow, centerCol, duration = 8.0) {
     const affected = [];
-    for (let r = Math.max(0, centerRow - 1); r <= Math.min(GRID_ROWS - 1, centerRow + 1); r++) {
-      for (let c = Math.max(0, centerCol - 1); c <= Math.min(GRID_COLS - 1, centerCol + 1); c++) {
+    for (let r = Math.max(0, centerRow - 1); r <= Math.min(this.rows - 1, centerRow + 1); r++) {
+      for (let c = Math.max(0, centerCol - 1); c <= Math.min(this.cols - 1, centerCol + 1); c++) {
         const tile = this.tiles[r][c];
+        if (tile.type === 'void') continue;
         tile.empTimer = Math.max(tile.empTimer, duration);
         affected.push(tile);
       }
@@ -750,14 +905,22 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * Traces resource flow from sourcePos using independent BFS per open side, never visiting forbiddenPos.
+   * Traces resource flow from one or more sourcePos nodes using independent BFS per open side
+   * of each online source, never visiting forbiddenPos nodes or other same-resource source nodes.
    * Discovers reached external systems and reconstructs shortest path cells.
    *
-   * @param {{ row: number, col: number }} sourcePos
-   * @param {{ row: number, col: number }} forbiddenPos
+   * @param {{ row: number, col: number }|Array<{ row: number, col: number }>} sourcePosOrList
+   * @param {{ row: number, col: number }|Array<{ row: number, col: number }>|null} forbiddenPosOrList
    * @returns {{ sideReached: object, sideCounts: object, reached: Set<string>, reachableTiles: Set<string>, paths: object }}
    */
-  traceResourcePaths(sourcePos, forbiddenPos) {
+  traceResourcePaths(sourcePosOrList, forbiddenPosOrList) {
+    const sources = Array.isArray(sourcePosOrList)
+      ? sourcePosOrList
+      : (sourcePosOrList ? [sourcePosOrList] : []);
+    const forbidden = Array.isArray(forbiddenPosOrList)
+      ? forbiddenPosOrList
+      : (forbiddenPosOrList ? [forbiddenPosOrList] : []);
+
     const sideReached = {
       N: new Set(),
       E: new Set(),
@@ -767,96 +930,212 @@ export class ConduitGrid10x10 {
     const reached = new Set();
     const reachableTiles = new Set();
     const paths = {};
-
-    const startTile = this.getTile(sourcePos.row, sourcePos.col);
-    if (!startTile || startTile.status !== 'nominal' || (startTile.empTimer && startTile.empTimer > 0)) {
-      const sideCounts = {};
-      for (const key of SUBSYSTEM_NODES) {
-        sideCounts[key] = 0;
-      }
-      return { sideReached, sideCounts, reached, reachableTiles, paths };
+    const sideTokensBySys = {};
+    for (const key of this.subsystemNodes) {
+      sideTokensBySys[key] = new Set();
     }
 
-    // startTile is nominal and not EMP'd
-    reachableTiles.add(`${sourcePos.row},${sourcePos.col}`);
-    const startPorts = this.getTilePorts(startTile);
+    const blockedKeys = new Set();
+    for (const s of sources) {
+      if (s) blockedKeys.add(`${s.row},${s.col}`);
+    }
+    for (const f of forbidden) {
+      if (f) blockedKeys.add(`${f.row},${f.col}`);
+    }
 
-    for (const dir of PORT_DIRECTIONS) {
-      if (!startPorts.includes(dir)) continue;
-
-      const offset = DIR_OFFSETS[dir];
-      const startNr = sourcePos.row + offset.dr;
-      const startNc = sourcePos.col + offset.dc;
-
-      if (startNr < 0 || startNr >= GRID_ROWS || startNc < 0 || startNc >= GRID_COLS) continue;
-      if (forbiddenPos && startNr === forbiddenPos.row && startNc === forbiddenPos.col) continue;
-
-      const firstNbr = this.getTile(startNr, startNc);
-      if (!firstNbr || firstNbr.status !== 'nominal' || (firstNbr.empTimer && firstNbr.empTimer > 0)) {
-        continue;
-      }
-      const firstPorts = this.getTilePorts(firstNbr);
-      if (!firstPorts.includes(OPPOSITE_DIR[dir])) {
+    for (let srcIdx = 0; srcIdx < sources.length; srcIdx++) {
+      const sourcePos = sources[srcIdx];
+      if (!sourcePos) continue;
+      const startTile = this.getTile(sourcePos.row, sourcePos.col);
+      if (!startTile || startTile.status !== 'nominal' || (startTile.empTimer && startTile.empTimer > 0)) {
         continue;
       }
 
-      // Pre-seed visited with sourcePos so paths cannot re-enter sourcePos to leak out another side
-      const visited = new Set([
-        `${sourcePos.row},${sourcePos.col}`,
-        `${startNr},${startNc}`,
-      ]);
-      const parentMap = new Map();
-      parentMap.set(`${startNr},${startNc}`, { row: sourcePos.row, col: sourcePos.col });
-      const queue = [{ row: startNr, col: startNc }];
+      reachableTiles.add(`${sourcePos.row},${sourcePos.col}`);
+      const startPorts = this.getTilePorts(startTile);
 
-      while (queue.length > 0) {
-        const curr = queue.shift();
-        const currKey = `${curr.row},${curr.col}`;
-        reachableTiles.add(currKey);
+      for (const dir of PORT_DIRECTIONS) {
+        if (!startPorts.includes(dir)) continue;
 
-        const tile = this.getTile(curr.row, curr.col);
-        const ports = this.getTilePorts(tile);
+        const offset = DIR_OFFSETS[dir];
+        const startNr = sourcePos.row + offset.dr;
+        const startNc = sourcePos.col + offset.dc;
 
-        // Check perimeter external border connections
-        for (const sys of EXTERNAL_SYSTEMS) {
-          if (ports.includes(sys.side)) {
-            const isBorderCell = sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col);
-            if (isBorderCell) {
-              sideReached[dir].add(sys.key);
-              reached.add(sys.key);
+        if (startNr < 0 || startNr >= this.rows || startNc < 0 || startNc >= this.cols) continue;
+        const firstKey = `${startNr},${startNc}`;
+        if (blockedKeys.has(firstKey)) continue;
 
-              // Reconstruct path from sourcePos to this border exit cell
-              const pathCells = [];
-              let trace = { row: curr.row, col: curr.col };
-              while (trace) {
-                pathCells.push({ row: trace.row, col: trace.col });
-                trace = parentMap.get(`${trace.row},${trace.col}`);
-              }
-              pathCells.reverse();
+        const firstNbr = this.getTile(startNr, startNc);
+        if (!firstNbr || firstNbr.status !== 'nominal' || (firstNbr.empTimer && firstNbr.empTimer > 0)) {
+          continue;
+        }
+        const firstPorts = this.getTilePorts(firstNbr);
+        if (!firstPorts.includes(OPPOSITE_DIR[dir])) {
+          continue;
+        }
 
-              if (!paths[sys.key] || pathCells.length < paths[sys.key].cells.length) {
-                paths[sys.key] = {
-                  cells: pathCells,
-                  exitDir: sys.side,
-                  entryRow: curr.row,
-                  entryCol: curr.col,
-                };
+        const visited = new Set([`${sourcePos.row},${sourcePos.col}`, firstKey]);
+        const parentMap = new Map();
+        parentMap.set(firstKey, { row: sourcePos.row, col: sourcePos.col });
+        const queue = [{ row: startNr, col: startNc }];
+        const sideToken = `${srcIdx}:${dir}`;
+
+        while (queue.length > 0) {
+          const curr = queue.shift();
+          const currKey = `${curr.row},${curr.col}`;
+          reachableTiles.add(currKey);
+
+          const tile = this.getTile(curr.row, curr.col);
+          const ports = this.getTilePorts(tile);
+
+          for (const sys of this.externalSystems) {
+            if (this.disabledSystems?.has(sys.key)) continue;
+            if (ports.includes(sys.side)) {
+              const isBorderCell = sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col);
+              if (isBorderCell) {
+                sideReached[dir].add(sys.key);
+                sideTokensBySys[sys.key]?.add(sideToken);
+                reached.add(sys.key);
+
+                const pathCells = [];
+                let trace = { row: curr.row, col: curr.col };
+                while (trace) {
+                  pathCells.push({ row: trace.row, col: trace.col });
+                  trace = parentMap.get(`${trace.row},${trace.col}`);
+                }
+                pathCells.reverse();
+
+                if (!paths[sys.key] || pathCells.length < paths[sys.key].cells.length) {
+                  paths[sys.key] = {
+                    cells: pathCells,
+                    exitDir: sys.side,
+                    entryRow: curr.row,
+                    entryCol: curr.col,
+                  };
+                }
               }
             }
           }
+
+          for (const nextDir of ports) {
+            const nextOffset = DIR_OFFSETS[nextDir];
+            const nr = curr.row + nextOffset.dr;
+            const nc = curr.col + nextOffset.dc;
+
+            if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) continue;
+            const nbrKey = `${nr},${nc}`;
+            if (blockedKeys.has(nbrKey) || visited.has(nbrKey)) continue;
+
+            const nbrTile = this.getTile(nr, nc);
+            if (!nbrTile || nbrTile.status !== 'nominal' || (nbrTile.empTimer && nbrTile.empTimer > 0)) {
+              continue;
+            }
+
+            const nbrPorts = this.getTilePorts(nbrTile);
+            if (nbrPorts.includes(OPPOSITE_DIR[nextDir])) {
+              visited.add(nbrKey);
+              parentMap.set(nbrKey, { row: curr.row, col: curr.col });
+              queue.push({ row: nr, col: nc });
+            }
+          }
         }
+      }
+    }
 
-        // Explore neighbors through open matching ports
-        for (const nextDir of ports) {
-          const nextOffset = DIR_OFFSETS[nextDir];
-          const nr = curr.row + nextOffset.dr;
-          const nc = curr.col + nextOffset.dc;
+    const sideCounts = {};
+    for (const key of this.subsystemNodes) {
+      sideCounts[key] = sideTokensBySys[key]?.size || 0;
+    }
 
-          if (nr < 0 || nr >= GRID_ROWS || nc < 0 || nc >= GRID_COLS) continue;
-          if (forbiddenPos && nr === forbiddenPos.row && nc === forbiddenPos.col) continue;
+    return { sideReached, sideCounts, reached, reachableTiles, paths };
+  }
+
+  /**
+   * Traces BFS reachability from online Coolant tank(s) to every online Reactor.
+   * Coolant can enter via any open reactor port (or reactorTile.coolantPort if set).
+   *
+   * @returns {{ connected: boolean, path: { cells: Array<[number, number]> } | null, paths: Array<{ cells: Array<[number, number]> }>, reactorStatus: Array<object> }}
+   */
+  traceCoolantToReactor() {
+    const reactors = this.isDualGrid
+      ? this.reactorPositions
+      : [{ row: this.reactorPos.r !== undefined ? this.reactorPos.r : this.reactorPos.row, col: this.reactorPos.c !== undefined ? this.reactorPos.c : this.reactorPos.col }];
+    const coolants = this.isDualGrid
+      ? this.coolantPositions
+      : [{ row: this.coolantPos.r !== undefined ? this.coolantPos.r : this.coolantPos.row, col: this.coolantPos.c !== undefined ? this.coolantPos.c : this.coolantPos.col }];
+
+    const blockedSet = new Set();
+    for (const r of reactors) blockedSet.add(`${r.row},${r.col}`);
+    for (const c of coolants) blockedSet.add(`${c.row},${c.col}`);
+
+    const onlineCoolants = coolants.filter((cPos) => {
+      const t = this.getTile(cPos.row, cPos.col);
+      return t && t.status === 'nominal' && (!t.empTimer || t.empTimer <= 0);
+    });
+
+    const reactorStatus = [];
+    const paths = [];
+
+    for (const rPos of reactors) {
+      const rRow = rPos.row;
+      const rCol = rPos.col;
+      const reactorTile = this.getTile(rRow, rCol);
+      const rOnline = Boolean(reactorTile && reactorTile.status === 'nominal' && (!reactorTile.empTimer || reactorTile.empTimer <= 0));
+      if (!rOnline || onlineCoolants.length === 0) {
+        reactorStatus.push({ row: rRow, col: rCol, online: rOnline, cooled: false, path: null });
+        continue;
+      }
+
+      const queue = [];
+      const visited = new Set();
+      const parentMap = new Map();
+      for (const cPos of onlineCoolants) {
+        const key = `${cPos.row},${cPos.col}`;
+        if (!visited.has(key)) {
+          visited.add(key);
+          queue.push({ row: cPos.row, col: cPos.col });
+        }
+      }
+
+      let foundPath = null;
+      while (queue.length > 0 && !foundPath) {
+        const curr = queue.shift();
+        const tile = this.getTile(curr.row, curr.col);
+        const ports = this.getTilePorts(tile);
+
+        for (const dir of ports) {
+          const offset = DIR_OFFSETS[dir];
+          const nr = curr.row + offset.dr;
+          const nc = curr.col + offset.dc;
+
+          if (nr < 0 || nr >= this.rows || nc < 0 || nc >= this.cols) continue;
+
+          if (nr === rRow && nc === rCol) {
+            const reactorPorts = this.getTilePorts(reactorTile);
+            const entryPort = OPPOSITE_DIR[dir];
+            const portAllowed = !reactorTile.coolantPort || entryPort === reactorTile.coolantPort;
+            if (portAllowed && reactorPorts.includes(entryPort)) {
+              parentMap.set(`${nr},${nc}`, { row: curr.row, col: curr.col });
+              const cells = [];
+              let trace = { row: nr, col: nc };
+              while (trace) {
+                const cell = [trace.row, trace.col];
+                Object.defineProperties(cell, {
+                  row: { value: trace.row, enumerable: false },
+                  col: { value: trace.col, enumerable: false },
+                });
+                cells.push(cell);
+                trace = parentMap.get(`${trace.row},${trace.col}`);
+              }
+              cells.reverse();
+              foundPath = { cells };
+              break;
+            }
+            continue;
+          }
 
           const nbrKey = `${nr},${nc}`;
-          if (visited.has(nbrKey)) continue;
+          if (blockedSet.has(nbrKey) || visited.has(nbrKey)) continue;
 
           const nbrTile = this.getTile(nr, nc);
           if (!nbrTile || nbrTile.status !== 'nominal' || (nbrTile.empTimer && nbrTile.empTimer > 0)) {
@@ -864,116 +1143,43 @@ export class ConduitGrid10x10 {
           }
 
           const nbrPorts = this.getTilePorts(nbrTile);
-          if (nbrPorts.includes(OPPOSITE_DIR[nextDir])) {
+          if (nbrPorts.includes(OPPOSITE_DIR[dir])) {
             visited.add(nbrKey);
             parentMap.set(nbrKey, { row: curr.row, col: curr.col });
             queue.push({ row: nr, col: nc });
           }
         }
       }
+
+      if (foundPath) paths.push(foundPath);
+      reactorStatus.push({
+        row: rRow,
+        col: rCol,
+        online: true,
+        cooled: Boolean(foundPath),
+        path: foundPath,
+      });
     }
 
-    const sideCounts = {};
-    for (const key of SUBSYSTEM_NODES) {
-      let count = 0;
-      for (const dir of PORT_DIRECTIONS) {
-        if (sideReached[dir].has(key)) {
-          count++;
-        }
-      }
-      sideCounts[key] = count;
+    const onlineReactors = reactorStatus.filter(r => r.online);
+    const connected = onlineReactors.length > 0 && onlineReactors.every(r => r.cooled);
+    if (!this.isDualGrid) {
+      const res = {
+        connected,
+        path: paths[0] || null,
+      };
+      Object.defineProperties(res, {
+        paths: { value: paths, enumerable: false, configurable: true },
+        reactorStatus: { value: reactorStatus, enumerable: false, configurable: true },
+      });
+      return res;
     }
-
-    return { sideReached, sideCounts, reached, reachableTiles, paths };
-  }
-
-  /**
-   * Traces BFS reachability from Coolant (2,10) to Reactor (2,3).
-   * Coolant can enter via any open reactor port (N, E, S, W) via shortest BFS path
-   * (or via an explicit reactorTile.coolantPort override if configured).
-   * Coolant cannot pass through the reactor to other tiles.
-   *
-   * @returns {{ connected: boolean, path: { cells: Array<[number, number]> } | null }}
-   */
-  traceCoolantToReactor() {
-    const cRow = this.coolantPos.r !== undefined ? this.coolantPos.r : this.coolantPos.row;
-    const cCol = this.coolantPos.c !== undefined ? this.coolantPos.c : this.coolantPos.col;
-    const rRow = this.reactorPos.r !== undefined ? this.reactorPos.r : this.reactorPos.row;
-    const rCol = this.reactorPos.c !== undefined ? this.reactorPos.c : this.reactorPos.col;
-
-    const coolantTile = this.getTile(cRow, cCol);
-    const reactorTile = this.getTile(rRow, rCol);
-
-    if (
-      !coolantTile ||
-      coolantTile.status !== 'nominal' ||
-      (coolantTile.empTimer && coolantTile.empTimer > 0) ||
-      !reactorTile ||
-      reactorTile.status !== 'nominal' ||
-      (reactorTile.empTimer && reactorTile.empTimer > 0)
-    ) {
-      return { connected: false, path: null };
-    }
-
-    const queue = [{ row: cRow, col: cCol }];
-    const visited = new Set([`${cRow},${cCol}`]);
-    const parentMap = new Map(); // key `${r},${c}` -> { row, col }
-
-    while (queue.length > 0) {
-      const curr = queue.shift();
-      const tile = this.getTile(curr.row, curr.col);
-      const ports = this.getTilePorts(tile);
-
-      for (const dir of ports) {
-        const offset = DIR_OFFSETS[dir];
-        const nr = curr.row + offset.dr;
-        const nc = curr.col + offset.dc;
-
-        if (nr < 0 || nr >= GRID_ROWS || nc < 0 || nc >= GRID_COLS) continue;
-
-        // Check if neighbor is the reactor
-        if (nr === rRow && nc === rCol) {
-          const reactorPorts = this.getTilePorts(reactorTile);
-          const entryPort = OPPOSITE_DIR[dir];
-          const portAllowed = !reactorTile.coolantPort || entryPort === reactorTile.coolantPort;
-          if (portAllowed && reactorPorts.includes(entryPort)) {
-            parentMap.set(`${nr},${nc}`, { row: curr.row, col: curr.col });
-
-            const cells = [];
-            let trace = { row: nr, col: nc };
-            while (trace) {
-              const cell = [trace.row, trace.col];
-              Object.defineProperties(cell, {
-                row: { value: trace.row, enumerable: false },
-                col: { value: trace.col, enumerable: false },
-              });
-              cells.push(cell);
-              trace = parentMap.get(`${trace.row},${trace.col}`);
-            }
-            cells.reverse();
-            return { connected: true, path: { cells } };
-          }
-          continue;
-        }
-
-        const nbrKey = `${nr},${nc}`;
-        if (visited.has(nbrKey)) continue;
-
-        const nbrTile = this.getTile(nr, nc);
-        if (!nbrTile || nbrTile.status !== 'nominal' || (nbrTile.empTimer && nbrTile.empTimer > 0)) {
-          continue;
-        }
-
-        const nbrPorts = this.getTilePorts(nbrTile);
-        if (nbrPorts.includes(OPPOSITE_DIR[dir])) {
-          visited.add(nbrKey);
-          parentMap.set(nbrKey, { row: curr.row, col: curr.col });
-          queue.push({ row: nr, col: nc });
-        }
-      }
-    }
-
-    return { connected: false, path: null };
+    return {
+      connected,
+      path: paths[0] || null,
+      paths,
+      reactorStatus,
+    };
   }
 
   /**
@@ -987,8 +1193,8 @@ export class ConduitGrid10x10 {
 
     // 1. Advance timers & discharge capacitors
     const capRechargeDt = new Map();
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
         const tile = this.tiles[r][c];
         if (tile.empTimer > 0) {
           tile.empTimer = Math.max(0, tile.empTimer - delta);
@@ -1008,42 +1214,52 @@ export class ConduitGrid10x10 {
     }
 
     // 2. Determine source nominal statuses
-    const reactorTile = this.getTile(this.reactorPos.row, this.reactorPos.col);
-    const coolantTile = this.getTile(this.coolantPos.row, this.coolantPos.col);
+    const reactors = this.isDualGrid ? this.reactorPositions : [this.reactorPos];
+    const coolants = this.isDualGrid ? this.coolantPositions : [this.coolantPos];
+    const onlineReactors = reactors.filter((p) => {
+      const t = this.getTile(p.row, p.col);
+      return Boolean(t && t.status === 'nominal' && (!t.empTimer || t.empTimer <= 0));
+    });
+    const onlineCoolants = coolants.filter((p) => {
+      const t = this.getTile(p.row, p.col);
+      return Boolean(t && t.status === 'nominal' && (!t.empTimer || t.empTimer <= 0));
+    });
 
-    const reactorOnline = Boolean(
-      reactorTile && reactorTile.status === 'nominal' && (!reactorTile.empTimer || reactorTile.empTimer <= 0)
-    );
-    const coolantOnline = Boolean(
-      coolantTile && coolantTile.status === 'nominal' && (!coolantTile.empTimer || coolantTile.empTimer <= 0)
-    );
+    const onlineReactorCount = onlineReactors.length;
+    const totalReactorCount = Math.max(1, reactors.length);
+    const onlineCoolantCount = onlineCoolants.length;
+    const totalCoolantCount = Math.max(1, coolants.length);
+    const reactorOnline = onlineReactorCount > 0;
+    const coolantOnline = onlineCoolantCount > 0;
 
     // 3. Trace Resource Paths
+    const emptyRes = () => ({
+      sideReached: { N: new Set(), E: new Set(), S: new Set(), W: new Set() },
+      sideCounts: this.subsystemNodes.reduce((acc, k) => { acc[k] = 0; return acc; }, {}),
+      reached: new Set(),
+      reachableTiles: new Set(),
+      paths: {},
+    });
+
     const powerRes = reactorOnline
-      ? this.traceResourcePaths(this.reactorPos, this.coolantPos)
-      : {
-          sideReached: { N: new Set(), E: new Set(), S: new Set(), W: new Set() },
-          sideCounts: SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {}),
-          reached: new Set(),
-          reachableTiles: new Set(),
-          paths: {},
-        };
+      ? this.traceResourcePaths(
+          this.isDualGrid ? onlineReactors : this.reactorPos,
+          this.isDualGrid ? coolants : this.coolantPos
+        )
+      : emptyRes();
 
     const coolantRes = coolantOnline
-      ? this.traceResourcePaths(this.coolantPos, this.reactorPos)
-      : {
-          sideReached: { N: new Set(), E: new Set(), S: new Set(), W: new Set() },
-          sideCounts: SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {}),
-          reached: new Set(),
-          reachableTiles: new Set(),
-          paths: {},
-        };
+      ? this.traceResourcePaths(
+          this.isDualGrid ? onlineCoolants : this.coolantPos,
+          this.isDualGrid ? reactors : this.reactorPos
+        )
+      : emptyRes();
 
     // 4. Update discharging capacitors boost & recharge idle capacitors
     let capacitorSurgingCount = 0;
     if (reactorOnline) {
-      for (let r = 0; r < GRID_ROWS; r++) {
-        for (let c = 0; c < GRID_COLS; c++) {
+      for (let r = 0; r < this.rows; r++) {
+        for (let c = 0; c < this.cols; c++) {
           const tile = this.tiles[r][c];
           if (tile.type === 'capacitor') {
             const isReachable = powerRes.reachableTiles.has(`${r},${c}`);
@@ -1058,30 +1274,31 @@ export class ConduitGrid10x10 {
       }
     }
 
-    // 5. Side-Supply & Pool Allocation
-    const basePool = (poolOverride !== null && poolOverride !== undefined)
+    // 5. Side-Supply & Pool Allocation (pool scales proportionally by online reactors on dual grid)
+    const nominalBasePool = (poolOverride !== null && poolOverride !== undefined)
       ? Math.max(0, Number(poolOverride) || 0)
-      : (this.defaultReactorCap ?? BASE_RESOURCE_POOL);
+      : (this.defaultReactorCap ?? this.baseResourcePool ?? BASE_RESOURCE_POOL);
+    const basePool = cleanFloat(nominalBasePool * (onlineReactorCount / totalReactorCount));
 
     const isReactorDisabled = !reactorOnline || poolOverride === 0 || basePool <= 0;
     const effectiveReactorPool = isReactorDisabled ? 0 : cleanFloat(basePool + capacitorSurgingCount * CAPACITOR_SURGE_POOL);
 
-    const zeroMap = SUBSYSTEM_NODES.reduce((acc, k) => { acc[k] = 0; return acc; }, {});
+    const zeroMap = this.subsystemNodes.reduce((acc, k) => { acc[k] = 0; return acc; }, {});
 
     const powerAlloc = isReactorDisabled
       ? zeroMap
-      : allocatePowerPool(powerRes.sideCounts, effectiveReactorPool, this.boostedSystems, capacitorSurgingCount);
+      : allocatePowerPool(powerRes.sideCounts, effectiveReactorPool, this.boostedSystems, capacitorSurgingCount, this.subsystemNodes);
 
     const coolantAlloc = !coolantOnline
       ? zeroMap
-      : allocateSideSupply(coolantRes.sideCounts, this.boostedSystems, 0);
+      : allocateSideSupply(coolantRes.sideCounts, null, 0, this.subsystemNodes);
 
     let totalPower = 0;
     let totalCoolant = 0;
     const powerMap = {};
     const coolantMap = {};
 
-    for (const sysKey of SUBSYSTEM_NODES) {
+    for (const sysKey of this.subsystemNodes) {
       const p = cleanFloat(powerAlloc[sysKey] || 0);
       const c = cleanFloat(coolantAlloc[sysKey] || 0);
       powerMap[sysKey] = p;
@@ -1118,29 +1335,41 @@ export class ConduitGrid10x10 {
     powerMap.totalCoolant = totalCoolant;
     powerMap.reactorOnline = reactorOnline;
     powerMap.coolantOnline = coolantOnline;
+    powerMap.onlineReactorCount = onlineReactorCount;
+    powerMap.totalReactorCount = totalReactorCount;
+    powerMap.onlineCoolantCount = onlineCoolantCount;
+    powerMap.totalCoolantCount = totalCoolantCount;
 
     const reactorCoolant = this.traceCoolantToReactor();
     powerMap.reactorCooled = reactorCoolant.connected;
     powerMap.reactorCoolantPath = reactorCoolant.path;
+    powerMap.reactorCoolantPaths = reactorCoolant.paths;
+    powerMap.reactorCoolingStatus = reactorCoolant.reactorStatus;
 
     powerMap.powerPaths = powerRes.paths;
     powerMap.coolantPaths = coolantRes.paths;
     powerMap.boostedSystems = Array.from(this.boostedSystems);
     powerMap.capacitorSurgingCount = capacitorSurgingCount;
 
-    powerMap.reactorBasePool = isReactorDisabled ? 0 : cleanFloat(basePool);
+    powerMap.reactorBasePool = isReactorDisabled ? 0 : basePool;
     powerMap.reactorPoolCap = effectiveReactorPool;
     powerMap.reactorOutputUsed = totalPower;
     powerMap.reactorPoolRemaining = Math.max(0, cleanFloat(effectiveReactorPool - totalPower));
     powerMap.powerCaps = powerAlloc.powerCaps || { ...zeroMap };
     powerMap.poolLimited = !isReactorDisabled &&
       totalPower >= effectiveReactorPool - 1e-6 &&
-      SUBSYSTEM_NODES.some(k => (powerMap[k] || 0) < ((powerMap.powerCaps?.[k] || 0) - 1e-6));
+      this.subsystemNodes.some(k => (powerMap[k] || 0) < ((powerMap.powerCaps?.[k] || 0) - 1e-6));
 
     // 6. Update tile flow indicators
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
+    for (let r = 0; r < this.rows; r++) {
+      for (let c = 0; c < this.cols; c++) {
         const tile = this.tiles[r][c];
+        if (tile.type === 'void') {
+          tile.powerFlow = false;
+          tile.coolantFlow = false;
+          tile.allocatedPower = 0;
+          continue;
+        }
         const tileKey = `${r},${c}`;
         tile.powerFlow = powerRes.reachableTiles.has(tileKey);
         tile.coolantFlow = coolantRes.reachableTiles.has(tileKey);
@@ -1157,12 +1386,18 @@ export class ConduitGrid10x10 {
    */
   serialize() {
     return {
-      rows: GRID_ROWS,
-      cols: GRID_COLS,
+      rows: this.rows,
+      cols: this.cols,
+      isDualGrid: this.isDualGrid,
+      bridgeCol: this.bridgeCol,
+      bridgeRows: this.bridgeRows ? [...this.bridgeRows] : null,
       hullClass: this.hullClass,
       reactorPos: { ...this.reactorPos },
       coolantPos: { ...this.coolantPos },
-      externalSystems: EXTERNAL_SYSTEMS,
+      reactorPositions: this.reactorPositions.map(p => ({ ...p })),
+      coolantPositions: this.coolantPositions.map(p => ({ ...p })),
+      externalSystems: this.externalSystems,
+      disabledSystems: Array.from(this.disabledSystems || []),
       boostedSystems: Array.from(this.boostedSystems),
       tiles: this.tiles.map(row =>
         row.map(tile => ({

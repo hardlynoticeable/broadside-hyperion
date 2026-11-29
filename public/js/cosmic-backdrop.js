@@ -555,6 +555,9 @@ export class CosmicBackdrop {
     this.intensity = 1.0;
     this.visible = true;
     this._disposed = false;
+    this._envPMREM = null;
+    this._envBakeFailed = false;
+    this._linearOutput = false;
     this.pixelRatio = Math.max(0.5, Math.min(3, Number.isFinite(pixelRatio) ? pixelRatio : 1));
 
     this.spec = createTidalStreamSpec();
@@ -642,6 +645,7 @@ export class CosmicBackdrop {
         uTime: { value: 0 },
         uIntensity: { value: this.intensity },
         uBhDir: { value: bhDir.clone() },
+        uLinearize: { value: this._linearOutput ? 1.0 : 0.0 },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -659,6 +663,7 @@ export class CosmicBackdrop {
         uniform float uTime;
         uniform float uIntensity;
         uniform vec3 uBhDir;
+        uniform float uLinearize;
         varying vec3 vDir;
         ${GLSL_NOISE_3D}
         ${GLSL_SKY_BASE}
@@ -667,7 +672,13 @@ export class CosmicBackdrop {
           vec3 dir = normalize(vDir);
           vec3 col = skyBase(dir, uTime * 0.002) + warmGlow(dir, uBhDir);
           col = min(col, vec3(0.21));
-          gl_FragColor = vec4(col * uIntensity, 1.0);
+          vec3 outCol = col * uIntensity;
+          if (uLinearize > 0.5) {
+            outCol.r = pow(max(1e-4, outCol.r), 2.2);
+            outCol.g = pow(max(1e-4, outCol.g), 2.2);
+            outCol.b = pow(max(1e-4, outCol.b), 2.2);
+          }
+          gl_FragColor = vec4(outCol, 1.0);
         }
       `,
     }));
@@ -778,6 +789,7 @@ export class CosmicBackdrop {
           uIntensity: { value: this.intensity },
           uBhDir: { value: (old.uniforms.uBhDir?.value ?? this._bhDir).clone() },
           uSky: { value: cubeRT.texture },
+          uLinearize: { value: this._linearOutput ? 1.0 : 0.0 },
         },
         side: THREE.BackSide,
         depthWrite: false,
@@ -790,6 +802,7 @@ export class CosmicBackdrop {
           uniform float uIntensity;
           uniform vec3 uBhDir;
           uniform samplerCube uSky;
+          uniform float uLinearize;
           varying vec3 vDir;
           ${GLSL_SKY_WARM_GLOW}
           void main() {
@@ -797,7 +810,13 @@ export class CosmicBackdrop {
             float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
             vec3 col = textureCube(uSky, dir).rgb * 0.21 + vec3(dither * 0.21 / 255.0);
             col = min(col + warmGlow(dir, uBhDir), vec3(0.21));
-            gl_FragColor = vec4(col * uIntensity, 1.0);
+            vec3 outCol = col * uIntensity;
+            if (uLinearize > 0.5) {
+              outCol.r = pow(max(1e-4, outCol.r), 2.2);
+              outCol.g = pow(max(1e-4, outCol.g), 2.2);
+              outCol.b = pow(max(1e-4, outCol.b), 2.2);
+            }
+            gl_FragColor = vec4(outCol, 1.0);
           }
         `,
       }));
@@ -837,6 +856,130 @@ export class CosmicBackdrop {
       this._skyCubeRT = null;
     }
     this._skyBakeFailed = false;
+  }
+
+  /**
+   * Switches skyDome output between legacy sRGB-encoded values and linear-HDR values
+   * (used when PostFx composites with ACES + linear-to-sRGB).
+   * @param {boolean} enabled
+   */
+  setLinearOutput(enabled) {
+    this._linearOutput = Boolean(enabled);
+    const val = this._linearOutput ? 1.0 : 0.0;
+    if (this.skyDome?.material?.uniforms?.uLinearize) {
+      this.skyDome.material.uniforms.uLinearize.value = val;
+    }
+    if (this._skyProceduralMaterial?.uniforms?.uLinearize) {
+      this._skyProceduralMaterial.uniforms.uLinearize.value = val;
+    }
+  }
+
+  /** True once a PMREM IBL environment cubemap has been baked from the cosmic sky. */
+  get isEnvBaked() {
+    return Boolean(this._envPMREM);
+  }
+
+  /** Prefiltered PMREM environment texture for scene IBL, or null when unbaked. */
+  get envTexture() {
+    return this._envPMREM?.texture ?? null;
+  }
+
+  /**
+   * Bakes a dedicated HDR cosmic environment cubemap via PMREMGenerator for metallic hull IBL.
+   * Safe no-op returning null on fake/headless renderers missing WebGL/PMREM capabilities.
+   * @param {object} renderer WebGLRenderer
+   * @returns {object|null} PMREM texture or null
+   */
+  ensureEnvironmentBaked(renderer) {
+    if (this._disposed || this._envBakeFailed) return null;
+    if (this._envPMREM) return this._envPMREM.texture;
+    if (
+      !renderer
+      || typeof renderer.render !== 'function'
+      || typeof renderer.setRenderTarget !== 'function'
+      || typeof renderer.getRenderTarget !== 'function'
+      || typeof renderer.getClearColor !== 'function'
+      || !renderer.xr
+      || !renderer.capabilities
+      || typeof THREE.PMREMGenerator !== 'function'
+    ) {
+      return null;
+    }
+
+    let pmrem = null;
+    let bakeGeo = null;
+    let bakeMat = null;
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    try {
+      const envScene = new THREE.Scene();
+      bakeGeo = new THREE.SphereGeometry(50, 32, 20);
+      bakeMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        depthTest: false,
+        transparent: false,
+        uniforms: {
+          uBhDir: { value: this._bhDir.clone() },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          precision highp float;
+          uniform vec3 uBhDir;
+          varying vec3 vDir;
+          ${GLSL_NOISE_3D}
+          ${GLSL_SKY_BASE}
+          ${GLSL_SKY_WARM_GLOW}
+          void main() {
+            vec3 dir = normalize(vDir);
+            vec3 bhD = normalize(uBhDir);
+            vec3 base = skyBase(dir, 0.0) * 1.45;
+            vec3 warm = warmGlow(dir, bhD) * 3.2;
+            float bhDot = max(0.0, dot(dir, bhD));
+            vec3 accSpec = vec3(1.0, 0.56, 0.16) * pow(max(0.0001, bhDot), 18.0) * 2.4;
+            vec3 coolDir = normalize(-bhD * 0.65 + vec3(0.30, 0.60, 0.40));
+            float coolDot = max(0.0, dot(dir, coolDir));
+            vec3 coolRim = vec3(0.14, 0.34, 0.68) * pow(max(0.0001, coolDot), 5.0) * 0.9;
+            gl_FragColor = vec4(base + warm + accSpec + coolRim, 1.0);
+          }
+        `,
+      });
+      const envMesh = new THREE.Mesh(bakeGeo, bakeMat);
+      envMesh.quaternion.copy(this._horizonQuat);
+      envMesh.frustumCulled = false;
+      envScene.add(envMesh);
+
+      pmrem = new THREE.PMREMGenerator(renderer);
+      this._envPMREM = pmrem.fromScene(envScene, 0.018, 0.1, 100, { size: 256 });
+      return this._envPMREM.texture;
+    } catch {
+      this._envPMREM?.dispose?.();
+      this._envPMREM = null;
+      this._envBakeFailed = true;
+      return null;
+    } finally {
+      renderer.autoClear = prevAutoClear;
+      renderer.setRenderTarget(prevTarget);
+      pmrem?.dispose?.();
+      bakeGeo?.dispose?.();
+      bakeMat?.dispose?.();
+    }
+  }
+
+  /**
+   * Releases the baked PMREM environment texture (e.g. after WebGL context loss)
+   * so the next ensureEnvironmentBaked() call re-bakes.
+   */
+  invalidateEnvironmentBake() {
+    this._envPMREM?.dispose?.();
+    this._envPMREM = null;
+    this._envBakeFailed = false;
   }
 
   _buildDeepStars(bhDir) {
@@ -2146,6 +2289,8 @@ export class CosmicBackdrop {
     this._skyCubeRT?.dispose?.();
     this._skyCubeRT = null;
     this._skyReadMaterial = null;
+    this._envPMREM?.dispose?.();
+    this._envPMREM = null;
     for (let i = 0; i < this._disposables.length; i++) {
       this._disposables[i]?.dispose?.();
     }

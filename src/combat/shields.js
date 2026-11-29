@@ -7,18 +7,28 @@
  */
 
 import { HULL_CLASSES } from '../physics/constants.js';
+import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const QUADRANT_KEYS = ['fore', 'aft', 'port', 'starboard'];
 export const MIN_SHIELD_POWER = 0.1;
 export const MIN_SHIELD_COOLANT = 0.1;
-export const SHIELD_RECHARGE_PERCENT_PER_SEC = 0.01;
+export const SHIELD_RECHARGE_PERCENT_PER_SEC = 0.025;
 export const SHIELD_DISCHARGE_PERCENT_PER_SEC = 0.05;
+export const SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC = 0.02;
+export const SHIELD_BOOST_REGEN_MULT = 1.35;
 
 export const DEFAULT_QUADRANT_SUBSYSTEMS = {
-  fore: ['bowPort', 'bowStarboard', 'weapons_flak'],
-  aft: ['mainDrive', 'sternPort', 'sternStarboard'],
-  port: ['bowPort', 'sternPort'],
-  starboard: ['bowStarboard', 'sternStarboard', 'hyperspace'],
+  fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_flak'],
+  aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral'],
+  port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll'],
+  starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace'],
+};
+
+export const DREADNOUGHT_QUADRANT_SUBSYSTEMS = {
+  fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_laser_f1', 'weapons_laser_f2', 'weapons_laser_f3'],
+  aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral', 'weapons_laser_a1', 'weapons_laser_a2'],
+  port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_flak_port'],
+  starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_flak_starboard'],
 };
 
 /**
@@ -52,10 +62,12 @@ export class ShieldSystem {
    */
   constructor(maxPerQuadrant = 100) {
     let baseHp = 100;
+    this.hullClass = null;
     if (typeof maxPerQuadrant === 'number') {
       baseHp = maxPerQuadrant;
     } else if (typeof maxPerQuadrant === 'string' && HULL_CLASSES[maxPerQuadrant]) {
       // Scale shield HP by hull class: Corvette 160, Frigate 200, Dreadnought 260
+      this.hullClass = maxPerQuadrant;
       const hullScale = { corvette: 160, frigate: 200, dreadnought: 260 };
       baseHp = hullScale[maxPerQuadrant] || 100;
     }
@@ -68,13 +80,22 @@ export class ShieldSystem {
     };
 
     this.hp = { ...this.maxHp };
+    this.emitterHealth = { fore: 100, aft: 100, port: 100, starboard: 100 };
     this.systemOnline = true;
     this.power = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
     this.coolant = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
+    this.thermal = {
+      fore: createThermalState(),
+      aft: createThermalState(),
+      port: createThermalState(),
+      starboard: createThermalState(),
+    };
     this.heat = { fore: 0, aft: 0, port: 0, starboard: 0 };
     this.overheated = { fore: false, aft: false, port: false, starboard: false };
-    this.rechargeRate = SHIELD_RECHARGE_PERCENT_PER_SEC; // 0.01 fraction/sec of maxHp
+    this.rechargeRate = SHIELD_RECHARGE_PERCENT_PER_SEC; // 0.025 fraction/sec of maxHp
     this.dischargeRate = SHIELD_DISCHARGE_PERCENT_PER_SEC; // 0.05 fraction/sec of maxHp
+    this.overcapDecayRate = SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC; // 0.02 fraction/sec of maxHp
+    this._lastThermalFailures = [];
   }
 
   /**
@@ -91,17 +112,33 @@ export class ShieldSystem {
   getSnapshot() {
     const discharging = {};
     const online = {};
+    const capHp = {};
+    const hardness = {};
+    const unsafeTime = {};
+    const failureChance = {};
+    const failed = {};
     for (const quad of QUADRANT_KEYS) {
       discharging[quad] = this.isQuadrantDischarging(quad);
       online[quad] = this.isQuadrantOnline(quad);
+      capHp[quad] = this.getQuadrantCapHp(quad);
+      hardness[quad] = this.getQuadrantHardness(quad);
+      unsafeTime[quad] = this.thermal?.[quad]?.unsafeTime ?? 0;
+      failureChance[quad] = this.thermal?.[quad]?.failureChance ?? 0;
+      failed[quad] = Boolean(this.thermal?.[quad]?.failed);
     }
     return {
       hp: { ...this.hp },
       maxHp: { ...this.maxHp },
+      capHp,
+      emitterHealth: { ...this.emitterHealth },
+      hardness,
       power: { ...this.power },
       coolant: { ...this.coolant },
       heat: { ...this.heat },
       overheated: { ...this.overheated },
+      unsafeTime,
+      failureChance,
+      failed,
       discharging,
       online,
       systemOnline: this.systemOnline,
@@ -109,12 +146,15 @@ export class ShieldSystem {
   }
 
   /**
-   * Resets shield HP and thermal tracking.
+   * Resets shield HP, emitter hardware health, and thermal tracking.
    */
   reset() {
     this.systemOnline = true;
     this.hp = { ...this.maxHp };
+    this._lastThermalFailures = [];
     for (const quad of QUADRANT_KEYS) {
+      this.emitterHealth[quad] = 100;
+      this.thermal[quad] = createThermalState();
       this.heat[quad] = 0;
       this.overheated[quad] = false;
       this.power[quad] = 1.0;
@@ -142,23 +182,67 @@ export class ShieldSystem {
   }
 
   /**
-   * Checks whether a quadrant has >= MIN_SHIELD_POWER (10% power) and shield system is online.
+   * Returns current equilibrium capacity ceiling for a quadrant given power (0..1.2)
+   * and emitter health.
+   *
+   * @param {string} quad - 'fore' | 'aft' | 'port' | 'starboard'
+   * @returns {number}
+   */
+  getQuadrantCapHp(quad) {
+    const baseMax = this.maxHp?.[quad] ?? 100;
+    const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
+    if (!this.systemOnline || emitterHp <= 0 || this.thermal?.[quad]?.failed) return 0;
+    const power = Math.max(0, Math.min(1.2, Number(this.power?.[quad] ?? 0) || 0));
+    const emitterCapScale = 0.4 + 0.6 * (emitterHp / 100);
+    return baseMax * power * emitterCapScale;
+  }
+
+  /**
+   * Returns shield damage absorption hardness factor:
+   * 0.85 @ 70% power, 1.00 @ 100% power, 1.15 @ 120% boost (modulated by emitter health).
+   *
+   * @param {string} quad
+   * @returns {number}
+   */
+  getQuadrantHardness(quad) {
+    const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
+    if (!this.systemOnline || emitterHp <= 0 || this.thermal?.[quad]?.failed) return 0.5;
+    const p = Math.max(0, Math.min(1.2, Number(this.power?.[quad] ?? 1.0) || 0));
+    const baseHardness = p <= 1.0 ? (0.5 + 0.5 * p) : (1.0 + 0.75 * (p - 1.0));
+    const emitterFactor = 0.75 + 0.25 * (emitterHp / 100);
+    return baseHardness * emitterFactor;
+  }
+
+  /**
+   * Checks whether a quadrant has >= MIN_SHIELD_POWER (10% power), healthy non-failed emitter,
+   * and shield system is online.
    *
    * @param {string} quad - 'fore' | 'aft' | 'port' | 'starboard'
    * @returns {boolean}
    */
   isQuadrantPowered(quad) {
-    return Boolean(this.systemOnline) && (this.power?.[quad] ?? 0) >= MIN_SHIELD_POWER;
+    return (
+      Boolean(this.systemOnline) &&
+      (this.emitterHealth?.[quad] ?? 100) > 0 &&
+      !this.thermal?.[quad]?.failed &&
+      (this.power?.[quad] ?? 0) >= MIN_SHIELD_POWER
+    );
   }
 
   /**
-   * Checks whether a quadrant has >= MIN_SHIELD_COOLANT (10% coolant) and shield system is online.
+   * Checks whether a quadrant has >= MIN_SHIELD_COOLANT (10% coolant), healthy non-failed emitter,
+   * and shield system is online.
    *
    * @param {string} quad - 'fore' | 'aft' | 'port' | 'starboard'
    * @returns {boolean}
    */
   isQuadrantCooled(quad) {
-    return Boolean(this.systemOnline) && (this.coolant?.[quad] ?? 0) >= MIN_SHIELD_COOLANT;
+    return (
+      Boolean(this.systemOnline) &&
+      (this.emitterHealth?.[quad] ?? 100) > 0 &&
+      !this.thermal?.[quad]?.failed &&
+      (this.coolant?.[quad] ?? 0) >= MIN_SHIELD_COOLANT
+    );
   }
 
   /**
@@ -202,18 +286,43 @@ export class ShieldSystem {
   }
 
   /**
-   * Updates each quadrant shield: regenerates when both power (>= 10%) and coolant (>= 10%)
-   * are supplied, or discharges at 5% of maxHp per second when either is missing.
+   * Updates each quadrant shield:
+   * - Regenerates up to equilibrium cap (maxHp * clamp(power, 0, 1.2))
+   * - Decays gently at 2%/s when current HP exceeds capacity cap
+   * - Discharges at 5%/s when missing power, coolant, or emitter health
+   * - Runs shared thermal safety / escalating overdrive failure tracking
    *
    * @param {number} dt - timestep in seconds
-   * @param {object} powerMap - subsystem power map { shields_fore, shields_aft, ... }
+   * @param {object} [powerMap={}] - subsystem power map { shields_fore, shields_aft, ... }
+   * @param {object} [options={}] - { enableThermalFailure, rng }
    */
-  recharge(dt, powerMap = {}) {
+  recharge(dt, powerMap = {}, options = {}) {
+    const safeDt = Math.max(0, Number(dt) || 0);
+    this._lastThermalFailures = [];
+    const enableThermalFailure = Boolean(options?.enableThermalFailure);
+    const rng = typeof options?.rng === 'function' ? options.rng : Math.random;
+
     if (!this.systemOnline) {
+      for (const quad of QUADRANT_KEYS) {
+        const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
+        const coolant = this.coolant?.[quad] ?? 1.0;
+        const tState = this.thermal[quad];
+        stepThermalSafety(tState, {
+          dt: safeDt,
+          active: false,
+          effectivePower: 0,
+          coolant,
+          health: emitterHp,
+          heatGainScale: 24,
+          coolRateBase: 12,
+          idleCoolBonus: 2.0,
+          enableThermalFailure: false,
+        });
+        this.heat[quad] = tState.heat;
+        this.overheated[quad] = tState.overheated;
+      }
       return this.getSnapshot();
     }
-
-    const safeDt = Math.max(0, Number(dt) || 0);
 
     for (const quad of QUADRANT_KEYS) {
       const power = Math.max(0, Number(powerMap['shields_' + quad] ?? powerMap.shields ?? this.power[quad] ?? 0) || 0);
@@ -228,34 +337,64 @@ export class ShieldSystem {
       }
       this.coolant[quad] = coolant;
 
-      const hasSupply = power >= MIN_SHIELD_POWER && coolant >= MIN_SHIELD_COOLANT;
+      const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
+      const tState = this.thermal[quad];
+      const hasSupplyPre = emitterHp > 0 && !tState.failed && power >= MIN_SHIELD_POWER && coolant >= MIN_SHIELD_COOLANT;
+      const capHp = hasSupplyPre ? this.getQuadrantCapHp(quad) : 0;
+      const isBoostedOverdrive = hasSupplyPre && power > 1.0001;
+      const isActivelyRegenerating = hasSupplyPre && this.hp[quad] < capHp - 1e-6;
+      const activeThermal = isBoostedOverdrive || isActivelyRegenerating;
 
-      // Thermal tracking: active regeneration with insufficient coolant builds heat
-      const isActivelyRegenerating = hasSupply && this.hp[quad] < this.maxHp[quad];
-      if (coolant < 0.5 && isActivelyRegenerating) {
-        const buildRate = 30.0;
-        this.heat[quad] = Math.min(100, this.heat[quad] + buildRate * (1 - coolant) * safeDt);
-      } else {
-        const coolRate = coolant > 0 ? 12.0 * coolant : (isActivelyRegenerating ? 0 : 2.0);
-        this.heat[quad] = Math.max(0, this.heat[quad] - coolRate * safeDt);
-      }
+      const tRes = stepThermalSafety(tState, {
+        dt: safeDt,
+        active: activeThermal,
+        effectivePower: activeThermal ? power : 0,
+        coolant,
+        health: emitterHp,
+        heatLoadMult: emitterHp < 100 ? (1 + 0.5 * (1 - emitterHp / 100)) : 1.0,
+        heatGainScale: 24,
+        coolRateBase: 12,
+        idleCoolBonus: 2.0,
+        enableThermalFailure,
+        rng,
+      });
 
-      if (this.heat[quad] >= 100) {
-        this.overheated[quad] = true;
-      } else if (this.heat[quad] <= 75) {
-        this.overheated[quad] = false;
+      if (tRes.failedNow) {
+        this.emitterHealth[quad] = 0;
+        this.hp[quad] = 0;
+        this._lastThermalFailures.push({
+          system: 'shields_' + quad,
+          quadrant: quad,
+          heat: tState.heat,
+        });
       }
+      this.heat[quad] = tState.heat;
+      this.overheated[quad] = tState.overheated;
+
+      const postEmitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
+      const hasSupply = postEmitterHp > 0 && !tState.failed && power >= MIN_SHIELD_POWER && coolant >= MIN_SHIELD_COOLANT;
 
       if (!hasSupply) {
-        const dischargeAmount = this.maxHp[quad] * this.dischargeRate * safeDt;
-        this.hp[quad] = Math.max(0, this.hp[quad] - dischargeAmount);
+        if (tState.failed) {
+          this.hp[quad] = 0;
+        } else {
+          const dischargeAmount = this.maxHp[quad] * this.dischargeRate * safeDt;
+          this.hp[quad] = Math.max(0, this.hp[quad] - dischargeAmount);
+        }
         continue;
       }
 
-      const coolantEff = 0.4 + 0.6 * Math.max(0, coolant);
-      const overheatMult = this.overheated[quad] ? 0.25 : 1.0;
-      const regenAmount = this.maxHp[quad] * this.rechargeRate * power * coolantEff * overheatMult * safeDt;
-      this.hp[quad] = Math.min(this.maxHp[quad], this.hp[quad] + regenAmount);
+      if (this.hp[quad] > capHp) {
+        const decayAmount = this.maxHp[quad] * this.overcapDecayRate * safeDt;
+        this.hp[quad] = Math.max(capHp, this.hp[quad] - decayAmount);
+      } else if (this.hp[quad] < capHp) {
+        const coolantEff = 0.4 + 0.6 * Math.max(0, Math.min(1, coolant));
+        const overheatMult = tState.overheated ? 0.25 : 1.0;
+        const boostMult = power > 1.0001 ? SHIELD_BOOST_REGEN_MULT : 1.0;
+        const emitterFactor = 0.35 + 0.65 * (postEmitterHp / 100);
+        const regenAmount = this.maxHp[quad] * this.rechargeRate * power * boostMult * coolantEff * overheatMult * emitterFactor * safeDt;
+        this.hp[quad] = Math.min(capHp, this.hp[quad] + regenAmount);
+      }
     }
     return this.getSnapshot();
   }
@@ -274,7 +413,8 @@ export class ShieldSystem {
   }
 
   /**
-   * Determines which shield quadrant faces an incoming hit angle and absorbs damage.
+   * Determines which shield quadrant faces an incoming hit angle and absorbs damage,
+   * factoring in power-scaled shield hardness.
    * When rollState === 1 (inverted ship), Port and Starboard quadrants swap in world space!
    * Discharging quadrants stay active and continue absorbing damage while hp > 0.
    * If systemOnline is false (hyperspace/ion reboot/wormhole), absorbs 0 and passes 100% overflow.
@@ -283,40 +423,61 @@ export class ShieldSystem {
    * @param {number} worldHitAngle - world angle of incoming fire / radiation (radians)
    * @param {number} [shipAngle=0] - world heading angle of the ship (radians)
    * @param {number} [rollState=0] - 0 = normal dorsal up, 1 = inverted 180° roll
-   * @param {object} [options={}] - optional overrides (e.g. options.quadrant)
-   * @returns {object} { quadrant, absorbed, overflow, shieldDepleted, powered, active, damagedSubsystem }
+   * @param {object} [options={}] - optional overrides (e.g. options.quadrant, options.damageEmitter)
+   * @returns {object} { quadrant, absorbed, shieldDrain, hardness, overflow, shieldDepleted, powered, active, damagedSubsystem }
    */
   absorbDamage(damage, worldHitAngle, shipAngle = 0, rollState = 0, options = {}) {
     const quadrant = options.quadrant || this.getQuadrantForAngle(worldHitAngle, shipAngle, rollState);
     const active = Boolean(this.systemOnline);
     const powered = this.isQuadrantPowered(quadrant);
     const currentShieldHp = active ? Math.max(0, this.hp[quadrant] ?? 0) : 0;
-    const absorbed = Math.min(currentShieldHp, Math.max(0, damage));
-    if (absorbed > 0) {
-      this.hp[quadrant] -= absorbed;
+    const rawDamage = Math.max(0, Number(damage) || 0);
+    const hardness = active ? this.getQuadrantHardness(quadrant) : 1.0;
+    const maxBlockable = currentShieldHp * hardness;
+    const absorbed = Math.min(maxBlockable, rawDamage);
+    const shieldDrain = hardness > 0 ? Math.min(currentShieldHp, absorbed / hardness) : currentShieldHp;
+
+    if (shieldDrain > 0) {
+      this.hp[quadrant] = Math.max(0, (this.hp[quadrant] ?? 0) - shieldDrain);
 
       // Thermal spike on damage absorption scaled by (1 - coolant)
       const quadCoolant = Math.max(0, Math.min(1, this.coolant?.[quadrant] ?? 1.0));
       if (quadCoolant < 1.0) {
-        const spike = absorbed * 0.25 * (1 - quadCoolant);
-        this.heat[quadrant] = Math.min(100, (this.heat[quadrant] || 0) + spike);
-        if (this.heat[quadrant] >= 100) {
-          this.overheated[quadrant] = true;
+        const spike = shieldDrain * 0.25 * (1 - quadCoolant);
+        const tState = this.thermal?.[quadrant];
+        if (tState) {
+          tState.heat = Math.min(100, (tState.heat || 0) + spike);
+          if (tState.heat >= 100) tState.overheated = true;
+          this.heat[quadrant] = tState.heat;
+          this.overheated[quadrant] = tState.overheated;
+        } else {
+          this.heat[quadrant] = Math.min(100, (this.heat[quadrant] || 0) + spike);
+          if (this.heat[quadrant] >= 100) {
+            this.overheated[quadrant] = true;
+          }
         }
       }
     }
-    const overflow = Math.max(0, damage - absorbed);
+
+    const overflow = Math.max(0, rawDamage - absorbed);
     const shieldDepleted = (active ? this.hp[quadrant] : 0) <= 0;
+
+    if (overflow > 0 && options.damageEmitter !== false && this.emitterHealth && quadrant in this.emitterHealth) {
+      this.emitterHealth[quadrant] = Math.max(0, this.emitterHealth[quadrant] - Math.min(25, overflow * 0.15));
+    }
 
     let damagedSubsystem = null;
     if (overflow > 0 || shieldDepleted) {
-      const candidates = DEFAULT_QUADRANT_SUBSYSTEMS[quadrant];
+      const subsysMap = this.hullClass === 'dreadnought' ? DREADNOUGHT_QUADRANT_SUBSYSTEMS : DEFAULT_QUADRANT_SUBSYSTEMS;
+      const candidates = subsysMap[quadrant];
       damagedSubsystem = candidates ? candidates[Math.floor(Math.random() * candidates.length)] : null;
     }
 
     return {
       quadrant,
       absorbed,
+      shieldDrain,
+      hardness,
       overflow,
       shieldDepleted,
       powered,

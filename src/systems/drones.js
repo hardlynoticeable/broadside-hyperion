@@ -98,6 +98,7 @@ export class DroneManager {
    * and 'mainDrive' to 'main_drive'.
    */
   assignToSubsystem(droneId, subsystemKey, grid = null) {
+    if (grid?.disabledSystems?.has(subsystemKey)) return false;
     const drone = (droneId != null) ? this.findDrone(droneId) : this.findFirstIdleDrone();
     if (!drone) return false;
 
@@ -115,8 +116,12 @@ export class DroneManager {
       targetKey = 'rcs_thrusters';
     } else if (subsystemKey === 'mainDrive') {
       targetKey = 'main_drive';
-    } else if (subsystemKey === 'flak') {
-      targetKey = 'weapons_flak';
+    } else if (subsystemKey === 'flak' || subsystemKey === 'weapons_flak') {
+      if (grid?.subsystemLocations?.weapons_flak) {
+        targetKey = 'weapons_flak';
+      } else if (grid?.subsystemLocations?.weapons_flak_port) {
+        targetKey = 'weapons_flak_port';
+      }
     }
 
     if (grid && grid.subsystemLocations && grid.subsystemLocations[targetKey]) {
@@ -255,7 +260,15 @@ export class DroneManager {
           if (shipSubsystems && drone.target) {
             const key = drone.target;
             const sub = shipSubsystems[key];
-            if (sub && typeof sub === 'object' && typeof sub.health === 'number') {
+            if (sub && typeof sub === 'object' && typeof sub.repair === 'function') {
+              sub.repair(drone.repairRate * dt);
+              if (sub.health >= 100) {
+                drone.state = 'idle';
+                drone.target = null;
+                drone.targetType = null;
+                drone.targetPos = null;
+              }
+            } else if (sub && typeof sub === 'object' && typeof sub.health === 'number') {
               sub.health = Math.min(100, sub.health + drone.repairRate * dt);
               if (sub.health >= 100) {
                 drone.state = 'idle';

@@ -1,0 +1,282 @@
+import { describe, it, expect } from 'vitest';
+import {
+  DEG,
+  CORVETTE_DIMS,
+  CORVETTE_HAS_LASERS,
+  CORVETTE_TORPEDO_COOLDOWN_SEC,
+  CORVETTE_FIXED_RAILGUN,
+  CORVETTE_PDC_MOUNTS,
+  computePdcMountAim,
+} from '../../public/js/corvette-spec.js';
+import {
+  HULL_CLASSES,
+  CORVETTE_ARMAMENT,
+  getHullArmament,
+} from '../../src/physics/constants.js';
+import { RigidBody } from '../../src/physics/rigid-body.js';
+import { WeaponSystem } from '../../src/combat/weapons.js';
+import { ConduitGrid10x10, cleanFloat } from '../../src/systems/grid-10x10.js';
+import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
+import { DroneManager } from '../../src/systems/drones.js';
+import { GameRoom } from '../../src/server/game-room.js';
+import { bodyToWorld, angleBetween } from '../../public/js/dreadnought-spec.js';
+
+const DT = 1 / 60;
+
+describe('Corvette Spec & Armament', () => {
+  it('defines pure corvette spec, PDC mounts, and getHullArmament without mutating HULL_CLASSES.corvette', () => {
+    expect(CORVETTE_DIMS).toEqual({ L: 40, W: 20, H: 12 });
+    expect(CORVETTE_HAS_LASERS).toBe(false);
+    expect(CORVETTE_PDC_MOUNTS).toHaveLength(6);
+    expect(HULL_CLASSES.corvette.mainGun).toBeUndefined();
+    expect(CORVETTE_ARMAMENT.hasLasers).toBe(false);
+    expect(CORVETTE_ARMAMENT.mainGun).toBe(CORVETTE_FIXED_RAILGUN);
+    expect(getHullArmament('corvette')).toBe(CORVETTE_ARMAMENT);
+    expect(getHullArmament('frigate').hasLasers).toBe(true);
+    expect(getHullArmament('frigate').mainGun).toBeNull();
+    expect(getHullArmament('dreadnought').mainGun?.id).toBe('main_gun');
+
+    // PDC hemisphere clamp keeps normal · dir >= -0.05
+    const dorsal = CORVETTE_PDC_MOUNTS.find(m => m.id === 'pdc_dorsal_aft');
+    const above = computePdcMountAim(dorsal, { x: 1, y: 0, z: 1 });
+    expect(above.inHemisphere).toBe(true);
+    expect(above.elev).toBeCloseTo(45 * DEG, 6);
+
+    const throughHull = computePdcMountAim(dorsal, { x: 0, y: 0, z: -1 });
+    expect(throughHull.inHemisphere).toBe(false);
+    expect(Math.sin(throughHull.elev)).toBeCloseTo(-0.05, 6);
+  });
+
+  it('disables lasers completely on Corvette WeaponSystem', () => {
+    const w = new WeaponSystem('corvette');
+    const wFromObj = new WeaponSystem(HULL_CLASSES.corvette);
+    const body = new RigidBody('corvette', {});
+    body.id = 'alpha';
+
+    expect(w.hasLasers).toBe(false);
+    expect(wFromObj.hasLasers).toBe(false);
+    expect(w.laserMaxRange).toBe(0);
+    expect(w.hasReadyLaserTurret({ weapons_laser: 1 })).toBe(false);
+    expect(w.fireLaser(body, 0, 1.0, 0)).toBeNull();
+    expect(w.fireLaserVolley(body, 0, 1.0, 0)).toEqual({ projectiles: [], turretIds: [] });
+
+    w.heat = 50;
+    w.overheated = true;
+    w.update(DT, { weapons_laser: 1, weapons_railgun: 1 });
+    expect(w.heat).toBe(0);
+    expect(w.overheated).toBe(false);
+  });
+
+  it('configures Corvette fixed forward railgun stats without Wave Motion Gun flag', () => {
+    const w = new WeaponSystem('corvette');
+    const body = new RigidBody('corvette', { x: 10, y: 20, z: -5, angle: 0.4, pitch: 0.1 });
+    body.id = 'alpha';
+
+    expect(w.chargeTime).toBe(0.90);
+    expect(w.railgunCooldownSec).toBe(1.875);
+    expect(w.railgunBaseDamage).toBe(312.5);
+    expect(w.railgunMaxRange).toBe(4500);
+    expect(w.mainGun).toBe(CORVETTE_FIXED_RAILGUN);
+
+    // Fixed mount snaps to hull pose with 0 slew rate
+    const trav = w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, { weapons_railgun: 1 }, body.pitch, 0.5);
+    expect(trav.railgunSlewRate).toBe(0);
+    expect(trav.railgunAngle).toBeCloseTo(body.angle, 9);
+    expect(trav.railgunPitch).toBeCloseTo(body.pitch, 9);
+
+    // Charges in 0.90s at nominal power/coolant
+    w.startRailgunCharge();
+    for (let i = 0; i < 53; i++) {
+      w.update(DT, { weapons_railgun: 1, coolantMap: { weapons_railgun: 1 } });
+    }
+    expect(w.chargeProgress).toBeLessThan(1);
+    for (let i = 0; i < 2; i++) {
+      w.update(DT, { weapons_railgun: 1, coolantMap: { weapons_railgun: 1 } });
+    }
+    expect(w.chargeProgress).toBe(1);
+
+    // Fixed forward cone (5 deg) clamp, standard radius 6, shotHeat 14, NO slug.mainGun
+    expect(CORVETTE_FIXED_RAILGUN.coneHalfAngle).toBeCloseTo(5 * DEG, 12);
+    const withinCone = w.getMainGunAlignment(body, body.angle + 4 * DEG, body.pitch);
+    expect(withinCone.coneRad).toBeCloseTo(5 * DEG, 12);
+    expect(withinCone.inCone).toBe(true);
+    const outsideCone = w.getMainGunAlignment(body, body.angle + 6 * DEG, body.pitch);
+    expect(outsideCone.inCone).toBe(false);
+
+    const offNoseAngle = body.angle + 15 * DEG;
+    const slug = w.releaseRailgun(body, offNoseAngle, 1.0, body.pitch);
+    expect(slug).not.toBeNull();
+    expect(slug.mainGun).toBeUndefined();
+    expect(slug.radius).toBe(6);
+    expect(slug.damage).toBe(312.5);
+    expect(w.railgunHeat).toBeCloseTo(14, 6);
+    expect(w.railgunCooldown).toBe(1.875);
+
+    const nose = bodyToWorld({ x: 1, y: 0, z: 0 }, body);
+    expect(angleBetween(slug.vel, nose)).toBeCloseTo(5 * DEG, 5);
+    const muzzle = bodyToWorld({ x: CORVETTE_FIXED_RAILGUN.x, y: CORVETTE_FIXED_RAILGUN.y, z: CORVETTE_FIXED_RAILGUN.z }, body);
+    expect(slug.pos.x).toBeCloseTo(10 + muzzle.x, 8);
+    expect(slug.pos.y).toBeCloseTo(20 + muzzle.y, 8);
+    expect(slug.pos.z).toBeCloseTo(-5 + muzzle.z, 8);
+  });
+
+  it('disables weapons_laser on Corvette ConduitGrid10x10, grid-routing, and DroneManager', () => {
+    const grid = new ConduitGrid10x10('corvette');
+    expect(grid.disabledSystems.has('weapons_laser')).toBe(true);
+    expect(grid.setSystemBoost('weapons_laser', true)).toBe(false);
+    expect(grid.toggleSystemBoost('weapons_laser')).toBe(false);
+    expect(grid.serialize().disabledSystems).toEqual(['weapons_laser']);
+
+    const pmDefault = grid.solvePowerFlow();
+    expect(pmDefault.weapons_laser).toBe(0);
+    expect(pmDefault.coolantMap.weapons_laser).toBe(0);
+    expect(pmDefault.powerConnectedCount).toBe(10);
+
+    // Connect all systems on 2+ sides (turning every rotatable tile into a cross_bridge for this layout check)
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        const t = grid.getTile(r, c);
+        if (['straight', 'elbow', 't_split'].includes(t.type)) {
+          grid.setTile(r, c, { type: 'cross_bridge', orientation: 0 });
+        }
+      }
+    }
+    const pmAll2Plus = grid.solvePowerFlow();
+    expect(pmAll2Plus.weapons_laser).toBe(0);
+    expect(pmAll2Plus.coolantMap.weapons_laser).toBe(0);
+    expect(pmAll2Plus.powerConnectedCount).toBe(10);
+    expect(pmAll2Plus.coolantConnectedCount).toBe(10);
+    for (const key of grid.subsystemNodes) {
+      if (key === 'weapons_laser') continue;
+      expect(pmAll2Plus[key]).toBe(cleanFloat(0.88));
+    }
+
+    // Routing evaluator skips weapons_laser
+    const routing = evaluateGridRouting(grid);
+    expect(routing.powerSides.weapons_laser).toBe(0);
+    expect(routing.coolantSides.weapons_laser).toBe(0);
+
+    // Rotating a tile adjacent to weapons_laser only does not trigger a reroute for weapons_laser
+    const freshGrid = new ConduitGrid10x10('corvette');
+    const settledMove = findBestRerouteMove(freshGrid);
+    if (settledMove) {
+      for (const m of settledMove.moves) {
+        freshGrid.tiles[m.row][m.col].orientation = m.orientation;
+      }
+    }
+    const rEval = evaluateGridRouting(freshGrid);
+    expect(rEval.powerSides.weapons_laser).toBe(0);
+    expect(rEval.coolantSides.weapons_laser).toBe(0);
+
+    // DroneManager rejects weapons_laser on Corvette grid
+    const drones = new DroneManager('standard_drones');
+    expect(drones.assignToSubsystem(1, 'weapons_laser', freshGrid)).toBe(false);
+    expect(drones.findDrone(1).state).toBe('idle');
+  });
+
+  it('GameRoom rejects laserOrder/fireLaser on Corvette, allows requestBowAlign, and never tags corvette railgun as WMG', () => {
+    const room = new GameRoom({ id: 'corv_test', seed: 77, aiEnabled: false });
+    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.startMatch(77);
+    room.sector.gravityWells = [];
+    room.sector.asteroids = [];
+    room.addPlayer('w', 'Gunner', { team: 'alpha', station: 'weapons' });
+
+    const alpha = room.ships.alpha;
+    const omega = room.ships.omega;
+    alpha.body.pos = { x: 0, y: 0, z: 0 };
+    alpha.body.angle = 0;
+    alpha.body.pitch = 0;
+    omega.body.pos = { x: 800, y: 0, z: 0 };
+
+    // Rejects fireLaser and laserOrder
+    room.handleClientMessage('w', { type: 'weapons_input', aimAngle: 0, aimPitch: 0, fireLaser: true });
+    expect(alpha.weaponsInput.firingLaser).toBe(false);
+    expect(room.projectiles.filter(p => p.type === 'laser')).toHaveLength(0);
+
+    room.handleClientMessage('w', {
+      type: 'weapons_input',
+      laserOrder: { targetType: 'enemy', targetId: 'omega' },
+    });
+    expect(alpha.weaponsInput.laserTarget).toBeNull();
+    expect(alpha.weaponsInput.firingLaser).toBe(false);
+
+    // Allows requestBowAlign
+    room.handleClientMessage('w', { type: 'weapons_input', requestBowAlign: true });
+    expect(alpha.mainGunAlignRequest).toBe(5.0);
+
+    // Serializes hasLasers: false and mainGun.waveMotion: false
+    const snapShip = room.serializeShip(alpha);
+    expect(snapShip.weapons.hasLasers).toBe(false);
+    expect(snapShip.weapons.mainGun).toEqual(expect.objectContaining({
+      fixed: true,
+      waveMotion: false,
+    }));
+    expect(snapShip.mainGunAlignRequest).toBe(5.0);
+
+    // Release railgun emits railgun_fired WITHOUT mainGun: true
+    alpha.weapons.chargeProgress = 1.0;
+    const events = [];
+    const origEmit = room.emitEvent.bind(room);
+    room.emitEvent = (ev) => {
+      events.push(ev);
+      return origEmit(ev);
+    };
+    room.handleClientMessage('w', { type: 'weapons_input', aimAngle: 0, aimPitch: 0, releaseRailgun: true });
+    const rgEv = events.find(e => e.type === 'railgun_fired' && e.shipId === 'alpha');
+    expect(rgEv).toBeDefined();
+    expect(rgEv.mainGun).toBeUndefined();
+
+    // Order-triggered auto-fire also omits mainGun: true
+    alpha.weapons.railgunCooldown = 0;
+    alpha.weapons.chargeProgress = 1.0;
+    room.handleClientMessage('w', {
+      type: 'weapons_input',
+      railgunOrder: { targetType: 'enemy', targetId: 'omega' },
+    });
+    for (let i = 0; i < 10; i++) room.step(DT);
+    const rgEvents = events.filter(e => e.type === 'railgun_fired' && e.shipId === 'alpha');
+    expect(rgEvents.length).toBeGreaterThanOrEqual(2);
+    for (const ev of rgEvents) {
+      expect(ev.mainGun).toBeUndefined();
+    }
+  });
+
+  it('has zero cooldown between torpedo launches on Corvette while preserving Frigate/Dreadnought cooldowns', () => {
+    expect(CORVETTE_TORPEDO_COOLDOWN_SEC).toBe(0);
+    const corvW = new WeaponSystem('corvette', 'heavy_torpedoes');
+    const frigW = new WeaponSystem('frigate', 'heavy_torpedoes');
+    const dreadW = new WeaponSystem('dreadnought', 'heavy_torpedoes');
+    expect(corvW.torpedoCooldownSec).toBe(0);
+    expect(frigW.torpedoCooldownSec).toBeGreaterThan(0);
+    expect(dreadW.torpedoCooldownSec).toBeGreaterThan(0);
+
+    const corvBody = new RigidBody('corvette', { x: 0, y: 0, z: 0 });
+    corvBody.id = 'alpha';
+    for (let i = 0; i < 6; i++) {
+      const torp = corvW.launchTorpedo(corvBody, 0, 'omega', 1.0, 0);
+      expect(torp).not.toBeNull();
+      expect(corvW.torpedoCooldown).toBe(0);
+    }
+    expect(corvW.magazine).toBe(0);
+
+    // GameRoom back-to-back torpedo launches in the same tick succeed for Corvette
+    const room = new GameRoom({ id: 'corv_torp_test', seed: 88, aiEnabled: false });
+    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.startMatch(88);
+    room.sector.gravityWells = [];
+    room.sector.asteroids = [];
+    room.addPlayer('w', 'Gunner', { team: 'alpha', station: 'weapons' });
+    room.ships.alpha.body.pos = { x: 0, y: 0, z: 0 };
+    room.ships.omega.body.pos = { x: 1000, y: 0, z: 0 };
+
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    expect(room.projectiles.filter(p => p.type === 'torpedo' && p.shooterId === 'alpha')).toHaveLength(3);
+    expect(room.ships.alpha.weapons.torpedoCooldown).toBe(0);
+    expect(room.ships.alpha.weapons.magazine).toBe(3);
+  });
+});

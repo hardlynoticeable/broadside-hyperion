@@ -160,6 +160,10 @@ describe('redesigned ship meshes', () => {
         // The dreadnought is the decoded Yamato mesh: flat shaded, vertex coloured, no UV map.
         expect(hull.material.vertexColors).toBe(true);
         expect(hull.material.flatShading).toBe(true);
+      } else if (hullClass === 'corvette') {
+        // The corvette is the Rocinante mesh: zero-texture procedural shader.
+        expect(hull.material.isRocinanteShader).toBe(true);
+        expect(hull.material.map).toBeUndefined();
       } else {
         expect(hull.material.map).toBeTruthy();
         expect(hull.material.bumpScale).toBeCloseTo(0.45, 2);

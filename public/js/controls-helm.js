@@ -7,6 +7,8 @@
  */
 
 import { formatMainGunError } from './controls-weapons.js';
+import { evaluateRailgunThreat } from './threat-warning.js';
+import { getSafeControlFraction } from './thermal-safety.js';
 
 function isTextEntryElement(el) {
   if (!el) return false;
@@ -35,7 +37,10 @@ function _setText(el, text) {
 /** Minimum time between RCS fault alert sounds. */
 const RCS_FAULT_ALERT_COOLDOWN_MS = 1200;
 
-const HUD_COLOR = '#4ade80';
+const HUD_SKY = 'rgba(102, 204, 255, 0.88)';
+const HUD_SKY_SOFT = 'rgba(102, 204, 255, 0.34)';
+const HUD_AMBER = 'rgba(255, 153, 0, 0.92)';
+const HUD_APRICOT = 'rgba(255, 170, 102, 0.84)';
 
 /**
  * Pure transform for the HUD pitch ladder.
@@ -94,11 +99,11 @@ export function drawFlightHud(ctx, width, height, ship) {
   if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, W, H);
 
   ctx.save();
-  ctx.strokeStyle = HUD_COLOR;
-  ctx.fillStyle = HUD_COLOR;
+  ctx.strokeStyle = HUD_SKY;
+  ctx.fillStyle = HUD_SKY;
   ctx.lineWidth = 1.5;
-  ctx.shadowColor = 'rgba(74, 222, 128, 0.7)';
-  ctx.shadowBlur = 5;
+  ctx.shadowColor = 'rgba(102, 204, 255, 0.45)';
+  ctx.shadowBlur = 4;
   ctx.font = '10px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -107,36 +112,71 @@ export function drawFlightHud(ctx, width, height, ship) {
   const tapeY = 30;
   const pxPerHdgDeg = 4;
   const tapeHalf = 40;
+  const tapeLeft = cx - tapeHalf * pxPerHdgDeg;
+  const tapeRight = cx + tapeHalf * pxPerHdgDeg;
+
+  // Soft baseline + angled LCARS bracket caps flanking the tape window
+  ctx.save();
+  ctx.strokeStyle = HUD_SKY_SOFT;
+  ctx.lineWidth = 1;
+  line(tapeLeft, tapeY, tapeRight, tapeY);
+  ctx.strokeStyle = HUD_SKY;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(tapeLeft + 6, tapeY - 4);
+  ctx.lineTo(tapeLeft - 4, tapeY - 4);
+  ctx.lineTo(tapeLeft - 8, tapeY + 4);
+  ctx.lineTo(tapeLeft - 4, tapeY + 24);
+  ctx.lineTo(tapeLeft + 6, tapeY + 24);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(tapeRight - 6, tapeY - 4);
+  ctx.lineTo(tapeRight + 4, tapeY - 4);
+  ctx.lineTo(tapeRight + 8, tapeY + 4);
+  ctx.lineTo(tapeRight + 4, tapeY + 24);
+  ctx.lineTo(tapeRight - 6, tapeY + 24);
+  ctx.stroke();
+  ctx.restore();
+
   ctx.save();
   ctx.beginPath();
-  ctx.rect(cx - tapeHalf * pxPerHdgDeg, tapeY - 4, tapeHalf * 2 * pxPerHdgDeg, 30);
+  ctx.rect(tapeLeft, tapeY - 4, tapeHalf * 2 * pxPerHdgDeg, 30);
   ctx.clip();
   const startDeg = Math.floor((heading - tapeHalf) / 5) * 5;
   for (let d = startDeg; d <= heading + tapeHalf; d += 5) {
     const x = cx + (d - heading) * pxPerHdgDeg;
     const norm = ((d % 360) + 360) % 360;
     const major = norm % 10 === 0;
+    ctx.strokeStyle = HUD_SKY;
     line(x, tapeY, x, tapeY + (major ? 9 : 5));
     if (norm % 30 === 0) {
+      ctx.fillStyle = HUD_APRICOT;
       ctx.fillText(String(Math.round(norm)).padStart(3, '0'), x, tapeY + 17);
     }
   }
   ctx.restore();
-  // Centre caret
+  // Amber center heading caret
+  ctx.save();
+  ctx.fillStyle = HUD_AMBER;
+  ctx.shadowColor = 'rgba(255, 153, 0, 0.65)';
   ctx.beginPath();
   ctx.moveTo(cx, tapeY - 1);
   ctx.lineTo(cx - 4, tapeY - 7);
   ctx.lineTo(cx + 4, tapeY - 7);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
 
-  // 2. Roll scale arc with pointer
+  // 2. Roll scale arc, lateral circular horizon brackets & pointer
   const rollR = 88;
   ctx.save();
+  ctx.strokeStyle = HUD_SKY;
   ctx.beginPath();
   ctx.arc(cx, cy, rollR, -Math.PI / 2 - (60 * Math.PI) / 180, -Math.PI / 2 + (60 * Math.PI) / 180);
   ctx.stroke();
   for (const tickDeg of [0, 10, 20, 30, 45, 60]) {
+    ctx.strokeStyle = tickDeg === 0 ? HUD_AMBER : HUD_SKY;
+    ctx.lineWidth = tickDeg === 0 ? 2 : 1.3;
     for (const sign of tickDeg === 0 ? [1] : [-1, 1]) {
       const a = (sign * tickDeg * Math.PI) / 180;
       const len = tickDeg % 30 === 0 || tickDeg === 45 ? 9 : 5;
@@ -154,12 +194,29 @@ export function drawFlightHud(ctx, width, height, ship) {
   bank = Math.max(-maxBank, Math.min(maxBank, bank));
   const px = cx + (rollR - 11) * Math.sin(bank);
   const py = cy - (rollR - 11) * Math.cos(bank);
+  ctx.fillStyle = HUD_AMBER;
+  ctx.shadowColor = 'rgba(255, 153, 0, 0.65)';
   ctx.beginPath();
   ctx.moveTo(px, py);
   ctx.lineTo(px - 4 * Math.cos(bank) - 6 * Math.sin(bank), py - 4 * Math.sin(bank) + 6 * Math.cos(bank));
   ctx.lineTo(px + 4 * Math.cos(bank) - 6 * Math.sin(bank), py + 4 * Math.sin(bank) + 6 * Math.cos(bank));
   ctx.closePath();
   ctx.fill();
+
+  // Outer lateral circular horizon/compass brackets (Sovereign / Delta Flyer ring)
+  const outerR = 98;
+  const outerSpan = (22 * Math.PI) / 180;
+  ctx.strokeStyle = HUD_SKY_SOFT;
+  ctx.shadowColor = 'rgba(102, 204, 255, 0.25)';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, -outerSpan, outerSpan);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, Math.PI - outerSpan, Math.PI + outerSpan);
+  ctx.stroke();
+  line(cx - outerR, cy, cx - outerR + 6, cy);
+  line(cx + outerR - 6, cy, cx + outerR, cy);
   ctx.restore();
 
   // 3. Pitch ladder (clipped, rotated with roll, shifted by pitch)
@@ -174,21 +231,30 @@ export function drawFlightHud(ctx, width, height, ship) {
   for (let deg = -80; deg <= 80; deg += 10) {
     const y = -deg * HUD_PX_PER_DEG;
     if (deg === 0) {
+      ctx.strokeStyle = HUD_AMBER;
+      ctx.lineWidth = 1.5;
       line(-100, 0, -22, 0);
       line(22, 0, 100, 0);
       continue;
     }
+    ctx.strokeStyle = HUD_SKY;
+    ctx.lineWidth = 1.4;
     if (deg < 0) dash([4, 3]);
     line(-40, y, -14, y);
     line(14, y, 40, y);
     dash([]);
-    ctx.fillText(String(Math.abs(deg)), -50, y);
-    ctx.fillText(String(Math.abs(deg)), 50, y);
+    const endY = deg > 0 ? y - 5 : y + 5;
+    line(-40, y, -40, endY);
+    line(40, y, 40, endY);
+    ctx.fillStyle = HUD_APRICOT;
+    ctx.fillText(String(Math.abs(deg)), -52, y);
+    ctx.fillText(String(Math.abs(deg)), 52, y);
   }
   ctx.restore();
 
-  // 4. Fixed waterline / boresight symbol
+  // 4. Crisp LCARS delta-chevron boresight at (cx, cy)
   ctx.save();
+  ctx.strokeStyle = HUD_SKY;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(cx - 28, cy);
@@ -197,8 +263,10 @@ export function drawFlightHud(ctx, width, height, ship) {
   ctx.lineTo(cx + 10, cy);
   ctx.lineTo(cx + 28, cy);
   ctx.stroke();
+  ctx.fillStyle = HUD_AMBER;
+  ctx.shadowColor = 'rgba(255, 153, 0, 0.7)';
   ctx.beginPath();
-  ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 2, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -230,9 +298,10 @@ export function getRcsJetStatus(thruster, rcsSystemPower = 1) {
  * @param {boolean} [online=true]
  * @returns {string}
  */
-export function getShieldLineColor(hp, maxHp, online = true) {
+export function getShieldLineColor(hp, maxHp, online = true, allowOvercharge = false) {
   if (!Number.isFinite(hp) || !Number.isFinite(maxHp) || maxHp <= 0) return '#64748b';
   if (online === false) return '#ef4444';
+  if (allowOvercharge && hp > maxHp * 1.01) return '#22d3ee';
   const frac = Math.min(1, Math.max(0, hp / maxHp));
   return `hsl(${Math.round(120 * frac)}, 85%, 55%)`;
 }
@@ -265,6 +334,7 @@ export function getManeuverJets(input, ship) {
   const jets = new Set();
   const turn = Number(i.turn) || 0;
   const strafe = Number(i.strafe) || 0;
+  const heave = Number(i.heave) || 0;
   const pitch = Number(i.pitch) || 0;
   const roll = Number(i.roll) || 0;
   const rcsForward = Number(i.rcsForward) || 0;
@@ -272,6 +342,8 @@ export function getManeuverJets(input, ship) {
   if (turn < -eps) { jets.add('bowStarboard'); jets.add('sternPort'); }
   if (strafe > eps) { jets.add('bowPort'); jets.add('sternPort'); }
   if (strafe < -eps) { jets.add('bowStarboard'); jets.add('sternStarboard'); }
+  if (heave > eps) { jets.add('bowVentral'); jets.add('sternVentral'); }
+  if (heave < -eps) { jets.add('bowDorsal'); jets.add('sternDorsal'); }
   if (pitch > eps) { jets.add('bowVentral'); jets.add('sternDorsal'); }
   if (pitch < -eps) { jets.add('bowDorsal'); jets.add('sternVentral'); }
   if (roll > eps) jets.add('dorsalRoll');
@@ -304,6 +376,7 @@ export class HelmController {
       forward: 0,
       rcsForward: 0,
       strafe: 0,
+      heave: 0,
       turn: 0,
       roll: 0,
       pitch: 0,
@@ -325,6 +398,8 @@ export class HelmController {
       KeyD: false,
       KeyQ: false,
       KeyE: false,
+      KeyF: false,
+      KeyC: false,
       KeyR: false,
       KeyT: false,
       Equal: false,
@@ -361,6 +436,7 @@ export class HelmController {
     };
 
     this._wasHyperspaceStage0Offline = false;
+    this.latestAutoDodge = false;
 
     this.latestSnapshot = null;
     this._lastShip = null;
@@ -512,6 +588,7 @@ export class HelmController {
   isMainDriveOffline(ship = this._lastShip) {
     if (!ship) return false;
     if (this.isDriveRestricted(ship)) return true;
+    if (ship.mainDrive?.failed || ship.thermal?.mainDrive?.failed) return true;
     const mainPower = ship.powerMap?.main_drive ?? 1;
     if (mainPower <= 0) return true;
     if (ship.mainDrive === null) return true;
@@ -528,11 +605,32 @@ export class HelmController {
   isRcsOffline(ship = this._lastShip) {
     if (!ship) return false;
     if (this.isDriveRestricted(ship)) return true;
+    if (ship.thermal?.rcs?.failed) return true;
     const rcsPower = ship.powerMap?.rcs_thrusters ?? 1;
     if (rcsPower <= 0) return true;
     const rotNozzleKeys = ['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'];
     const hasAnyRotNozzle = rotNozzleKeys.some((k) => ship.thrusters?.[k] !== undefined);
     return hasAnyRotNozzle && rotNozzleKeys.every((k) => {
+      const t = ship.thrusters?.[k];
+      return !t || (t.health !== undefined && t.health <= 0) || t.powered === false;
+    });
+  }
+
+  /**
+   * Returns true when all 10 individual RCS jets are down or rcs_thrusters is unpowered/restricted.
+   */
+  isRcsAnyOffline(ship = this._lastShip) {
+    if (!ship) return false;
+    if (this.isDriveRestricted(ship)) return true;
+    if (ship.thermal?.rcs?.failed) return true;
+    const rcsPower = ship.powerMap?.rcs_thrusters ?? 1;
+    if (rcsPower <= 0) return true;
+    const allJetKeys = [
+      'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard',
+      'dorsalRoll', 'ventralRoll', 'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral',
+    ];
+    const hasAnyJet = allJetKeys.some((k) => ship.thrusters?.[k] !== undefined);
+    return hasAnyJet && allJetKeys.every((k) => {
       const t = ship.thrusters?.[k];
       return !t || (t.health !== undefined && t.health <= 0) || t.powered === false;
     });
@@ -642,6 +740,7 @@ export class HelmController {
         this.syncThrottleUI(true);
         this.recomputeState();
         this.emitHelmInput();
+        this._playControlFeedback('close');
       };
       btnZero.addEventListener('click', onZeroClick);
       this._listeners.push(() => btnZero.removeEventListener('click', onZeroClick));
@@ -656,6 +755,7 @@ export class HelmController {
         this.syncThrottleUI(true);
         this.recomputeState();
         this.emitHelmInput();
+        this._playControlFeedback('open');
       };
       btnMax.addEventListener('click', onMaxClick);
       this._listeners.push(() => btnMax.removeEventListener('click', onMaxClick));
@@ -868,6 +968,18 @@ export class HelmController {
       this._listeners.push(() => btnTurnBurn.removeEventListener('click', onTurnBurnClick));
     }
 
+    // Action button: Auto-Dodge Evasive RCS
+    const btnAutoDodge = document.getElementById('btn-auto-dodge');
+    if (btnAutoDodge) {
+      const onAutoDodgeClick = (e) => {
+        e.preventDefault();
+        if (!this.canHandleInput()) return;
+        this.toggleAutoDodge();
+      };
+      btnAutoDodge.addEventListener('click', onAutoDodgeClick);
+      this._listeners.push(() => btnAutoDodge.removeEventListener('click', onAutoDodgeClick));
+    }
+
     // Action buttons: Automatic Orientation Flight Computer
     const orientModes = ['prograde', 'retrograde', 'target', 'anti_target'];
     for (const mode of orientModes) {
@@ -969,9 +1081,7 @@ export class HelmController {
   togglePip(key) {
     if (!this.isActive) return this.expandedPip;
     const next = this.setExpandedPip(nextExpandedPip(this.expandedPip, key));
-    if (this.sound && typeof this.sound.playConduitClick === 'function') {
-      this.sound.playConduitClick();
-    }
+    this._playControlFeedback(next ? 'open' : 'close');
     return next;
   }
 
@@ -1223,6 +1333,12 @@ export class HelmController {
       return;
     }
 
+    if (e.code === 'Digit5' || e.code === 'Numpad5') {
+      e.preventDefault();
+      this.toggleAutoDodge();
+      return;
+    }
+
     let changed = false;
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Equal') {
@@ -1301,6 +1417,10 @@ export class HelmController {
       strafe = this.leftStickStrafe;
     }
 
+    let heave = 0;
+    if (this.keys.KeyF) heave += 1.0; // Dorsal heave (+Z) via ventral jets
+    if (this.keys.KeyC) heave -= 1.0; // Ventral heave (-Z) via dorsal jets
+
     let turn = 0;
     if (this.keys.KeyA || this.keys.ArrowLeft) turn -= 1.0;  // Turn LEFT / Port / CCW (omega < 0)
     if (this.keys.KeyD || this.keys.ArrowRight) turn += 1.0; // Turn RIGHT / Starboard / CW (omega > 0)
@@ -1324,6 +1444,7 @@ export class HelmController {
     this.state.forward = forward;
     this.state.rcsForward = rcsForward;
     this.state.strafe = strafe;
+    this.state.heave = heave;
     this.state.turn = turn;
     this.state.roll = roll;
     this.state.pitch = pitch;
@@ -1429,6 +1550,7 @@ export class HelmController {
       forward: this.state.forward,
       rcsForward: this.state.rcsForward,
       strafe: this.state.strafe,
+      heave: this.state.heave,
       turn: this.state.turn,
       roll: this.state.roll,
       pitch: this.state.pitch,
@@ -1485,14 +1607,29 @@ export class HelmController {
   }
 
   /**
+   * Plays an LCARS dual-tone chirp when supported, falling back to the legacy
+   * conduit click for minimal mock synths.
+   *
+   * @param {'select'|'open'|'close'|'confirm'} [variant='select']
+   */
+  _playControlFeedback(variant = 'select') {
+    if (!this.sound) return;
+    if (typeof this.sound.playLcarsChirp === 'function') {
+      this.sound.playLcarsChirp(variant);
+      return;
+    }
+    if (typeof this.sound.playConduitClick === 'function') {
+      this.sound.playConduitClick();
+    }
+  }
+
+  /**
    * Toggles SAS mode.
    */
   toggleSas() {
     if (!this.canHandleInput() || this.isSasOffline()) return;
     this.emitHelmInput({ toggleSas: true });
-    if (this.sound && typeof this.sound.playConduitClick === 'function') {
-      this.sound.playConduitClick();
-    }
+    this._playControlFeedback('select');
   }
 
   /**
@@ -1533,9 +1670,32 @@ export class HelmController {
       this.state.pitch = 0;
       this.emitHelmInput({ toggleTurnAndBurn: true, forward: 0, rcsForward: 0, mainThrottle: 0, turn: 0, pitch: 0 });
     }
-    if (this.sound && typeof this.sound.playConduitClick === 'function') {
-      this.sound.playConduitClick();
+    this._playControlFeedback('select');
+  }
+
+  /**
+   * Toggles Auto-Dodge Evasive RCS mode (mutually exclusive with Auto-Orient
+   * presets and Turn & Burn; turns off any active auto-steering mode).
+   */
+  toggleAutoDodge() {
+    if (!this.canHandleInput()) return;
+    if (!this.latestAutoDodge && (this.isSystemsRestricted() || this.isSasOffline() || this.isRcsAnyOffline())) {
+      return;
     }
+    this.state.rcsForward = 0;
+    this.state.strafe = 0;
+    this.state.heave = 0;
+    this.state.turn = 0;
+    this.state.pitch = 0;
+    this.emitHelmInput({
+      toggleAutoDodge: true,
+      rcsForward: 0,
+      strafe: 0,
+      heave: 0,
+      turn: 0,
+      pitch: 0,
+    });
+    this._playControlFeedback('select');
   }
 
   /**
@@ -1548,9 +1708,7 @@ export class HelmController {
     this.state.turn = 0;
     this.state.pitch = 0;
     this.emitHelmInput({ toggleAutoOrient: mode, turn: 0, pitch: 0 });
-    if (this.sound && typeof this.sound.playConduitClick === 'function') {
-      this.sound.playConduitClick();
-    }
+    this._playControlFeedback('select');
   }
 
   /**
@@ -1571,9 +1729,7 @@ export class HelmController {
       }
     }
     this.send({ type: 'helm_input', toggleHyperspace: true });
-    if (this.sound && typeof this.sound.playConduitClick === 'function') {
-      this.sound.playConduitClick();
-    }
+    this._playControlFeedback('select');
   }
 
   /**
@@ -1678,6 +1834,48 @@ export class HelmController {
     const clsSign = closing >= 0 ? '+' : '';
     if (velocityEl) {
       velocityEl.textContent = `VEL ${Math.round(vel)} m/s | HDG ${hdgDeg}° | CLS ${clsSign}${Math.round(closing)} m/s`;
+    }
+  }
+
+  /**
+   * Updates the Helm enemy-railgun / Wave Motion Gun charge & aim threat cue.
+   *
+   * @param {object} ship - Player ship snapshot
+   * @param {object|null} enemyShip - Opposing ship snapshot
+   */
+  updateRailgunThreatUI(ship, enemyShip) {
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('helm-railgun-threat');
+    if (!banner) return;
+    const labelEl = document.getElementById('helm-railgun-threat-label');
+    const detailEl = document.getElementById('helm-railgun-threat-detail');
+
+    const snapshot = this.latestSnapshot || { state: 'playing', replayActive: false };
+    const threat = evaluateRailgunThreat(ship, enemyShip, snapshot);
+    if (!threat?.active) {
+      banner.classList.add('hidden');
+      banner.classList.remove('in-sights');
+      banner.classList.remove('armed');
+      return;
+    }
+
+    banner.classList.remove('hidden');
+    if (threat.inSights) banner.classList.add('in-sights');
+    else banner.classList.remove('in-sights');
+    if (threat.armed) banner.classList.add('armed');
+    else banner.classList.remove('armed');
+
+    let label;
+    if (threat.armed) {
+      label = threat.isDreadnought ? 'WMG ARMED' : 'RAILGUN ARMED';
+    } else if (threat.inSights) {
+      label = threat.isDreadnought ? 'WMG LOCKING' : 'RAILGUN IN SIGHTS';
+    } else {
+      label = threat.isDreadnought ? 'WMG CHARGING' : 'RAILGUN CHARGE';
+    }
+    if (labelEl) labelEl.textContent = label;
+    if (detailEl) {
+      detailEl.textContent = `${Math.round(threat.chargeProgress * 100)}% | ${Math.round(threat.sightErrDeg)}°`;
     }
   }
 
@@ -1789,10 +1987,22 @@ export class HelmController {
       _setText(throttleEl, `${pct}%`);
     }
 
-    // 2. Main Drive Offline & Overheat Flashing Alerts
+    // 2. Main Drive Offline, Thermal Safety & Overheat Flashing Alerts
     const mainOverheated = Boolean(ship.mainDrive?.overheated || ship.thermal?.mainDrive?.overheated);
+    const mainFailed = Boolean(ship.mainDrive?.failed || ship.thermal?.mainDrive?.failed);
+    const mainPower = ship.powerMap?.main_drive ?? 1;
+    const mainCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.main_drive ?? 1;
+    const { safeFraction: mainSafeFraction, unsafe: mainUnsafe } = getSafeControlFraction(mainPower, mainCoolant);
 
-    const throttlePanel = document.getElementById('helm-throttle-panel');
+    const throttleSlider = document.getElementById('helm-throttle-slider');
+    const rawSliderVal = throttleSlider ? Number(throttleSlider.value) : NaN;
+    const sliderMax = throttleSlider ? (Number(throttleSlider.max) || 100) : 100;
+    const throttleFrac = Number.isFinite(rawSliderVal)
+      ? Math.max(0, Math.min(1, rawSliderVal / sliderMax))
+      : Math.max(0, Math.min(1, Number(ship.mainDrive?.throttle ?? this.throttleSetting ?? 0)));
+    const throttleInDanger = !mainOffline && throttleFrac > mainSafeFraction + 0.005;
+
+    const throttlePanel = document.getElementById('helm-throttle-panel') || document.getElementById('throttle-panel');
     if (throttlePanel) {
       if (mainOffline) {
         throttlePanel.classList.add('alert-flash-red');
@@ -1803,15 +2013,29 @@ export class HelmController {
       } else {
         throttlePanel.classList.remove('alert-flash-red', 'alert-flash-yellow');
       }
+      if (throttleInDanger) throttlePanel.classList.add('thermal-unsafe');
+      else throttlePanel.classList.remove('thermal-unsafe');
+      if (mainFailed) throttlePanel.classList.add('thermal-failed');
+      else throttlePanel.classList.remove('thermal-failed');
     }
-    const throttleSlider = document.getElementById('helm-throttle-slider');
     if (throttleSlider) {
       throttleSlider.disabled = mainOffline;
+      throttleSlider.style?.setProperty?.('--throttle-safe-pct', `${Math.round(mainSafeFraction * 100)}%`);
       if (throttleSlider.classList) {
         if (mainOffline) {
           throttleSlider.classList.add('offline');
         } else {
           throttleSlider.classList.remove('offline');
+        }
+        if (!mainOffline && mainSafeFraction < 0.999) {
+          throttleSlider.classList.add('has-danger-zone');
+        } else {
+          throttleSlider.classList.remove('has-danger-zone');
+        }
+        if (throttleInDanger) {
+          throttleSlider.classList.add('throttle-in-danger');
+        } else {
+          throttleSlider.classList.remove('throttle-in-danger');
         }
       }
     }
@@ -1823,6 +2047,11 @@ export class HelmController {
           btnThrottleMax.classList.add('disabled');
         } else {
           btnThrottleMax.classList.remove('disabled');
+        }
+        if (!mainOffline && mainUnsafe) {
+          btnThrottleMax.classList.add('throttle-unsafe');
+        } else {
+          btnThrottleMax.classList.remove('throttle-unsafe');
         }
       }
     }
@@ -1860,7 +2089,7 @@ export class HelmController {
       }
     }
 
-    // 3b. Shield outline (green -> yellow -> red per quadrant, dashed red when unpowered)
+    // 3b. Shield outline (cyan when overcharged, green -> yellow -> red per quadrant, dashed red when offline/failed)
     if (!this._shieldArcSig) this._shieldArcSig = new Map();
     for (const quad of ['fore', 'aft', 'port', 'starboard']) {
       const arc = document.getElementById(`helm-shield-${quad}`);
@@ -1868,17 +2097,20 @@ export class HelmController {
       const hp = ship.shields?.hp?.[quad];
       const maxHp = ship.shields?.maxHp?.[quad];
       const online = ship.shields?.online?.[quad];
-      const stroke = getShieldLineColor(hp, maxHp, online);
+      const quadFailed = Boolean(ship.shields?.failed?.[quad]) || (ship.shields?.emitterHealth?.[quad] ?? 100) <= 0;
+      const effectiveOnline = online !== false && !quadFailed;
+      const stroke = getShieldLineColor(hp, maxHp, effectiveOnline, true);
       const pct = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0
         ? Math.round(Math.min(1, Math.max(0, hp / maxHp)) * 100)
         : 0;
-      const sig = `${stroke}|${online === false ? 1 : 0}|${pct}`;
+      const isOffline = !effectiveOnline;
+      const sig = `${stroke}|${isOffline ? 1 : 0}|${pct}`;
       if (this._shieldArcSig.get(arc) === sig) continue;
       this._shieldArcSig.set(arc, sig);
 
       if (arc.style) arc.style.stroke = stroke;
       if (arc.classList) {
-        if (online === false) arc.classList.add('offline');
+        if (isOffline) arc.classList.add('offline');
         else arc.classList.remove('offline');
       }
       if (typeof arc.setAttribute === 'function') {
@@ -1899,9 +2131,12 @@ export class HelmController {
       // Headless / mocked canvas: HUD drawing is best-effort.
     }
 
-    // 4. RCS Availability, Orientation Presets, Roll & Gimbal Fallback Alerts
+    // 4. RCS Availability, Thermal Safety, Orientation Presets, Roll & Gimbal Fallback Alerts
     const rcsOffline = this.isRcsOffline(ship);
     const rcsOverheated = Boolean(ship.thermal?.rcs?.overheated);
+    const rcsFailed = Boolean(ship.thermal?.rcs?.failed);
+    const rcsCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.rcs_thrusters ?? 1;
+    const rcsUnsafe = !rcsOffline && getSafeControlFraction(rcsSystemPower, rcsCoolant).unsafe;
     const gimbalSteeringAvail = !mainOffline && ship.mainDrive?.isFiring !== false && (ship.mainDrive?.throttle || 0) > 0.01;
 
     const orientPresetIds = [
@@ -1916,6 +2151,19 @@ export class HelmController {
       else el.classList.remove('alert-flash-red');
     }
 
+    const rcsHudZones = [
+      document.getElementById('stick-left-zone'),
+      document.getElementById('stick-right-zone'),
+      ...rollButtonIds.map((id) => document.getElementById(id)),
+    ];
+    for (const el of rcsHudZones) {
+      if (!el?.classList) continue;
+      if (rcsUnsafe) el.classList.add('thermal-unsafe');
+      else el.classList.remove('thermal-unsafe');
+      if (rcsFailed) el.classList.add('thermal-failed');
+      else el.classList.remove('thermal-failed');
+    }
+
     if (rcsOffline) {
       for (const id of rollButtonIds) {
         document.getElementById(id)?.classList.add('alert-flash-red');
@@ -1925,7 +2173,7 @@ export class HelmController {
       const stickRightZone = document.getElementById('stick-right-zone');
       const stickRightLabel = stickRightZone?.querySelector('.stick-label');
       if (stickRightZone) {
-        if (gimbalSteeringAvail) {
+        if (gimbalSteeringAvail && !rcsFailed) {
           stickRightZone.classList.add('alert-flash-yellow');
           stickRightZone.classList.remove('alert-flash-red');
           _setText(stickRightLabel, 'ROTATION (GIMBAL ONLY)');
@@ -2076,53 +2324,90 @@ export class HelmController {
       }
     }
 
+    // 7b-2. Auto-Dodge Evasive RCS Button State
+    this.latestAutoDodge = Boolean(ship.autoDodge);
+    const rcsAnyOffline = this.isRcsAnyOffline(ship);
+    const btnAutoDodge = document.getElementById('btn-auto-dodge');
+    if (btnAutoDodge) {
+      const adMain = btnAutoDodge.querySelector('.btn-main');
+      if (ship.autoDodge) {
+        btnAutoDodge.classList.add('active');
+        btnAutoDodge.classList.remove('disabled');
+        btnAutoDodge.classList.remove('alert-flash-red');
+        btnAutoDodge.disabled = false;
+        if (adMain) adMain.textContent = 'EVADING (CANCEL)';
+      } else {
+        btnAutoDodge.classList.remove('active');
+        if (adMain) adMain.textContent = 'AUTO-DODGE';
+        const adDisabled = systemsRestricted || sasOffline || rcsAnyOffline;
+        if (adDisabled) btnAutoDodge.classList.add('disabled');
+        else btnAutoDodge.classList.remove('disabled');
+        if (sasOffline || rcsAnyOffline) btnAutoDodge.classList.add('alert-flash-red');
+        else btnAutoDodge.classList.remove('alert-flash-red');
+        btnAutoDodge.disabled = adDisabled;
+      }
+    }
+
     // 7c. Hyperspace Jump Button State
     const btnHyperspace = document.getElementById('btn-hyperspace');
     if (btnHyperspace) {
+      const hsFailed = Boolean(hs.failed || ship.thermal?.hyperspace?.failed);
+      const hsCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.hyperspace ?? 1;
+      const hsUnsafe = !hsFailed && hsPower > 0 && hsHealth > 0 && !ship.destroyed && getSafeControlFraction(hsPower, hsCoolant).unsafe;
+
       let progressStr = '0%';
       if (hsState === 'ready' || hsState === 'charging') {
         progressStr = `${Math.round(hsCharge * 100)}%`;
       } else if (hsState === 'jumping') {
         progressStr = '100%';
       } else if (hsState === 'rebooting') {
-        progressStr = `${((rebootTimer / 7.0) * 100).toFixed(1)}%`;
+        progressStr = `${((rebootTimer / rebootDuration) * 100).toFixed(1)}%`;
       }
-      btnHyperspace.style.setProperty('--hyper-progress', progressStr);
+      btnHyperspace.style?.setProperty?.('--hyper-progress', progressStr);
 
-      btnHyperspace.classList.remove('charging', 'jumping', 'reboot-stage1', 'reboot-stage2', 'disabled');
+      btnHyperspace.classList?.remove(
+        'charging', 'jumping', 'reboot-stage1', 'reboot-stage2', 'disabled',
+        'alert-flash-red', 'throttle-unsafe', 'thermal-unsafe', 'thermal-failed'
+      );
 
       if (inWormhole) {
         btnHyperspace.textContent = 'WORMHOLE TRANSIT';
-        btnHyperspace.classList.add('disabled');
+        btnHyperspace.classList?.add('disabled');
         btnHyperspace.disabled = true;
-      } else if (hsState === 'charging') {
-        btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
-        btnHyperspace.classList.add('charging');
-        btnHyperspace.disabled = false;
       } else if (hsState === 'jumping') {
         btnHyperspace.textContent = 'WARP TRANSIT';
-        btnHyperspace.classList.add('jumping');
-        btnHyperspace.classList.add('disabled');
+        btnHyperspace.classList?.add('jumping');
+        btnHyperspace.classList?.add('disabled');
         btnHyperspace.disabled = true;
       } else if (hsState === 'rebooting') {
         if (rebootTimer < stage1Sec) {
           btnHyperspace.textContent = `REBOOT ${(stage1Sec - rebootTimer).toFixed(1)}s`;
-          btnHyperspace.classList.add('reboot-stage1');
-          btnHyperspace.classList.add('disabled');
+          btnHyperspace.classList?.add('reboot-stage1');
+          btnHyperspace.classList?.add('disabled');
         } else {
           btnHyperspace.textContent = `SYS BOOT ${(rebootDuration - rebootTimer).toFixed(1)}s`;
-          btnHyperspace.classList.add('reboot-stage2');
-          btnHyperspace.classList.add('disabled');
+          btnHyperspace.classList?.add('reboot-stage2');
+          btnHyperspace.classList?.add('disabled');
         }
         btnHyperspace.disabled = true;
+      } else if (hsFailed) {
+        btnHyperspace.textContent = 'HYPERSPACE FAILED';
+        btnHyperspace.classList?.add('disabled', 'alert-flash-red', 'thermal-failed');
+        btnHyperspace.disabled = true;
+      } else if (hsState === 'charging') {
+        btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
+        btnHyperspace.classList?.add('charging');
+        if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
+        btnHyperspace.disabled = false;
       } else {
         // ready state
         if (hsPower <= 0 || hsHealth <= 0 || ship.destroyed) {
           btnHyperspace.textContent = 'HYPERSPACE OFFLINE';
-          btnHyperspace.classList.add('disabled');
+          btnHyperspace.classList?.add('disabled');
           btnHyperspace.disabled = true;
         } else {
           btnHyperspace.textContent = 'HYPERSPACE [H]';
+          if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
           btnHyperspace.disabled = false;
         }
       }
@@ -2143,15 +2428,17 @@ export class HelmController {
     // 8. Dreadnought main-gun alignment cue
     this.updateMainGunAlignBanner(ship);
 
-    // 9. Enemy Vector Overlay
+    // 9. Enemy Vector Overlay & Railgun Threat Cue
     this.updateEnemyVector(ship, currentEnemyShip);
+    this.updateRailgunThreatUI(ship, currentEnemyShip);
   }
 
   /**
-   * Shows the dreadnought main-gun alignment cue. Visible while a bow-align request is active
-   * (mainGunAlignRequest > 0) or while the main gun is fully charged and off the bow cone.
-   * Once the bore is inside the cone, a request shows "MAIN GUN ON BORESIGHT" until it expires.
-   * Hidden for other hulls, outside playing/lobby, and when the battle has ended or the ship is destroyed.
+   * Shows the fixed-bow gun alignment cue (Dreadnought Main Gun & Corvette Fixed Railgun).
+   * Visible while a bow-align request is active (mainGunAlignRequest > 0) or while the weapon
+   * is fully charged and off the bow cone. Once the bore is inside the cone, a request shows
+   * "MAIN GUN ON BORESIGHT" / "RAILGUN ON BORESIGHT" until it expires.
+   * Hidden for other hulls (Frigate), outside playing/lobby, and when the battle has ended or the ship is destroyed.
    *
    * @param {object} ship - Player's ship snapshot
    */
@@ -2163,7 +2450,9 @@ export class HelmController {
     const gun = ship?.weapons?.mainGun;
     const state = this.latestSnapshot?.state;
     const stateAllowed = !state || state === 'playing' || state === 'lobby';
-    const eligible = ship?.hullClass === 'dreadnought' && Boolean(gun) && stateAllowed &&
+    const isDreadnought = ship?.hullClass === 'dreadnought';
+    const isCorvette = ship?.hullClass === 'corvette';
+    const eligible = (isDreadnought || isCorvette) && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();
 
     let text = null;
@@ -2171,11 +2460,12 @@ export class HelmController {
     if (eligible) {
       const requested = (ship.mainGunAlignRequest ?? 0) > 0;
       const charged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
+      const gunLabel = isDreadnought ? 'MAIN GUN' : 'RAILGUN';
       if (gun.inCone) {
         onBoresight = true;
-        if (requested) text = 'MAIN GUN ON BORESIGHT';
+        if (requested) text = `${gunLabel} ON BORESIGHT`;
       } else if (requested || charged) {
-        text = `GUNNERY: ALIGN BOW FOR MAIN GUN — ${formatMainGunError(gun.alignErr)}`;
+        text = `GUNNERY: ALIGN BOW FOR ${gunLabel} — ${formatMainGunError(gun.alignErr)}`;
       }
     }
 

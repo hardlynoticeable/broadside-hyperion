@@ -25,16 +25,18 @@ export const TARGET_ACQUIRE_TIME = Object.freeze({
   torpedo: 0.5,
 });
 
-export const FLAK_BURST_RADIUS = 200;
-export const FLAK_GREEN_RADIUS = 150;
+export const LASER_MUZZLE_SPEED = 1200;
+export const FLAK_BURST_RADIUS = 300;
+export const FLAK_GREEN_RADIUS = 225;
 export const DERELICT_HIT_RADIUS_M = 50;
 export const WEAPON_GREEN_RATIO = 0.75;
 export const WEAPON_MAX_RANGES = Object.freeze({
   laser: 1500,
   railgun: 4500,
   torpedo: 2500,
-  flak: 200,
+  flak: 300,
 });
+export const DREADNOUGHT_LASER_MAX_RANGE = 1800;
 export const DREADNOUGHT_RAILGUN_MAX_RANGE = 6750;
 export const ASTEROID_DETECT_RANGE = 4500;
 export const MAX_VISIBLE_ASTEROIDS = 12;
@@ -49,6 +51,28 @@ export const WEAPON_COMPATIBILITY = Object.freeze({
 
 const EMPTY_WEAPONS = Object.freeze([]);
 
+const WEAPON_COMPATIBILITY_NO_LASER = Object.freeze(
+  Object.fromEntries(
+    Object.entries(WEAPON_COMPATIBILITY).map(([k, arr]) => [
+      k,
+      Object.freeze(arr.filter((w) => w !== 'laser')),
+    ])
+  )
+);
+
+/**
+ * Returns true if the given ship snapshot has pulse lasers equipped.
+ * Corvettes carry no pulse lasers (`hullClass === 'corvette'` or `weapons.hasLasers === false`).
+ *
+ * @param {object|null} [ship=null]
+ * @returns {boolean}
+ */
+export function hasShipLasers(ship = null) {
+  if (!ship) return true;
+  if (ship.hullClass === 'corvette' || ship.weapons?.hasLasers === false) return false;
+  return true;
+}
+
 /**
  * Builds a stable string key for a target reference.
  *
@@ -61,39 +85,58 @@ export function makeTargetKey(type, id) {
 }
 
 /**
- * Returns the frozen list of weapon keys compatible with the given target type.
+ * Returns the frozen list of weapon keys compatible with the given target type,
+ * omitting `'laser'` when the ship does not carry pulse lasers (e.g. Corvette).
  *
  * @param {string} targetType
+ * @param {object|null} [ship=null]
  * @returns {readonly string[]}
  */
-export function getAllowedWeaponsForTarget(targetType) {
-  return WEAPON_COMPATIBILITY[targetType] || EMPTY_WEAPONS;
+export function getAllowedWeaponsForTarget(targetType, ship = null) {
+  const compat = hasShipLasers(ship) ? WEAPON_COMPATIBILITY : WEAPON_COMPATIBILITY_NO_LASER;
+  return compat[targetType] || EMPTY_WEAPONS;
 }
 
 /**
- * Checks whether a weapon key is compatible with the given target type.
+ * Checks whether a weapon key is compatible with the given target type for the ship.
  *
  * @param {string} weapon
  * @param {string} targetType
+ * @param {object|null} [ship=null]
  * @returns {boolean}
  */
-export function isWeaponAllowedForTarget(weapon, targetType) {
-  return (WEAPON_COMPATIBILITY[targetType] || EMPTY_WEAPONS).includes(weapon);
+export function isWeaponAllowedForTarget(weapon, targetType, ship = null) {
+  return getAllowedWeaponsForTarget(targetType, ship).includes(weapon);
 }
 
 /**
  * Returns the maximum engagement range (m) for a weapon, accounting for
- * Dreadnought fixed Main Gun (+50% = 6750m) and custom flak burst radius.
+ * Corvette (no lasers -> 0, 4500m fixed railgun), Dreadnought 120% laser range (1800m),
+ * fixed Main Gun (+50% = 6750m), and custom flak burst radius.
  *
  * @param {'laser'|'railgun'|'torpedo'|'flak'} weapon
  * @param {object|null} [ship=null]
  * @returns {number}
  */
 export function getWeaponMaxRange(weapon, ship = null) {
+  if (weapon === 'laser') {
+    if (!hasShipLasers(ship)) return 0;
+    const explicit = ship?.weapons?.laserMaxRange;
+    if (Number.isFinite(explicit) && explicit > 0) return explicit;
+    if (ship?.hullClass === 'dreadnought' || ship?.weapons?.turrets) {
+      return DREADNOUGHT_LASER_MAX_RANGE;
+    }
+    return WEAPON_MAX_RANGES.laser;
+  }
   if (weapon === 'railgun') {
     const explicit = ship?.weapons?.railgunMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
-    if (ship?.hullClass === 'dreadnought' || ship?.weapons?.mainGun) {
+    if (
+      ship?.hullClass === 'dreadnought' ||
+      ship?.weapons?.mainGun?.waveMotion === true ||
+      ship?.weapons?.mainGun?.isWaveMotionGun === true ||
+      (ship?.weapons?.mainGun && ship?.hullClass !== 'corvette' && ship?.weapons?.mainGun?.waveMotion !== false)
+    ) {
       return DREADNOUGHT_RAILGUN_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.railgun;
@@ -176,6 +219,13 @@ export const TARGET_OCCLUSION_LOSS_SEC = 2.0;
 export const TARGET_OCCLUSION_RADIUS_SCALE = 0.9;
 /** Fallback radius for the munitions derelict hulk (its spawn radius) when the snapshot has none. */
 export const DERELICT_OCCLUDER_RADIUS_M = 35;
+/**
+ * Occluder scale for medium asteroid fragments. A fragment's wire `radius` is 0.85 x the bounding
+ * sphere of a wedge-shaped Voronoi cell, so 0.9 x radius made fragments hide targets the gunner
+ * could still see. 0.74 x radius is the measured median equal-volume (solid rock) radius
+ * (range 0.63-0.83 over 300 cells of `computeFractureCells`).
+ */
+export const FRAGMENT_OCCLUSION_RADIUS_SCALE = 0.74;
 
 /**
  * Collects the solid bodies that can hide a target from the gunner: intact asteroids,
@@ -183,7 +233,7 @@ export const DERELICT_OCCLUDER_RADIUS_M = 35;
  * so a target never occludes itself.
  *
  * @param {object} snapshot
- * @returns {Array<{ key: string, pos: object, radius: number }>}
+ * @returns {Array<{ key: string, pos: object, radius: number, scale?: number }>}
  */
 export function collectTargetOccluders(snapshot) {
   const sector = snapshot?.sector || {};
@@ -195,7 +245,7 @@ export function collectTargetOccluders(snapshot) {
   }
   for (const f of sector.asteroidFragments || []) {
     if (f && !f.destroyed && f.pos && f.radius > 0) {
-      out.push({ key: makeTargetKey('fragment', f.id), pos: f.pos, radius: f.radius });
+      out.push({ key: makeTargetKey('fragment', f.id), pos: f.pos, radius: f.radius, scale: FRAGMENT_OCCLUSION_RADIUS_SCALE });
     }
   }
   const d = sector.munitionsDerelict;
@@ -232,7 +282,8 @@ export function findTargetOccluder(fromPos, target, occluders, radiusScale = TAR
   if (lenSq < 1e-6) return null;
   for (const occ of occluders) {
     if (!occ?.pos || (target.key && occ.key === target.key)) continue;
-    const r = (occ.radius || 0) * radiusScale;
+    // A per-occluder scale (fragments) replaces the default rim shrink.
+    const r = (occ.radius || 0) * (Number.isFinite(occ.scale) ? occ.scale : radiusScale);
     if (!(r > 0)) continue;
     const ox = (occ.pos.x ?? 0) - ax;
     const oy = (occ.pos.y ?? 0) - ay;

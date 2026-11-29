@@ -1768,9 +1768,9 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(css).toMatch(/\.helm-minimap-card\s*\{[^}]*bottom:\s*196px/);
       expect(css).toMatch(/\.helm-minimap-card\s*\{[^}]*right:\s*16px/);
 
-      // 4. #helm-throttle-panel positioned cleanly above helm actions bar (5-col 2-row grid)
+      // 4. #helm-throttle-panel positioned cleanly above helm actions bar (6-col 2-row grid)
       expect(css).toMatch(/#helm-throttle-panel\s*\{[^}]*bottom:\s*176px/);
-      expect(css).toMatch(/\.helm-actions-bar\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*1fr\)/);
+      expect(css).toMatch(/\.helm-actions-bar\s*\{[^}]*grid-template-columns:\s*repeat\(6,\s*1fr\)/);
     });
 
     it('verifies WeaponsController onTouchStart calls preventDefault and global onTouchEnd only suppresses clicks when actively firing', () => {
@@ -5289,7 +5289,8 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
         // 5. Flak guards
         expect(weapons.canFireFlak(baseShip)).toBe(true);
         expect(weapons.canFireFlak({ ...baseShip, powerMap: { ...baseShip.powerMap, weapons_flak: 0 } })).toBe(false);
-        expect(weapons.canFireFlak({ ...baseShip, powerMap: { ...baseShip.powerMap, coolantMap: { weapons_flak: 0 } } })).toBe(false);
+        expect(weapons.canFireFlak({ ...baseShip, powerMap: { ...baseShip.powerMap, coolantMap: { weapons_flak: 0 } } })).toBe(true);
+        expect(weapons.canFireFlak({ ...baseShip, thermal: { flak: { failed: true } } })).toBe(false);
         expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakOnline: false } })).toBe(false);
         expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakHealth: 0 } })).toBe(false);
         expect(weapons.canFireFlak({ ...baseShip, weapons: { ...baseShip.weapons, flakHardware: { health: 0 } } })).toBe(false);

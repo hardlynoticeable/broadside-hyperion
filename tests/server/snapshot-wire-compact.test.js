@@ -142,7 +142,7 @@ describe('ship-level precision', () => {
     const keys = Object.keys(room.serializeShip(room.ships.alpha).weapons);
     const expected = [
       'activeOrders', 'aimPitch', 'chargeProgress', 'charging', 'cooldown', 'flakBurstRadius', 'flakCooldown',
-      'flakEffectiveness', 'flakHealth', 'flakOnline', 'heat', 'laserHealth', 'magazine', 'maxHeat', 'maxMagazine',
+      'flakEffectiveness', 'flakHealth', 'flakOnline', 'hasLasers', 'heat', 'laserHealth', 'magazine', 'maxHeat', 'maxMagazine',
       'overheated', 'railgunAngle', 'railgunCooldown', 'railgunHealth', 'railgunHeat', 'railgunJammed',
       'railgunLocalAngle', 'railgunLocalPitch', 'railgunMaxRange', 'railgunOverheated', 'railgunPitch',
       'railgunSlewRate', 'railgunTargetAngle', 'railgunTargetPitch', 'stabilizerHealth', 'stabilizerPower',

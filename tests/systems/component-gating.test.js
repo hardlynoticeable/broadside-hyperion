@@ -508,46 +508,54 @@ describe('Component Power, Health & State Gating Audit', () => {
       expect(torp0.destroyed).toBe(false);
       expect(room.events.filter((e) => e.type === 'flak_burst').length).toBe(beforeFlakEvents);
 
-      // 2. 0 coolant -> offline, rejected, no cooldown
+      // 2. 0 coolant -> still online (fires and accumulates thermal heat instead of locking out)
       alpha.powerMap = { ...alpha.powerMap, weapons_flak: 1.0, coolantMap: { ...(alpha.powerMap.coolantMap || {}), weapons_flak: 0 } };
-      expect(room.serializeShip(alpha).weapons.flakOnline).toBe(false);
-      room.handleClientMessage('gunner', { type: 'weapons_input', fireFlak: true });
-      expect(alpha.weapons.flakCooldown).toBe(0);
-      expect(torp0.destroyed).toBe(false);
-      expect(room.events.filter((e) => e.type === 'flak_burst').length).toBe(beforeFlakEvents);
+      expect(room.serializeShip(alpha).weapons.flakOnline).toBe(true);
+      expect(room.handleClientMessage('gunner', { type: 'weapons_input', fireFlak: true })).toBe(true);
+      expect(alpha.weapons.flakCooldown).toBeGreaterThan(0);
+      expect(alpha.weapons.flakHeat).toBeGreaterThan(0);
+      expect(room.events.filter((e) => e.type === 'flak_burst').length).toBe(beforeFlakEvents + 1);
+      beforeFlakEvents = room.events.filter((e) => e.type === 'flak_burst').length;
 
       // 3. 0 health -> offline, rejected, no cooldown
+      alpha.weapons.flakCooldown = 0;
+      alpha.weapons.flakHeat = 0;
+      if (alpha.weapons.flakThermal) {
+        alpha.weapons.flakThermal.heat = 0;
+        alpha.weapons.flakThermal.overheated = false;
+      }
+      const torpZeroHp = spawnEnemyTorp('t_zero_hp', 80);
       alpha.powerMap = { ...alpha.powerMap, weapons_flak: 1.0, coolantMap: { ...(alpha.powerMap.coolantMap || {}), weapons_flak: 1.0 } };
       alpha.weapons.flakHardware.health = 0;
       expect(room.serializeShip(alpha).weapons.flakOnline).toBe(false);
       room.handleClientMessage('gunner', { type: 'weapons_input', fireFlak: true });
       expect(alpha.weapons.flakCooldown).toBe(0);
-      expect(torp0.destroyed).toBe(false);
+      expect(torpZeroHp.destroyed).toBe(false);
       expect(room.events.filter((e) => e.type === 'flak_burst').length).toBe(beforeFlakEvents);
 
-      // 4. 50% health & 1.0 power -> 100m burst radius & 0.5 effectiveness
+      // 4. 50% health & 1.0 power -> 217.5m burst radius (300 * (0.45 + 0.55 * 0.5)) & 0.5 effectiveness
       alpha.weapons.flakHardware.health = 50;
       snap = room.serializeShip(alpha);
       expect(snap.weapons.flakOnline).toBe(true);
       expect(snap.weapons.flakHealth).toBe(50);
       expect(snap.weapons.flakEffectiveness).toBeCloseTo(0.5, 4);
-      expect(snap.weapons.flakBurstRadius).toBeCloseTo(100, 1);
+      expect(snap.weapons.flakBurstRadius).toBeCloseTo(217.5, 1);
 
-      const torpFar = spawnEnemyTorp('t_130m', 130);
+      const torpFar = spawnEnemyTorp('t_280m', 280);
       expect(room.handleClientMessage('gunner', { type: 'weapons_input', fireFlak: true })).toBe(true);
-      expect(torpFar.destroyed).toBe(false); // 130m outside 100m effective radius
-      expect(torp0.destroyed).toBe(true);    // 80m inside 100m effective radius and rng 0.1 < 0.5
+      expect(torpFar.destroyed).toBe(false); // 280m outside 217.5 * 1.25 = 271.875m collateral radius
+      expect(torpZeroHp.destroyed).toBe(true); // 80m inside 217.5m effective radius and rng 0.1 < 0.5
       const burstEv = room.events.filter((e) => e.type === 'flak_burst').pop();
-      expect(burstEv.radius).toBeCloseTo(100, 1);
+      expect(burstEv.radius).toBeCloseTo(217.5, 1);
       expect(burstEv.effectiveness).toBeCloseTo(0.5, 4);
 
-      // 5. 100% health + boosted weapons_flak (1.20) -> 240m radius & 1.20 effectiveness
+      // 5. 100% health + boosted weapons_flak (1.20) -> 333m radius (300 * (0.45 + 0.55 * 1.2)) & 1.20 effectiveness
       alpha.weapons.flakHardware.health = 100;
       alpha.weapons.flakCooldown = 0;
       expect(room.handleClientMessage('eng', { type: 'engineer_input', action: 'toggle_boost', subsystemKey: 'weapons_flak' })).toBe(true);
       const boostedSnap = room.serializeShip(alpha);
       expect(boostedSnap.weapons.flakEffectiveness).toBeCloseTo(1.2, 4);
-      expect(boostedSnap.weapons.flakBurstRadius).toBeCloseTo(240, 1);
+      expect(boostedSnap.weapons.flakBurstRadius).toBeCloseTo(333, 1);
 
       // 6. WeaponsController HUD gating & alert text
       const { elements, document } = createDomHarness([
@@ -561,7 +569,7 @@ describe('Component Power, Health & State Gating Audit', () => {
         vel: { x: 0, y: 0, z: 0 },
         weaponsOnline: true,
         powerMap: { weapons_flak: 1, coolantMap: { weapons_flak: 1 } },
-        weapons: { flakHardware: { health: 100 }, flakHealth: 100, flakOnline: true, flakEffectiveness: 1, flakBurstRadius: 200, flakCooldown: 0 },
+        weapons: { flakHardware: { health: 100 }, flakHealth: 100, flakOnline: true, flakEffectiveness: 1, flakBurstRadius: 300, flakCooldown: 0 },
       };
 
       wc.updateHUD({ ...baseUiShip, powerMap: { weapons_flak: 0, coolantMap: { weapons_flak: 1 } } });
@@ -570,9 +578,10 @@ describe('Component Power, Health & State Gating Audit', () => {
       expect(elements.get('flak-status-text').textContent).toContain('NO POWER');
 
       wc.updateHUD({ ...baseUiShip, powerMap: { weapons_flak: 1, coolantMap: { weapons_flak: 0 } } });
-      expect(wc.canFireFlak(wc._lastShip)).toBe(false);
-      expect(elements.get('weapon-row-flak').classList.contains('alert-flash-red')).toBe(true);
-      expect(elements.get('flak-status-text').textContent).toContain('NO COOLANT');
+      expect(wc.canFireFlak(wc._lastShip)).toBe(true);
+      expect(elements.get('weapon-row-flak').classList.contains('alert-flash-red')).toBe(false);
+      expect(elements.get('weapon-row-flak').classList.contains('thermal-unsafe')).toBe(true);
+      expect(elements.get('flak-status-text').textContent).toContain('UNSAFE');
 
       wc.updateHUD({ ...baseUiShip, weapons: { ...baseUiShip.weapons, flakHardware: { health: 0 }, flakHealth: 0 } });
       expect(wc.canFireFlak(wc._lastShip)).toBe(false);
@@ -581,11 +590,11 @@ describe('Component Power, Health & State Gating Audit', () => {
 
       wc.updateHUD({
         ...baseUiShip,
-        weapons: { flakHardware: { health: 50 }, flakHealth: 50, flakOnline: true, flakEffectiveness: 0.5, flakBurstRadius: 100, flakCooldown: 0 },
+        weapons: { flakHardware: { health: 50 }, flakHealth: 50, flakOnline: true, flakEffectiveness: 0.5, flakBurstRadius: 217.5, flakCooldown: 0 },
       });
       expect(wc.canFireFlak(wc._lastShip)).toBe(true);
       expect(elements.get('weapon-row-flak').classList.contains('alert-flash-red')).toBe(false);
-      expect(elements.get('flak-status-text').textContent).toContain('100m');
+      expect(elements.get('flak-status-text').textContent).toContain('218m');
       expect(elements.get('flak-status-text').textContent).toContain('50% EFF');
 
       wc.destroy();
