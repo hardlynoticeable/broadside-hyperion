@@ -182,14 +182,14 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
   });
 
   it('computes Red / Yellow / Green range states for ALL 4 weapons including +50% Dreadnought Main Gun range', () => {
-    // 1. Flak (300m max, 225m green; derelict uses surface dist max(0, d - 50))
+    // 1. Flak (300m max, 225m green; derelict uses surface dist max(0, d - 125))
     expect(getFlakRangeState(301, 'torpedo')).toMatchObject({ state: 'red', inRange: false, maxRange: 300 });
     expect(getFlakRangeState(260, 'torpedo')).toMatchObject({ state: 'yellow', inRange: true, maxRange: 300 });
     expect(getFlakRangeState(225, 'torpedo')).toMatchObject({ state: 'green', inRange: true, maxRange: 300 });
 
-    expect(getFlakRangeState(360, 'derelict')).toMatchObject({ state: 'red', inRange: false, effectiveDist: 310 });
-    expect(getFlakRangeState(320, 'derelict')).toMatchObject({ state: 'yellow', inRange: true, effectiveDist: 270 });
-    expect(getFlakRangeState(275, 'derelict')).toMatchObject({ state: 'green', inRange: true, effectiveDist: 225 });
+    expect(getFlakRangeState(435, 'derelict')).toMatchObject({ state: 'red', inRange: false, effectiveDist: 310 });
+    expect(getFlakRangeState(395, 'derelict')).toMatchObject({ state: 'yellow', inRange: true, effectiveDist: 270 });
+    expect(getFlakRangeState(350, 'derelict')).toMatchObject({ state: 'green', inRange: true, effectiveDist: 225 });
 
     // 2. Pulse Lasers (1500m max, 1125m green)
     expect(getWeaponRangeState('laser', 1501, 'enemy')).toMatchObject({ state: 'red', inRange: false, maxRange: 1500 });
@@ -300,23 +300,24 @@ describe('2. Dreadnought Main Gun +50% Range Physics & Visual Beam Span', () => 
 });
 
 describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Range Gating', () => {
-  it('auto-tracks continuous laser fire at a moving enemy and cancels if enemy exceeds 1500m laser range', () => {
+  it('auto-tracks continuous laser fire at a moving enemy and cancels if enemy exceeds 1600m frigate laser range', () => {
     const room = makeRoom('frigate', 'frigate');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: 0, y: 0, z: 0 };
+    alpha.body.angle = 0;
     omega.body.pos = { x: 900, y: 0, z: 0 };
     omega.body.vel = { x: 0, y: 80, z: 0 };
 
-    // Laser order outside 1500m is rejected
-    omega.body.pos = { x: 1600, y: 0, z: 0 };
+    // Laser order outside 1600m frigate turret range is rejected
+    omega.body.pos = { x: 1650, y: 0, z: 0 };
     room.handleClientMessage('gunner_a', {
       action: 'weapons_input',
       laserOrder: { targetType: 'enemy', targetId: 'omega' },
     });
     expect(alpha.weaponsInput.laserTarget).toBeNull();
 
-    // Move within 1500m -> accepted and fires leading +Y
+    // Move within 1600m -> accepted and fires leading +Y
     omega.body.pos = { x: 900, y: 0, z: 0 };
     room.handleClientMessage('gunner_a', {
       action: 'weapons_input',
@@ -329,14 +330,14 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     for (let i = 0; i < 30; i++) room.step(DT);
     expect(room.projectiles.some((p) => p.type === 'laser' && p.shooterId === 'alpha')).toBe(true);
 
-    // Move enemy outside 1500m -> auto-cancels laser order
-    omega.body.pos = { x: 1550, y: 0, z: 0 };
+    // Move enemy outside 1600m -> auto-cancels laser order
+    omega.body.pos = { x: 1650, y: 0, z: 0 };
     room.step(DT);
     expect(alpha.weaponsInput.laserTarget).toBeNull();
     expect(alpha.weaponsInput.firingLaser).toBe(false);
   });
 
-  it('auto-slews, charges, and fires Frigate railgun, and enforces +50% Dreadnought railgun range (5500m)', () => {
+  it('enforces Frigate fixed chin railgun bow alignment (+/-9 deg) and +50% Dreadnought railgun range (5500m)', () => {
     // 1. Frigate vs Dreadnought range difference at 5500m
     const room = makeRoom('dreadnought', 'frigate');
     const alpha = room.ships.alpha;
@@ -369,7 +370,7 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     expect(slug.lifetime).toBeCloseTo(7.5 - DT, 6);
     expect(alpha.weaponsInput.railgunOrderActive).toBe(false);
 
-    // 2. Frigate auto-slew & auto-fire on an asteroid within 4500m
+    // 2. Frigate fixed bow railgun order on an asteroid within 4500m: holds fire off-bow, fires when within +/-9 deg
     const room2 = makeRoom('frigate', 'frigate');
     const a2 = room2.ships.alpha;
     a2.body.pos = { x: 0, y: 0, z: 0 };
@@ -382,16 +383,18 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
       railgunOrder: { targetType: 'asteroid', targetId: 'ast_target' },
     });
     expect(a2.weaponsInput.railgunOrderActive).toBe(true);
-    // Step up to 10 seconds for Turn-0 0.70 power/coolant slew + charge
-    let fired = false;
-    for (let i = 0; i < 600; i++) {
-      room2.step(DT);
-      if (room2.projectiles.some((p) => p.type === 'railgun' && p.shooterId === 'alpha')) {
-        fired = true;
-        break;
-      }
-    }
-    expect(fired).toBe(true);
+    // Charge completes without firing while 90 deg off-bow (triggers mainGunAlignRequest)
+    for (let i = 0; i < 180; i++) room2.step(DT);
+    expect(a2.weapons.chargeProgress).toBe(1.0);
+    expect(a2.mainGunAlignRequest).toBeGreaterThan(0);
+    expect(room2.projectiles.some((p) => p.type === 'railgun' && p.shooterId === 'alpha')).toBe(false);
+
+    // Turn bow within +/-9 deg cone (facing +Y at ast_target) -> auto-fires immediately
+    a2.body.angle = Math.PI / 2;
+    room2.step(DT);
+    const frigSlug = room2.projectiles.find((p) => p.type === 'railgun' && p.shooterId === 'alpha');
+    expect(frigSlug).toBeDefined();
+    expect(frigSlug.mainGun).toBeUndefined();
     expect(a2.weaponsInput.railgunOrderActive).toBe(false);
   });
 
@@ -475,6 +478,17 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     expect(astTorp.vel.y).toBeGreaterThan(20);
     alpha.weapons.torpedoCooldown = 0;
 
+    // Off-bow (-X while facing +Y, 90 deg > 45 deg cone) is rejected by Frigate forward torpedo arc
+    room.handleClientMessage('gunner_a', {
+      action: 'weapons_input',
+      launchTorpedo: true,
+      targetType: 'derelict',
+      targetId: 'depot_1',
+    });
+    expect(room.projectiles.some((p) => p.type === 'torpedo' && p.targetType === 'derelict' && p.targetId === 'depot_1')).toBe(false);
+
+    // Align bow within +/-45 deg of depot_1 (-X) -> launch succeeds and homes in 3D
+    alpha.body.angle = Math.PI;
     room.handleClientMessage('gunner_a', {
       action: 'weapons_input',
       launchTorpedo: true,
@@ -777,7 +791,8 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     wc.selectTarget('enemy:omega');
     const actionsEl = wc.openTargetBoxes.get('enemy:omega').actionsEl;
     expect(boxesEl.children).toHaveLength(1);
-    expect(actionsEl.children.map((b) => b.dataset.targetWeapon)).toEqual(['laser', 'railgun', 'torpedo']);
+    expect(actionsEl.children.map((b) => b.dataset.targetWeapon).filter(Boolean)).toEqual(['laser', 'railgun', 'torpedo']);
+    expect(actionsEl.children[3].dataset.targetAction).toBe('bow_align');
     const [laserBtn, railBtn, torpBtn] = actionsEl.children;
     expect(laserBtn.classList.contains('range-red')).toBe(true);
     expect(laserBtn.disabled).toBe(true);
@@ -819,29 +834,30 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(actionsEl.children[1].classList.contains('range-yellow')).toBe(true);
     expect(actionsEl.children[1].disabled).toBe(false);
 
-    // 4. Weapons Depot (derelict) displays all 4 weapons & surface-distance flak colors (360 red, 320 yellow, 275 green)
+    // 4. Weapons Depot (derelict) displays all 4 weapons & surface-distance flak colors (435 red, 395 yellow, 350 green)
     const snapWithDepot = (depotDist) => {
       const s = makeSnap(110, 900, 'frigate');
-      s.sector.munitionsDerelict = { id: 'depot_box', pos: { x: depotDist, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      s.sector.munitionsDerelict = { id: 'depot_box', pos: { x: depotDist, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hp: 450, maxHp: 450, destroyed: false };
       return s;
     };
-    let dSnap = snapWithDepot(360);
+    let dSnap = snapWithDepot(435);
     for (let i = 0; i < 9; i++) wc.updateTargetingOverlay(0.1, dSnap);
     wc.selectTarget('derelict:depot_box');
     // A second pinned box opens; the enemy box stays open
     expect(boxesEl.children).toHaveLength(2);
     expect(wc.openTargetBoxes.has('enemy:omega')).toBe(true);
     const depotActions = wc.openTargetBoxes.get('derelict:depot_box').actionsEl;
-    expect(depotActions.children.map((b) => b.dataset.targetWeapon)).toEqual(['laser', 'railgun', 'torpedo', 'flak']);
+    expect(depotActions.children.map((b) => b.dataset.targetWeapon).filter(Boolean)).toEqual(['laser', 'railgun', 'torpedo', 'flak']);
+    expect(depotActions.children[4].dataset.targetAction).toBe('bow_align');
     expect(depotActions.children[3].classList.contains('flak-range-red')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(true);
 
-    dSnap = snapWithDepot(320);
+    dSnap = snapWithDepot(395);
     wc.updateTargetingOverlay(0.1, dSnap);
     expect(depotActions.children[3].classList.contains('flak-range-yellow')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(false);
 
-    dSnap = snapWithDepot(275);
+    dSnap = snapWithDepot(350);
     wc.updateTargetingOverlay(0.1, dSnap);
     expect(depotActions.children[3].classList.contains('flak-range-green')).toBe(true);
     expect(depotActions.children[3].disabled).toBe(false);
@@ -992,7 +1008,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     wc.destroy();
   });
 
-  it('allows Dreadnought to detect asteroids out to 6750m Main Gun range while Frigate caps at 4500m', () => {
+  it('detects asteroids out to ASTEROID_DETECT_RANGE (6750m) for both Frigate and Dreadnought while culling beyond 6750m', () => {
     const { doc } = createTargetBoxDomHarness();
     globalThis.document = doc;
     globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
@@ -1003,7 +1019,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       projectWorldToScreen: () => ({ visible: true, inFrustum: true, screenX: 640, screenY: 360, screenRadius: 18, depth: 5500 }),
     };
 
-    const makeRockSnap = (hullClass) => ({
+    const makeRockSnap = (hullClass, rockDist = 5500) => ({
       state: 'playing',
       replayActive: false,
       ships: {
@@ -1013,7 +1029,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
           hullClass,
           pos: { x: 0, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
-          hullHp: hullClass === 'dreadnought' ? 2400 : 1000,
+          hullHp: hullClass === 'dreadnought' ? 2400 : 1200,
           sensorsOnline: true,
           weapons: {
             railgunMaxRange: hullClass === 'dreadnought' ? 6750 : 4500,
@@ -1024,21 +1040,31 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       },
       projectiles: [],
       sector: {
-        asteroids: [{ id: 'ast_far', pos: { x: 5500, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 60, hp: 200, maxHp: 200, destroyed: false }],
+        asteroids: [{ id: 'ast_far', pos: { x: rockDist, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 60, hp: 200, maxHp: 200, destroyed: false }],
         asteroidFragments: [],
         ionNebulae: [],
       },
     });
 
     const wcFrig = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcFrig.updateTargetingOverlay(0.1, makeRockSnap('frigate'));
-    expect(wcFrig.trackedTargets.has('asteroid:ast_far')).toBe(false);
+    wcFrig.updateTargetingOverlay(0.1, makeRockSnap('frigate', 5500));
+    expect(wcFrig.trackedTargets.has('asteroid:ast_far')).toBe(true);
     wcFrig.destroy();
 
+    const wcFrigOut = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
+    wcFrigOut.updateTargetingOverlay(0.1, makeRockSnap('frigate', 6800));
+    expect(wcFrigOut.trackedTargets.has('asteroid:ast_far')).toBe(false);
+    wcFrigOut.destroy();
+
     const wcDread = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcDread.updateTargetingOverlay(0.1, makeRockSnap('dreadnought'));
+    wcDread.updateTargetingOverlay(0.1, makeRockSnap('dreadnought', 5500));
     expect(wcDread.trackedTargets.has('asteroid:ast_far')).toBe(true);
     wcDread.destroy();
+
+    const wcDreadOut = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
+    wcDreadOut.updateTargetingOverlay(0.1, makeRockSnap('dreadnought', 6800));
+    expect(wcDreadOut.trackedTargets.has('asteroid:ast_far')).toBe(false);
+    wcDreadOut.destroy();
   });
 
   it('FORWARD (F) turns quickly but not instantly across shortest arc and clears active state on arrival', () => {

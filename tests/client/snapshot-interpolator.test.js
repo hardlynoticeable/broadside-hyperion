@@ -311,4 +311,24 @@ describe('SnapshotInterpolator', () => {
       expect(ip.rebaseCount).toBe(0);
     });
   });
+
+  it('9. interpolates ship.weapons.pdcs yaw (shortest arc) and elev linearly by id', () => {
+    const mk = (t) => snap(t, {
+      weapons: {
+        pdcs: [
+          { id: 'pdc_dorsal_aft', yaw: t === 10 ? 3.1 : -3.1, elev: t === 10 ? 0.1 : 0.5, inArc: true },
+          { id: 'pdc_port_mid', yaw: t === 10 ? 0 : 1.0, elev: t === 10 ? 0.2 : 0.8, inArc: t === 12 },
+        ],
+      },
+    });
+    const ip = make([10, 12], mk);
+    const out = ip.apply(undefined, renderAt(11));
+    const pdcs = out.ships.alpha.weapons.pdcs;
+    expect(pdcs).toHaveLength(2);
+    expect(Math.abs(Math.cos(pdcs[0].yaw) + 1)).toBeLessThan(1e-3);
+    expect(pdcs[0].elev).toBeCloseTo(0.3, 6);
+    expect(pdcs[1].yaw).toBeCloseTo(0.5, 6);
+    expect(pdcs[1].elev).toBeCloseTo(0.5, 6);
+    expect(pdcs[1].inArc).toBe(true);
+  });
 });

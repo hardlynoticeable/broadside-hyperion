@@ -24,7 +24,11 @@ import {
   DEFAULT_QUADRANT_SUBSYSTEMS,
 } from '../../src/combat/shields.js';
 import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
-import { ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS } from '../../src/physics/constants.js';
+import { ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS, HULL_CLASSES } from '../../src/physics/constants.js';
+import { FRIGATE_TORPEDO_COOLDOWN_SEC } from '../../public/js/frigate-spec.js';
+import { DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/dreadnought-spec.js';
+
+const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
 
 describe('Combat Systems: Weapons & Shields', () => {
   describe('calculateLeadTarget (Quadratic Intercept)', () => {
@@ -83,7 +87,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     };
 
     beforeEach(() => {
-      weapons = new WeaponSystem('frigate');
+      weapons = new WeaponSystem(GENERIC_HULL);
     });
 
     it('fires laser along 3D aim vector without velocity inheritance (v_proj = v_muzzle)', () => {
@@ -159,7 +163,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     };
 
     beforeEach(() => {
-      weapons = new WeaponSystem('frigate');
+      weapons = new WeaponSystem(GENERIC_HULL);
     });
 
     it('requires 1.2s charge time before release', () => {
@@ -495,11 +499,11 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       const projectiles = [
         // Friendly torpedo (should NOT be destroyed)
-        { id: 'p1', shooterId: 'my_ship', type: 'torpedo', pos: { x: 50, y: 0 }, destroyed: false },
-        // Enemy torpedo within 300m (SHOULD be destroyed)
-        { id: 'p2', shooterId: 'enemy', type: 'torpedo', pos: { x: 120, y: 50 }, destroyed: false },
+        { id: 'p1', shooterId: 'my_ship', type: 'torpedo', pos: { x: 0, y: 50 }, destroyed: false },
+        // Enemy torpedo within 300m on starboard broadside (SHOULD be destroyed)
+        { id: 'p2', shooterId: 'enemy', type: 'torpedo', pos: { x: 50, y: 120 }, destroyed: false },
         // Enemy torpedo beyond 375m collateral radius (should NOT be destroyed)
-        { id: 'p3', shooterId: 'enemy', type: 'torpedo', pos: { x: 400, y: 0 }, destroyed: false },
+        { id: 'p3', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 400 }, destroyed: false },
       ];
 
       const res = weapons.fireFlak(ship, projectiles);
@@ -514,11 +518,11 @@ describe('Combat Systems: Weapons & Shields', () => {
 
     it('refuses to fire when without power, without coolant, or at 0% health', () => {
       const ship = { id: 'my_ship', pos: { x: 0, y: 0, z: 0 } };
-      const derelict = { id: 'd1', pos: { x: 50, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const derelict = { id: 'd1', pos: { x: 0, y: 50, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
 
       // 1. Zero power
       const wNoPwr = new WeaponSystem('frigate');
-      const t1 = { id: 't1', shooterId: 'enemy', type: 'torpedo', pos: { x: 50, y: 0, z: 0 }, destroyed: false };
+      const t1 = { id: 't1', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 50, z: 0 }, destroyed: false };
       const resNoPwr = wNoPwr.fireFlak(ship, [t1], derelict, { power: 0, coolant: 1 });
       expect(resNoPwr.fired).toBe(false);
       expect(wNoPwr.flakCooldown).toBe(0);
@@ -527,8 +531,8 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       // 2. Zero coolant still fires, sets cooldown, and accumulates heat
       const wNoCol = new WeaponSystem('frigate');
-      const tNoCol = { id: 't_nocol', shooterId: 'enemy', type: 'torpedo', pos: { x: 50, y: 0, z: 0 }, destroyed: false };
-      const dNoCol = { id: 'd_nocol', pos: { x: 50, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const tNoCol = { id: 't_nocol', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 50, z: 0 }, destroyed: false };
+      const dNoCol = { id: 'd_nocol', pos: { x: 0, y: 50, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const resNoCol = wNoCol.fireFlak(ship, [tNoCol], dNoCol, { power: 1, coolant: 0 });
       expect(resNoCol.fired).toBe(true);
       expect(wNoCol.flakCooldown).toBeGreaterThan(0);
@@ -552,9 +556,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       // 50% health, 100% power -> eff 0.5 -> radius 217.5m (collateral 271.875m), chance 0.675, derelict damage 30
       const wHalf = new WeaponSystem('frigate');
       wHalf.flakHardware.health = 50;
-      const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 280, y: 0, z: 0 }, destroyed: false };
-      const nearTorpMiss = { id: 'near_m', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
-      const derelict1 = { id: 'd1', pos: { x: 120, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 280, z: 0 }, destroyed: false };
+      const nearTorpMiss = { id: 'near_m', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 80, z: 0 }, destroyed: false };
+      const derelict1 = { id: 'd1', pos: { x: 0, y: 120, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const resMiss = wHalf.fireFlak(ship, [farTorp, nearTorpMiss], derelict1, {
         power: 1.0,
         coolant: 1.0,
@@ -568,7 +572,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(derelict1.hp).toBe(270); // 120 <= 217.5 + 50, took 30 damage
 
       wHalf.flakCooldown = 0;
-      const nearTorpHit = { id: 'near_h', shooterId: 'enemy', type: 'torpedo', pos: { x: 80, y: 0, z: 0 }, destroyed: false };
+      const nearTorpHit = { id: 'near_h', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 80, z: 0 }, destroyed: false };
       const resHit = wHalf.fireFlak(ship, [nearTorpHit], null, {
         power: 1.0,
         coolant: 1.0,
@@ -579,7 +583,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       // 70% power, 100% health -> eff 0.7 -> radius 250.5m, chance 0.805, derelict damage 42
       const wSingleSide = new WeaponSystem('frigate');
-      const d2 = { id: 'd2', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const d2 = { id: 'd2', pos: { x: 0, y: 100, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r70 = wSingleSide.fireFlak(ship, [], d2, { power: 0.7, coolant: 1.0 });
       expect(r70.effectiveRadius).toBeCloseTo(250.5, 5);
       expect(r70.interceptChance).toBeCloseTo(0.805, 5);
@@ -587,8 +591,8 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       // 120% boost, 100% health -> eff 1.2 -> radius 333m, chance capped at 1.0, derelict damage 72
       const wBoost = new WeaponSystem('frigate');
-      const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 320, y: 0, z: 0 }, destroyed: false };
-      const d3 = { id: 'd3', pos: { x: 200, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 320, z: 0 }, destroyed: false };
+      const d3 = { id: 'd3', pos: { x: 0, y: 200, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r120 = wBoost.fireFlak(ship, [boostTorp], d3, { power: 1.2, coolant: 1.0 });
       expect(r120.effectiveRadius).toBeCloseTo(333, 5);
       expect(r120.interceptChance).toBe(1.0);
@@ -598,7 +602,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       // Combined: 50% health + 120% boost -> effectiveness 0.6 -> radius 234m, chance 0.74, derelict damage 36
       const wCombined = new WeaponSystem('frigate');
       wCombined.flakHardware.health = 50;
-      const d4 = { id: 'd4', pos: { x: 100, y: 0, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
+      const d4 = { id: 'd4', pos: { x: 0, y: 100, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const rCombo = wCombined.fireFlak(ship, [], d4, { power: 1.2, coolant: 1.0 });
       expect(rCombo.effectiveRadius).toBeCloseTo(234, 5);
       expect(rCombo.interceptChance).toBeCloseTo(0.74, 5);
@@ -732,8 +736,8 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('WeaponSystem.update(dt, powerMap) uses powerMap.coolantMap instead of hardcoded 1.0 default', () => {
-      const wLowCool = new WeaponSystem('frigate');
-      const wHighCool = new WeaponSystem('frigate');
+      const wLowCool = new WeaponSystem(GENERIC_HULL);
+      const wHighCool = new WeaponSystem(GENERIC_HULL);
       wLowCool.heat = 50;
       wHighCool.heat = 50;
 
@@ -745,13 +749,10 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(wHighCool.heat).toBeCloseTo(38, 5);
     });
 
-    it('ShieldSystem("frigate") starts with 200 HP per quadrant and takes >= 5 laser hits to collapse', () => {
+    it('ShieldSystem("frigate") initializes { fore: 300, aft: 200, port: 200, starboard: 200 } and takes >= 5 laser hits to collapse', () => {
       const frigateShields = new ShieldSystem('frigate');
-      expect(frigateShields.maxHp.fore).toBe(200);
-      expect(frigateShields.maxHp.aft).toBe(200);
-      expect(frigateShields.maxHp.port).toBe(200);
-      expect(frigateShields.maxHp.starboard).toBe(200);
-      expect(frigateShields.hp.fore).toBe(200);
+      expect(frigateShields.maxHp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
+      expect(frigateShields.hp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
 
       // Pulse Laser hit: 18 base * 0.8 power * 2.0 shield multiplier = 28.8 damage
       const laserDmg = 18 * 0.8 * 2.0;
@@ -761,7 +762,7 @@ describe('Combat Systems: Weapons & Shields', () => {
         frigateShields.absorbDamage(laserDmg, 0, 0, 0);
       }
       expect(hits).toBeGreaterThanOrEqual(5);
-      expect(hits).toBe(7); // 200 / 28.8 = 6.94 -> 7 hits
+      expect(hits).toBe(11); // 300 / 28.8 = 10.42 -> 11 hits
 
       // Also check unpowered 36 dmg/shot takes >= 5 hits
       const frigateShieldsUnpowered = new ShieldSystem('frigate');
@@ -771,7 +772,7 @@ describe('Combat Systems: Weapons & Shields', () => {
         frigateShieldsUnpowered.absorbDamage(36, 0, 0, 0);
       }
       expect(hitsUnpowered).toBeGreaterThanOrEqual(5);
-      expect(hitsUnpowered).toBe(6); // 200 / 36 = 5.55 -> 6 hits
+      expect(hitsUnpowered).toBe(9); // 300 / 36 = 8.33 -> 9 hits
 
       // Helper getQuadrantForAngle works cleanly
       expect(frigateShields.getQuadrantForAngle(0, 0, 0)).toBe('fore');
@@ -780,18 +781,94 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(frigateShields.getQuadrantForAngle(Math.PI / 2, 0, 1)).toBe('port');
     });
 
-    it('collapses struck quadrant shield to 0 on 1 Railgun hit and 1 Torpedo hit with accurate overflow', () => {
-      // 1. Railgun (250 damage) vs Frigate (200 HP shield)
-      const frigateShields = new ShieldSystem('frigate');
-      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1000 };
-      const slug = { damage: 250, pos: { x: 50, y: 0 } }; // hits fore
-      const preForeHp = frigateShields.hp.fore; // 200
+    it('verifies Frigate +50% forward shield recharge, 1.2x boost cap (360), 50% ion surge drain, and forward absorption before hull bleed', () => {
+      const frigateWeaponsFromObj = new WeaponSystem(HULL_CLASSES.frigate);
+      expect(frigateWeaponsFromObj.hullClass).toBe('frigate');
+      expect(frigateWeaponsFromObj.dualFlak).toBe(false);
 
-      const railRes = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
-      expect(frigateShields.hp.fore).toBe(0);
-      expect(railRes.overflow).toBe(Math.max(0, slug.damage - preForeHp)); // 50
+      const s = new ShieldSystem('frigate');
+      expect(s.maxHp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
+      expect(s.hp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
+
+      // Proportional recharge: fore recharges 0.025 * 300 = 7.5 HP/s at 1.0 power & coolant
+      s.hp.fore = 100;
+      s.hp.aft = 100;
+      s.recharge(1.0, {
+        shields_fore: 1.0,
+        shields_aft: 1.0,
+        shields_port: 1.0,
+        shields_starboard: 1.0,
+        coolantMap: { shields_fore: 1.0, shields_aft: 1.0, shields_port: 1.0, shields_starboard: 1.0 },
+      });
+      expect(s.hp.fore).toBeCloseTo(100 + 0.025 * 300, 6); // 107.5
+      expect(s.hp.aft).toBeCloseTo(100 + 0.025 * 200, 6);  // 105.0
+
+      // 1.2x power boost lifts fore equilibrium cap to 360 (300 * 1.2) while aft is 240
+      s.updatePower({ shields_fore: 1.2, shields_aft: 1.2 });
+      expect(s.getQuadrantCapHp('fore')).toBeCloseTo(360, 6);
+      expect(s.getQuadrantCapHp('aft')).toBeCloseTo(240, 6);
+
+      // Ion surge drains 50% of each quadrant (fore: 300 -> 150, aft/port/starboard: 200 -> 100)
+      s.hp = { ...s.maxHp };
+      const drained = s.applyIonSurgeDrain(0.5);
+      expect(drained).toEqual({ fore: 150, aft: 100, port: 100, starboard: 100 });
+      expect(s.hp).toEqual({ fore: 150, aft: 100, port: 100, starboard: 100 });
+
+      // Forward damage absorption before bleeding to hull (via absorbDamage and applyRailgunImpact)
+      const sFresh = new ShieldSystem('frigate');
+      sFresh.updatePower({ shields_fore: 1.0 });
+      const firstHit = sFresh.absorbDamage(250, 0, 0, 0);
+      expect(firstHit.quadrant).toBe('fore');
+      expect(firstHit.absorbed).toBe(250);
+      expect(firstHit.overflow).toBe(0);
+      expect(sFresh.hp.fore).toBe(50);
+
+      const secondHit = sFresh.absorbDamage(120, 0, 0, 0);
+      expect(secondHit.quadrant).toBe('fore');
+      expect(secondHit.absorbed).toBe(50);
+      expect(secondHit.overflow).toBe(70);
+      expect(sFresh.hp.fore).toBe(0);
+
+      // Railgun impact absorbs up to 300 HP fore shield before overflowing to hull
+      const sRail = new ShieldSystem('frigate');
+      sRail.updatePower({ shields_fore: 1.0 });
+      const target = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
+      const railAbsorbed = applyRailgunImpact({ damage: 250, pos: { x: 100, y: 0 } }, target, sRail, null);
+      expect(railAbsorbed.absorbed).toBe(250);
+      expect(railAbsorbed.overflow).toBe(0);
+      expect(sRail.hp.fore).toBe(0);
+      expect(target.hullHp).toBe(1200);
+
+      const sRail2 = new ShieldSystem('frigate');
+      sRail2.updatePower({ shields_fore: 1.0 });
+      const railBleed = applyRailgunImpact({ damage: 360, pos: { x: 100, y: 0 } }, target, sRail2, null);
+      expect(railBleed.absorbed).toBe(300);
+      expect(railBleed.overflow).toBe(60);
+      expect(sRail2.hp.fore).toBe(0);
+      expect(target.hullHp).toBe(1140);
+    });
+
+    it('collapses struck quadrant shield to 0 on 1 Railgun hit and 1 Torpedo hit with accurate overflow', () => {
+      // 1a. Generic Railgun (250 damage) vs Frigate aft (200 HP shield)
+      const frigateShields = new ShieldSystem('frigate');
+      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
+      const aftSlug = { damage: 250, pos: { x: -50, y: 0 } }; // hits aft
+      const preAftHp = frigateShields.hp.aft; // 200
+
+      const railRes = applyRailgunImpact(aftSlug, targetFrigate, frigateShields, null);
+      expect(frigateShields.hp.aft).toBe(0);
+      expect(railRes.overflow).toBe(Math.max(0, aftSlug.damage - preAftHp)); // 50
       expect(railRes.absorbed).toBe(200);
-      expect(targetFrigate.hullHp).toBe(950);
+      expect(targetFrigate.hullHp).toBe(1150);
+
+      // 1b. Frigate Chin Railgun (360 damage) vs Frigate fore (300 HP shield)
+      const foreSlug = { damage: 360, pos: { x: 50, y: 0 } }; // hits fore
+      const preForeHp = frigateShields.hp.fore; // 300
+      const foreRes = applyRailgunImpact(foreSlug, targetFrigate, frigateShields, null);
+      expect(frigateShields.hp.fore).toBe(0);
+      expect(foreRes.overflow).toBe(Math.max(0, foreSlug.damage - preForeHp)); // 60
+      expect(foreRes.absorbed).toBe(300);
+      expect(targetFrigate.hullHp).toBe(1090);
 
       // 2. EMP Torpedo (150 damage) vs Dreadnought (260 HP shield)
       const dreadShields = new ShieldSystem('dreadnought');
@@ -915,21 +992,21 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('absorbs Railgun and Torpedo impacts while discharging (> 0 HP), then bypasses once drained or system offline', () => {
-      // 1. Railgun vs discharging Frigate shield with remaining HP -> hardness 0.525 at 5% power -> absorbs 105, overflows 145
+      // 1. Railgun vs discharging Frigate fore shield with remaining HP -> hardness 0.525 at 5% power -> absorbs 157.5, overflows 92.5
       const frigateShields = new ShieldSystem('frigate');
-      frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff, still holds 200 HP
+      frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff, still holds 300 HP
       expect(frigateShields.isQuadrantPowered('fore')).toBe(false);
       expect(frigateShields.isQuadrantOnline('fore')).toBe(true);
-      expect(frigateShields.hp.fore).toBe(200);
+      expect(frigateShields.hp.fore).toBe(300);
 
-      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1000 };
+      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
       const slug = { damage: 250, pos: { x: 50, y: 0 } };
 
       const railRes = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
       expect(railRes.powered).toBe(false);
-      expect(railRes.absorbed).toBeCloseTo(105, 5);
-      expect(railRes.overflow).toBeCloseTo(145, 5);
-      expect(targetFrigate.hullHp).toBeCloseTo(855, 5);
+      expect(railRes.absorbed).toBeCloseTo(157.5, 5);
+      expect(railRes.overflow).toBeCloseTo(92.5, 5);
+      expect(targetFrigate.hullHp).toBeCloseTo(1107.5, 5);
       expect(frigateShields.hp.fore).toBe(0);
       expect(frigateShields.isQuadrantOnline('fore')).toBe(false);
 
@@ -937,7 +1014,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       const railResEmpty = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
       expect(railResEmpty.absorbed).toBe(0);
       expect(railResEmpty.overflow).toBe(250);
-      expect(targetFrigate.hullHp).toBeCloseTo(605, 5);
+      expect(targetFrigate.hullHp).toBeCloseTo(857.5, 5);
 
       // 2. Torpedo vs discharging Dreadnought shield with remaining HP (hardness 0.5 at 0% power -> absorbs 130, overflows 20), vs systemOnline === false
       const dreadShields = new ShieldSystem('dreadnought');
@@ -1032,7 +1109,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('fires 3D laser and railgun projectiles climbing and diving along z', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem(GENERIC_HULL);
       const ship = {
         id: 'ship_3d',
         pos: { x: 0, y: 0, z: 100 },
@@ -1061,7 +1138,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('articulates railgun pitch slew rate limited to <= 20 deg/s and jams when damaged', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem(GENERIC_HULL);
       const shipAngle = 0;
       const shipPitch = 0;
       const desiredAngle = 0;
@@ -1100,15 +1177,18 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(torpUp.vel.z).toBeGreaterThan(10);
       expect(torpUp.pos.z).toBeGreaterThan(0);
 
-      // Target depressed at z = -400
+      // Target depressed at z = -400 (note Frigate bow tubes launch from z = +20 m)
       const targetDepressed = { id: 'target_down', pos: { x: 600, y: 0, z: -400 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000 };
       weapons.torpedoCooldown = 0;
       const torpDown = weapons.launchTorpedo(ship, 0, 'target_down', 1.0, 0);
+      const startZ = torpDown.pos.z;
       expect(torpDown.vel.z).toBeCloseTo(0, 3);
 
-      // Step simulation: torpedo should pitch down toward target (negative vel.z)
+      // Step simulation: torpedo pitches down and drops below its launch tube Z, then below 0
       weapons.updateProjectiles([torpDown], 0.2, [targetDepressed], [], [], []);
       expect(torpDown.vel.z).toBeLessThan(-10);
+      expect(torpDown.pos.z).toBeLessThan(startZ);
+      weapons.updateProjectiles([torpDown], 0.4, [targetDepressed], [], [], []);
       expect(torpDown.pos.z).toBeLessThan(0);
     });
 
@@ -1143,7 +1223,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
   describe('Phase 11: Straight Non-Torpedo Ballistics & Monotonic Projectile IDs', () => {
     it('maintains straight ballistic flight for Pulse Lasers and Heavy Railguns near strong gravity wells', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem(GENERIC_HULL);
       const ship = { id: 'ship_shooter', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
 
       // Strong gravity well nearby, perpendicular to trajectory (at y: 500)
@@ -1363,9 +1443,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       shields.hp.fore = 50;
       shields.recharge(1.0, shieldLowCoolant);
       const overheatedRegen = shields.hp.fore - 50;
-      // Nominal regen at 100% power and full coolant: 200 * 0.025 * 1.0 = 5.0 HP/s
-      // Overheated (0.25x) and coolantEff = 0.4 + 0.6 * 0.2 = 0.52 -> 200 * 0.025 * 0.52 * 0.25 = 0.65 HP/s
-      expect(overheatedRegen).toBeCloseTo(0.65, 2);
+      // Nominal regen at 100% power and full coolant: 300 * 0.025 * 1.0 = 7.5 HP/s
+      // Overheated (0.25x) and coolantEff = 0.4 + 0.6 * 0.2 = 0.52 -> 300 * 0.025 * 0.52 * 0.25 = 0.975 HP/s
+      expect(overheatedRegen).toBeCloseTo(0.975, 2);
 
       // Cool shield down below 75 heat
       const shieldFullCoolant = { shields_fore: 0, coolantMap: { shields_fore: 1.0 } };
@@ -1375,10 +1455,10 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(shields.heat.fore).toBeLessThanOrEqual(75);
       expect(shields.overheated.fore).toBe(false);
 
-      // At 0 coolant (< MIN_SHIELD_COOLANT), shield discharges at 5%/s (10 HP/s on Frigate) instead of regenerating
+      // At 0 coolant (< MIN_SHIELD_COOLANT), shield discharges at 5%/s (15 HP/s on Frigate fore) instead of regenerating
       shields.hp.fore = 50;
       shields.recharge(1.0, { shields_fore: 1.0, coolantMap: { shields_fore: 0 } });
-      expect(shields.hp.fore).toBeCloseTo(40, 4);
+      expect(shields.hp.fore).toBeCloseTo(35, 4);
     });
 
     it('keeps projectiles active at 4000m and culls them past the expanded ARENA_RADIUS (5250m)', () => {
@@ -1415,7 +1495,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     const testShip = { id: 'ship_boost', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
 
     it('boosts pulse laser damage (21.6) and heat dissipation (14.4 heat/s) with 1.2 power and 1.2 coolant', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem(GENERIC_HULL);
 
       // 1.2 power increases pulse laser damage: 18 * 1.2 = 21.6
       const laser1 = weapons.fireLaser(testShip, 0, 1.0);
@@ -1431,7 +1511,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('boosts railgun slew rate (1.16x), charge speed (1.10x) and slug damage (300) with 1.2 power', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem(GENERIC_HULL);
 
       // 1.2 power yields 1.16x slew rate (0.2 + 0.8 * 1.2)
       weapons.updateRailgunTraverse(1 / 60, 0, Math.PI / 2, {
@@ -1517,11 +1597,12 @@ describe('Combat Systems: Weapons & Shields', () => {
       const weapons = new WeaponSystem('frigate');
       const ship = { id: 'ship1', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
 
-      // Torpedo launch sets muzzle speed to 150, cooldown to 5/3, lifetime to 25.0
+      // Torpedo launch sets muzzle speed to 150, frigate cooldown to 2.0s, lifetime to 25.0
       const torp = weapons.launchTorpedo(ship, 0, 'target1');
       expect(torp.speed).toBe(150);
       expect(torp.lifetime).toBeCloseTo(25.0, 5);
-      expect(weapons.torpedoCooldown).toBeCloseTo(5 / 3, 5);
+      expect(weapons.torpedoCooldown).toBeCloseTo(FRIGATE_TORPEDO_COOLDOWN_SEC, 5);
+      expect(weapons.torpedoCooldown).toBe(2.0);
 
       // Railgun release sets cooldown to 2.5s
       weapons.chargeProgress = 1.0;
@@ -1541,6 +1622,45 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(boostedTorp.speed).toBeCloseTo(159, 4);
       expect(boostedTorp.damage).toBe(480);
       expect(boostedTorp.turnRate).toBeCloseTo(2.5 * SHIP_PACING_SCALE * 1.2, 4);
+    });
+
+    it('caps Nebulon-B frigate to max 1 torpedo per 2.0s and Yamato dreadnought to max 1 torpedo per 3.0s even when boosted', () => {
+      expect(FRIGATE_TORPEDO_COOLDOWN_SEC).toBe(2.0);
+      expect(DREADNOUGHT_TORPEDO_COOLDOWN_SEC).toBe(3.0);
+
+      const ship = { id: 'ship_rate', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
+      const boostedPower = {
+        weapons_torpedo: 1.4,
+        coolantMap: { weapons_torpedo: 1.4 },
+      };
+
+      const frigateWeapons = new WeaponSystem('frigate');
+      expect(frigateWeapons.torpedoCooldownSec).toBe(2.0);
+      expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
+      expect(frigateWeapons.torpedoCooldown).toBe(2.0);
+      frigateWeapons.update(1.5, boostedPower);
+      expect(frigateWeapons.torpedoCooldown).toBe(0.5);
+      expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).toBeNull();
+      frigateWeapons.update(0.45, boostedPower);
+      expect(frigateWeapons.torpedoCooldown).toBeCloseTo(0.05, 5);
+      expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).toBeNull();
+      frigateWeapons.update(0.06, boostedPower);
+      expect(frigateWeapons.torpedoCooldown).toBe(0);
+      expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
+
+      const dreadWeapons = new WeaponSystem('dreadnought');
+      expect(dreadWeapons.torpedoCooldownSec).toBe(3.0);
+      expect(dreadWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
+      expect(dreadWeapons.torpedoCooldown).toBe(3.0);
+      dreadWeapons.update(2.5, boostedPower);
+      expect(dreadWeapons.torpedoCooldown).toBe(0.5);
+      expect(dreadWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).toBeNull();
+      dreadWeapons.update(0.45, boostedPower);
+      expect(dreadWeapons.torpedoCooldown).toBeCloseTo(0.05, 5);
+      expect(dreadWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).toBeNull();
+      dreadWeapons.update(0.06, boostedPower);
+      expect(dreadWeapons.torpedoCooldown).toBe(0);
+      expect(dreadWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
     });
   });
 

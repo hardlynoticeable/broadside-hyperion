@@ -7,12 +7,19 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
 import {
+  DREADNOUGHT_SCALE,
+  DREADNOUGHT_SHIELD_CAPSULE,
+  DREADNOUGHT_TURRET_BARRELS,
+  DREADNOUGHT_TORPEDO_TUBES,
+} from '../../public/js/dreadnought-spec.js';
+import {
   decodeYamatoMesh,
   getYamatoHullGeometry,
   getYamatoHouseGeometry,
   getYamatoBarrelGeometry,
   getYamatoFlakGeometry,
   getYamatoTurretMuzzleLocal,
+  buildYamatoTorpedoTubes,
   sampleYamatoHull,
 } from '../../public/js/yamato-mesh.js';
 import { SpaceRenderer } from '../../public/js/renderer.js';
@@ -119,9 +126,32 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
     expect(Object.keys(mesh.yamatoTurrets).length).toBe(5);
     for (const [id, t] of Object.entries(mesh.yamatoTurrets)) {
+      const specB = DREADNOUGHT_TURRET_BARRELS[t.def.type];
       expect(t.def.id).toBe(id);
       expect(t.yawGroup.parent).toBe(mesh.hullRollGroup);
       expect(t.elevGroup.parent).toBe(t.yawGroup);
+      expect(t.barrelLength).toBeCloseTo(specB.length, 6);
+      expect(t.barrelOffsets).toEqual(specB.offsets);
+      expect(t.muzzleLocal).toBeInstanceOf(THREE.Vector3);
+      expect(t.muzzleLocal.x).toBeCloseTo(specB.length, 6);
+      expect(t.elevGroup.userData.muzzleLocal.x).toBeCloseTo(specB.length, 6);
+    }
+
+    // Bow torpedo shutter apertures at DREADNOUGHT_TORPEDO_TUBES with all geometry at x <= 167
+    const yamatoTorps = buildYamatoTorpedoTubes(
+      new THREE.MeshBasicMaterial(),
+      new THREE.MeshBasicMaterial()
+    );
+    expect(yamatoTorps.children).toHaveLength(DREADNOUGHT_TORPEDO_TUBES.tubes.length);
+    yamatoTorps.updateMatrixWorld(true);
+    for (let i = 0; i < DREADNOUGHT_TORPEDO_TUBES.tubes.length; i++) {
+      const spec = DREADNOUGHT_TORPEDO_TUBES.tubes[i];
+      const port = yamatoTorps.children[i];
+      expect(port.position.x).toBeCloseTo(spec.x, 5);
+      expect(port.position.y).toBeCloseTo(-spec.y, 5);
+      expect(port.position.z).toBeCloseTo(spec.z, 5);
+      const box = new THREE.Box3().setFromObject(port);
+      expect(box.max.x).toBeLessThanOrEqual(spec.x + 1e-6);
     }
     const flak = mesh.hullRollGroup.children.find((c) => c.isInstancedMesh);
     expect(flak.count).toBe(30);
@@ -238,15 +268,15 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
     const ship = { hullClass: 'dreadnought', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
     renderer.updateHelmCamera3D(ship);
     const helm = renderer.camera3d.position;
-    expect(helm.x).toBeCloseTo(-6.5, 3);
-    expect(helm.z).toBeCloseTo(19.5, 3);
+    expect(helm.x).toBeCloseTo(-6.5 * DREADNOUGHT_SCALE, 3);
+    expect(helm.z).toBeCloseTo(19.5 * DREADNOUGHT_SCALE, 3);
     // Capsule axis runs along body X, so the distance from the axis is hypot(y, z).
-    expect(Math.hypot(helm.y, helm.z)).toBeLessThan(22);
+    expect(Math.hypot(helm.y, helm.z)).toBeLessThan(DREADNOUGHT_SHIELD_CAPSULE.radius);
     renderer.updateWeaponsCamera3D(ship, 0, 0, 1);
     const weapons = renderer.camera3d.position;
-    expect(weapons.x).toBeCloseTo(-9, 3);
-    expect(weapons.z).toBeCloseTo(20.8, 3);
-    expect(Math.hypot(weapons.y, weapons.z)).toBeLessThan(22);
+    expect(weapons.x).toBeCloseTo(-9 * DREADNOUGHT_SCALE, 3);
+    expect(weapons.z).toBeCloseTo(20.8 * DREADNOUGHT_SCALE, 3);
+    expect(Math.hypot(weapons.y, weapons.z)).toBeLessThan(DREADNOUGHT_SHIELD_CAPSULE.radius);
   });
 
   it('draws the 2D fallback dreadnought without throwing (capsule shield, turrets, plume)', () => {
@@ -268,51 +298,55 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
   });
 });
 
-describe('frigate mesh is unchanged by the Yamato work', () => {
-  // Captured from the code before the Yamato change: hullRollGroup child "type:name:childCount" lists.
-  const EXPECTED_FRIGATE_PREFIX = [
-    'Group:shieldGroup:4',
-    'Mesh:hull:0',
-    'Mesh:navLight_port:0',
-    'Mesh:navLight_starboard:0',
-    'Mesh:strobe_dorsal:0',
-    'Mesh:strobe_ventral:0',
-    'Group:gimbalPivotGroup:6',
-  ];
+describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', () => {
+  it('frigate: builds the Nebulon-B hull, turrets, PDCs, fixed chin railgun, and compatibility hooks', () => {
+    const renderer = new SpaceRenderer(headlessCanvas());
+    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const names = mesh.hullRollGroup.children.map((c) => `${c.type}:${c.name}:${c.children.length}`);
+    expect(names.includes('Group:shieldGroup:4')).toBe(true);
+    expect(names.includes('Mesh:hull:0')).toBe(true);
+    expect(names.includes('Group:turretGroup:1')).toBe(true);
+    expect(names.includes('Group:railgunGroup:8')).toBe(true);
+    expect(names.filter((n) => n.startsWith('Group:rcsPod_')).length).toBe(10);
+    expect(mesh.yamatoTurrets).toBeUndefined();
+    expect(mesh.userData.flakMounts).toBeUndefined();
+    expect(mesh.userData.fixedMainGun).toBe(true);
+    expect(mesh.turretGroup.visible).toBe(false);
+    expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(7);
+    expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(4);
+    expect(mesh.nebulonPdcs).toHaveLength(4);
+    expect(mesh.rcsPods.size).toBe(10);
+    expect(mesh.hullRollGroup.children.find((c) => c.isInstancedMesh)).toBeUndefined();
+    const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
+    expect(hull.material.map).toBeNull();
+    expect(hull.material.vertexColors).toBe(true);
+    expect(mesh.userData.hullGlowMaterials.length).toBe(3);
 
-  for (const hc of ['frigate']) {
-    it(`${hc}: keeps its child layout, loft hull, legacy turret and rotating railgun`, () => {
-      const renderer = new SpaceRenderer(headlessCanvas());
-      const mesh = renderer.createShipMesh3D(hc, 'alpha');
-      const names = mesh.hullRollGroup.children.map((c) => `${c.type}:${c.name}:${c.children.length}`);
-      expect(names.slice(0, EXPECTED_FRIGATE_PREFIX.length - 1)).toEqual(EXPECTED_FRIGATE_PREFIX.slice(0, -1));
-      expect(names.includes('Group:turretGroup:4')).toBe(true);
-      expect(names.includes('Group:railgunGroup:8') || names.includes('Group:railgunGroup:9')).toBe(true);
-      expect(names.filter((n) => n.startsWith('Group:rcsPod_')).length).toBe(10);
-      expect(mesh.yamatoTurrets).toBeUndefined();
-      expect(mesh.userData.fixedMainGun).toBeUndefined();
-      expect(mesh.userData.flakMounts).toBeUndefined();
-      expect(mesh.turretGroup.visible).toBe(true);
-      expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(7);
-      expect(mesh.hullRollGroup.children.find((c) => c.isInstancedMesh)).toBeUndefined();
-      const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
-      expect(hull.material.map).toBeTruthy();
-      expect(hull.material.vertexColors).toBe(false);
-      expect(mesh.userData.hullGlowMaterials.length).toBe(3);
-    });
-  }
+    // Yamato dreadnought remains intact
+    const dread = renderer.createShipMesh3D('dreadnought', 'omega');
+    expect(Object.keys(dread.yamatoTurrets)).toHaveLength(5);
+    expect(dread.nebulonTurrets).toBeUndefined();
+    expect(dread.userData.flakMounts).toHaveLength(30);
+  });
 
-  it('frigate: the railgun and turret still follow weapons angles', () => {
+  it('frigate: fixed chin railgun stays at (0,0,0) and Nebulon-B turrets track weapons.turrets', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
     const ship = {
       team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0,
-      weapons: { railgunAngle: 0.5, railgunPitch: 0.2, turretAngle: -0.3 },
+      weapons: {
+        railgunAngle: 0.5,
+        railgunPitch: 0.2,
+        turretAngle: -0.3,
+        turrets: [{ id: 'laser_fwd_dorsal', yaw: 0.4, elev: 0.25 }],
+      },
     };
     renderer.syncShips3D({ alpha: ship }, {}, 0.016);
     const mesh = renderer.shipMeshes.get('alpha');
-    expect(mesh.railgunGroup.rotation.z).toBeCloseTo(-0.5, 6);
-    expect(mesh.railgunGroup.rotation.y).toBeCloseTo(-0.2, 6);
-    expect(mesh.turretGroup.rotation.z).toBeCloseTo(0.3, 6);
+    expect(mesh.railgunGroup.rotation.x).toBe(0);
+    expect(mesh.railgunGroup.rotation.y).toBe(0);
+    expect(mesh.railgunGroup.rotation.z).toBe(0);
+    expect(mesh.nebulonTurrets.laser_fwd_dorsal.yawGroup.rotation.z).toBeCloseTo(-0.4, 6);
+    expect(mesh.nebulonTurrets.laser_fwd_dorsal.elevGroup.rotation.y).toBeCloseTo(-0.25, 6);
   });
 });
 
@@ -321,12 +355,13 @@ describe('dreadnought visual turret upgrade', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
     const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
     const decagonYFactor = Math.sin((2 * Math.PI) / 5);
+    const S = DREADNOUGHT_SCALE;
     const expected = {
-      laser_f1: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
-      laser_f2: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
-      laser_f3: { length: 5.057, outerOff: 0.838, rBreech: 0.33 },
-      laser_a1: { length: 5.057, outerOff: 0.838, rBreech: 0.33 },
-      laser_a2: { length: 8.844, outerOff: 1.257, rBreech: 0.48 },
+      laser_f1: { length: 8.844 * S, outerOff: 1.257 * S, rBreech: 0.48 * S },
+      laser_f2: { length: 8.844 * S, outerOff: 1.257 * S, rBreech: 0.48 * S },
+      laser_f3: { length: 5.057 * S, outerOff: 0.838 * S, rBreech: 0.33 * S },
+      laser_a1: { length: 5.057 * S, outerOff: 0.838 * S, rBreech: 0.33 * S },
+      laser_a2: { length: 8.844 * S, outerOff: 1.257 * S, rBreech: 0.48 * S },
     };
 
     for (const [id, spec] of Object.entries(expected)) {

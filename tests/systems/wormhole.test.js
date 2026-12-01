@@ -12,7 +12,8 @@ import {
   updateWormholeState,
   completeWormholeTransit,
 } from '../../src/systems/wormhole.js';
-import { generateSector } from '../../src/world/sector-generator.js';
+import { generateSector, WORMHOLE_RING_RADIUS } from '../../src/world/sector-generator.js';
+import { HULL_CLASSES } from '../../src/physics/constants.js';
 import { applyGravity, calculateEscapeVelocity, calculateGravityPotential } from '../../src/physics/gravity.js';
 import { getHyperspaceRestrictions } from '../../src/systems/hyperspace.js';
 
@@ -219,5 +220,49 @@ describe('wormhole escape physics (real sector wells)', () => {
     }
     expect(energy()).toBeGreaterThan(0);
     expect(dist()).toBeGreaterThan(1000);
+  });
+
+  it('333 m dreadnought exiting a 100 m wormhole at WORMHOLE_EXIT_DISTANCE (375 m) clears stern outside wormholeRadius without re-triggering', () => {
+    const dreadSpec = HULL_CLASSES.dreadnought;
+    expect(dreadSpec.length).toBe(333);
+    expect(WORMHOLE_RING_RADIUS).toBe(100);
+    expect(WORMHOLE_EXIT_DISTANCE).toBe(375);
+
+    const wells = [
+      { id: 'w0', pairId: 'w1', wormholeRadius: WORMHOLE_RING_RADIUS, pos: { x: 0, y: 0, z: 0 }, mass: 1000, pullRadius: 1500, epsilon: 62.5 },
+      { id: 'w1', pairId: 'w0', wormholeRadius: WORMHOLE_RING_RADIUS, pos: { x: 2400, y: 0, z: 0 }, mass: 1000, pullRadius: 1500, epsilon: 62.5 },
+    ];
+    const ship = makeShip({ x: 30, y: 0, z: 0 }, { x: 100, y: 0, z: 0 });
+    ship.hullClass = 'dreadnought';
+    ship.body.length = dreadSpec.length;
+    ship.body.hull = dreadSpec;
+
+    beginWormholeTransit(ship, wells[0], wells[1]);
+    const res = completeWormholeTransit(ship, wells);
+
+    const centerDist = Math.hypot(
+      ship.body.pos.x - wells[1].pos.x,
+      ship.body.pos.y - wells[1].pos.y,
+      ship.body.pos.z - wells[1].pos.z
+    );
+    expect(centerDist).toBeCloseTo(WORMHOLE_EXIT_DISTANCE, 5);
+
+    // Stern distance from exit well centre along exitDir (ship nose points along exitDir)
+    const halfLength = dreadSpec.length / 2; // 166.5 m
+    const sternDist = centerDist - halfLength;
+    const capsuleSternTipDist = centerDist - dreadSpec.shieldCapsule.tipHalfLength;
+    expect(sternDist).toBeGreaterThan(WORMHOLE_RING_RADIUS);
+    expect(capsuleSternTipDist).toBeGreaterThan(WORMHOLE_RING_RADIUS);
+
+    // Stepping forward from exitPos does not re-trigger wormhole entry
+    const dt = 1 / 60;
+    const prevPos = { ...ship.body.pos };
+    const nextPos = {
+      x: ship.body.pos.x + res.vel.x * dt,
+      y: ship.body.pos.y + res.vel.y * dt,
+      z: ship.body.pos.z + res.vel.z * dt,
+    };
+    expect(ship.wormhole.cooldown).toBe(WORMHOLE_REENTRY_COOLDOWN_SEC);
+    expect(findWormholeEntry(prevPos, nextPos, wells)).toBeNull();
   });
 });

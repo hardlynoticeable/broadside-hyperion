@@ -46,8 +46,9 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     expect(DREADNOUGHT_TURRETS).toHaveLength(5);
     for (const m of DREADNOUGHT_TURRETS) {
       expect(m.yawHalfArc).toBeCloseTo(100 * DEG, 12);
-      expect(m.elevMin).toBe(0);
+      expect(m.elevMin).toBeCloseTo(2 * DEG, 12);
       expect(m.elevMax).toBeCloseTo(90 * DEG, 12);
+      expect(Array.isArray(m.elevZones) && m.elevZones.length).toBeGreaterThan(0);
     }
 
     const body = new RigidBody('dreadnought', {});
@@ -88,12 +89,13 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     expect(w.getMainGunAlignment(body, 40 * DEG, 0).inCone).toBe(false);
   });
 
-  it('shoots half as often (0.5s vs 0.25s), 120% as far (1800m vs 1500m), and 120% as powerful (21.6 vs 18) as Frigate', () => {
-    const frigBody = new RigidBody('frigate', {});
-    frigBody.id = 'frig';
-    const frigW = new WeaponSystem('frigate');
-    const frigBolt = frigW.fireLaser(frigBody, 0, 1.0, 0);
-    const frigCd = frigW.cooldown;
+  it('shoots half as often (0.5s vs 0.25s), 120% as far (1800m vs 1500m), and 120% as powerful (21.6 vs 18) as baseline single-laser hull, while Frigate uses 1600m / 0.35s / 14 dmg turrets', () => {
+    const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
+    const baseBody = new RigidBody(GENERIC_HULL, {});
+    baseBody.id = 'base';
+    const baseW = new WeaponSystem(GENERIC_HULL);
+    const baseBolt = baseW.fireLaser(baseBody, 0, 1.0, 0);
+    const baseCd = baseW.cooldown;
 
     const dnBody = new RigidBody('dreadnought', {});
     dnBody.id = 'dn';
@@ -106,13 +108,13 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     const dnVolley = dnW.fireLaserVolley(dnBody, 0, pm, 10 * DEG);
     const dnBolt = dnVolley.projectiles[0];
 
-    expect(frigCd).toBe(0.25);
+    expect(baseCd).toBe(0.25);
     expect(TURRET_LASER_COOLDOWN).toBe(0.5);
-    expect(dnW.cooldown).toBe(frigCd * 2);
+    expect(dnW.cooldown).toBe(baseCd * 2);
 
-    expect(frigBolt.damage).toBe(18);
+    expect(baseBolt.damage).toBe(18);
     expect(TURRET_LASER_DAMAGE).toBe(21.6);
-    expect(dnBolt.damage).toBeCloseTo(frigBolt.damage * 1.2, 6);
+    expect(dnBolt.damage).toBeCloseTo(baseBolt.damage * 1.2, 6);
 
     expect(WEAPON_MAX_RANGES.laser).toBe(1500);
     expect(TARGETING_DN_LASER_RANGE).toBe(1800);
@@ -121,7 +123,13 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     expect(dnBolt.speed * dnBolt.lifetime).toBeCloseTo(LASER_MUZZLE_SPEED * TURRET_LASER_LIFETIME, 6);
     expect(dnBolt.speed * dnBolt.lifetime).toBe(1800);
     expect(getWeaponMaxRange('laser', { hullClass: 'dreadnought', weapons: { turrets: [] } })).toBe(1800);
-    expect(getWeaponMaxRange('laser', { hullClass: 'frigate', weapons: {} })).toBe(1500);
+    expect(getWeaponMaxRange('laser', { hullClass: 'frigate', weapons: {} })).toBe(1600);
+    expect(getWeaponMaxRange('laser', { hullClass: 'generic', weapons: {} })).toBe(1500);
+    const frigW = new WeaponSystem('frigate');
+    expect(frigW.turrets).toHaveLength(4);
+    expect(frigW.laserMaxRange).toBe(1600);
+    expect(frigW.turretLaserCooldown).toBe(0.35);
+    expect(frigW.turretLaserDamage).toBe(14);
   });
 
   it('isolates per-turret power, coolant, heat, and hardware health across the 5 turrets', () => {

@@ -1393,4 +1393,72 @@ describe('ConduitGrid10x10 — Core Dual-Resource 14x10 Grid & Dynamic Redistrib
       }
     });
   });
+
+  describe('Reactor & Coolant 4-port facility connections (portConnected / reactorPorts / coolantPorts)', () => {
+    it('computes Turn-0 DEFAULT_GRID_LAYOUT port states for reactor (2,3) and coolant (2,10) and survives JSON serialization', () => {
+      const grid = new ConduitGrid10x10('frigate');
+      const pm = grid.solvePowerFlow();
+
+      expect(pm.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
+      expect(pm.coolantPorts['2,10']).toEqual({ N: false, E: true, S: true, W: false });
+
+      const roundTripped = JSON.parse(JSON.stringify(pm));
+      expect(roundTripped.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
+      expect(roundTripped.coolantPorts['2,10']).toEqual({ N: false, E: true, S: true, W: false });
+    });
+
+    it('disconnecting a single port path flips only that port to false', () => {
+      const grid = new ConduitGrid10x10('frigate');
+      grid.damageTile(1, 3); // directly North of reactor (2,3)
+      grid.damageTile(3, 10); // directly South of coolant (2,10)
+      const pm = grid.solvePowerFlow();
+
+      expect(pm.reactorPorts['2,3']).toEqual({ N: false, E: false, S: true, W: true });
+      expect(pm.coolantPorts['2,10']).toEqual({ N: false, E: true, S: false, W: false });
+    });
+
+    it('does not mark a port connected on Corvette when its only reachable facility is disabled weapons_laser', () => {
+      const buildLaserOnlyGrid = (hullClass) => {
+        const g = new ConduitGrid10x10(hullClass);
+        for (let r = 0; r < g.rows; r++) {
+          for (let c = 0; c < g.cols; c++) {
+            const t = g.tiles[r][c];
+            if (t.type !== 'reactor' && t.type !== 'coolant') {
+              t.type = 'empty';
+              t.orientation = 0;
+            }
+          }
+        }
+        // Path from reactor (2,3) W port -> (2,2) E1 -> (3..6,2) S0 -> (7,2) E3 -> (7,1) S1 -> (7,0) S1 -> weapons_laser
+        g.tiles[2][2] = { ...g.tiles[2][2], type: 'elbow', orientation: 1, status: 'nominal', empTimer: 0 };
+        for (let r = 3; r <= 6; r++) {
+          g.tiles[r][2] = { ...g.tiles[r][2], type: 'straight', orientation: 0, status: 'nominal', empTimer: 0 };
+        }
+        g.tiles[7][2] = { ...g.tiles[7][2], type: 'elbow', orientation: 3, status: 'nominal', empTimer: 0 };
+        g.tiles[7][1] = { ...g.tiles[7][1], type: 'straight', orientation: 1, status: 'nominal', empTimer: 0 };
+        g.tiles[7][0] = { ...g.tiles[7][0], type: 'straight', orientation: 1, status: 'nominal', empTimer: 0 };
+        return g;
+      };
+
+      const frigatePm = buildLaserOnlyGrid('frigate').solvePowerFlow();
+      expect(frigatePm.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: true });
+
+      const corvettePm = buildLaserOnlyGrid('corvette').solvePowerFlow();
+      expect(corvettePm.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: false });
+    });
+
+    it('broken or EMP-disabled reactor/coolant sets all 4 ports on that source to false', () => {
+      const gBroken = new ConduitGrid10x10('frigate');
+      gBroken.damageTile(2, 3);
+      const pmBroken = gBroken.solvePowerFlow();
+      expect(pmBroken.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: false });
+      expect(pmBroken.coolantPorts['2,10']).toEqual({ N: false, E: true, S: true, W: false });
+
+      const gEmp = new ConduitGrid10x10('frigate');
+      gEmp.tiles[2][10].empTimer = 5.0;
+      const pmEmp = gEmp.solvePowerFlow(null, 0);
+      expect(pmEmp.coolantPorts['2,10']).toEqual({ N: false, E: false, S: false, W: false });
+      expect(pmEmp.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
+    });
+  });
 });

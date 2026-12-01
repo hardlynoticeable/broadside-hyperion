@@ -127,7 +127,7 @@ export function gridWireKey(grid) {
 
 export const REPLAY_MAX_FRAMES = 180; // (~6.0s at 30Hz)
 export const REPLAY_FPS = 30;
-export const REPLAY_TOTAL_PASSES = 3;
+export const REPLAY_TOTAL_PASSES = 2;
 export const STATION_REQUEST_TIMEOUT_MS = 15000; // occupant has 15s to answer a takeover request
 export const DELAYED_FIRE_MAX_SEC = 6.0; // max real-time wait for shots fired by a destroyed ship
 export const REPLAY_DELAYED_FIRE_EXTRA_FRAMES = Math.ceil(DELAYED_FIRE_MAX_SEC * REPLAY_FPS) + 90;
@@ -1222,7 +1222,7 @@ export class GameRoom {
       entity = enemyShip;
       pos = enemyShip.body.pos;
       vel = enemyShip.body.vel || { x: 0, y: 0, z: 0 };
-      radius = enemyShip.body.length ? enemyShip.body.length * 0.45 : 40;
+      radius = enemyShip.hull?.shieldCapsule?.tipHalfLength ?? (enemyShip.body?.length || 300) * 0.45;
     } else if (ref.type === 'asteroid') {
       const ast = this.sector?.asteroids?.find(
         (a) => a && a.id === ref.id && !a.destroyed && a.pos && nebVis(a.pos)
@@ -1762,7 +1762,12 @@ export class GameRoom {
                         const st = flakStatus.sides[side];
                         return st?.ready && dist <= st.effectiveRadius && ship.weapons.isTargetInFlakSideArc(ship.body, torp.pos, side);
                       })
-                    : (flakStatus.online && ship.weapons.flakCooldown <= 0 && dist <= flakStatus.effectiveRadius);
+                    : (
+                      flakStatus.online &&
+                      ship.weapons.flakCooldown <= 0 &&
+                      dist <= flakStatus.effectiveRadius &&
+                      (!ship.weapons.pdcs || ship.weapons.getPdcBearingMounts(ship.body, torp.pos).length > 0)
+                    );
                   if (canIntercept) {
                     this.fireFlakAndEmit(ship, { targetPos: torp.pos });
                     const liveTorpIds = new Set(
@@ -1771,6 +1776,8 @@ export class GameRoom {
                         .map(p => p.id)
                     );
                     ship.weaponsInput.flakTargets = ship.weaponsInput.flakTargets.filter(id => liveTorpIds.has(id));
+                  } else if (dist <= 1800) {
+                    ship._flakTargetPos = { x: torp.pos.x ?? 0, y: torp.pos.y ?? 0, z: torp.pos.z ?? 0 };
                   }
                 }
               }
@@ -1839,6 +1846,9 @@ export class GameRoom {
                   type: 'railgun_fired',
                   shipId: ship.id,
                   pos: { ...ship.body.pos },
+                  ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+                  aimAngle: slug.aimAngle,
+                  aimPitch: slug.aimPitch ?? 0,
                   railgunAngle: gunnerAim && slug.aimAngle !== undefined ? slug.aimAngle : ship.weapons.railgunAngle,
                   railgunPitch: gunnerAim && slug.aimPitch !== undefined ? slug.aimPitch : (ship.weapons.railgunPitch || 0),
                 };
@@ -1863,48 +1873,65 @@ export class GameRoom {
                   id: msg.targetId,
                 });
                 if (resolved && getWeaponRangeState('torpedo', resolved.distance, resolved.type, ship).inRange) {
+                  const torpMuzzlePos = typeof ship.weapons.getActiveTorpedoMuzzleWorld === 'function'
+                    ? ship.weapons.getActiveTorpedoMuzzleWorld(ship.body)
+                    : ship.body.pos;
                   const lead = computeTargetLeadAim(
-                    ship.body.pos,
+                    torpMuzzlePos,
                     ship.body.vel,
                     resolved.pos,
                     resolved.vel,
                     TORPEDO_MUZZLE_SPEED,
                     true
                   );
-                  const torp = ship.weapons.launchTorpedo(
-                    ship.body,
-                    lead.aimAngle,
-                    resolved.id,
-                    power,
-                    lead.aimPitch,
-                    resolved.type
-                  );
-                  if (torp) {
-                    if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
-                    this.emitEvent({
-                      type: 'torpedo_launched',
-                      shipId: ship.id,
-                      pos: { ...ship.body.pos },
-                      targetId: resolved.id,
-                      targetType: resolved.type,
-                      aimPitch: lead.aimPitch,
-                    });
+                  const torpAlign = ship.weapons.torpedoConeHalfAngle > 0
+                    ? ship.weapons.getTorpedoAlignment(ship.body, lead.aimAngle, lead.aimPitch)
+                    : null;
+                  if (!torpAlign || torpAlign.inCone) {
+                    const torp = ship.weapons.launchTorpedo(
+                      ship.body,
+                      lead.aimAngle,
+                      resolved.id,
+                      power,
+                      lead.aimPitch,
+                      resolved.type
+                    );
+                    if (torp) {
+                      if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
+                      this.emitEvent({
+                        type: 'torpedo_launched',
+                        shipId: ship.id,
+                        pos: { ...ship.body.pos },
+                        ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
+                        targetId: resolved.id,
+                        targetType: resolved.type,
+                        aimPitch: lead.aimPitch,
+                      });
+                    }
                   }
                 }
               }
             } else {
               const targetId = ship.id === 'alpha' ? 'omega' : 'alpha';
               if (power > 0 && ship.weapons.magazine > 0 && ship.weapons.torpedoCooldown <= 0) {
-                const torp = ship.weapons.launchTorpedo(ship.body, ship.weaponsInput.aimAngle, targetId, power, ship.weaponsInput.aimPitch || 0);
-                if (torp) {
-                  if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
-                  this.emitEvent({
-                    type: 'torpedo_launched',
-                    shipId: ship.id,
-                    pos: { ...ship.body.pos },
-                    targetId,
-                    aimPitch: ship.weaponsInput.aimPitch || 0,
-                  });
+                const aimA = ship.weaponsInput.aimAngle;
+                const aimP = ship.weaponsInput.aimPitch || 0;
+                const torpAlign = ship.weapons.torpedoConeHalfAngle > 0
+                  ? ship.weapons.getTorpedoAlignment(ship.body, aimA, aimP)
+                  : null;
+                if (!torpAlign || torpAlign.inCone) {
+                  const torp = ship.weapons.launchTorpedo(ship.body, aimA, targetId, power, aimP);
+                  if (torp) {
+                    if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
+                    this.emitEvent({
+                      type: 'torpedo_launched',
+                      shipId: ship.id,
+                      pos: { ...ship.body.pos },
+                      ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
+                      targetId,
+                      aimPitch: aimP,
+                    });
+                  }
                 }
               }
             }
@@ -1927,7 +1954,10 @@ export class GameRoom {
                       getFlakRangeState(resolved.distance, resolved.type, st.effectiveRadius).inRange;
                   });
                 } else {
-                  flakAllowed = getFlakRangeState(resolved.distance, resolved.type, flakStatus.effectiveRadius).inRange;
+                  const hasBearingPdc = !ship.weapons.pdcs
+                    || ship.weapons.getPdcBearingMounts(ship.body, resolved.pos).length > 0;
+                  flakAllowed = hasBearingPdc
+                    && getFlakRangeState(resolved.distance, resolved.type, flakStatus.effectiveRadius).inRange;
                 }
               } else {
                 flakAllowed = false;
@@ -3077,8 +3107,8 @@ export class GameRoom {
       ship.turretAngle = ship.weapons.railgunAngle;
       ship.turretPitch = ship.weapons.railgunPitch;
 
-      // Dreadnought laser turrets and bow-align request countdown
-      if (ship.weapons.turrets) {
+      // Laser turrets, articulated PDCs, and bow-align request countdown
+      if (ship.weapons.turrets || ship.weapons.pdcs) {
         this.updateShipTurrets(ship, enemyShip, simDt, effectiveWeaponsPowerMap);
       }
       if (ship.mainGunAlignRequest > 0) {
@@ -3101,6 +3131,7 @@ export class GameRoom {
         r.sasOnline ? sasPower : 0,
         {
           enemyPos: enemyKnown ? enemyShip.body.pos : null,
+          enemyVel: enemyKnown ? enemyShip.body.vel : null,
           enemyKnown,
           coolantMap: ship.powerMap?.coolantMap,
           enableThermalFailure: this.state === 'playing',
@@ -3261,6 +3292,9 @@ export class GameRoom {
                   type: 'railgun_fired',
                   shipId: ship.id,
                   pos: { ...ship.body.pos },
+                  ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+                  aimAngle: slug.aimAngle,
+                  aimPitch: slug.aimPitch ?? 0,
                   railgunAngle: slug.aimAngle !== undefined ? slug.aimAngle : ship.weapons.railgunAngle,
                   railgunPitch: slug.aimPitch !== undefined ? slug.aimPitch : (ship.weapons.railgunPitch || 0),
                 };
@@ -3301,6 +3335,9 @@ export class GameRoom {
                 type: 'railgun_fired',
                 shipId: ship.id,
                 pos: { ...ship.body.pos },
+                ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+                aimAngle: slug.aimAngle,
+                aimPitch: slug.aimPitch ?? 0,
                 railgunAngle: ship.weapons.railgunAngle,
                 railgunPitch: ship.weapons.railgunPitch || 0,
               });
@@ -3382,7 +3419,11 @@ export class GameRoom {
                   triggerTorp = t;
                   break;
                 }
-              } else if (ship.weapons.flakCooldown <= 0 && d <= flakStatus.effectiveRadius) {
+              } else if (
+                ship.weapons.flakCooldown <= 0 &&
+                d <= flakStatus.effectiveRadius &&
+                (!ship.weapons.pdcs || ship.weapons.getPdcBearingMounts(ship.body, t.pos).length > 0)
+              ) {
                 triggerTorp = t;
                 break;
               }
@@ -4031,7 +4072,12 @@ export class GameRoom {
     }
 
     // Munitions Derelict (resupply status is rebuilt for every ship in range; others are cleared)
-    for (const s of shipList) s.resupplyStatus = null;
+    for (const s of shipList) {
+      s.resupplyStatus = null;
+      if (!hazardSet.has(s) && this.sector.munitionsDerelict?.progressByShip) {
+        this.sector.munitionsDerelict.progressByShip[s.id] = 0;
+      }
+    }
     const derelictEvents = updateMunitionsDerelict(this.sector.munitionsDerelict, activeHazardShips, simDt);
     for (const ev of derelictEvents) {
       this.emitEvent(ev);
@@ -4327,6 +4373,10 @@ export class GameRoom {
         flakEffectiveness: r.weaponsOnline ? roundN(flakStatus.effectiveness, 3) : 0,
         stabilizerPowered: Boolean(r.sasOnline),
         stabilizerPower: r.sasOnline ? 1.0 : 0,
+        laserMaxRange: ship.weapons.laserMaxRange ?? 1500,
+        ...(ship.weapons.torpedoConeHalfAngle > 0
+          ? { torpedoConeHalfAngle: roundN(ship.weapons.torpedoConeHalfAngle, 4) }
+          : {}),
         railgunMaxRange: ship.weapons.railgunMaxRange ?? 4500,
         flakBurstRadius: (r.weaponsOnline && flakStatus.online) ? roundN(flakStatus.effectiveRadius, 1) : 0,
         activeOrders: {
@@ -4365,7 +4415,6 @@ export class GameRoom {
           progress: roundN(ship.resupplyStatus.progress, 2),
           timeRemaining: roundN(ship.resupplyStatus.timeRemaining, 1),
           relSpeed: roundN(ship.resupplyStatus.relSpeed, 1),
-          maxRelSpeed: ship.resupplyStatus.maxRelSpeed,
           gap: roundN(ship.resupplyStatus.gap, 0),
         }
         : null,
@@ -4452,6 +4501,14 @@ export class GameRoom {
         waveMotion: Boolean(w.mainGun.isWaveMotionGun !== false),
       };
     }
+    if (w.pdcs) {
+      out.pdcs = w.pdcs.map((p) => ({
+        id: p.id,
+        yaw: roundN(p.yaw, 3),
+        elev: roundN(p.elev, 3),
+        inArc: Boolean(p.inArc),
+      }));
+    }
     return out;
   }
 
@@ -4467,6 +4524,7 @@ export class GameRoom {
       ...(options || {}),
     });
     if (flakRes.fired !== false) {
+      ship._flakTargetPos = null;
       const burstEv = {
         type: 'flak_burst',
         shipId: ship.id,
@@ -4478,6 +4536,19 @@ export class GameRoom {
       };
       if (Array.isArray(flakRes.sides) && flakRes.sides.length > 0) {
         burstEv.sides = flakRes.sides;
+      }
+      if (Array.isArray(flakRes.pdcIds)) {
+        burstEv.pdcIds = flakRes.pdcIds;
+      }
+      if (Array.isArray(flakRes.pdcMuzzles)) {
+        burstEv.pdcMuzzles = flakRes.pdcMuzzles;
+      }
+      if (options?.targetPos) {
+        burstEv.targetPos = {
+          x: options.targetPos.x ?? 0,
+          y: options.targetPos.y ?? 0,
+          z: options.targetPos.z ?? 0,
+        };
       }
       this.emitEvent(burstEv);
       if (flakRes.derelictDamage?.hit && derelict) {
@@ -4527,41 +4598,66 @@ export class GameRoom {
   }
 
   /**
-   * Chooses the aim for the dreadnought laser turrets and slews them.
-   * Fresh gunner aim (or continuous fire) wins; otherwise pre-slew at the lead target.
+   * Chooses the aim for laser turrets and articulated PDCs and slews them.
+   * Fresh gunner aim (or continuous fire) wins for laser turrets; otherwise pre-slew at the lead target.
    */
   updateShipTurrets(ship, enemyShip, simDt, powerMap = ship.powerMap) {
-    ship._aimAge = (ship._aimAge ?? 999) + simDt;
-    let aimA = ship._laserAimOverride ? ship._laserAimOverride.aimAngle : ship.weaponsInput.aimAngle;
-    let aimP = ship._laserAimOverride ? ship._laserAimOverride.aimPitch : (ship.weaponsInput.aimPitch || 0);
-    const lt = ship.leadTarget;
-    const fresh = Boolean(ship._laserAimOverride) || ship._aimAge <= 0.5 || ship.weaponsInput.firingLaser;
-    if (!fresh && lt) {
-      const dx = lt.x - ship.body.pos.x;
-      const dy = lt.y - ship.body.pos.y;
-      const dz = (lt.z || 0) - (ship.body.pos.z || 0);
-      aimA = Math.atan2(dy, dx);
-      aimP = Math.atan2(dz, Math.hypot(dx, dy));
+    if (ship.weapons.turrets) {
+      ship._aimAge = (ship._aimAge ?? 999) + simDt;
+      let aimA = ship._laserAimOverride ? ship._laserAimOverride.aimAngle : ship.weaponsInput.aimAngle;
+      let aimP = ship._laserAimOverride ? ship._laserAimOverride.aimPitch : (ship.weaponsInput.aimPitch || 0);
+      const lt = ship.leadTarget;
+      const fresh = Boolean(ship._laserAimOverride) || ship._aimAge <= 0.5 || ship.weaponsInput.firingLaser;
+      if (!fresh && lt) {
+        const dx = lt.x - ship.body.pos.x;
+        const dy = lt.y - ship.body.pos.y;
+        const dz = (lt.z || 0) - (ship.body.pos.z || 0);
+        aimA = Math.atan2(dy, dx);
+        aimP = Math.atan2(dz, Math.hypot(dx, dy));
+      }
+      let convergence = 1000;
+      if (ship._laserAimOverride && Number.isFinite(ship._laserAimOverride.distance)) {
+        convergence = ship._laserAimOverride.distance;
+      } else if (lt) {
+        convergence = Math.hypot(
+          lt.x - ship.body.pos.x,
+          lt.y - ship.body.pos.y,
+          (lt.z || 0) - (ship.body.pos.z || 0)
+        );
+      } else if (enemyShip && !enemyShip.destroyed) {
+        convergence = Math.hypot(
+          enemyShip.body.pos.x - ship.body.pos.x,
+          enemyShip.body.pos.y - ship.body.pos.y,
+          (enemyShip.body.pos.z || 0) - (ship.body.pos.z || 0)
+        );
+      }
+      ship.weapons.updateTurrets(simDt, ship.body, aimA, aimP, convergence, powerMap);
+      ship._turretAimA = aimA;
+      ship._turretAimP = aimP;
     }
-    let convergence = 1000;
-    if (ship._laserAimOverride && Number.isFinite(ship._laserAimOverride.distance)) {
-      convergence = ship._laserAimOverride.distance;
-    } else if (lt) {
-      convergence = Math.hypot(
-        lt.x - ship.body.pos.x,
-        lt.y - ship.body.pos.y,
-        (lt.z || 0) - (ship.body.pos.z || 0)
-      );
-    } else if (enemyShip && !enemyShip.destroyed) {
-      convergence = Math.hypot(
-        enemyShip.body.pos.x - ship.body.pos.x,
-        enemyShip.body.pos.y - ship.body.pos.y,
-        (enemyShip.body.pos.z || 0) - (ship.body.pos.z || 0)
-      );
+
+    if (ship.weapons.pdcs) {
+      let pdcTrackPos = ship._flakTargetPos || null;
+      if (!pdcTrackPos && Array.isArray(this.projectiles)) {
+        let bestDistSq = 1800 * 1800;
+        const sx = ship.body.pos.x ?? 0;
+        const sy = ship.body.pos.y ?? 0;
+        const sz = ship.body.pos.z ?? 0;
+        for (let i = 0; i < this.projectiles.length; i++) {
+          const p = this.projectiles[i];
+          if (!p || p.destroyed || p.shooterId === ship.id || (p.type !== 'torpedo' && !p.torpedoType)) continue;
+          const dx = (p.pos?.x ?? 0) - sx;
+          const dy = (p.pos?.y ?? 0) - sy;
+          const dz = (p.pos?.z ?? 0) - sz;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            pdcTrackPos = p.pos;
+          }
+        }
+      }
+      ship.weapons.updatePdcs(simDt, ship.body, pdcTrackPos, powerMap);
     }
-    ship.weapons.updateTurrets(simDt, ship.body, aimA, aimP, convergence, powerMap);
-    ship._turretAimA = aimA;
-    ship._turretAimP = aimP;
   }
 
   /**
@@ -4617,6 +4713,9 @@ export class GameRoom {
         railgunPitch: ship.weapons?.railgunPitch || 0,
         ...(ship.weapons?.turrets
           ? { turrets: ship.weapons.turrets.map((t) => ({ id: t.id, yaw: roundN(t.yaw, 3), elev: roundN(t.elev, 3) })) }
+          : {}),
+        ...(ship.weapons?.pdcs
+          ? { pdcs: ship.weapons.pdcs.map((p) => ({ id: p.id, yaw: roundN(p.yaw, 3), elev: roundN(p.elev, 3), inArc: Boolean(p.inArc) })) }
           : {}),
         // Dreadnought main gun charge, so the replay shows the Wave Motion Gun charge-up.
         ...(ship.weapons?.mainGun

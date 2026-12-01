@@ -24,12 +24,12 @@ export const HYPERSPACE_BOOST_STAGE1_SEC = 3.0;
 export const HYPERSPACE_BOOST_TOTAL_SEC = 5.5;
 export const HYPERSPACE_DAMAGED_STAGE1_SEC = 5.0;
 export const HYPERSPACE_DAMAGED_TOTAL_SEC = 8.5;
-export const HYPERSPACE_MIN_JUMP_DIST = 1200;
-export const HYPERSPACE_MAX_JUMP_DIST = 4200;
+export const HYPERSPACE_MIN_JUMP_DIST = 1800;
+export const HYPERSPACE_MAX_JUMP_DIST = 6300;
 export const HYPERSPACE_FORWARD_HALF_ANGLE = Math.PI / 3; // 60 deg half-angle cone (cos >= 0.5)
-export const HYPERSPACE_CLEARANCE_PADDING = 180;
-export const HYPERSPACE_ARENA_EDGE_MARGIN = 220;
-export const HYPERSPACE_Z_EDGE_MARGIN = 200;
+export const HYPERSPACE_CLEARANCE_PADDING = 270;
+export const HYPERSPACE_ARENA_EDGE_MARGIN = 330;
+export const HYPERSPACE_Z_EDGE_MARGIN = 300;
 
 /**
  * Creates initial Hyperspace subsystem state.
@@ -316,7 +316,7 @@ export function isPointEmptySpace(
       const wy = well.pos?.y ?? well.y ?? 0;
       const wz = well.pos?.z ?? well.z ?? 0;
       const distWell = Math.hypot(pos.x - wx, pos.y - wy, pz - wz);
-      const safeRadius = Math.max((well.eventHorizonRadius || 35) + 280, (well.pullRadius || 750) * 0.45);
+      const safeRadius = Math.max((well.eventHorizonRadius || 87.5) + 280, (well.pullRadius || 1500) * 0.45);
       if (distWell < safeRadius) {
         return false;
       }
@@ -343,7 +343,7 @@ export function isPointEmptySpace(
     const dy = derelict.pos?.y ?? derelict.y ?? 0;
     const dz = derelict.pos?.z ?? derelict.z ?? 0;
     const distDerelict = Math.hypot(pos.x - dx, pos.y - dy, pz - dz);
-    if (distDerelict < (derelict.radius || 35) + shipRadius + 150) {
+    if (distDerelict < (derelict.radius || 87.5) + shipRadius + 150) {
       return false;
     }
   }
@@ -358,8 +358,8 @@ export function isPointEmptySpace(
       const sy = sp.y ?? 0;
       const sz = sp.z ?? 0;
       const distShip = Math.hypot(pos.x - sx, pos.y - sy, pz - sz);
-      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 40);
-      if (distShip < otherRadius + shipRadius + 350) {
+      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 150);
+      if (distShip < otherRadius + shipRadius + 500) {
         return false;
       }
     }
@@ -447,7 +447,7 @@ function getCandidateClearanceScore(cand, shipRadius, originPos, sector, otherSh
       const wx = well.pos?.x ?? well.x ?? 0;
       const wy = well.pos?.y ?? well.y ?? 0;
       const wz = well.pos?.z ?? well.z ?? 0;
-      const d = Math.hypot(cand.x - wx, cand.y - wy, pz - wz) - ((well.pullRadius || 750) * 0.45 + shipRadius);
+      const d = Math.hypot(cand.x - wx, cand.y - wy, pz - wz) - ((well.pullRadius || 1500) * 0.45 + shipRadius);
       if (d < minClearance) minClearance = d;
     }
   }
@@ -458,7 +458,7 @@ function getCandidateClearanceScore(cand, shipRadius, originPos, sector, otherSh
       if (!s || s.destroyed) continue;
       const sp = s.body?.pos || s.pos;
       if (!sp) continue;
-      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 40);
+      const otherRadius = s.body?.radius || getHullClearanceRadius(s.body, 150);
       const d = Math.hypot(cand.x - (sp.x ?? 0), cand.y - (sp.y ?? 0), pz - (sp.z ?? 0)) - (otherRadius + shipRadius);
       if (d < minClearance) minClearance = d;
     }

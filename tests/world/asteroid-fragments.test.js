@@ -93,8 +93,8 @@ describe('createAsteroidDebrisChunks', () => {
   it('keeps default ranges and adds rock kind + ttl', () => {
     const chunks = createAsteroidDebrisChunks(freshAst(), null, 6, createSeededRng(3));
     for (const c of chunks) {
-      expect(c.radius).toBeGreaterThanOrEqual(10);
-      expect(c.radius).toBeLessThanOrEqual(22);
+      expect(c.radius).toBeGreaterThanOrEqual(20);
+      expect(c.radius).toBeLessThanOrEqual(44);
       expect(c.kind).toBe('rock');
       expect(c.ttl).toBeGreaterThanOrEqual(40);
       expect(c.ttl).toBeLessThanOrEqual(60);

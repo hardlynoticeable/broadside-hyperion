@@ -3,11 +3,14 @@ import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
 import {
+  DEG,
   DREADNOUGHT_TURRETS,
   DREADNOUGHT_TURRET_TRUNNION,
   DREADNOUGHT_TURRET_BARRELS,
   turretBodyDir,
   bodyToWorld,
+  getEffectiveElevBounds,
+  wrapAngle,
 } from '../../public/js/dreadnought-spec.js';
 
 const DT = 1 / 60;
@@ -34,47 +37,78 @@ function settle(weapons, body, aim, seconds, range = 1000) {
 }
 
 describe('Dreadnought laser turrets', () => {
-  it('only dreadnought hulls have turrets', () => {
+  it('dreadnought (5) and frigate (4) have turrets while corvette and generic hull do not', () => {
+    const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
     expect(new WeaponSystem('dreadnought').turrets).toHaveLength(5);
-    expect(new WeaponSystem('frigate').turrets).toBeUndefined();
+    expect(new WeaponSystem('frigate').turrets).toHaveLength(4);
     expect(new WeaponSystem('corvette').turrets).toBeUndefined();
+    expect(new WeaponSystem(GENERIC_HULL).turrets).toBeUndefined();
   });
 
-  it('broadside to starboard and slightly up: 5 bolts, total damage 108', () => {
+  it('low broadside vs elevated broadside obeys bridge-wing and deck-edge hull clearance zones', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(Math.PI / 2, Math.atan2(50, 1000));
-    settle(weapons, body, aim, 4);
-    const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
-    expect(out.projectiles).toHaveLength(5);
-    expect(out.turretIds.sort()).toEqual(['laser_a1', 'laser_a2', 'laser_f1', 'laser_f2', 'laser_f3']);
-    const sum = out.projectiles.reduce((s, p) => s + p.damage, 0);
-    expect(sum).toBeCloseTo(108, 6);
+    // Low broadside (2.86 deg): f2, f3, and a1 (under bridge wings) fire; f1 (bow deck >=82 deg -> 9 deg) & a2 (>=92 deg -> 17 deg) hold
+    const lowAim = aimAt(Math.PI / 2, Math.atan2(50, 1000));
+    settle(weapons, body, lowAim, 4);
+    const lowOut = weapons.fireLaserVolley(body, lowAim.angle, 1, lowAim.pitch);
+    expect(lowOut.turretIds.sort()).toEqual(['laser_a1', 'laser_f2', 'laser_f3']);
+    expect(lowOut.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(64.8, 6);
+
+    // Mid-low broadside (10 deg): f1, f2, f3, and a1 (under bridge wings) converge and fire (86.4 dmg), while a2 (elevMin 17 deg) holds
+    weapons.cooldown = 0;
+    const midLowAim = aimAt(Math.PI / 2, 10 * DEG);
+    settle(weapons, body, midLowAim, 4);
+    expect(weapons.turrets.find((t) => t.id === 'laser_a2').inArc).toBe(false);
+    const midLowOut = weapons.fireLaserVolley(body, midLowAim.angle, 1, midLowAim.pitch);
+    expect(midLowOut.projectiles).toHaveLength(4);
+    expect(midLowOut.turretIds.sort()).toEqual(['laser_a1', 'laser_f1', 'laser_f2', 'laser_f3']);
+    expect(midLowOut.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(86.4, 6);
+
+    // Elevated broadside (20 deg): f1, f2, f3, and a2 fire (86.4 dmg), while a1 is blocked by bridge wings [14..85 deg]
+    weapons.cooldown = 0;
+    const highAim = aimAt(Math.PI / 2, 20 * DEG);
+    settle(weapons, body, highAim, 4);
+    expect(weapons.turrets.find((t) => t.id === 'laser_a1').inArc).toBe(false);
+    const highOut = weapons.fireLaserVolley(body, highAim.angle, 1, highAim.pitch);
+    expect(highOut.turretIds.sort()).toEqual(['laser_a2', 'laser_f1', 'laser_f2', 'laser_f3']);
+    expect(highOut.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(86.4, 6);
   });
 
-  it('dead ahead slightly above: 3 bolts (f1, f2, f3), damage 64.8', () => {
+  it('dead ahead: low bow shots (2.86 deg) are blocked by bow deck; elevated (12 deg) fires 3 bolts (f1, f2, f3), damage 64.8', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(0, 0.05);
+    const lowAim = aimAt(0, 0.05);
+    settle(weapons, body, lowAim, 4);
+    expect(weapons.fireLaserVolley(body, lowAim.angle, 1, lowAim.pitch).projectiles).toHaveLength(0);
+
+    const aim = aimAt(0, 12 * DEG);
     settle(weapons, body, aim, 4);
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
     expect(out.turretIds.sort()).toEqual(['laser_f1', 'laser_f2', 'laser_f3']);
     expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(64.8, 6);
   });
 
-  it('dead astern slightly above: 2 bolts (a1, a2), damage 43.2', () => {
+  it('dead astern: low stern shots (2.86 deg) are blocked over stern catapult; elevated (22 deg) fires 2 bolts (a1, a2), damage 43.2', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(Math.PI, 0.05);
+    const lowAim = aimAt(Math.PI, 0.05);
+    settle(weapons, body, lowAim, 4);
+    expect(weapons.fireLaserVolley(body, lowAim.angle, 1, lowAim.pitch).projectiles).toHaveLength(0);
+
+    const aim = aimAt(Math.PI, 22 * DEG);
     settle(weapons, body, aim, 4);
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
     expect(out.turretIds.sort()).toEqual(['laser_a1', 'laser_a2']);
     expect(out.projectiles.reduce((s, p) => s + p.damage, 0)).toBeCloseTo(43.2, 6);
   });
 
-  it('target 200 m below the deck plane: 0 bolts, turrets clamp to elevation 0', () => {
+  it('target 200 m below the deck plane: 0 bolts, turrets clamp to effective elevMin (>= 2 deg)', () => {
     const { body, weapons } = makeShip();
     const aim = aimAt(Math.PI / 2, Math.atan2(-200, 1000));
     settle(weapons, body, aim, 4);
     for (const t of weapons.turrets) {
-      expect(t.elev).toBe(0);
+      const rel = wrapAngle(t.yaw - (t.mount.restYaw ?? 0));
+      const bounds = getEffectiveElevBounds(t.mount, rel);
+      expect(t.elev).toBeGreaterThanOrEqual(2 * DEG - 1e-12);
+      expect(t.elev).toBeCloseTo(bounds.elevMin, 9);
       expect(t.inArc).toBe(false);
     }
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
@@ -84,12 +118,12 @@ describe('Dreadnought laser turrets', () => {
 
   it('a turret still slewing toward the target holds fire', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(Math.PI / 2, Math.atan2(50, 1000));
+    const aim = aimAt(Math.PI / 2, 20 * DEG);
     settle(weapons, body, aim, 0.2);
     const early = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
     expect(early.projectiles).toHaveLength(0);
     settle(weapons, body, aim, 4);
-    expect(weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch).projectiles).toHaveLength(5);
+    expect(weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch).projectiles).toHaveLength(4);
   });
 
   it('yaw slew never passes through the rear dead zone', () => {
@@ -125,7 +159,7 @@ describe('Dreadnought laser turrets', () => {
 
   it('firing astern isolates thermal buildup to aft turrets and throttled 1 Hz bursts never overheat over 30 s', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(Math.PI, 0.05);
+    const aim = aimAt(Math.PI, 22 * DEG);
     settle(weapons, body, aim, 4);
     weapons.heat = 0;
     for (const tr of weapons.turrets) { tr.heat = 0; if (tr.thermal) tr.thermal.heat = 0; }
@@ -147,7 +181,7 @@ describe('Dreadnought laser turrets', () => {
 
   it('overheated volleys do half damage (10.8) with a 1.3 s cooldown', () => {
     const { body, weapons } = makeShip();
-    const aim = aimAt(0, 0.05);
+    const aim = aimAt(0, 12 * DEG);
     settle(weapons, body, aim, 4);
     weapons.overheated = true;
     weapons.overheatTimer = 3;
@@ -166,7 +200,9 @@ describe('Dreadnought laser turrets', () => {
     const aim = aimAt(Math.atan2(wd.y, wd.x), Math.atan2(wd.z, Math.hypot(wd.x, wd.y)));
     settle(weapons, body, aim, 6);
     const out = weapons.fireLaserVolley(body, aim.angle, 1, aim.pitch);
-    expect(out.projectiles).toHaveLength(5);
+    // laser_a1 is blocked by the bridge wing [14..85 deg] at |relYaw| >= 82 deg, so 4 clear turrets fire
+    expect(out.turretIds.sort()).toEqual(['laser_a2', 'laser_f1', 'laser_f2', 'laser_f3']);
+    expect(out.projectiles).toHaveLength(4);
     for (const p of out.projectiles) {
       const t = weapons.turrets.find((x) => x.id === p.turretId);
       const m = t.mount;
@@ -209,25 +245,24 @@ describe('Dreadnought laser turrets', () => {
 });
 
 describe('fireLaserVolley on non-turret hulls', () => {
-  for (const hull of ['frigate']) {
-    it(`${hull} output deep-equals fireLaser`, () => {
-      const a = new WeaponSystem(hull);
-      const b = new WeaponSystem(hull);
-      const body = new RigidBody(hull, { x: 10, y: 20, z: 5, angle: 0.4 });
-      body.id = 'alpha';
-      const p1 = a.fireLaser(body, 0.3, 1.1, 0.1);
-      const out = b.fireLaserVolley(body, 0.3, 1.1, 0.1);
-      expect(out.turretIds).toEqual([]);
-      expect(out.projectiles).toHaveLength(1);
-      const strip = ({ id, ...rest }) => rest;
-      expect(strip(out.projectiles[0])).toEqual(strip(p1));
-      expect(b.heat).toBe(a.heat);
-      expect(b.cooldown).toBe(a.cooldown);
-      expect(b.overheated).toBe(a.overheated);
-      // Cooldown gating is identical
-      expect(b.fireLaserVolley(body, 0.3, 1.1, 0.1).projectiles).toEqual([]);
-      expect(a.fireLaser(body, 0.3, 1.1, 0.1)).toBeNull();
-      expect(b.turrets).toBeUndefined();
-    });
-  }
+  const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
+  it('generic turret-less hull output deep-equals fireLaser', () => {
+    const a = new WeaponSystem(GENERIC_HULL);
+    const b = new WeaponSystem(GENERIC_HULL);
+    const body = new RigidBody(GENERIC_HULL, { x: 10, y: 20, z: 5, angle: 0.4 });
+    body.id = 'alpha';
+    const p1 = a.fireLaser(body, 0.3, 1.1, 0.1);
+    const out = b.fireLaserVolley(body, 0.3, 1.1, 0.1);
+    expect(out.turretIds).toEqual([]);
+    expect(out.projectiles).toHaveLength(1);
+    const strip = ({ id, ...rest }) => rest;
+    expect(strip(out.projectiles[0])).toEqual(strip(p1));
+    expect(b.heat).toBe(a.heat);
+    expect(b.cooldown).toBe(a.cooldown);
+    expect(b.overheated).toBe(a.overheated);
+    // Cooldown gating is identical
+    expect(b.fireLaserVolley(body, 0.3, 1.1, 0.1).projectiles).toEqual([]);
+    expect(a.fireLaser(body, 0.3, 1.1, 0.1)).toBeNull();
+    expect(b.turrets).toBeUndefined();
+  });
 });

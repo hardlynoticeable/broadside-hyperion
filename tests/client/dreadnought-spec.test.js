@@ -5,6 +5,7 @@ import {
   DREADNOUGHT_TURRETS,
   DREADNOUGHT_TURRET_TRUNNION,
   DREADNOUGHT_MAIN_GUN,
+  DREADNOUGHT_TORPEDO_TUBES,
   DREADNOUGHT_SHIELD_CAPSULE,
   TURRET_YAW_SLEW,
   TURRET_ELEV_SLEW,
@@ -21,6 +22,7 @@ import {
   worldToBody,
   wrapAngle,
   turretDesired,
+  getEffectiveElevBounds,
   clampToArc,
   slewToward,
   turretBodyDir,
@@ -117,10 +119,14 @@ describe('dreadnought turret arcs', () => {
     expect(clampToArc(aft, 0, 10 * DEG).inArc).toBe(false);
   });
 
-  it('elevation -10 deg is out of arc and clamps to 0', () => {
+  it('elevation -10 deg is out of arc and clamps to effective elevMin', () => {
     const r = clampToArc(fore, 0, -10 * DEG);
     expect(r.inArc).toBe(false);
-    expect(r.elev).toBeCloseTo(0, 12);
+    expect(r.elev).toBeCloseTo(9 * DEG, 12);
+
+    const rSide = clampToArc(fore, 45 * DEG, -10 * DEG);
+    expect(rSide.inArc).toBe(false);
+    expect(rSide.elev).toBeCloseTo(2 * DEG, 12);
   });
 
   it('elevation 90 deg is in arc at any yaw but the yaw is clamped to the arc edge (aft turret, yaw 0)', () => {
@@ -131,8 +137,36 @@ describe('dreadnought turret arcs', () => {
     expect(Math.abs(r.yaw)).toBeCloseTo(Math.PI - aft.yawHalfArc, 9);
   });
 
-  it('elevation tolerance allows 1 deg below level', () => {
-    expect(clampToArc(fore, 0, -(TURRET_ELEV_EPS * 0.5)).inArc).toBe(true);
+  it('elevation tolerance allows 1 deg below effective elevMin', () => {
+    expect(clampToArc(fore, 45 * DEG, fore.elevMin - TURRET_ELEV_EPS * 0.5).inArc).toBe(true);
+    expect(clampToArc(fore, 0, 9 * DEG - TURRET_ELEV_EPS * 0.5).inArc).toBe(true);
+    expect(clampToArc(fore, 0, -(TURRET_ELEV_EPS * 0.5)).inArc).toBe(false);
+  });
+
+  it('clampToArc respects elevMax < 88 deg at zenith and supports elevZones + blockedElev', () => {
+    const lowCapMount = { restYaw: 0, yawHalfArc: 90 * DEG, elevMin: 2 * DEG, elevMax: 85 * DEG };
+    const zenithOverCap = clampToArc(lowCapMount, 120 * DEG, 89 * DEG);
+    expect(zenithOverCap.elev).toBeCloseTo(85 * DEG, 12);
+    expect(zenithOverCap.inArc).toBe(false);
+
+    const nearCap = clampToArc(lowCapMount, 120 * DEG, 84.5 * DEG);
+    expect(nearCap.elev).toBeCloseTo(84.5 * DEG, 12);
+    expect(nearCap.inArc).toBe(true);
+
+    const bounds = getEffectiveElevBounds(aft, -90 * DEG);
+    expect(bounds.elevMin).toBeCloseTo(2 * DEG, 12);
+    expect(bounds.blockedElev).toEqual([14 * DEG, 85 * DEG]);
+
+    const midBlocked = clampToArc(aft, Math.PI / 2, 30 * DEG);
+    expect(midBlocked.inArc).toBe(false);
+    expect(midBlocked.elev).toBeCloseTo(14 * DEG, 12);
+
+    const highBlocked = clampToArc(aft, Math.PI / 2, 70 * DEG);
+    expect(highBlocked.inArc).toBe(false);
+    expect(highBlocked.elev).toBeCloseTo(85 * DEG, 12);
+
+    const lowBroadside = clampToArc(aft, Math.PI / 2, 2.86 * DEG);
+    expect(lowBroadside.inArc).toBe(true);
   });
 
   it('turretDesired gives yaw and elevation of a body direction', () => {
@@ -220,6 +254,11 @@ describe('dreadnought constants', () => {
     expect(TURRET_LASER_OVERHEAT_COOLDOWN).toBe(1.3);
     expect(TURRET_LASER_LIFETIME).toBe(1.5);
     expect(DREADNOUGHT_LASER_MAX_RANGE).toBe(1800);
+    expect(DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(DREADNOUGHT_TORPEDO_TUBES.tubes).toEqual([
+      { id: 'torp_port', x: 167, y: -5, z: 6 },
+      { id: 'torp_stbd', x: 167, y: 5, z: 6 },
+    ]);
     expect(DREADNOUGHT_TURRETS.map(t => t.systemKey)).toEqual(DREADNOUGHT_LASER_SYSTEM_KEYS);
   });
 });

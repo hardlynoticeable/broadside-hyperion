@@ -18,6 +18,7 @@
  */
 
 import * as THREE from 'three';
+import { DREADNOUGHT_MAIN_GUN, DREADNOUGHT_SCALE, bodyToWorld } from './dreadnought-spec.js';
 
 export const WMG_MAX_BEAMS = 2;
 export const WMG_MAX_CHARGE = 4;
@@ -242,7 +243,7 @@ function makeHelixMaterial(dir, phase) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uLen: { value: 1 },
-      uRad: { value: 13 },
+      uRad: { value: 13 * DREADNOUGHT_SCALE },
       uTime: { value: 0 },
       uDir: { value: dir },
       uPhase: { value: phase },
@@ -415,8 +416,11 @@ export class WaveMotionFx {
     const p = ev.railgunPitch ?? 0;
     const dir = new THREE.Vector3(Math.cos(a) * Math.cos(p), -Math.sin(a) * Math.cos(p), Math.sin(p));
     const base = ev.pos || { x: 0, y: 0, z: 0 };
-    const pos = new THREE.Vector3(base.x || 0, -(base.y || 0), base.z || 0).addScaledVector(dir, 70);
-    pos.z += 5;
+    const off = bodyToWorld(
+      { x: DREADNOUGHT_MAIN_GUN.x, y: DREADNOUGHT_MAIN_GUN.y, z: DREADNOUGHT_MAIN_GUN.z },
+      { angle: a, pitch: p }
+    );
+    const pos = new THREE.Vector3((base.x || 0) + off.x, -((base.y || 0) + off.y), (base.z || 0) + off.z);
     const quat = new THREE.Quaternion().setFromUnitVectors(X_AXIS, dir);
     return { pos, quat, dir, visible: true };
   }
@@ -469,8 +473,8 @@ export class WaveMotionFx {
       part.push({
         phase: Math.random(),
         ang: Math.random() * Math.PI * 2,
-        rad: 14 + Math.random() * 26,
-        ahead: 25 + Math.random() * 15,
+        rad: (14 + Math.random() * 26) * DREADNOUGHT_SCALE,
+        ahead: (25 + Math.random() * 15) * DREADNOUGHT_SCALE,
         spin: 3 + Math.random() * 4,
       });
     }
@@ -559,12 +563,12 @@ export class WaveMotionFx {
     // Core glow: grows with progress, pulses faster near full, slow steady pulse when ready.
     const pulseHz = ready ? 2.5 : 3 + 9 * p;
     const pulse = ready ? 0.12 * Math.sin(c.t * pulseHz) : 0.18 * Math.sin(c.t * pulseHz * 1.3) * p;
-    const baseSize = ready ? 78 : 12 + 56 * p;
+    const baseSize = (ready ? 78 : 12 + 56 * p) * DREADNOUGHT_SCALE;
     const lim = this._povLimits(muzzle.pos, baseSize * (1 + pulse));
     const u = c.glare.material.uniforms;
     u.uI.value = level * (ready ? 2.3 + pulse : 0.45 + 1.4 * p + pulse) * lim.k;
     c.glare.scale.set(lim.size, lim.size, 1);
-    c.glare.position.set(1.5, 0, 0);
+    c.glare.position.set(1.5 * DREADNOUGHT_SCALE, 0, 0);
     c.glare.visible = level > 0.01;
     // Camera-facing in world space: cancel the group's rotation.
     const cam = this.host.getCamera?.();
@@ -606,17 +610,17 @@ export class WaveMotionFx {
     for (let i = 0; i < c.rings.length; i++) {
       const ring = c.rings[i];
       const ph = (c.t * (0.6 + 0.9 * p) + i / c.rings.length) % 1;
-      const r = 2 + 26 * (1 - ph);
+      const r = (2 + 26 * (1 - ph)) * DREADNOUGHT_SCALE;
       ring.visible = level > 0.01;
-      ring.position.set(2 + 22 * (1 - ph), 0, 0);
+      ring.position.set((2 + 22 * (1 - ph)) * DREADNOUGHT_SCALE, 0, 0);
       ring.scale.set(r, r, r);
       ring.material.opacity = level * (0.15 + 0.55 * p) * Math.sin(Math.PI * ph);
     }
 
-    // Flickering muzzle light (the pooled light sits 4 m ahead of the muzzle, along the nose)
+    // Flickering muzzle light (the pooled light sits 4*S m ahead of the muzzle, along the nose)
     if (c.light) {
       const flicker = 0.8 + 0.2 * Math.sin(c.t * 37) + 0.1 * Math.sin(c.t * 91 + 1.7);
-      c.light.position.copy(muzzle.pos).addScaledVector(muzzle.dir, 4);
+      c.light.position.copy(muzzle.pos).addScaledVector(muzzle.dir, 4 * DREADNOUGHT_SCALE);
       c.light.intensity = level * (3000 + 7000 * p) * flicker * (ready ? 1.0 + 0.1 * Math.sin(c.t * 2.5) : 1) * lim.k;
     }
   }
@@ -879,9 +883,9 @@ export class WaveMotionFx {
 
     const widen = 1 + 0.5 * u;
     const grow = clamp01(beam.age / 0.1);
-    const glowR = 17 * (0.3 + 0.7 * grow) * widen;
-    const haloR = 38 * (0.3 + 0.7 * grow) * widen;
-    const coreR = 4 * (0.4 + 0.6 * grow) * (1 - 0.4 * u);
+    const glowR = 17 * DREADNOUGHT_SCALE * (0.3 + 0.7 * grow) * widen;
+    const haloR = 38 * DREADNOUGHT_SCALE * (0.3 + 0.7 * grow) * widen;
+    const coreR = 4 * DREADNOUGHT_SCALE * (0.4 + 0.6 * grow) * (1 - 0.4 * u);
     beam.core.scale.set(beam.length, coreR, coreR);
     beam.core.material.opacity = Math.min(1, coreEnv);
     beam.glow.scale.set(beam.length, glowR, glowR);
@@ -890,7 +894,7 @@ export class WaveMotionFx {
     beam.halo.material.uniforms.uI.value = env * 0.45;
 
     // Bright flare at the beam head
-    const headLim = this._povLimits(beam.end, 320 * (0.5 + 0.5 * grow));
+    const headLim = this._povLimits(beam.end, 320 * DREADNOUGHT_SCALE * (0.5 + 0.5 * grow));
     beam.headFlare.visible = env > 0.01;
     beam.headFlare.position.copy(beam.end);
     beam.headFlare.scale.set(headLim.size, headLim.size, 1);
@@ -900,7 +904,7 @@ export class WaveMotionFx {
     for (const h of [beam.helixA, beam.helixB]) {
       const hu = h.material.uniforms;
       hu.uLen.value = beam.length;
-      hu.uRad.value = 13 * (0.5 + 0.5 * grow) * (1 + 0.4 * u);
+      hu.uRad.value = 13 * DREADNOUGHT_SCALE * (0.5 + 0.5 * grow) * (1 + 0.4 * u);
       hu.uTime.value = beam.age;
       hu.uFade.value = env;
     }
@@ -908,8 +912,8 @@ export class WaveMotionFx {
     // Shockwave rings
     const r1u = clamp01(beam.age / 0.7);
     const r2u = clamp01(beam.age / 1.4);
-    const r1 = Math.max(0.01, 300 * easeOut(r1u));
-    const r2 = Math.max(0.01, 450 * easeOut(r2u));
+    const r1 = Math.max(0.01, 300 * DREADNOUGHT_SCALE * easeOut(r1u));
+    const r2 = Math.max(0.01, 450 * DREADNOUGHT_SCALE * easeOut(r2u));
     beam.ring1.scale.set(r1, r1, r1);
     beam.ring2.scale.set(r2, r2, r2);
     beam.ring1.material.opacity = 0.8 * Math.pow(1 - r1u, 1.5);
@@ -923,14 +927,14 @@ export class WaveMotionFx {
     // Flash: glare + short strong light
     const fu = clamp01(beam.age / WMG_FLASH_LIFE);
     const fenv = clamp01(beam.age / 0.03) * Math.pow(1 - fu, 2);
-    const lim = this._povLimits(beam.spawnPos, 400 * (0.7 + 0.5 * fu));
+    const lim = this._povLimits(beam.spawnPos, 400 * DREADNOUGHT_SCALE * (0.7 + 0.5 * fu));
     beam.flashGlare.visible = fu < 1;
     beam.flashGlare.material.uniforms.uI.value = 3.4 * fenv * lim.k;
 
     // Blinding white sphere at the muzzle
     const su = clamp01(beam.age / WMG_FLASH_SPHERE_LIFE);
-    const slim = this._povLimits(beam.spawnPos, 70);
-    const sr = Math.max(0.5, Math.min(slim.size * 0.5, 25 + 45 * easeOut(su)));
+    const slim = this._povLimits(beam.spawnPos, 70 * DREADNOUGHT_SCALE);
+    const sr = Math.max(0.5, Math.min(slim.size * 0.5, (25 + 45 * easeOut(su)) * DREADNOUGHT_SCALE));
     beam.flashSphere.visible = su < 1;
     beam.flashSphere.scale.set(sr, sr, sr);
     beam.flashSphere.material.opacity = 0.95 * clamp01(beam.age / 0.02) * Math.pow(1 - su, 1.5) * slim.k;

@@ -361,9 +361,9 @@ afterEach(() => {
 
 describe('Star Trek LCARS Drydock Console', () => {
   it('parses parenthesized option labels and strips label colons', () => {
-    expect(parseOptionLabel('FRIGATE (BALANCED / 1000 HP)')).toEqual({
-      main: 'FRIGATE',
-      meta: 'BALANCED / 1000 HP',
+    expect(parseOptionLabel('NEBULON-B (FRIGATE / 1200 HP)')).toEqual({
+      main: 'NEBULON-B',
+      meta: 'FRIGATE / 1200 HP',
     });
     expect(parseOptionLabel('AUTO')).toEqual({ main: 'AUTO', meta: '' });
     expect(parseOptionLabel('  REACTION WHEEL (INTERNAL TORQUE)  ')).toEqual({
@@ -411,8 +411,8 @@ describe('Star Trek LCARS Drydock Console', () => {
     expect(alphaHull.getAttribute('tabindex')).toBe('-1');
 
     const drawer = ctrl.drawers.get('alpha-hull-select');
-    expect(drawer.mainEl.textContent).toBe('FRIGATE');
-    expect(drawer.metaEl.textContent).toBe('BALANCED / 1000 HP');
+    expect(drawer.mainEl.textContent).toBe('NEBULON-B');
+    expect(drawer.metaEl.textContent).toBe('FRIGATE / 1200 HP');
     expect(drawer.optionButtons.map((b) => b.style.getPropertyValue('--lcars-opt-idx'))).toEqual(['0', '1', '2']);
     expect(drawer.optionButtons[1].classList.contains('is-selected')).toBe(true);
     expect(drawer.optionButtons[1].getAttribute('aria-selected')).toBe('true');
@@ -432,8 +432,8 @@ describe('Star Trek LCARS Drydock Console', () => {
     expect(lobby.querySelector('#lobby-title').textContent).toBe('BROADSIDE HYPERION');
     expect(lobby.querySelector('#lcars-ship-badge').textContent).toBe('UNS HYPERION (FRIGATE)');
 
-    const stationPills = lobby.querySelectorAll('.lcars-station-pill');
-    expect(stationPills.map((p) => p.dataset.lcarsStation)).toEqual(['helm', 'weapons', 'engineer']);
+    expect(lobby.querySelector('.lcars-station-nav')).toBeNull();
+    expect(lobby.querySelectorAll('.lcars-station-pill')).toHaveLength(0);
 
     const spectateLink = lobby.querySelector('#lcars-link-spectate');
     expect(spectateLink).toBeTruthy();
@@ -513,8 +513,8 @@ describe('Star Trek LCARS Drydock Console', () => {
 
     expect(alphaHullSelect.value).toBe('dreadnought');
     expect(changeCount).toBe(1);
-    expect(drawer.mainEl.textContent).toBe('DREADNOUGHT');
-    expect(drawer.metaEl.textContent).toBe('HEAVY / 2400 HP');
+    expect(drawer.mainEl.textContent).toBe('YAMATO');
+    expect(drawer.metaEl.textContent).toBe('DREADNOUGHT / 2400 HP');
     expect(drawer.optionButtons[2].classList.contains('is-selected')).toBe(true);
     expect(drawer.optionButtons[2].getAttribute('aria-selected')).toBe('true');
     expect(drawer.optionButtons[1].classList.contains('is-selected')).toBe(false);
@@ -701,8 +701,8 @@ describe('Star Trek LCARS Drydock Console', () => {
         },
       },
     });
-    expect(client.drydockLcars.drawers.get('alpha-hull-select').mainEl.textContent).toBe('CORVETTE');
-    expect(client.drydockLcars.drawers.get('omega-hull-select').mainEl.textContent).toBe('DREADNOUGHT');
+    expect(client.drydockLcars.drawers.get('alpha-hull-select').mainEl.textContent).toBe('ROCINANTE');
+    expect(client.drydockLcars.drawers.get('omega-hull-select').mainEl.textContent).toBe('YAMATO');
     expect(doc.getElementById('lcars-ship-badge').textContent).toBe('UNS HYPERION (CORVETTE)');
 
     // 3b. updateTopHUD syncs #lcars-ship-badge alongside team switch
@@ -712,17 +712,18 @@ describe('Star Trek LCARS Drydock Console', () => {
     expect(shipBadge.textContent).toBe('KRS VANGUARD (DREADNOUGHT)');
     expect(shipBadge.classList.contains('lcars-ship-omega')).toBe(true);
 
-    // 3c. Integrated LCARS station pills request station, show .btn-pending, clear on station_assigned, and toggle body.drydock-open
+    // 3c. Station slot buttons request station, show .btn-pending, clear on station_assigned, and toggle body.drydock-open
     client.team = 'alpha';
     client.playerId = 'p1';
-    const weaponsPill = doc.querySelectorAll('.lcars-station-pill').find((p) => p.dataset.lcarsStation === 'weapons');
-    weaponsPill.click();
+    const weaponsSlot = doc.querySelectorAll('.btn-station-slot').find(
+      (b) => b.dataset.team === 'alpha' && b.dataset.station === 'weapons'
+    );
+    weaponsSlot.click();
     expect(sent.at(-1)).toMatchObject({ type: 'join_station', team: 'alpha', station: 'weapons', name: 'Commander' });
-    expect(weaponsPill.classList.contains('btn-pending')).toBe(true);
+    expect(weaponsSlot.classList.contains('btn-pending')).toBe(true);
 
     client.handleMessage({ type: 'station_assigned', team: 'alpha', station: 'weapons' });
-    expect(weaponsPill.classList.contains('btn-pending')).toBe(false);
-    expect(weaponsPill.classList.contains('active')).toBe(true);
+    expect(weaponsSlot.classList.contains('btn-pending')).toBe(false);
     expect(doc.body.classList.contains('drydock-open')).toBe(false);
 
     client.openLobby();

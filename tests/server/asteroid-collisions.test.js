@@ -93,7 +93,10 @@ describe('asteroid collisions (server integration)', () => {
     const ast = freshAsteroid(room, { x: 0, y: 0, z: 0 });
     isolate(room, { asteroids: [ast] });
     const ship = room.ships.alpha;
-    const rShip = (ship.body.length || 60) * 0.4;
+    const rShip = ship.body.hull?.hitShape === 'capsule'
+      ? ship.body.hull.shieldCapsule.radius
+      : (ship.body.length || 60) * 0.4;
+    ship.body.angle = Math.PI / 2;
     ship.body.pos.x = -(ast.radius + rShip - 4);
     ship.body.pos.y = 0;
     ship.body.pos.z = 0;
@@ -111,10 +114,16 @@ describe('asteroid collisions (server integration)', () => {
     const ast = freshAsteroid(room, { x: 0, y: 0, z: 0 });
     isolate(room, { asteroids: [ast] });
     const ship = room.ships.alpha;
-    const rShip = (ship.body.length || 60) * 0.4;
-    // Offset sideways so the contact normal is oblique to the ship's velocity.
+    const rShip = ship.body.hull?.hitShape === 'capsule'
+      ? ship.body.hull.shieldCapsule.radius
+      : (ship.body.length || 60) * 0.4;
+    const halfAxis = ship.body.hull?.hitShape === 'capsule'
+      ? Math.max(0, ship.body.hull.shieldCapsule.tipHalfLength - rShip)
+      : 0;
+    ship.body.angle = 0;
+    // Offset sideways so the contact normal at the bow hemisphere is oblique to the ship's velocity.
     const off = (ast.radius + rShip) * 0.8;
-    ship.body.pos.x = -Math.sqrt((ast.radius + rShip - 3) ** 2 - off * off);
+    ship.body.pos.x = -Math.sqrt((ast.radius + rShip - 3) ** 2 - off * off) - halfAxis;
     ship.body.pos.y = off;
     ship.body.pos.z = 0;
     ship.body.vel.x = 40; ship.body.vel.y = 0; ship.body.vel.z = 0;

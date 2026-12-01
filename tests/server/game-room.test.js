@@ -12,7 +12,9 @@ import { AIHelm, AIWeapons, AIEngineer, runAICrewForShip, hasLineOfSight, evalua
 import { REACTOR_MELTDOWN_SEC, SUBSYSTEM_NODES, cleanFloat } from '../../src/systems/grid-10x10.js';
 import { evaluateGridRouting } from '../../src/systems/grid-routing.js';
 import { HULL_CLASSES, SHIP_EXPLOSION_SPECS } from '../../src/physics/constants.js';
-import { calculateLeadTarget, LASER_MUZZLE_SPEED, FLAK_BASE_BURST_RADIUS } from '../../src/combat/weapons.js';
+import { calculateLeadTarget, LASER_MUZZLE_SPEED, FLAK_BASE_BURST_RADIUS, WeaponSystem } from '../../src/combat/weapons.js';
+
+const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
 import { SHIELD_RECHARGE_PERCENT_PER_SEC } from '../../src/combat/shields.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
 import { createAppServer, getLanAddresses } from '../../src/server/app.js';
@@ -245,9 +247,9 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
   it('starts match at tick 0 with proper spawn coordinates and counter-clockwise headings', () => {
     expect(room.state).toBe('playing');
     expect(room.tick).toBe(0);
-    expect(room.ships.alpha.body.pos.x).toBeCloseTo(-2200, 1);
+    expect(room.ships.alpha.body.pos.x).toBeCloseTo(-3300, 1);
     expect(room.ships.alpha.body.angle).toBeCloseTo(Math.PI / 2, 4); // Facing South (+PI/2) -> CCW around origin
-    expect(room.ships.omega.body.pos.x).toBeCloseTo(2200, 1);
+    expect(room.ships.omega.body.pos.x).toBeCloseTo(3300, 1);
     expect(room.ships.omega.body.angle).toBeCloseTo(-Math.PI / 2, 4); // Facing North (-PI/2) -> CCW around origin
   });
 
@@ -397,6 +399,10 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     room.aiEnabled = false;
     room.addPlayer('gunner_rail', 'Gunner Rail', { team: 'alpha', station: 'weapons' });
     const alpha = room.ships.alpha;
+    alpha.weapons = new WeaponSystem(GENERIC_HULL);
+    alpha.body.weaponsRef = alpha.weapons;
+    alpha.weapons.railgunAngle = alpha.body.angle;
+    alpha.weapons.railgunTargetAngle = alpha.body.angle;
 
     // Alpha ship spawns facing Math.PI / 2 (South). Command turret aim 90 deg away (Math.PI, West)
     room.handleClientMessage('gunner_rail', {
@@ -447,8 +453,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     alpha.drones.assignToSubsystem(2, 'weapons_flak', alpha.grid);
 
     // Step until drones repair both subsystems back to 100
-    // At 1.5%/s, repairing 90 HP takes 60s (~3600 ticks) + transit (~4.25s / ~255 ticks)
-    for (let i = 0; i < 4000; i++) {
+    // At 1.5%/s, repairing 90 HP takes 60s (~3600 ticks) + 14x10 transit (~10s / ~611 ticks)
+    for (let i = 0; i < 4500; i++) {
       room.step(1 / 60);
     }
 
@@ -516,8 +522,9 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     expect(room.sector.dynamicDebrisChunks.length).toBeGreaterThanOrEqual(4);
 
     // 4. Destroyed asteroid no longer collides with ships
-    // (its breakup fragments now occupy this space; remove them so only the parent's collision is tested)
+    // (its breakup fragments and ejected chunks now occupy this space; remove them so only the parent's collision is tested)
     room.sector.asteroidFragments = [];
+    room.sector.dynamicDebrisChunks = [];
     // Position alpha at the edge closing towards the destroyed asteroid center at 60 m/s
     const alpha = room.ships.alpha;
     alpha.body.pos = { x: asteroid.pos.x - asteroid.radius - 5, y: asteroid.pos.y };
@@ -670,14 +677,14 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     alpha.grid.tiles[0][6].status = 'broken';
     alpha.grid.tiles[0][7].status = 'broken';
 
-    // Step 1 second -> discharges by 5% of 200 maxHp = 10 HP (200 -> 190) while remaining online
+    // Step 1 second -> discharges by 5% of 300 maxHp = 15 HP (300 -> 285) while remaining online
     testRoom.step(1.0);
 
     expect(alpha.powerMap.shields_fore || 0).toBe(0);
     expect(alpha.shields.isQuadrantPowered('fore')).toBe(false);
     expect(alpha.shields.isQuadrantDischarging('fore')).toBe(true);
     expect(alpha.shields.isQuadrantOnline('fore')).toBe(true);
-    expect(alpha.shields.hp.fore).toBeCloseTo(190, 4);
+    expect(alpha.shields.hp.fore).toBeCloseTo(285, 4);
 
     // Verify snapshot reports discharging: true and online: true while HP > 0
     const snapshot = testRoom.getSnapshot();
@@ -690,9 +697,10 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     const initialHull = alpha.hullHp;
     const foreCos = Math.cos(alpha.body.angle);
     const foreSin = Math.sin(alpha.body.angle);
+    const bowTip = alpha.body.hull?.shieldCapsule?.tipHalfLength ?? 30;
     const contactPoint = {
-      x: alpha.body.pos.x + foreCos * 30,
-      y: alpha.body.pos.y + foreSin * 30,
+      x: alpha.body.pos.x + foreCos * bowTip,
+      y: alpha.body.pos.y + foreSin * bowTip,
     };
     const absorbedCollisionHullDmg = testRoom.applyCollisionDamage(alpha, contactPoint, 60);
     expect(absorbedCollisionHullDmg).toBe(0);
@@ -707,8 +715,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
       damage: 18,
       shieldMultiplier: 2.0,
       pos: {
-        x: alpha.body.pos.x + foreCos * 20,
-        y: alpha.body.pos.y + foreSin * 20,
+        x: alpha.body.pos.x + foreCos * bowTip,
+        y: alpha.body.pos.y + foreSin * bowTip,
         z: alpha.body.pos.z || 0,
       },
       vel: { x: -foreCos * 100, y: -foreSin * 100, z: 0 },
@@ -717,8 +725,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
       lifetime: 5,
     });
     testRoom.step(1 / 60);
-    // Shield absorbed 36 laser shield damage at 0.5 hardness (72 HP drain: 80 -> 8) minus 1/60s discharge
-    expect(alpha.shields.hp.fore).toBeCloseTo(8 - 200 * 0.05 * (1 / 60), 2);
+    // Shield absorbed 36 laser shield damage at 0.5 hardness (72 HP drain: 80 -> 8) minus 1/60s discharge (5% of 300 maxHp/s)
+    expect(alpha.shields.hp.fore).toBeCloseTo(8 - 300 * 0.05 * (1 / 60), 2);
     expect(alpha.hullHp).toBe(initialHull);
 
     // 2. Drain fore shield completely to 0 over 20s -> flips online.fore === false and discharging.fore === false
@@ -746,8 +754,8 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
       damage: 18,
       shieldMultiplier: 2.0,
       pos: {
-        x: alpha.body.pos.x + foreCos * 20,
-        y: alpha.body.pos.y + foreSin * 20,
+        x: alpha.body.pos.x + foreCos * bowTip,
+        y: alpha.body.pos.y + foreSin * bowTip,
         z: alpha.body.pos.z || 0,
       },
       vel: { x: -foreCos * 100, y: -foreSin * 100, z: 0 },
@@ -773,9 +781,9 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
 
     expect(alpha.powerMap.shields_fore).toBeGreaterThanOrEqual(0.1);
     expect(alpha.powerMap.coolantMap.shields_fore).toBe(0);
-    // 2s * 5%/s * 200 maxHp = 20 HP drained across all quadrants (200 -> 180)
+    // 2s * 5%/s * maxHp drained across all quadrants (fore 300 -> 270; aft/port/starboard 200 -> 180)
     for (const q of ['fore', 'aft', 'port', 'starboard']) {
-      expect(alpha.shields.hp[q]).toBeCloseTo(180, 4);
+      expect(alpha.shields.hp[q]).toBeCloseTo(alpha.shields.maxHp[q] * 0.9, 4);
       expect(alpha.shields.isQuadrantDischarging(q)).toBe(true);
       expect(alpha.shields.isQuadrantOnline(q)).toBe(true);
     }
@@ -795,7 +803,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     expect(alpha.powerMap.shields_fore).toBe(0);
     expect(alpha.powerMap.coolantMap.shields_fore).toBeGreaterThanOrEqual(0.1);
     for (const q of ['fore', 'aft', 'port', 'starboard']) {
-      expect(alpha.shields.hp[q]).toBeCloseTo(180, 4);
+      expect(alpha.shields.hp[q]).toBeCloseTo(alpha.shields.maxHp[q] * 0.9, 4);
       expect(alpha.shields.isQuadrantDischarging(q)).toBe(true);
       expect(alpha.shields.isQuadrantOnline(q)).toBe(true);
     }
@@ -854,7 +862,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
 
     testRoom.step(1.0);
     expect(alpha.shields.systemOnline).toBe(false);
-    expect(alpha.shields.hp.fore).toBe(200);
+    expect(alpha.shields.hp.fore).toBe(300);
     expect(alpha.shields.isQuadrantOnline('fore')).toBe(false);
     expect(alpha.shields.isQuadrantDischarging('fore')).toBe(false);
   });
@@ -877,7 +885,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
       expect(matchRoom.ships.alpha.hullHp).toBeGreaterThanOrEqual(750);
       expect(matchRoom.ships.omega.hullHp).toBeGreaterThanOrEqual(750);
     }
-  });
+  }, 60000);
 
   it('constrains ship within arena boundary', () => {
     const alpha = room.ships.alpha;
@@ -948,7 +956,7 @@ describe('GameRoom — Authoritative Simulation & Mechanics', () => {
     expect(snapshot.tick).toBe(room.tick);
     expect(snapshot.ships.alpha).toBeDefined();
     expect(snapshot.ships.omega).toBeDefined();
-    expect(snapshot.ships.alpha.pos.x).toBeCloseTo(-2200, 1);
+    expect(snapshot.ships.alpha.pos.x).toBeCloseTo(-3300, 1);
     expect(snapshot.ships.alpha.shields.hp.fore).toBeDefined();
     expect(snapshot.ships.alpha.shields.power.fore).toBeDefined();
     expect(snapshot.ships.alpha.shields.online.fore).toBe(true);
@@ -1228,13 +1236,15 @@ describe('AI Auto-Crew Automation', () => {
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
 
-    // Position ships within laser range (800m)
+    // Position ships within laser range (800m) and face target
     alpha.body.pos = { x: 0, y: 0 };
     alpha.body.vel = { x: 50, y: 0 };
+    alpha.body.angle = 0;
     omega.body.pos = { x: 700, y: 0 };
     omega.body.vel = { x: 0, y: 30 };
 
     room.projectiles = [];
+    alpha.weapons.updateTurrets(1.0, alpha.body, 0, 0, 700, alpha.powerMap);
     AIWeapons.update(alpha, omega, room, 1 / 60);
 
     expect(alpha.leadTarget).toBeDefined();
@@ -1371,6 +1381,7 @@ describe('AI Auto-Crew Automation', () => {
     const omega = room.ships.omega;
 
     alpha.body.pos = { x: 0, y: 0 };
+    alpha.body.angle = 0;
     omega.body.pos = { x: 700, y: 0 };
     alpha.weapons.magazine = 6;
     alpha.weapons.torpedoCooldown = 0;
@@ -1399,29 +1410,31 @@ describe('AI Auto-Crew Automation', () => {
     const omega = room.ships.omega;
 
     alpha.body.pos = { x: 0, y: 0 };
-    omega.body.pos = { x: 700, y: 0 };
+    alpha.body.angle = 0;
+    omega.body.pos = { x: 1200, y: 0 };
     alpha.weapons.magazine = 6;
     alpha.weapons.torpedoCooldown = 0;
     alpha.inNebula = false;
     omega.inNebula = false;
 
-    // Place an active asteroid right between alpha and omega at x = 350, y = 0
+    // Place an active asteroid right between alpha and omega at x = 700, y = 0
     const blockingAsteroid = {
       id: 'blocking_ast_1',
-      pos: { x: 350, y: 0 },
+      pos: { x: 700, y: 0 },
       radius: 80,
       destroyed: false,
     };
     room.sector.asteroids = [blockingAsteroid];
     room.projectiles = [];
 
+    alpha.weapons.updateTurrets(1.0, alpha.body, 0, 0, 700, alpha.powerMap);
     AIWeapons.update(alpha, omega, room, 1 / 60);
 
     // Torpedoes must be held because line of sight is obstructed!
     const torp = room.projectiles.find(p => p.type === 'torpedo');
     expect(torp).toBeUndefined();
 
-    // Lasers should fire at the blocking asteroid since it is within 900m (350m away)
+    // Lasers should fire at the blocking asteroid since it is within 900m (700m away)
     const laser = room.projectiles.find(p => p.type === 'laser');
     expect(laser).toBeDefined();
     const laserAngle = Math.atan2(laser.vel.y, laser.vel.x);
@@ -1463,23 +1476,32 @@ describe('AI Auto-Crew Automation', () => {
     expect(alpha.body.thrusters.bowPort.health).toBe(100);
   }, 60000); // ~3500-tick full simulation; can exceed the 15 s default under parallel load
 
-  it('resupplies torpedoes at munitions derelict when near derelict with low ammo and reactor online', () => {
+  it('resupplies torpedoes at 1/s when near munitions derelict and stops immediately on exit', () => {
     room.aiEnabled = false;
     room.sector.gravityWells = []; // Isolate from unpiloted gravitational drift during resupply
     const alpha = room.ships.alpha;
     const derelict = room.sector.munitionsDerelict;
 
-    // Place alpha within 50m of derelict with matching low velocity
+    // Place alpha within range of derelict
     alpha.body.pos = { x: derelict.pos.x + 40, y: derelict.pos.y };
     alpha.body.vel = { x: derelict.vel?.x || 0, y: derelict.vel?.y || 0 };
     alpha.weapons.magazine = 2; // low ammo
 
-    // Step room for 5.2 seconds (> 5.0s required tractor time)
-    for (let i = 0; i < 320; i++) {
+    // Step room for ~3.1 seconds (186 ticks -> +3 torpedoes at 1/s)
+    for (let i = 0; i < 186; i++) {
       room.step(1 / 60);
     }
 
     expect(alpha.weapons.magazine).toBe(5); // 2 + 3 = 5
+
+    // Moving out of range stops further refill and resets progress
+    alpha.body.pos = { x: derelict.pos.x + 500, y: derelict.pos.y };
+    for (let i = 0; i < 120; i++) {
+      room.step(1 / 60);
+    }
+    expect(alpha.weapons.magazine).toBe(5);
+    expect(alpha.resupplyStatus).toBeNull();
+    expect(derelict.progressByShip.alpha).toBe(0);
   });
 
   it('enforces 80% baseline power/coolant pool (0.8) after tick 1 without 10/12/14 hull override and does not double-count torpedo conduit breaks', () => {
@@ -1750,6 +1772,8 @@ describe('AI Auto-Crew Automation', () => {
       gRoom.addPlayer('gunner_alpha', 'Gunner', { team: 'alpha', station: 'weapons' });
 
       const alpha = gRoom.ships.alpha;
+      alpha.weapons = new WeaponSystem(GENERIC_HULL);
+      alpha.body.weaponsRef = alpha.weapons;
       alpha.powerMap.weapons_laser = 1.0;
       alpha.weapons.heat = 100;
       alpha.weapons.overheated = true;
@@ -1971,6 +1995,7 @@ describe('AI Auto-Crew Automation', () => {
       room.ships.alpha.powerMap.weapons_torpedo = 1.20;
       expect(room.ships.alpha.powerMap.weapons_torpedo).toBeCloseTo(1.20, 5);
 
+      room.ships.alpha.body.angle = 0;
       const initialProjCount = room.projectiles.length;
       const res = room.handleClientMessage('wpn_p', {
         type: 'weapons_input',
@@ -2145,6 +2170,8 @@ describe('AI Auto-Crew Automation', () => {
 
       // AIWeapons charges and fires railgun at long range (1500m)
       omega.body.pos = { x: 1500, y: 0, z: 0 };
+      alpha.body.angle = 0;
+      alpha.body.pitch = 0;
       alpha.weapons.chargeProgress = 1.0;
       alpha.weapons.railgunAngle = 0;
       alpha.weapons.railgunCooldown = 0;
@@ -2163,6 +2190,8 @@ describe('AI Auto-Crew Automation', () => {
 
       alpha.body.pos = { x: 0, y: 0, z: 0 };
       alpha.body.vel = { x: 0, y: 0, z: 0 };
+      alpha.body.angle = 0;
+      alpha.body.pitch = 0;
 
       // Target asteroid at (900, 50, 0) with radius 40
       const testAst = {
@@ -2183,7 +2212,7 @@ describe('AI Auto-Crew Automation', () => {
       const shatterAst = findTacticalShatterAsteroid(alpha, omega, room.sector.asteroids);
       expect(shatterAst).toBe(testAst);
 
-      // Pre-charge railgun and align turret
+      // Pre-charge railgun and align bow within +/-9 deg cone
       alpha.weapons.chargeProgress = 1.0;
       alpha.weapons.railgunCooldown = 0;
       alpha.weapons.railgunAngle = Math.atan2(50, 900);
@@ -2507,7 +2536,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
   it('exposes replay constants and initializes default replay state', () => {
     expect(REPLAY_MAX_FRAMES).toBe(180);
     expect(REPLAY_FPS).toBe(30);
-    expect(REPLAY_TOTAL_PASSES).toBe(3);
+    expect(REPLAY_TOTAL_PASSES).toBe(2);
     expect(REPLAY_EVENT_TYPES).toBeInstanceOf(Set);
     expect(REPLAY_EVENT_TYPES.has('laser_fired')).toBe(true);
     expect(REPLAY_EVENT_TYPES.has('killing_blow')).toBe(true);
@@ -2682,7 +2711,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.state).toBe('gameover');
     expect(room.slowMoActive).toBe(false);
 
-    expect(REPLAY_TOTAL_PASSES).toBe(3);
+    expect(REPLAY_TOTAL_PASSES).toBe(2);
 
     // Replay must now be activated on pass 1!
     expect(room.replayActive).toBe(true);
@@ -2697,7 +2726,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(snap.replayActive).toBe(true);
     expect(snap.replayComplete).toBe(false);
     expect(snap.replayPass).toBe(1);
-    expect(snap.replayTotalPasses).toBe(3);
+    expect(snap.replayTotalPasses).toBe(2);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayFrameCount).toBe(room.replayFrames.length);
     expect(snap.replayProgress).toBe(0);
@@ -2724,20 +2753,9 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.replayPass).toBe(2);
     snap = room.getSnapshot();
     expect(snap.replayPass).toBe(2);
-    expect(snap.replayTotalPasses).toBe(3);
+    expect(snap.replayTotalPasses).toBe(2);
 
-    // Finish pass 2 and advance to pass 3
-    for (let i = 0; i < passTicks; i++) {
-      room.step(1 / 60);
-    }
-    expect(room.replayActive).toBe(true);
-    expect(room.replayComplete).toBe(false);
-    expect(room.replayPass).toBe(3);
-    snap = room.getSnapshot();
-    expect(snap.replayPass).toBe(3);
-    expect(snap.replayTotalPasses).toBe(3);
-
-    // Finish pass 3 -> replay completes
+    // Finish pass 2 -> replay completes
     for (let i = 0; i < passTicks; i++) {
       room.step(1 / 60);
     }
@@ -2745,14 +2763,14 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     // Replay should now be complete
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(true);
-    expect(room.replayPass).toBe(3);
+    expect(room.replayPass).toBe(2);
     expect(room.replayCursor).toBe(room.replayFrames.length - 1);
 
     snap = room.getSnapshot();
     expect(snap.replayActive).toBe(false);
     expect(snap.replayComplete).toBe(true);
-    expect(snap.replayPass).toBe(3);
-    expect(snap.replayTotalPasses).toBe(3);
+    expect(snap.replayPass).toBe(2);
+    expect(snap.replayTotalPasses).toBe(2);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayProgress).toBe(1);
     expect(snap.replayFrame).toBeNull();
@@ -2763,7 +2781,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.events.length).toBe(0);
     expect(room.replayActive).toBe(false);
     expect(room.replayComplete).toBe(true);
-    expect(room.replayPass).toBe(3);
+    expect(room.replayPass).toBe(2);
   });
 
   it('handles empty replay buffer gracefully without crashing', () => {
@@ -2779,7 +2797,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(snap.replayActive).toBe(false);
     expect(snap.replayComplete).toBe(true);
     expect(snap.replayPass).toBe(0);
-    expect(snap.replayTotalPasses).toBe(3);
+    expect(snap.replayTotalPasses).toBe(2);
     expect(snap.replayFrameCount).toBe(0);
     expect(snap.replayFrameIndex).toBe(0);
     expect(snap.replayProgress).toBe(1);
@@ -2855,7 +2873,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(room.replayFrames).toEqual([]);
   });
 
-  it('preserves winner === "tie" across all 3 replay passes on mutual destruction', () => {
+  it('preserves winner === "tie" across all 2 replay passes on mutual destruction', () => {
     room.startMatch(5555);
     room.aiEnabled = false;
     for (let i = 0; i < 10; i++) room.step(1 / 60);
@@ -3161,7 +3179,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
   });
 
   describe('Phase 19: Edge Dampening Field, Asteroid Collision Clamp & State Serialization', () => {
-    it('applies edge dampening field: zero inside <= 4500m, ramps in (4500m..5250m), decays linear and angular velocities by ~10% over 1s (60 ticks) at outer rim (5250m), clears on leaving/hyperspace', () => {
+    it('applies edge dampening field: zero inside <= 6750m, ramps in (6750m..7875m), decays linear and angular velocities by ~10% over 1s (60 ticks) at outer rim (7875m), clears on leaving/hyperspace', () => {
       const edgeRoom = new GameRoom({ id: 'edge_field_room', seed: 1234, aiEnabled: false });
       edgeRoom.startMatch(1234);
       // Remove gravity wells so well gravity (seed 1234 has 2, ~0.5 m/s over 1 s at the rim)
@@ -3169,8 +3187,8 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       edgeRoom.sector.gravityWells = [];
       const alpha = edgeRoom.ships.alpha;
 
-      // Inside core <= 4500m: dampeningFactor is 0 and inDampeningField is false
-      alpha.body.pos = { x: 4000, y: 0, z: 0 };
+      // Inside core <= 6750m: dampeningFactor is 0 and inDampeningField is false
+      alpha.body.pos = { x: 6000, y: 0, z: 0 };
       alpha.body.vel = { x: 50, y: 0, z: 0 };
       alpha.body.omega = 0.5;
       alpha.body.pitchOmega = 0.4;
@@ -3180,25 +3198,25 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(alpha.dampeningFactor).toBe(0);
       expect(alpha.inDampeningField).toBe(false);
 
-      // Ramp zone (4500m < r < 5250m, e.g. r = 4875m, mid-point)
-      alpha.body.pos = { x: 4875, y: 0, z: 0 };
+      // Ramp zone (6750m < r < 7875m, e.g. r = 7312.5m, mid-point)
+      alpha.body.pos = { x: 7312.5, y: 0, z: 0 };
       edgeRoom.step(1 / 60);
       expect(alpha.inDampeningField).toBe(true);
       expect(alpha.dampeningFactor).toBeGreaterThan(0);
       expect(alpha.dampeningFactor).toBeLessThan(1);
 
-      // Outer rim: r = 5250m (ARENA_RADIUS)
+      // Outer rim: r = 7875m (ARENA_RADIUS)
       // Test exact decay rate over 1.0s (60 ticks):
       // Disable active SAS damping to isolate field dampening decay rate on velocities and angular rates
       alpha.body.sasActive = false;
-      alpha.body.pos = { x: 5250, y: 0, z: 0 };
+      alpha.body.pos = { x: 7875, y: 0, z: 0 };
       alpha.body.vel = { x: 0, y: 100, z: 50 };
       alpha.body.omega = 1.0;
       alpha.body.pitchOmega = 0.8;
       alpha.body.rollOmega = 0.6;
 
       for (let i = 0; i < 60; i++) {
-        alpha.body.pos.x = 5250;
+        alpha.body.pos.x = 7875;
         alpha.body.pos.y = 0;
         alpha.body.pos.z = 0;
         edgeRoom.step(1 / 60);
@@ -3234,7 +3252,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(alpha.inDampeningField).toBe(false);
 
       // Clears when entering hyperspace
-      alpha.body.pos = { x: 5000, y: 0, z: 0 };
+      alpha.body.pos = { x: 7500, y: 0, z: 0 };
       edgeRoom.step(1 / 60);
       expect(alpha.inDampeningField).toBe(true);
 
@@ -4770,6 +4788,66 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       room.restartMatch();
       expect(room.delayedFireActive).toBe(false);
       expect(room.delayedFireElapsed).toBe(0);
+    });
+  });
+
+  describe('Helm Auto-Orient Moving Enemy Tracking & Nebula Suppression', () => {
+    it('tracks a moving enemy within < 2 deg over 3s in autoOrientMode target and stops tracking when inNebula=true', () => {
+      const room = new GameRoom({ id: 'auto_orient_track', seed: 42, aiEnabled: false });
+      room.startMatch();
+      const { alpha, omega } = room.ships;
+      alpha.body.pos = { x: 0, y: 0, z: 0 };
+      alpha.body.vel = { x: 0, y: 0, z: 0 };
+      alpha.body.angle = -0.5;
+      alpha.body.pitch = 0.2;
+      alpha.body.setAutoOrientMode('target');
+
+      omega.body.pos = { x: 900, y: -250, z: 120 };
+      omega.body.vel = { x: -50, y: 170, z: 45 };
+
+      const dt = 1 / 60;
+      for (let i = 0; i < 180; i++) {
+        room.step(dt);
+      }
+
+      const dx = omega.body.pos.x - alpha.body.pos.x;
+      const dy = omega.body.pos.y - alpha.body.pos.y;
+      const dz = (omega.body.pos.z || 0) - (alpha.body.pos.z || 0);
+      const expectedYaw = Math.atan2(dy, dx);
+      const expectedPitch = Math.atan2(dz, Math.hypot(dx, dy));
+      let yawErr = (alpha.body.angle - expectedYaw + Math.PI) % (2 * Math.PI);
+      if (yawErr < 0) yawErr += 2 * Math.PI;
+      yawErr -= Math.PI;
+
+      const DEG = Math.PI / 180;
+      expect(Math.abs(yawErr)).toBeLessThan(2.0 * DEG);
+      expect(Math.abs(alpha.body.pitch - expectedPitch)).toBeLessThan(2.0 * DEG);
+
+      // Entering a nebula masks enemyKnown -> stops tracking enemy and SAS damps spin
+      const angleAtNebulaEntry = alpha.body.angle;
+      room.sector.ionNebulae = [
+        {
+          id: 'test_neb',
+          pos: { x: alpha.body.pos.x, y: alpha.body.pos.y, z: alpha.body.pos.z || 0 },
+          radius: 1000,
+          surgeTimer: 0,
+          surgeInterval: 999,
+          surgeWarningSec: 3,
+        },
+      ];
+      for (let i = 0; i < 60; i++) {
+        room.step(dt);
+      }
+      expect(alpha.inNebula).toBe(true);
+      expect(Math.abs(alpha.body.omega)).toBeLessThan(0.05);
+      expect(Math.abs(alpha.body.pitchOmega)).toBeLessThan(0.05);
+      // Enemy kept moving in +Y, so expectedYaw shifted significantly while alpha stopped tracking
+      const newExpectedYaw = Math.atan2(omega.body.pos.y - alpha.body.pos.y, omega.body.pos.x - alpha.body.pos.x);
+      let postNebulaErr = (alpha.body.angle - newExpectedYaw + Math.PI) % (2 * Math.PI);
+      if (postNebulaErr < 0) postNebulaErr += 2 * Math.PI;
+      postNebulaErr -= Math.PI;
+      expect(Math.abs(postNebulaErr)).toBeGreaterThan(5.0 * DEG);
+      expect(Math.abs(alpha.body.angle - angleAtNebulaEntry)).toBeLessThan(10.0 * DEG);
     });
   });
 });

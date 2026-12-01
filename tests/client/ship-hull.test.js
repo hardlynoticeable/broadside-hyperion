@@ -165,8 +165,15 @@ describe('redesigned ship meshes', () => {
         expect(hull.material.isRocinanteShader).toBe(true);
         expect(hull.material.map).toBeUndefined();
       } else {
-        expect(hull.material.map).toBeTruthy();
-        expect(hull.material.bumpScale).toBeCloseTo(0.45, 2);
+        // The frigate is the decoded Nebulon-B mesh: flat shaded, vertex coloured, 4 turrets, 4 PDCs, 7 plumes.
+        expect(hull.material.vertexColors).toBe(true);
+        expect(hull.material.flatShading).toBe(true);
+        expect(hull.material.map).toBeNull();
+        expect(mesh.turretGroup.visible).toBe(false);
+        expect(mesh.userData.fixedMainGun).toBe(true);
+        expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(4);
+        expect(mesh.nebulonPdcs).toHaveLength(4);
+        expect(mesh.enginePlumes).toHaveLength(7);
       }
 
       // Gameplay handles that the render loop and the tests depend on.
@@ -186,7 +193,7 @@ describe('redesigned ship meshes', () => {
         const g = o.geometry;
         triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
       });
-      expect(meshes).toBeLessThan(110);
+      expect(meshes).toBeLessThan(hullClass === 'frigate' ? 140 : 110);
       expect(triangles).toBeLessThan(40000);
     });
   }

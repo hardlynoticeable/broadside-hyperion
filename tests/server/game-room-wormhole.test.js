@@ -194,7 +194,9 @@ describe('GameRoom - asteroid chunks through wormholes', () => {
     }
     expect(room.sector.asteroidFragments.includes(frag)).toBe(true);
     expect(room.sector.dynamicDebrisChunks.includes(bit)).toBe(true);
-    expect(Math.hypot(frag.pos.x - w1.pos.x, frag.pos.y - w1.pos.y, (frag.pos.z || 0) - (w1.pos.z || 0))).toBeLessThan(400);
+    const exitDist = Math.hypot(frag.pos.x - w1.pos.x, frag.pos.y - w1.pos.y, (frag.pos.z || 0) - (w1.pos.z || 0));
+    expect(exitDist).toBeGreaterThanOrEqual(WORMHOLE_EXIT_DISTANCE - 1);
+    expect(exitDist).toBeLessThan(WORMHOLE_EXIT_DISTANCE + 450);
     expect(frag.wormholeEjected).toBe(true);
     expect(inSnap('frag_t')).toBe(true);
   });

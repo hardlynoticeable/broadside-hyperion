@@ -26,9 +26,13 @@ import {
   findTargetOccluder,
   TARGET_OCCLUSION_LOSS_SEC,
   computeTargetLeadAim,
+  getShipTorpedoConeHalfAngle,
+  isTargetInForwardTorpedoArc,
+  checkFlakBearing,
 } from './gunnery-targeting.js';
 import { getSafeControlFraction } from './thermal-safety.js';
 import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
+import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
 import {
   TARGET_BOX_GAP,
   buildTargetBoxLayoutConfig,
@@ -1002,12 +1006,14 @@ export class WeaponsController {
 
   /**
    * Returns true if homing torpedo can be launched.
-   * Requires weapons permitted, torpedo rack powered (> 0), hardware intact (> 0), not thermally failed, magazine > 0, and cooldown <= 0.
+   * Requires weapons permitted, torpedo rack powered (> 0), hardware intact (> 0), not thermally failed, magazine > 0, cooldown <= 0,
+   * and (on hulls with a forward torpedo launch cone such as the Nebulon-B Frigate) target/aim inside the ±45° bow cone.
    *
    * @param {object} [ship=this._lastShip]
+   * @param {object|number|null} [targetPosOrAim=null]
    * @returns {boolean}
    */
-  canLaunchTorpedo(ship = this._lastShip) {
+  canLaunchTorpedo(ship = this._lastShip, targetPosOrAim = null) {
     if (!this.areWeaponsPermitted(ship)) return false;
     if (ship?.thermal?.torpedo?.failed) return false;
     if (ship?.powerMap && (ship.powerMap.weapons_torpedo ?? 0) <= 0) return false;
@@ -1015,6 +1021,22 @@ export class WeaponsController {
     if (typeof ship?.weapons?.torpedoHealth === 'number' && ship.weapons.torpedoHealth <= 0) return false;
     if (ship?.weapons && (ship.weapons.magazine ?? 1) <= 0) return false;
     if (ship?.weapons && (ship.weapons.torpedoCooldown ?? 0) > 0) return false;
+
+    const coneRad = getShipTorpedoConeHalfAngle(ship);
+    if (coneRad > 0) {
+      if (targetPosOrAim && typeof targetPosOrAim === 'object' && targetPosOrAim.x !== undefined && targetPosOrAim.y !== undefined) {
+        if (!isTargetInForwardTorpedoArc(ship, targetPosOrAim, coneRad).inArc) return false;
+      } else if (Number.isFinite(ship?.angle)) {
+        const aimYaw = Number.isFinite(targetPosOrAim)
+          ? targetPosOrAim
+          : (Number.isFinite(this.aimAngle) ? this.aimAngle : null);
+        if (aimYaw !== null) {
+          const aimPitch = this.aimPitch !== undefined ? this.aimPitch : this.getGunnerAimPitch();
+          const align = getTorpedoConeAlignment(ship, aimYaw, aimPitch);
+          if (align.angle > coneRad) return false;
+        }
+      }
+    }
     return true;
   }
 
@@ -2071,13 +2093,18 @@ export class WeaponsController {
 
   /**
    * Returns true when the bow-align request button may send its command.
-   * Fixed-bow hulls (Dreadnought & Corvette); same gating as other weapons actions.
+   * Fixed-bow hulls (Dreadnought, Frigate & Corvette); same gating as other weapons actions.
    *
    * @param {object} [ship=this._lastShip]
    * @returns {boolean}
    */
   canRequestBowAlign(ship = this._lastShip) {
-    const isFixedBow = Boolean(ship?.weapons?.mainGun?.fixed || ship?.hullClass === 'dreadnought' || ship?.hullClass === 'corvette');
+    const isFixedBow = Boolean(
+      ship?.weapons?.mainGun?.fixed ||
+      ship?.hullClass === 'dreadnought' ||
+      ship?.hullClass === 'corvette' ||
+      ship?.hullClass === 'frigate'
+    );
     if (!isFixedBow) return false;
     return this.canHandleInput() && this.areWeaponsPermitted(ship);
   }
@@ -2097,33 +2124,55 @@ export class WeaponsController {
   }
 
   /**
-   * Updates the fixed-bow & dreadnought-only controls: laser turret pips and count (Dreadnought only),
-   * the bow-align button (Dreadnought & Corvette), and the railgun row labels
-   * (MAIN GUN / FIXED BOW RAILGUN / HEAVY HYPERION RAILGUN).
+   * Updates the fixed-bow & turret-bearing controls: laser turret pips and count (Dreadnought 5x / Frigate 4x),
+   * the bow-align button (Dreadnought, Frigate & Corvette), and the railgun row labels
+   * (MAIN GUN / SPINAL CHIN RAILGUN / FIXED BOW RAILGUN / HEAVY HYPERION RAILGUN).
    *
    * @param {object} ship - Player's ship snapshot
    * @param {object} weapons - ship.weapons (may be empty)
    */
   updateDreadnoughtPanel(ship, weapons) {
-    const isDreadnought = Boolean(ship?.hullClass === 'dreadnought' || Array.isArray(weapons?.turrets));
+    const isFrigate = ship?.hullClass === 'frigate';
     const isCorvette = ship?.hullClass === 'corvette';
-    const isFixedBow = Boolean(isDreadnought || isCorvette || weapons?.mainGun?.fixed);
+    const hasTurrets = Array.isArray(weapons?.turrets) && weapons.turrets.length > 0;
+    const isDreadnought = Boolean(
+      ship?.hullClass === 'dreadnought' ||
+      (!isFrigate && !isCorvette && Array.isArray(weapons?.turrets))
+    );
+    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || weapons?.mainGun?.fixed);
+    const showTurretPips = Boolean(isDreadnought || (isFrigate && hasTurrets));
 
     const strip = document.getElementById('weapons-turret-pips');
     if (strip) {
-      if (isDreadnought) strip.classList.remove('hidden');
+      if (showTurretPips) strip.classList.remove('hidden');
       else strip.classList.add('hidden');
     }
 
-    const turrets = isDreadnought && Array.isArray(weapons?.turrets) ? weapons.turrets : [];
+    const turrets = showTurretPips && Array.isArray(weapons?.turrets) ? weapons.turrets : [];
     const byId = new Map(turrets.map((t) => [t?.id, t]));
+    const slots = isFrigate ? FRIGATE_PIP_SLOTS : DREADNOUGHT_PIP_SLOTS;
     const pips = typeof document.querySelectorAll === 'function'
       ? document.querySelectorAll('#weapons-turret-pips .turret-pip')
       : [];
-    for (const pip of pips || []) {
-      // Non-dreadnought hulls clear every pip state so nothing stale survives a ship switch.
-      const turret = isDreadnought ? byId.get(pip.dataset?.turretId) : undefined;
-      const state = isDreadnought ? getTurretPipState(turret) : null;
+    const pipArr = Array.from(pips || []);
+    for (let idx = 0; idx < pipArr.length; idx++) {
+      const pip = pipArr[idx];
+      const slot = showTurretPips ? slots[idx] : null;
+      if (showTurretPips && !slot) {
+        pip.classList.add('hidden');
+        for (const s of TURRET_PIP_STATES) pip.classList.remove(s);
+        pip.classList.remove('turret-disabled', 'turret-overheated', 'firing');
+        continue;
+      }
+      if (slot) {
+        pip.classList.remove('hidden');
+        if (pip.dataset && pip.dataset.turretId !== slot[0]) pip.dataset.turretId = slot[0];
+        if (pip.textContent !== slot[1]) pip.textContent = slot[1];
+      }
+      const targetId = slot ? slot[0] : pip.dataset?.turretId;
+      // Non-turreted hulls clear every pip state so nothing stale survives a ship switch.
+      const turret = showTurretPips ? byId.get(targetId) : undefined;
+      const state = showTurretPips ? getTurretPipState(turret) : null;
       for (const s of TURRET_PIP_STATES) pip.classList.remove(s);
       if (state) pip.classList.add(state);
       const isDisabled = Boolean(
@@ -2138,7 +2187,7 @@ export class WeaponsController {
       else pip.classList.remove('turret-overheated');
       if (turret?.firing && !isDisabled) pip.classList.add('firing');
       else pip.classList.remove('firing');
-      if (isDreadnought && turret) {
+      if (showTurretPips && turret) {
         const hp = Math.round(turret.health ?? 100);
         const statusLabel = isDisabled
           ? (turret.failed ? 'FAILED' : ((turret.health ?? 100) <= 0 ? 'DESTROYED' : 'NO PWR'))
@@ -2147,14 +2196,15 @@ export class WeaponsController {
         if (pip.title !== nextTitle) pip.title = nextTitle;
       }
     }
-    if (isDreadnought) {
+    if (showTurretPips) {
       let onTarget = 0;
       for (const t of turrets) {
         const usable = t && !t.disabled && !t.failed && t.powered !== false && (t.health ?? 100) > 0;
         if (t?.onTarget && usable) onTarget++;
       }
+      const totalTurrets = isFrigate ? FRIGATE_TURRETS.length : 5;
       const countEl = document.getElementById('turret-bearing-count');
-      if (countEl) countEl.textContent = `TURRETS ${onTarget}/5`;
+      if (countEl) countEl.textContent = `TURRETS ${onTarget}/${totalTurrets}`;
     }
 
     const bowBtn = document.getElementById('btn-request-bow-align');
@@ -2166,7 +2216,7 @@ export class WeaponsController {
 
     const labels = isDreadnought
       ? RAILGUN_ROW_MAIN_GUN
-      : (isCorvette ? RAILGUN_ROW_CORVETTE : RAILGUN_ROW_DEFAULT);
+      : (isCorvette ? RAILGUN_ROW_CORVETTE : (isFrigate ? RAILGUN_ROW_FRIGATE : RAILGUN_ROW_DEFAULT));
     const railgunRow = document.getElementById('weapon-row-railgun');
     // Only write changed labels: this runs on every 60 Hz HUD tick.
     const setLabel = (id, text, fallbackSel) => {
@@ -2378,10 +2428,10 @@ export class WeaponsController {
       }
     }
 
-    // 3b. Dreadnought turret pips, bow-align button and MAIN GUN / FIXED BOW RAILGUN row labels
+    // 3b. Dreadnought & Frigate turret pips, bow-align button and railgun row labels
     this.updateDreadnoughtPanel(ship, weapons);
     const isDreadnought = ship.hullClass === 'dreadnought';
-    const isFixedBow = Boolean(isDreadnought || ship.hullClass === 'corvette' || weapons.mainGun?.fixed);
+    const isFixedBow = Boolean(isDreadnought || ship.hullClass === 'corvette' || ship.hullClass === 'frigate' || weapons.mainGun?.fixed);
 
     // 4. Railgun Charge Bar, Prominent Status, Mechanical Jam & Capacitor Charged Bypass Alerts
     const chargePct = Math.min(100, Math.round((weapons.chargeProgress || 0) * 100));
@@ -2621,9 +2671,12 @@ export class WeaponsController {
       torpCountEl.textContent = String(mag);
     }
 
+    const hasTorpedoCone = getShipTorpedoConeHalfAngle(ship) > 0;
     const torpText = document.getElementById('torpedo-count-text');
     if (torpText) {
-      torpText.textContent = `MAGAZINE: ${mag} / ${maxMag}`;
+      torpText.textContent = hasTorpedoCone
+        ? `MAGAZINE: ${mag} / ${maxMag} · FWD ±45° CONE`
+        : `MAGAZINE: ${mag} / ${maxMag}`;
     }
 
     const rackDisplay = document.getElementById('torpedo-rack-display');
@@ -3291,7 +3344,7 @@ export class WeaponsController {
     }
 
     if (weapon === 'torpedo') {
-      if (!this.canLaunchTorpedo(myShip)) return false;
+      if (!this.canLaunchTorpedo(myShip, target.pos)) return false;
       const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, 150, true);
       this.aimAngle = lead.aimAngle;
       this.aimPitch = lead.aimPitch;
@@ -3308,6 +3361,15 @@ export class WeaponsController {
 
     if (weapon === 'flak') {
       if (!this.canFireFlak(myShip)) return false;
+      const hasFlakCapability = Boolean(
+        myShip?.weapons?.pdcMounts ||
+        Array.isArray(myShip?.weapons?.pdcs) ||
+        myShip?.weapons?.flakSides
+      );
+      if (hasFlakCapability) {
+        const flakArc = checkFlakBearing(myShip, target.pos);
+        if (flakArc.hasArc && !flakArc.inArc) return false;
+      }
       this.send({
         type: 'weapons_input',
         fireFlak: true,
@@ -4088,15 +4150,25 @@ export class WeaponsController {
     }
 
     const allowed = getAllowedWeaponsForTarget(target.type, myShip);
+    const isFrigate = myShip?.hullClass === 'frigate';
+    const isCorvette = myShip?.hullClass === 'corvette';
     const isDreadnought = Boolean(
       myShip?.hullClass === 'dreadnought' ||
       myShip?.weapons?.mainGun?.waveMotion === true ||
       myShip?.weapons?.mainGun?.isWaveMotionGun === true ||
-      (myShip?.weapons?.mainGun && myShip?.hullClass !== 'corvette' && myShip?.weapons?.mainGun?.waveMotion !== false)
+      (myShip?.weapons?.mainGun &&
+        !isCorvette &&
+        !isFrigate &&
+        myShip?.weapons?.mainGun?.waveMotion !== false &&
+        myShip?.weapons?.mainGun?.isWaveMotionGun !== false)
     );
-    const isFixedBow = Boolean(isDreadnought || myShip?.hullClass === 'corvette' || myShip?.weapons?.mainGun?.fixed);
-    const hasLasers = myShip?.hullClass !== 'corvette' && myShip?.weapons?.hasLasers !== false;
-    const showBowAlign = Boolean(isFixedBow && allowed.includes('railgun'));
+    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || myShip?.weapons?.mainGun?.fixed);
+    const hasLasers = !isCorvette && myShip?.weapons?.hasLasers !== false;
+    const torpArc = isTargetInForwardTorpedoArc(myShip, target.pos);
+    const showBowAlign = Boolean(
+      (isFixedBow && allowed.includes('railgun')) ||
+      (torpArc.hasCone && !torpArc.inArc && allowed.includes('torpedo'))
+    );
     const buildSig = `${target.key}|${allowed.join(',')}|${showBowAlign ? 'bow' : 'nobow'}|${hasLasers ? 'L' : 'NL'}|${isDreadnought ? 'D' : 'ND'}`;
 
     if (view.renderedSig !== buildSig && typeof document.createElement === 'function') {
@@ -4194,7 +4266,7 @@ export class WeaponsController {
       btn.classList.remove(
         'range-red', 'range-yellow', 'range-green',
         'flak-range-red', 'flak-range-yellow', 'flak-range-green',
-        'active-order', 'is-offline', 'thermal-unsafe', 'thermal-failed'
+        'active-order', 'is-offline', 'is-out-of-arc', 'thermal-unsafe', 'thermal-failed'
       );
       btn.classList.add(`range-${rangeState.state}`);
       if (weapon === 'flak') {
@@ -4267,9 +4339,14 @@ export class WeaponsController {
         failed = Boolean(thermal.torpedo?.failed);
         offline = !hasPower || !intact || mag <= 0 || failed;
         unsafe = !offline && getSafeControlFraction(powerMap.weapons_torpedo ?? 1, cMap ? (cMap.weapons_torpedo ?? 0) : 1).unsafe;
-        const ready = this.canLaunchTorpedo(myShip);
+        const outOfArc = torpArc.hasCone && !torpArc.inArc;
+        const ready = this.canLaunchTorpedo(myShip, target.pos);
         title = `[${keyNum}] LAUNCH TORPEDO`;
-        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        if (outOfArc) {
+          sub = 'FWD ±45° CONE ONLY';
+          if (badgeSpan.textContent !== 'OUT OF ARC') badgeSpan.textContent = 'OUT OF ARC';
+          btn.classList.add('is-out-of-arc');
+        } else if (!target.acquired) sub = 'ACQUIRING LOCK...';
         else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
         else if (failed) sub = 'FAILED';
         else if (mag <= 0) sub = 'MAGAZINE EMPTY';
@@ -4278,7 +4355,7 @@ export class WeaponsController {
         else if ((weapons.torpedoCooldown ?? 0) > 0) sub = `RELOAD ${weapons.torpedoCooldown.toFixed(1)}s`;
         else if (!ready) sub = 'WEAPONS OFFLINE';
         else sub = `AMMO ${mag}/${maxMag} · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m${unsafe ? ' · UNSAFE' : ''}`;
-        disabled = !target.acquired || !rangeState.inRange || !ready;
+        disabled = !target.acquired || outOfArc || !rangeState.inRange || !ready;
       } else if (weapon === 'flak') {
         const hasPower = (powerMap.weapons_flak ?? 1) > 0;
         const flakCoolant = cMap ? (cMap.weapons_flak ?? 0) : 1;
@@ -4287,9 +4364,22 @@ export class WeaponsController {
         offline = !intact || !hasPower || failed || weapons.flakOnline === false;
         unsafe = !offline && getSafeControlFraction(powerMap.weapons_flak ?? 1, flakCoolant).unsafe;
         const ready = this.canFireFlak(myShip);
+        const hasFlakCapability = Boolean(
+          weapons.pdcMounts ||
+          Array.isArray(weapons.pdcs) ||
+          weapons.flakSides
+        );
+        const flakArc = hasFlakCapability
+          ? checkFlakBearing(myShip, target.pos)
+          : { hasArc: false, inArc: true };
+        const outOfArc = flakArc.hasArc && !flakArc.inArc;
         const effPct = Math.round((weapons.flakEffectiveness ?? (((weapons.flakHealth ?? 100) / 100) * (powerMap.weapons_flak ?? 1))) * 100);
         title = `[${keyNum}] FIRE FLAK`;
-        if (!target.acquired) sub = 'ACQUIRING LOCK...';
+        if (outOfArc) {
+          sub = 'OUT OF FLAK ARC';
+          if (badgeSpan.textContent !== 'OUT OF ARC') badgeSpan.textContent = 'OUT OF ARC';
+          btn.classList.add('is-out-of-arc');
+        } else if (!target.acquired) sub = 'ACQUIRING LOCK...';
         else if (failed) sub = 'FAILED';
         else if (!intact) sub = 'FLAK OFFLINE';
         else if (!hasPower) sub = 'NO POWER';
@@ -4298,7 +4388,7 @@ export class WeaponsController {
         else if ((weapons.flakCooldown ?? 0) > 0) sub = `RECHARGE ${weapons.flakCooldown.toFixed(1)}s`;
         else if (!ready) sub = 'WEAPONS OFFLINE';
         else sub = `DETONATE BURST (${effPct}%) · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m${unsafe ? ' · UNSAFE' : ''}`;
-        disabled = !target.acquired || !rangeState.inRange || !ready;
+        disabled = !target.acquired || outOfArc || !rangeState.inRange || !ready;
       }
 
       if (activeOrder) btn.classList.add('active-order');
@@ -4313,8 +4403,11 @@ export class WeaponsController {
     const alignEntry = view.buttons.get('__bow_align');
     if (alignEntry) {
       const inCone = Boolean(weapons.mainGun?.inCone);
+      const coneDeg = Math.round(
+        ((weapons.mainGun?.coneRad ?? ((isCorvette ? 10 : (isFrigate ? 9 : 2)) * Math.PI / 180)) * 180) / Math.PI
+      );
       alignEntry.badgeSpan.textContent = inCone ? 'ALIGNED' : formatMainGunError(weapons.mainGun?.alignErr);
-      alignEntry.subSpan.textContent = inCone ? 'BOW WITHIN +/-2 DEG CONE' : 'ASK HELM TO POINT BOW AT TARGET';
+      alignEntry.subSpan.textContent = inCone ? `BOW WITHIN +/-${coneDeg} DEG CONE` : 'ASK HELM TO POINT BOW AT TARGET';
       alignEntry.btn.disabled = !this.canRequestBowAlign(myShip);
     }
 
@@ -4809,7 +4902,21 @@ export function getEnemySignalLabel(report, enemy, myShip) {
 
 const TURRET_PIP_STATES = ['on-target', 'slewing', 'below-deck', 'out-of-arc'];
 const TURRET_BELOW_DECK_ELEV = 0.02;
+const DREADNOUGHT_PIP_SLOTS = [
+  ['laser_f1', 'F1'],
+  ['laser_f2', 'F2'],
+  ['laser_f3', 'F3'],
+  ['laser_a1', 'A1'],
+  ['laser_a2', 'A2'],
+];
+const FRIGATE_PIP_SLOTS = [
+  ['laser_fwd_dorsal', 'FD'],
+  ['laser_fwd_ventral', 'FV'],
+  ['laser_broadside_port', 'LP'],
+  ['laser_broadside_stbd', 'RS'],
+];
 const RAILGUN_ROW_DEFAULT = { name: 'HEAVY HYPERION RAILGUN', status: '900 m/s ARMOR-PIERCING', button: 'CHARGE & RELEASE RAILGUN' };
+const RAILGUN_ROW_FRIGATE = { name: 'SPINAL CHIN RAILGUN', status: '900 m/s · FIXED BOW ±9° · 360 DMG', button: 'CHARGE & FIRE RAILGUN' };
 const RAILGUN_ROW_CORVETTE = { name: 'FIXED BOW RAILGUN', status: '900 m/s · +25% DMG & ROF · FIXED BOW', button: 'CHARGE & FIRE RAILGUN' };
 const RAILGUN_ROW_MAIN_GUN = { name: 'MAIN GUN', status: 'FIXED BOW MOUNT', button: 'CHARGE & FIRE MAIN GUN' };
 
@@ -4954,7 +5061,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   const isDreadnoughtEnemy = enemy.hullClass === 'dreadnought';
   const isCorvetteEnemy = enemy.hullClass === 'corvette' || enemy.weapons?.hasLasers === false;
   const enemyTurrets = Array.isArray(enemy.weapons?.turrets) && enemy.weapons.turrets.length > 0 ? enemy.weapons.turrets : null;
-  if (isDreadnoughtEnemy && enemyTurrets) {
+  if (!isCorvetteEnemy && enemyTurrets) {
     const pm = enemy.powerMap || {};
     const hasPerTurret = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in pm);
     let offlineCount = 0;
@@ -5078,8 +5185,9 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const baseScale = Math.min(width / 240, height / 190);
   const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 1.0 };
   const isDreadnought = enemy?.hullClass === 'dreadnought';
+  const isFrigate = enemy?.hullClass === 'frigate';
   const s = (scaleByClass[enemy?.hullClass] || 0.86) * baseScale;
-  // Dreadnought: 140 m x 20 m hull (7:1), so the shield ellipse is long and narrow too.
+  // Dreadnought: elongated 333 m hull (7:1), so the shield ellipse is long and narrow too.
   const rx = (isDreadnought ? 24 : 58) * s;
   const ry = (isDreadnought ? 84 : 62) * s;
 
@@ -5134,6 +5242,26 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
     ctx.lineTo(cx - hw, cy + half * 0.78);
     ctx.lineTo(cx - hw, cy - half * 0.55);
     ctx.lineTo(cx - hw * 0.55, cy - half * 0.82);
+  } else if (isFrigate) {
+    // EF76 Nebulon-B Escort Frigate: hammerhead forward pod, narrow spar, flared stern engine block
+    const half = 44 * s;
+    ctx.moveTo(cx, cy - half);
+    ctx.lineTo(cx + 7 * s, cy - half * 0.88);
+    ctx.lineTo(cx + 13 * s, cy - half * 0.62);
+    ctx.lineTo(cx + 12 * s, cy - half * 0.36);
+    ctx.lineTo(cx + 3.2 * s, cy - half * 0.22);
+    ctx.lineTo(cx + 3.2 * s, cy + half * 0.44);
+    ctx.lineTo(cx + 10 * s, cy + half * 0.68);
+    ctx.lineTo(cx + 10.5 * s, cy + half * 0.88);
+    ctx.lineTo(cx + 8 * s, cy + half);
+    ctx.lineTo(cx - 8 * s, cy + half);
+    ctx.lineTo(cx - 10.5 * s, cy + half * 0.88);
+    ctx.lineTo(cx - 10 * s, cy + half * 0.68);
+    ctx.lineTo(cx - 3.2 * s, cy + half * 0.44);
+    ctx.lineTo(cx - 3.2 * s, cy - half * 0.22);
+    ctx.lineTo(cx - 12 * s, cy - half * 0.36);
+    ctx.lineTo(cx - 13 * s, cy - half * 0.62);
+    ctx.lineTo(cx - 7 * s, cy - half * 0.88);
   } else {
     ctx.moveTo(cx, cy - 46 * s);
     ctx.lineTo(cx + 12 * s, cy - 15 * s);
@@ -5151,8 +5279,8 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const driveHealth = enemy?.mainDrive?.health ?? 100;
   const driveUnpowered = enemy?.mainDrive?.powered === false ||
     (enemy?.powerMap?.main_drive !== undefined && enemy.powerMap.main_drive <= 0);
-  const glowY = isDreadnought ? cy + 70 * s : cy + 38 * s;
-  const glowHalfW = isDreadnought ? 7 * s : 10 * s;
+  const glowY = isDreadnought ? cy + 70 * s : (isFrigate ? cy + 44 * s : cy + 38 * s);
+  const glowHalfW = isDreadnought ? 7 * s : (isFrigate ? 8 * s : 10 * s);
   ctx.fillStyle = (driveHealth <= 0 || driveUnpowered) ? '#ef4444' : (driveHealth < 100 ? '#f59e0b' : '#38bdf8');
   ctx.fillRect(cx - glowHalfW, glowY, glowHalfW * 2, 5 * s);
 

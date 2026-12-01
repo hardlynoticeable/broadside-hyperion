@@ -62,18 +62,22 @@ export class ShieldSystem {
    */
   constructor(maxPerQuadrant = 100) {
     let baseHp = 100;
+    let foreOverride = null;
     this.hullClass = null;
     if (typeof maxPerQuadrant === 'number') {
       baseHp = maxPerQuadrant;
     } else if (typeof maxPerQuadrant === 'string' && HULL_CLASSES[maxPerQuadrant]) {
-      // Scale shield HP by hull class: Corvette 160, Frigate 200, Dreadnought 260
+      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260
       this.hullClass = maxPerQuadrant;
       const hullScale = { corvette: 160, frigate: 200, dreadnought: 260 };
       baseHp = hullScale[maxPerQuadrant] || 100;
+      if (maxPerQuadrant === 'frigate') {
+        foreOverride = 300;
+      }
     }
 
     this.maxHp = {
-      fore: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.fore != null ? maxPerQuadrant.fore : baseHp,
+      fore: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.fore != null ? maxPerQuadrant.fore : (foreOverride ?? baseHp),
       aft: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.aft != null ? maxPerQuadrant.aft : baseHp,
       port: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.port != null ? maxPerQuadrant.port : baseHp,
       starboard: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.starboard != null ? maxPerQuadrant.starboard : baseHp,

@@ -8,8 +8,8 @@ const DT = 1 / 60;
 // `activeOrders`, `flakBurstRadius`, `railgunMaxRange`, and `autoDodge` were added later for every hull
 // by separate gunnery / RCS evasion work (not by the dreadnought feature), so they are part of the frigate's baseline key set.
 const FRIGATE_SHIP_KEYS = {
-  top: ["angle","armor","autoDodge","autoOrientMode","claxxonStation","dampeningFactor","destroyed","drones","externalViewsOnline","grid","hullClass","hullHp","hyperspace","id","inDampeningField","inNebula","ionScrambleAlert","ionSurgeWarning","leadTarget","mainDrive","mainThrottle","maxHullHp","modules","name","omega","pitch","pitchOmega","pos","powerMap","reactorCooled","reactorMeltdown","resupply","rollAngle","rollOmega","rollState","sasActive","sensorsOnline","shields","stopRollActive","targetAvailable","team","thermal","thrusters","turnAndBurn","turretAngle","turretPitch","vel","weapons","weaponsOnline","wormhole"],
-  weapons: ["activeOrders","aimPitch","chargeProgress","charging","cooldown","flakBurstRadius","flakCooldown","flakEffectiveness","flakHealth","flakOnline","hasLasers","heat","laserHealth","magazine","maxHeat","maxMagazine","overheated","railgunAngle","railgunCooldown","railgunHealth","railgunHeat","railgunJammed","railgunLocalAngle","railgunLocalPitch","railgunMaxRange","railgunOverheated","railgunPitch","railgunSlewRate","railgunTargetAngle","railgunTargetPitch","stabilizerHealth","stabilizerPower","stabilizerPowered","targetedSubsystem","torpedoCooldown","torpedoHealth","torpedoHeat","torpedoOverheated","torpedoType","turretPitch"],
+  top: ["angle","armor","autoDodge","autoOrientMode","claxxonStation","dampeningFactor","destroyed","drones","externalViewsOnline","grid","hullClass","hullHp","hyperspace","id","inDampeningField","inNebula","ionScrambleAlert","ionSurgeWarning","leadTarget","mainDrive","mainGunAlignRequest","mainThrottle","maxHullHp","modules","name","omega","pitch","pitchOmega","pos","powerMap","reactorCooled","reactorMeltdown","resupply","rollAngle","rollOmega","rollState","sasActive","sensorsOnline","shields","stopRollActive","targetAvailable","team","thermal","thrusters","turnAndBurn","turretAngle","turretPitch","vel","weapons","weaponsOnline","wormhole"],
+  weapons: ["activeOrders","aimPitch","chargeProgress","charging","cooldown","flakBurstRadius","flakCooldown","flakEffectiveness","flakHealth","flakOnline","hasLasers","heat","laserHealth","laserMaxRange","magazine","mainGun","maxHeat","maxMagazine","overheated","pdcs","railgunAngle","railgunCooldown","railgunHealth","railgunHeat","railgunJammed","railgunLocalAngle","railgunLocalPitch","railgunMaxRange","railgunOverheated","railgunPitch","railgunSlewRate","railgunTargetAngle","railgunTargetPitch","stabilizerHealth","stabilizerPower","stabilizerPowered","targetedSubsystem","torpedoConeHalfAngle","torpedoCooldown","torpedoHealth","torpedoHeat","torpedoOverheated","torpedoType","turretPitch","turrets"],
 };
 
 function makeRoom({ alphaHull = 'dreadnought', omegaHull = 'frigate', seed = 4242 } = {}) {
@@ -51,19 +51,27 @@ function run(room, seconds, collect) {
 }
 
 describe('dreadnought integration (WI-6)', () => {
-  it('dreadnought exposes turrets and mainGun; frigate has neither and keeps its key set', () => {
+  it('dreadnought exposes 5 turrets and WMG; frigate exposes 4 turrets, +/-9 deg fixed railgun (waveMotion: false), 1600m lasers, and 45 deg torpedo cone', () => {
     const room = makeRoom();
     const dn = room.getSnapshot().ships.alpha;
     expect(dn.weapons.turrets).toHaveLength(5);
+    expect(dn.weapons.laserMaxRange).toBe(1800);
     expect(dn.weapons.mainGun.fixed).toBe(true);
+    expect(dn.weapons.mainGun.waveMotion).toBe(true);
     expect(dn.weapons.mainGun.coneRad).toBeGreaterThan(0);
     expect(typeof dn.weapons.mainGun.alignErr).toBe('number');
     expect(dn.mainGunAlignRequest).toBe(0);
 
     const fr = room.getSnapshot().ships.omega;
-    expect(fr.weapons.turrets).toBeUndefined();
-    expect(fr.weapons.mainGun).toBeUndefined();
-    expect('mainGunAlignRequest' in fr).toBe(false);
+    expect(fr.weapons.turrets).toHaveLength(4);
+    expect(fr.weapons.laserMaxRange).toBe(1600);
+    expect(fr.weapons.torpedoConeHalfAngle).toBeCloseTo((45 * Math.PI) / 180, 3);
+    expect(fr.weapons.mainGun).toEqual(expect.objectContaining({
+      fixed: true,
+      waveMotion: false,
+    }));
+    expect(fr.weapons.mainGun.coneRad).toBeCloseTo((9 * Math.PI) / 180, 3);
+    expect(fr.mainGunAlignRequest).toBe(0);
     expect(Object.keys(fr).sort()).toEqual(FRIGATE_SHIP_KEYS.top);
     expect(Object.keys(fr.weapons).sort()).toEqual(FRIGATE_SHIP_KEYS.weapons);
   });
@@ -146,13 +154,15 @@ describe('dreadnought integration (WI-6)', () => {
     expect(far.ev.railgunAngle / DEG).toBeCloseTo(2.0, 2);
   });
 
-  it('frigate railgun release is unchanged (follows the turret angle, not clamped to the nose)', () => {
+  it('frigate railgun release clamps to +/-9 deg cone without mainGun flag', () => {
+    const DEG = Math.PI / 180;
     const room = makeRoom({ alphaHull: 'frigate' });
-    const { slug, ev } = slugOffNose(room, 10);
+    const { slug, ev } = slugOffNose(room, 15);
     expect(slug).toBeTruthy();
     expect(slug.mainGun).toBeUndefined();
     expect(ev.mainGun).toBeUndefined();
-    expect(ev.railgunAngle).toBe(room.ships.alpha.weapons.railgunAngle);
+    expect(slug.aimAngle / DEG).toBeCloseTo(9.0, 2);
+    expect(ev.railgunAngle / DEG).toBeCloseTo(9.0, 2);
   });
 
   it('requestBowAlign carries the aim and refreshes it; stale aim is measured against the lead target', () => {
@@ -204,7 +214,7 @@ describe('dreadnought integration (WI-6)', () => {
     expect(hit.mainGun).toBe(true);
   });
 
-  it('requestBowAlign: weapons only, counts down, absent for frigate', () => {
+  it('requestBowAlign: weapons only, counts down for dreadnought and frigate, absent for non-mainGun hull', () => {
     const room = makeRoom();
     expect(room.handleClientMessage('h', { type: 'weapons_input', requestBowAlign: true })).toBe(false);
     expect(room.handleClientMessage('e', { type: 'weapons_input', requestBowAlign: true })).toBe(false);
@@ -222,17 +232,30 @@ describe('dreadnought integration (WI-6)', () => {
 
     const fr = makeRoom({ alphaHull: 'frigate' });
     fr.handleClientMessage('w', { type: 'weapons_input', requestBowAlign: true });
-    run(fr, 0.1);
-    expect('mainGunAlignRequest' in fr.getSnapshot().ships.alpha).toBe(false);
+    expect(fr.getSnapshot().ships.alpha.mainGunAlignRequest).toBe(5);
+    run(fr, 2);
+    expect(fr.getSnapshot().ships.alpha.mainGunAlignRequest).toBeGreaterThan(2.5);
+    expect(fr.getSnapshot().ships.alpha.mainGunAlignRequest).toBeLessThan(3.5);
+
+    const genericHull = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
+    const genRoom = makeRoom({ alphaHull: genericHull });
+    genRoom.handleClientMessage('w', { type: 'weapons_input', requestBowAlign: true });
+    run(genRoom, 0.1);
+    expect('mainGunAlignRequest' in genRoom.getSnapshot().ships.alpha).toBe(false);
   });
 
-  it('replay frames carry turret yaw/elev for the dreadnought only', () => {
-    const room = makeRoom();
+  it('replay frames carry turret yaw/elev for dreadnought (5) and frigate (4), absent for corvette', () => {
+    const room = makeRoom({ alphaHull: 'dreadnought', omegaHull: 'frigate' });
     run(room, 0.2);
     const frame = room.captureReplayFrame();
     expect(frame.ships.alpha.weapons.turrets).toHaveLength(5);
     expect(Object.keys(frame.ships.alpha.weapons.turrets[0]).sort()).toEqual(['elev', 'id', 'yaw']);
-    expect(frame.ships.omega.weapons.turrets).toBeUndefined();
+    expect(frame.ships.omega.weapons.turrets).toHaveLength(4);
+    expect(Object.keys(frame.ships.omega.weapons.turrets[0]).sort()).toEqual(['elev', 'id', 'yaw']);
+
+    const corvRoom = makeRoom({ alphaHull: 'corvette', omegaHull: 'frigate' });
+    run(corvRoom, 0.2);
+    expect(corvRoom.captureReplayFrame().ships.alpha.weapons.turrets).toBeUndefined();
   });
 
   it('auto-tracks the enemy with no aim input', () => {

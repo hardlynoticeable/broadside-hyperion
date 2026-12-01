@@ -4,10 +4,10 @@
  * Implements intelligent automated crew agents for unmanned stations:
  * - AIHelm: Range maintenance (500-900m), hazard avoidance, shield alignment, SAS damping, 180° Roll
  * - AIWeapons: Velocity-inherited lead target calculation, pulse lasers, railgun, homing torpedoes, flak
- * - AIEngineer: Zero-waste power routing, broken conduit & subsystem repair, derelict tractor resupply
+ * - AIEngineer: Zero-waste power routing, broken conduit & subsystem repair, automatic derelict resupply
  */
 
-import { calculateLeadTarget, DERELICT_EXPLOSION_SPEC, LASER_MUZZLE_SPEED } from '../combat/weapons.js';
+import { calculateLeadTarget, DERELICT_EXPLOSION_SPEC, LASER_MUZZLE_SPEED, TORPEDO_MUZZLE_SPEED } from '../combat/weapons.js';
 import { DERELICT_MAX_HP } from '../world/sector-generator.js';
 import { MAX_PITCH_RAD, ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS } from '../physics/constants.js';
 import {
@@ -55,7 +55,7 @@ function getAiLaserEngageRange(ship) {
   return maxR > 1500 ? Math.min(1600, maxR - 150) : AI_LASER_ENGAGE_RANGE;
 }
 
-/** Dreadnought helm: deck-toward-enemy roll hold limit (rad). */
+/** Dreadnought helm: deck-toward-enemy roll hold limit for targets above the horizon (rad). */
 export const AI_DREAD_DECK_ROLL_MAX = (35 * Math.PI) / 180;
 /** Dreadnought helm: main-gun attack run range (m). */
 export const AI_DREAD_MAIN_GUN_RANGE = 2200;
@@ -66,21 +66,134 @@ export const AI_DREAD_RUN_MIN_RANGE = 550;
 export const AI_DREAD_RUN_CLOSE_ALIGN_RAD = (30 * Math.PI) / 180;
 
 /**
+ * Per-hull-class AI Helm flight doctrines.
+ * Separates agile gunship maneuvering (corvette) from composed, predictable
+ * frigate/capital-ship flight while retaining full authority for emergencies and main-gun runs.
+ */
+export const HULL_FLIGHT_DOCTRINES = Object.freeze({
+  corvette: Object.freeze({
+    calmTurnCap: 0.90,
+    raceTurnCap: 1.0,
+    calmPitchCap: 0.90,
+    racePitchCap: 1.0,
+    calmPGain: 2.2,
+    racePGain: 2.5,
+    dGain: 0.45,
+    calmSettleErr: 0.015,
+    raceSettleErr: 0.01,
+    calmSlewRate: 0.60,
+    maxPursuitLeadBiasRad: (55 * Math.PI) / 180,
+    driftBiasVtanStart: 25,
+    driftBiasVtanSpan: 55,
+    allowTacticalStrafe: true,
+    kiteStrafe: 0.65,
+    flankStrafe: 0.60,
+    mainGunMinRange: 250,
+    mainGunCloseAlignRad: (35 * Math.PI) / 180,
+    foreCriticalRatio: 0.20,
+    lateralHealthyRatio: 0.50,
+    preferBowFacing: true,
+    useDeckRoll: false,
+  }),
+  frigate: Object.freeze({
+    calmTurnCap: 0.55,
+    raceTurnCap: 1.0,
+    calmPitchCap: 0.55,
+    racePitchCap: 1.0,
+    calmPGain: 1.6,
+    racePGain: 2.5,
+    dGain: 0.45,
+    calmSettleErr: 0.025,
+    raceSettleErr: 0.01,
+    calmSlewRate: 0.45,
+    maxPursuitLeadBiasRad: (22 * Math.PI) / 180,
+    driftBiasVtanStart: 30,
+    driftBiasVtanSpan: 80,
+    allowTacticalStrafe: false,
+    kiteStrafe: 0,
+    flankStrafe: 0,
+    mainGunMinRange: 350,
+    mainGunCloseAlignRad: (30 * Math.PI) / 180,
+    foreCriticalRatio: 0.25,
+    lateralHealthyRatio: 0.45,
+    preferBowFacing: true,
+    useDeckRoll: false,
+  }),
+  dreadnought: Object.freeze({
+    calmTurnCap: 0.55,
+    raceTurnCap: 1.0,
+    calmPitchCap: 0.55,
+    racePitchCap: 1.0,
+    calmPGain: 1.5,
+    racePGain: 2.5,
+    dGain: 0.45,
+    calmSettleErr: 0.025,
+    raceSettleErr: 0.01,
+    calmSlewRate: 0.35,
+    maxPursuitLeadBiasRad: (12 * Math.PI) / 180,
+    driftBiasVtanStart: 35,
+    driftBiasVtanSpan: 85,
+    allowTacticalStrafe: false,
+    kiteStrafe: 0,
+    flankStrafe: 0,
+    mainGunMinRange: AI_DREAD_RUN_MIN_RANGE,
+    mainGunCloseAlignRad: AI_DREAD_RUN_CLOSE_ALIGN_RAD,
+    foreCriticalRatio: 0.25,
+    lateralHealthyRatio: 0.45,
+    preferBowFacing: true,
+    useDeckRoll: true,
+  }),
+});
+
+/**
+ * Returns the flight doctrine for a ship's hull class, defaulting to frigate.
+ *
+ * @param {object} ship
+ * @returns {object}
+ */
+export function getHullFlightDoctrine(ship) {
+  const hullClass = ship?.hullClass;
+  if (hullClass && Object.hasOwn(HULL_FLIGHT_DOCTRINES, hullClass)) {
+    return HULL_FLIGHT_DOCTRINES[hullClass];
+  }
+  return HULL_FLIGHT_DOCTRINES.frigate;
+}
+
+/**
  * Desired roll angle (rad) that tilts the dorsal deck toward the enemy, so the
  * dreadnought's upward-only turrets (elevation 0..90 deg in the body frame) can bear.
- * Derivation: bodyToWorld maps dorsal (0,0,1) to (0, sin(roll), cos(roll)) in the
- * un-rolled frame, so the deck points at (lat, vert) when roll = atan2(lat, vert).
+ * Above/abeam targets stay capped at ±AI_DREAD_DECK_ROLL_MAX (35 deg); targets below
+ * the keel plane roll past 35 deg (up to ±pi) with bow-cone fade and keel sign hysteresis.
  *
- * @param {{ x: number, y: number, z: number }} dirWorld - unit vector toward the enemy
- * @param {{ angle: number, pitch?: number }} body
- * @returns {number} roll in [-AI_DREAD_DECK_ROLL_MAX, AI_DREAD_DECK_ROLL_MAX]
+ * @param {{ x: number, y: number, z: number }} dirWorld - vector toward the enemy
+ * @param {{ angle?: number, pitch?: number, rollAngle?: number }} [body={}]
+ * @returns {number} roll in [-Math.PI, Math.PI]
  */
-export function computeDeckRollTarget(dirWorld, body) {
+export function computeDeckRollTarget(dirWorld, body = {}) {
   const eb = worldToBody(dirWorld, { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: 0 });
-  const raw = Math.atan2(eb.y, Math.max(eb.z, 0));
-  const clamped = Math.max(-AI_DREAD_DECK_ROLL_MAX, Math.min(AI_DREAD_DECK_ROLL_MAX, raw));
-  // Fade out when the enemy is near the nose/keel plane so a sign flip cannot chatter the roll
-  return clamped * Math.min(1, Math.abs(eb.y) / 0.1);
+  const mag = Math.hypot(eb.x, eb.y, eb.z);
+  if (mag < 1e-8) return 0;
+  const ex = eb.x / mag;
+  const ey = eb.y / mag;
+  const ez = eb.z / mag;
+  const absY = Math.abs(ey);
+  const theta = Math.atan2(absY, ez); // 0 overhead .. pi below keel
+  const margin = (Math.PI / 2 - AI_DREAD_DECK_ROLL_MAX) * (ez < 0 ? Math.max(0, 1 + ez) : 1);
+  const rollMag = Math.max(0, Math.min(Math.PI, theta - margin));
+
+  if (ez >= 0) {
+    return (ey >= 0 ? 1 : -1) * Math.min(AI_DREAD_DECK_ROLL_MAX, rollMag) * Math.min(1, absY / 0.1);
+  }
+
+  // Near-bow shallow dip fade: prefer pitching down rather than rolling when enemy is near nose
+  const belowConeFade = (ex > 0.92 && ez > -0.35)
+    ? Math.max(0, Math.min(1, (-ez - 0.12) / 0.23))
+    : 1;
+  // Keel hysteresis sign so direct-below targets do not flip left/right
+  const rollSign = (absY < 0.15 && Math.abs(body.rollAngle || 0) > 0.1)
+    ? (body.rollAngle >= 0 ? 1 : -1)
+    : (ey >= 0 ? 1 : -1);
+  return rollSign * rollMag * belowConeFade;
 }
 
 /** Seconds between AI gunner decisions (flak, target choice, charge start, release, torpedo). */
@@ -394,7 +507,7 @@ export function findTacticalShatterAsteroid(ship, enemyShip, asteroids = []) {
     if (ast.destroyed) continue;
 
     const astPos = ast.pos || { x: ast.x, y: ast.y, z: ast.z || 0 };
-    const radius = ast.radius || 40;
+    const radius = ast.radius || 140;
 
     const distEnemyToAst = Math.hypot(
       enemyPos.x - astPos.x,
@@ -646,6 +759,8 @@ function getAIHelmState(ship, dt) {
       shieldHp: null,
       urgentUntil: -Infinity,
       blastRetreat: false,
+      mainGunRun: false,
+      kiteStrafeSign: null,
     };
   }
   ship.aiHelmState.t += dt;
@@ -807,7 +922,7 @@ function presentationAngle(side, angleToEnemy, rollState) {
  * Chooses which shield quadrant to present to the enemy, with hysteresis.
  * A small HP change never flips the broadside; a shield collapse does, immediately.
  */
-function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false) {
+export function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false, preferBowFacing = true) {
   const hp = {
     fore: getEffectiveShieldHp(ship.shields, 'fore'),
     aft: getEffectiveShieldHp(ship.shields, 'aft'),
@@ -819,7 +934,7 @@ function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = 
 
   let cand;
   if (hp.aft > broadMax + 40 && broadMax < 35) cand = 'aft';
-  else if (!broadsideOnly && hp.fore >= hp.port && hp.fore >= hp.starboard && !foreCritical) cand = 'fore';
+  else if (!broadsideOnly && !foreCritical && (preferBowFacing || (hp.fore >= hp.port && hp.fore >= hp.starboard))) cand = 'fore';
   else if (hp.starboard >= hp.port) cand = 'starboard';
   else cand = 'port';
 
@@ -879,7 +994,7 @@ export function findTorpedoCover(ship, roomState, enemyShip = null) {
   let best = null;
   for (const ast of asteroids) {
     if (ast.destroyed || !ast.pos) continue;
-    const r = ast.radius || 40;
+    const r = ast.radius || 140;
     const ux = ast.pos.x - threat.pos.x;
     const uy = ast.pos.y - threat.pos.y;
     const uz = (ast.pos.z ?? 0) - (threat.pos.z ?? 0);
@@ -917,11 +1032,11 @@ export function findTorpedoCover(ship, roomState, enemyShip = null) {
  * because their shot would blast anything within ~240 m of it.
  */
 function getAsteroidClearance(ast, enemyShip) {
-  const base = 160;
+  const base = 240;
   if (!enemyShip?.body?.pos || !ast.pos) return base;
   const theirs = getWeaponReadiness(enemyShip);
   const reach = theirs.railgun ? AI_RAILGUN_ENGAGE_RANGE : (theirs.laser ? AI_LASER_ENGAGE_RANGE : 0);
-  if (reach > 0 && dist3(enemyShip.body.pos, ast.pos) <= reach) return 260;
+  if (reach > 0 && dist3(enemyShip.body.pos, ast.pos) <= reach) return 390;
   return base;
 }
 
@@ -997,7 +1112,11 @@ export class AIHelm {
     }
 
     const body = ship.body;
-    const isDreadnought = Boolean(ship.weapons?.turrets || ship.hullClass === 'dreadnought');
+    if (body.autoDodge) {
+      body.cancelAutoDodge?.();
+    }
+    const doctrine = getHullFlightDoctrine(ship);
+    const isDreadnought = ship?.hullClass === 'dreadnought';
     const hasFixedMainGun = Boolean(ship.weapons?.mainGun);
     let forward = 0;
     let strafe = 0;
@@ -1007,6 +1126,7 @@ export class AIHelm {
     let rcsForward = 0;
 
     const helmState = getAIHelmState(ship, dt);
+    helmState.mainGunRun = false;
     const shieldUrgent = updateShieldUrgency(ship, helmState);
     const urgent = shieldUrgent || helmState.t < helmState.urgentUntil;
 
@@ -1058,7 +1178,7 @@ export class AIHelm {
       for (const well of roomState.sector.gravityWells) {
         const wellPos = well.pos || { x: well.x, y: well.y, z: well.z || 0 };
         const distWell = Math.hypot(body.pos.x - wellPos.x, body.pos.y - wellPos.y, (body.pos.z || 0) - (wellPos.z ?? 0));
-        const dangerRadius = Math.max(260, (well.pullRadius || 750) * 0.45);
+        const dangerRadius = Math.max(500, (well.pullRadius || 1500) * 0.45);
         if (distWell < dangerRadius) {
           desiredAngle = Math.atan2(body.pos.y - wellPos.y, body.pos.x - wellPos.x);
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((body.pos.z || 0) - (wellPos.z ?? 0), Math.max(1, Math.hypot(body.pos.x - wellPos.x, body.pos.y - wellPos.y)))));
@@ -1089,7 +1209,7 @@ export class AIHelm {
         if (ast.destroyed) continue;
         const astPos = ast.pos || { x: ast.x, y: ast.y, z: ast.z || 0 };
         const distAst = Math.hypot(body.pos.x - astPos.x, body.pos.y - astPos.y, (body.pos.z || 0) - (astPos.z ?? 0));
-        if (distAst < (ast.radius || 40) + getAsteroidClearance(ast, enemyShip)) {
+        if (distAst < (ast.radius || 140) + getAsteroidClearance(ast, enemyShip)) {
           desiredAngle = Math.atan2(body.pos.y - astPos.y, body.pos.x - astPos.x);
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((body.pos.z || 0) - (astPos.z ?? 0), Math.max(1, Math.hypot(body.pos.x - astPos.x, body.pos.y - astPos.y)))));
           forward = 0.85;
@@ -1146,10 +1266,21 @@ export class AIHelm {
       const aftHp = tactical.aftHp;
       const portHp = tactical.portHp;
       const stbdHp = tactical.stbdHp;
-      const foreShieldCritical = foreHp < 35 && (portHp > 60 || stbdHp > 60);
+      const railgunPower = ship.powerMap?.weapons_railgun ?? 0.8;
+      const railgunHp = ship.weapons?.railgunHardware?.health ?? 100;
+      const railgunOperational = Boolean(hasFixedMainGun) && railgunHp > 15 && !ship.weapons?.railgunJammed && (railgunPower > 0 || (ship.weapons?.chargeProgress ?? 0) >= 1.0);
+      const foreShieldCritical = doctrine.allowTacticalStrafe
+        ? ((!railgunOperational || tactical.stance === 'evasive_regen' || foreHp < 25) &&
+           (tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio))
+        : ((tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio) ||
+           (foreHp < 35 && (portHp > 60 || stbdHp > 60)));
+
+      const dreadWmgActive = isDreadnought && railgunOperational && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && distEnemy >= AI_DREAD_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
+      const broadsideOnly = isDreadnought && (!dreadWmgActive || foreShieldCritical);
+      const preferBow = doctrine.preferBowFacing && hasFixedMainGun && tactical.stance !== 'evasive_regen';
 
       // Presented broadside, committed with hysteresis (replaces per-tick flipping)
-      const presentSide = choosePresentedSide(helmState, ship, foreShieldCritical, urgent, isDreadnought);
+      const presentSide = choosePresentedSide(helmState, ship, foreShieldCritical, urgent, broadsideOnly, preferBow);
       const presentAngle = presentationAngle(presentSide, angleToEnemy, body.rollState);
 
       // Range mode with hysteresis (pursue / hold / kite)
@@ -1197,7 +1328,7 @@ export class AIHelm {
         let pursuitDirY = uLosY;
         let pursuitDirZ = uLosZ;
 
-        if (tactical.stance === 'flank_weak_quad' && tactical.weakQuadPos) {
+        if (tactical.stance === 'flank_weak_quad' && doctrine.allowTacticalStrafe && tactical.weakQuadPos) {
           const fdx = tactical.weakQuadPos.x - body.pos.x;
           const fdy = tactical.weakQuadPos.y - body.pos.y;
           const fdz = (tactical.weakQuadPos.z ?? 0) - (body.pos.z ?? 0);
@@ -1209,6 +1340,33 @@ export class AIHelm {
           }
         }
 
+        const baseAngle = Math.atan2(pursuitDirY, pursuitDirX);
+        const basePitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(pursuitDirZ, Math.max(1, Math.hypot(pursuitDirX, pursuitDirY)))));
+        const ownClosing = body.vel.x * uLosX + body.vel.y * uLosY + (body.vel.z || 0) * uLosZ;
+
+        const vAlong = body.vel.x * pursuitDirX + body.vel.y * pursuitDirY + (body.vel.z || 0) * pursuitDirZ;
+        const vPerpX = body.vel.x - vAlong * pursuitDirX;
+        const vPerpY = body.vel.y - vAlong * pursuitDirY;
+        const vPerpZ = (body.vel.z || 0) - vAlong * pursuitDirZ;
+        const vPerpMag = Math.hypot(vPerpX, vPerpY, vPerpZ);
+
+        if (vPerpMag > doctrine.driftBiasVtanStart) {
+          const corrX = vRadDes * pursuitDirX - vPerpX;
+          const corrY = vRadDes * pursuitDirY - vPerpY;
+          const corrZ = vRadDes * pursuitDirZ - vPerpZ;
+          const corrAngle = Math.atan2(corrY, corrX);
+          const corrPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(corrZ, Math.max(1, Math.hypot(corrX, corrY)))));
+          const frac = Math.max(0, Math.min(1, (vPerpMag - doctrine.driftBiasVtanStart) / doctrine.driftBiasVtanSpan));
+          const maxBias = doctrine.maxPursuitLeadBiasRad * frac;
+          const angleOffset = Math.max(-maxBias, Math.min(maxBias, normalizeAngle(corrAngle - baseAngle)));
+          const pitchOffset = Math.max(-maxBias, Math.min(maxBias, corrPitch - basePitch));
+          desiredAngle = normalizeAngle(baseAngle + angleOffset);
+          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, basePitch + pitchOffset));
+        } else {
+          desiredAngle = baseAngle;
+          desiredPitch = basePitch;
+        }
+
         const desVx = vRadDes * pursuitDirX;
         const desVy = vRadDes * pursuitDirY;
         const desVz = vRadDes * pursuitDirZ;
@@ -1218,23 +1376,19 @@ export class AIHelm {
         const dvZ = desVz - (body.vel.z || 0);
 
         if (currentSpeed <= 0.5) {
-          desiredAngle = angleToEnemy;
-          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
           forward = dreadAligned(desiredAngle) ? 0.85 : 0.0;
         } else {
-          desiredAngle = Math.atan2(dvY, dvX);
-          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dvZ, Math.max(1, Math.hypot(dvX, dvY)))));
-
-          let aimDiff = normalizeAngle(desiredAngle - body.angle);
-          let pDiff = desiredPitch - (body.pitch || 0);
+          const aimDiff = normalizeAngle(desiredAngle - body.angle);
+          const pDiff = desiredPitch - (body.pitch || 0);
           const alignCos = Math.cos(aimDiff) * Math.cos(pDiff);
 
-          const ownClosing = body.vel.x * uLosX + body.vel.y * uLosY + (body.vel.z || 0) * uLosZ;
-
-          if (alignCos <= 0.5) {
+          if (ownClosing > vRadDes + 15 * SHIP_PACING_SCALE) {
             forward = 0.0;
-          } else if (ownClosing < MAX_AI_CRUISE_SPEED || vTan > 20) {
-            forward = Math.min(0.95, Math.max(0.40, 0.85 * alignCos));
+            rcsForward = Math.max(-0.8, Math.min(0, (vRadDes - ownClosing) / 30));
+          } else if (alignCos <= 0.5) {
+            forward = 0.0;
+          } else if (ownClosing < MAX_AI_CRUISE_SPEED || vPerpMag > 20) {
+            forward = dreadAligned(desiredAngle) ? Math.min(0.95, Math.max(0.40, 0.85 * alignCos)) : 0.0;
           } else {
             forward = 0.0;
           }
@@ -1248,33 +1402,33 @@ export class AIHelm {
           const bodyStbd = dvY * cosH - dvX * sinH;
 
           // Only strafe when heading error is small so rcsTurnAssist is not suppressed during turns
-          if (Math.abs(aimDiff) < 0.35 && Math.abs(bodyStbd) > 15) {
-            strafe = Math.sign(bodyStbd) * 0.8;
+          if (Math.abs(aimDiff) < 0.45 && Math.abs(bodyStbd) > 15) {
+            strafe = Math.sign(bodyStbd) * Math.min(doctrine.allowTacticalStrafe ? 0.8 : 0.6, Math.abs(bodyStbd) / 40);
           }
-          if (bodyFwd < -20) {
+          if (bodyFwd < -20 && rcsForward === 0) {
             rcsForward = -0.8;
-          } else if (bodyFwd > 20 && alignCos > 0.5) {
+          } else if (bodyFwd > 20 && alignCos > 0.5 && rcsForward === 0) {
             rcsForward = 0.5;
           }
         }
       } else if (rangeMode === 'kite') {
         // Too Close / Kiting Back
-        if (distEnemy < 500 && currentSpeed <= 0.5) {
-          forward = 0.0;
-          desiredAngle = angleToEnemy;
-          strafe = portHp > stbdHp ? -0.8 : 0.8;
-          rcsForward = -0.8;
-        } else if (tactical.stance === 'railgun_sniper' || tactical.stance === 'evasive_regen') {
-          desiredAngle = presentAngle;
+        desiredAngle = (preferBow && !broadsideOnly && !foreShieldCritical) ? angleToEnemy : presentAngle;
+        forward = 0.0;
+        const vDesiredClose = -25 * SHIP_PACING_SCALE;
+        rcsForward = Math.max(-0.9, Math.min(0.4, (vDesiredClose - vClosing) / 25));
 
-          forward = 0.0;
-          rcsForward = -1.0;
-          strafe = portHp > stbdHp ? -0.8 : 0.8;
+        if (doctrine.allowTacticalStrafe) {
+          if (helmState.kiteStrafeSign == null) {
+            helmState.kiteStrafeSign = portHp > stbdHp ? -1 : 1;
+          } else if (helmState.kiteStrafeSign < 0 && stbdHp - portHp > 20) {
+            helmState.kiteStrafeSign = 1;
+          } else if (helmState.kiteStrafeSign > 0 && portHp - stbdHp > 20) {
+            helmState.kiteStrafeSign = -1;
+          }
+          strafe = helmState.kiteStrafeSign * doctrine.kiteStrafe;
         } else {
-          forward = 0.0;
-          rcsForward = -1.0;
-          desiredAngle = angleToEnemy;
-          strafe = portHp > stbdHp ? -0.8 : 0.8;
+          strafe = 0;
         }
       } else {
         // Within Engagement Bracket [minRange, maxRange] or foreShieldCritical
@@ -1283,17 +1437,22 @@ export class AIHelm {
         if (currentSpeed <= 0.5) {
           forward = dreadAligned(desiredAngle) ? (distEnemy > 900 ? 0.85 : 0.35) : 0.0;
         } else {
-          if (vClosing > 35 * SHIP_PACING_SCALE) {
-            rcsForward = -0.8;
-          } else if (vClosing < -30 * SHIP_PACING_SCALE) {
-            rcsForward = 0.6;
+          if (vClosing > 25 * SHIP_PACING_SCALE) {
+            rcsForward = -Math.min(0.8, (vClosing - 25 * SHIP_PACING_SCALE) / 30);
+          } else if (vClosing < -25 * SHIP_PACING_SCALE) {
+            rcsForward = Math.min(0.6, (-25 * SHIP_PACING_SCALE - vClosing) / 30);
           }
 
-          if (tactical.stance === 'flank_weak_quad') {
-            strafe = 0.6;
+          strafe = (doctrine.allowTacticalStrafe && tactical.stance === 'flank_weak_quad') ? doctrine.flankStrafe : 0;
+          if (
+            doctrine.allowTacticalStrafe &&
+            enemyShip.weapons?.charging &&
+            (enemyShip.weapons?.chargeProgress ?? 0) > 0.35
+          ) {
+            strafe = (Math.sin(helmState.t * 2.5) >= 0 ? 1 : -1) * 0.65;
           }
 
-          let aimDiff = normalizeAngle(desiredAngle - body.angle);
+          const aimDiff = normalizeAngle(desiredAngle - body.angle);
           if (Math.abs(aimDiff) < 0.6 && currentSpeed < 65 * SHIP_PACING_SCALE && vClosing < 20 * SHIP_PACING_SCALE) {
             forward = 0.35;
           } else {
@@ -1308,18 +1467,22 @@ export class AIHelm {
         strafe = 0;
       }
 
-      // 2b. Fixed bow main gun (Dreadnought & Corvette) needs the nose on the 900 m/s lead;
+      // 2b. Fixed bow main gun (Dreadnought, Frigate & Corvette) needs the nose on the 900 m/s lead;
       // on Dreadnought, when not on a main-gun run, the dorsal deck tilts toward the enemy so turrets bear.
       let dreadRollTarget = 0;
+      let losRocksCache = null;
+      let runLosCache = null;
       if (hasFixedMainGun) {
         const sectorRocks = roomState?.sector?.asteroids || [];
         const liveFrags = (roomState?.sector?.asteroidFragments || []).filter((f) => f && !f.destroyed);
-        const runLos = hasLineOfSight(body.pos, enemyShip.body.pos, liveFrags.length ? [...sectorRocks, ...liveFrags] : sectorRocks);
-        // Commit to the run while the gun is ready OR charging, so the hull turn overlaps the charge
+        losRocksCache = liveFrags.length ? [...sectorRocks, ...liveFrags] : sectorRocks;
+        runLosCache = hasLineOfSight(body.pos, enemyShip.body.pos, losRocksCache);
+        // Commit to the run while the gun is ready OR charging OR manually requested, so the hull turn overlaps the charge
         const gunWanted = ship.aiMainGunReady
+          || (ship.mainGunAlignRequest || 0) > 0
           || (ship.weapons.charging && ship.weapons.chargeProgress > 0.05)
           || (ship.weapons.chargeProgress >= AI_DREAD_MAIN_GUN_READY_CHARGE && ship.weapons.railgunCooldown <= 0);
-        let runOk = gunWanted && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && runLos;
+        let runOk = gunWanted && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && runLosCache;
         const runLead = runOk ? calculateLeadTarget(
           body.pos,
           body.vel,
@@ -1327,11 +1490,11 @@ export class AIHelm {
           enemyShip.body.vel,
           ship.weapons.railgunMuzzleSpeed || 900
         ) : null;
-        if (runOk && distEnemy < AI_DREAD_RUN_MIN_RANGE) {
+        if (runOk && distEnemy < doctrine.mainGunMinRange) {
           // Too close to out-turn a crossing target: keep the run only if already nearly lined up,
           // otherwise break off and run again from range.
           const al = ship.weapons.getMainGunAlignment?.(body, runLead.aimAngle, runLead.aimPitch || 0);
-          runOk = Boolean(al && al.alignErr <= AI_DREAD_RUN_CLOSE_ALIGN_RAD);
+          runOk = Boolean(al && al.alignErr <= doctrine.mainGunCloseAlignRad);
         }
         if (runOk) {
           desiredAngle = runLead.aimAngle;
@@ -1343,6 +1506,32 @@ export class AIHelm {
           if (isDreadnought) {
             dreadRollTarget = computeDeckRollTarget({ x: uLosX, y: uLosY, z: uLosZ }, body);
           }
+        }
+      }
+
+      // 2c. Forward torpedo-tube alignment (Corvette/Frigate ±45° cone): bring bow within ±40° when torpedoes are ready.
+      // Dreadnought preserves its broadside + deck-roll posture between Wave Motion Gun runs.
+      if (
+        !cover &&
+        !isDreadnought &&
+        !helmState.mainGunRun &&
+        (ship.weapons?.torpedoConeHalfAngle || 0) > 0 &&
+        ship.weapons.magazine > 0 &&
+        (ship.weapons.torpedoCooldown ?? 0) <= 0 &&
+        (ship.weapons.torpedoHardware?.health ?? 100) > 0 &&
+        !ship.weapons.torpedoThermal?.failed &&
+        distEnemy <= 1800 &&
+        (ship.powerMap?.weapons_torpedo || 0) > 0
+      ) {
+        if (runLosCache === null) {
+          const sectorRocks = roomState?.sector?.asteroids || [];
+          const liveFrags = (roomState?.sector?.asteroidFragments || []).filter((f) => f && !f.destroyed);
+          losRocksCache = liveFrags.length ? [...sectorRocks, ...liveFrags] : sectorRocks;
+          runLosCache = hasLineOfSight(body.pos, enemyShip.body.pos, losRocksCache);
+        }
+        if (runLosCache && Math.abs(normalizeAngle(angleToEnemy - body.angle)) > (40 * Math.PI) / 180) {
+          desiredAngle = angleToEnemy;
+          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
         }
       }
 
@@ -1400,14 +1589,15 @@ export class AIHelm {
     helmState.mode = urgent ? 'urgent' : (emergencyNav ? 'hazard' : (canTargetEnemy ? 'tactical' : 'none'));
 
     // 3b. Smooth the tactical aim: the helm slews toward its target at a bounded rate, so a
-    // flipping target cannot snap the heading. Hazard escapes and shield-collapse responses
-    // snap at once (the turn controller still limits the actual rotation rate).
-    if (urgent || emergencyNav || helmState.mainGunRun) {
+    // flipping target cannot snap the heading. Hazard escapes, shield-collapse responses,
+    // and main-gun runs snap at once (the turn controller still limits the actual rotation rate).
+    const racing = urgent || emergencyNav || helmState.mainGunRun;
+    if (racing) {
       helmState.aimYaw = desiredAngle;
       helmState.aimPitch = desiredPitch;
     } else {
-      desiredAngle = slewAim(helmState, 'yaw', desiredAngle, AI_HELM_AIM_SLEW_RATE, dt);
-      desiredPitch = slewAim(helmState, 'pitch', desiredPitch, AI_HELM_AIM_SLEW_RATE, dt);
+      desiredAngle = slewAim(helmState, 'yaw', desiredAngle, doctrine.calmSlewRate, dt);
+      desiredPitch = slewAim(helmState, 'pitch', desiredPitch, doctrine.calmSlewRate, dt);
     }
 
     // 4. Calculate Steering PID / Rate towards desiredAngle & desiredPitch
@@ -1424,9 +1614,7 @@ export class AIHelm {
     const eBodyYaw = eWorldYawEffective * cosR - pitchDiff * sinR;
     const eBodyPitch = eWorldYawEffective * sinR + pitchDiff * cosR;
 
-    // P-D steering (gains unchanged). The command eases into full deflection instead of
-    // hard-clamping at 1.0, and the old on/off gates are replaced by a settled-only hand-over
-    // to SAS. Hard switches between full and zero were the source of the swerving.
+    // P-D steering modulated by hull doctrine (calm vs racing authority).
     let omegaYaw = body.omega || 0;
     let pitchRate = body.pitchOmega ?? body.pitchRate ?? 0;
     if (isDreadnought) {
@@ -1435,15 +1623,23 @@ export class AIHelm {
       omegaYaw = worldYawRate * cosR - pitchRate * sinR;
       pitchRate = worldYawRate * sinR + pitchRate * cosR;
     }
-    const rawTurn = eBodyYaw * 2.5 - omegaYaw * 0.45;
-    turn = applyOverspeedGuard(eBodyYaw, omegaYaw, softLimitCommand(rawTurn));
-    if (Math.abs(eBodyYaw) < 0.01 && Math.abs(omegaYaw) < 0.03) {
+    const pGain = racing ? doctrine.racePGain : doctrine.calmPGain;
+    const dGain = doctrine.dGain;
+    const turnCap = racing ? doctrine.raceTurnCap : doctrine.calmTurnCap;
+    const pitchCap = racing ? doctrine.racePitchCap : doctrine.calmPitchCap;
+    const settleErr = racing ? doctrine.raceSettleErr : doctrine.calmSettleErr;
+
+    const rawTurn = eBodyYaw * pGain - omegaYaw * dGain;
+    const clampedTurn = Math.max(-turnCap, Math.min(turnCap, softLimitCommand(rawTurn)));
+    turn = applyOverspeedGuard(eBodyYaw, omegaYaw, clampedTurn);
+    if (Math.abs(eBodyYaw) < settleErr && Math.abs(omegaYaw) < 0.03) {
       turn = 0; // Settled: hand over to SAS PID damping
     }
 
-    const rawPitch = eBodyPitch * 2.5 - pitchRate * 0.45;
-    pitch = applyOverspeedGuard(eBodyPitch, pitchRate, softLimitCommand(rawPitch));
-    if (Math.abs(eBodyPitch) < 0.01 && Math.abs(pitchRate) < 0.03) {
+    const rawPitch = eBodyPitch * pGain - pitchRate * dGain;
+    const clampedPitch = Math.max(-pitchCap, Math.min(pitchCap, softLimitCommand(rawPitch)));
+    pitch = applyOverspeedGuard(eBodyPitch, pitchRate, clampedPitch);
+    if (Math.abs(eBodyPitch) < settleErr && Math.abs(pitchRate) < 0.03) {
       pitch = 0;
     }
 
@@ -1564,6 +1760,8 @@ export class AIWeapons {
                 return st?.ready && dist <= tDist && weapons.isTargetInFlakSideArc(body, p.pos, side);
               });
               if (!sideReady) continue;
+            } else if (weapons.pdcs && typeof weapons.getPdcBearingMounts === 'function') {
+              if (weapons.getPdcBearingMounts(body, p.pos).length === 0) continue;
             }
             threatTorp = p;
             threatDist = dist;
@@ -1595,7 +1793,7 @@ export class AIWeapons {
           if (typeof roomState.emitEvent === 'function') roomState.emitEvent(hitEv);
           else roomState.events.push(hitEv);
         }
-        if (roomState.events) {
+        if (roomState.events || roomState.emitEvent) {
           const burstEv = {
             type: 'flak_burst',
             shipId: ship.id,
@@ -1603,11 +1801,19 @@ export class AIWeapons {
             destroyedProjectiles: flakResult.destroyedProjectiles?.length || 0,
             radius: flakResult.effectiveRadius,
             effectiveness: flakResult.effectiveness,
+            targetPos: { x: threatTorp.pos.x, y: threatTorp.pos.y, z: threatTorp.pos.z ?? 0 },
           };
           if (Array.isArray(flakResult.sides) && flakResult.sides.length > 0) {
             burstEv.sides = flakResult.sides;
           }
-          roomState.events.push(burstEv);
+          if (Array.isArray(flakResult.pdcIds)) {
+            burstEv.pdcIds = flakResult.pdcIds;
+          }
+          if (Array.isArray(flakResult.pdcMuzzles)) {
+            burstEv.pdcMuzzles = flakResult.pdcMuzzles;
+          }
+          if (typeof roomState.emitEvent === 'function') roomState.emitEvent(burstEv);
+          else roomState.events.push(burstEv);
         }
       }
     }
@@ -1691,7 +1897,7 @@ export class AIWeapons {
         const projY = body.pos.y + t * dy;
         const projZ = (body.pos.z ?? 0) + t * dz;
         const dist = Math.hypot(astPos.x - projX, astPos.y - projY, astZ - projZ);
-        if (dist < (ast.radius || 40) && t < minT) {
+        if (dist < (ast.radius || 140) && t < minT) {
           minT = t;
           blockingAsteroid = ast;
         }
@@ -1910,6 +2116,9 @@ export class AIWeapons {
               type: 'railgun_fired',
               shipId: ship.id,
               pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+              ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+              aimAngle: slug.aimAngle,
+              aimPitch: slug.aimPitch ?? 0,
               railgunAngle: slug.aimAngle,
               railgunPitch: slug.aimPitch || 0,
             };
@@ -1925,14 +2134,17 @@ export class AIWeapons {
           if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
             roomState.projectiles.push(slug);
           }
-          if (roomState.events) {
-            roomState.events.push({
+          if (roomState.events || roomState.emitEvent) {
+            const firedEv = {
               type: 'railgun_fired',
               shipId: ship.id,
               pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
-              aimAngle: weapons.railgunAngle,
-              aimPitch: weapons.railgunPitch || 0,
-            });
+              ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+              aimAngle: slug.aimAngle,
+              aimPitch: slug.aimPitch ?? 0,
+            };
+            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
+            else roomState.events.push(firedEv);
           }
         }
       }
@@ -1943,6 +2155,20 @@ export class AIWeapons {
     // 6. Homing Torpedoes
     const torpedoPower = powerMap.weapons_torpedo || 0;
     const neitherInNebula = !ship.inNebula && !enemyShip.inNebula;
+    const torpMuzzlePos = typeof weapons.getActiveTorpedoMuzzleWorld === 'function'
+      ? weapons.getActiveTorpedoMuzzleWorld(body)
+      : body.pos;
+    const torpLead = calculateLeadTarget(
+      torpMuzzlePos,
+      body.vel,
+      enemyShip.body.pos,
+      enemyShip.body.vel,
+      TORPEDO_MUZZLE_SPEED
+    );
+    const torpAimAngle = Number.isFinite(torpLead?.aimAngle) ? torpLead.aimAngle : lead.aimAngle;
+    const torpAimPitch = Number.isFinite(torpLead?.aimPitch) ? torpLead.aimPitch : (lead.aimPitch || 0);
+    const torpConeOk = !(weapons.torpedoConeHalfAngle > 0)
+      || Boolean(weapons.getTorpedoAlignment?.(body, torpAimAngle, torpAimPitch)?.inCone);
 
     if (
       decide &&
@@ -1950,23 +2176,27 @@ export class AIWeapons {
       hasLOS &&
       distEnemy <= 1500 &&
       neitherInNebula &&
+      torpConeOk &&
       torpedoPower > 0 &&
       weapons.magazine > 0 &&
       weapons.torpedoCooldown <= 0
     ) {
-      const torp = weapons.launchTorpedo(body, lead.aimAngle, enemyShip.id, torpedoPower, lead.aimPitch || 0);
+      const torp = weapons.launchTorpedo(body, torpAimAngle, enemyShip.id, torpedoPower, torpAimPitch);
       if (torp) {
         if (roomState.projectiles && !roomState.projectiles.includes(torp)) {
           roomState.projectiles.push(torp);
         }
-        if (roomState.events) {
-          roomState.events.push({
+        if (roomState.events || roomState.emitEvent) {
+          const launchEv = {
             type: 'torpedo_launched',
             shipId: ship.id,
             pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+            ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
             targetId: enemyShip.id,
-            aimPitch: lead.aimPitch || 0,
-          });
+            aimPitch: torpAimPitch,
+          };
+          if (typeof roomState.emitEvent === 'function') roomState.emitEvent(launchEv);
+          else roomState.events.push(launchEv);
         }
       }
     }
@@ -1976,7 +2206,7 @@ export class AIWeapons {
 export class AIEngineer {
   /**
    * Updates 14x10 conduit routing (improve-only, never reverts to the default layout), repair drone dispatching,
-   * idle system disconnection (zero-waste rule), and derelict cargo tractor resupply.
+   * idle system disconnection (zero-waste rule), and automatic derelict resupply.
    *
    * @param {object} ship - friendly ship entity { id, body, grid, drones, weapons, ... }
    * @param {object} enemyShip - opponent ship entity
@@ -2024,7 +2254,10 @@ export class AIEngineer {
     }
     const hasLasers = shipHasLasers(ship);
     if (Array.isArray(ship.weapons?.turrets) && ship.weapons.turrets.length > 0) {
+      const seenTurretKeys = new Set();
       for (const t of ship.weapons.turrets) {
+        if (seenTurretKeys.has(t.systemKey)) continue;
+        seenTurretKeys.add(t.systemKey);
         const hp = t.hardware?.health ?? 100;
         if (hp < 100) {
           damagedSubsystems.push({ key: t.systemKey, health: hp });

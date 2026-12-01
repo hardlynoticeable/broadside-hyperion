@@ -333,6 +333,139 @@ export function buildReactorCoolantPolyline(pathInfo, gridOffsetX = GRID_OFFSET_
   return poly.length >= 2 ? poly : null;
 }
 
+const SOURCE_PORT_DIRS = ['N', 'E', 'S', 'W'];
+const SOURCE_PORT_OFFSETS = {
+  N: { dr: -1, dc: 0 },
+  E: { dr: 0, dc: 1 },
+  S: { dr: 1, dc: 0 },
+  W: { dr: 0, dc: -1 },
+};
+const SOURCE_PORT_OPPOSITES = { N: 'S', S: 'N', E: 'W', W: 'E' };
+
+function getLocalConduitPorts(tile) {
+  if (!tile || !tile.type || tile.type === 'empty' || tile.type === 'void') return [];
+  if (tile.status === 'broken' || (tile.empTimer && tile.empTimer > 0)) return [];
+  switch (tile.type) {
+    case 'straight':
+      return (tile.orientation % 2 === 0) ? ['N', 'S'] : ['E', 'W'];
+    case 'elbow': {
+      const ori = ((tile.orientation % 4) + 4) % 4;
+      if (ori === 0) return ['N', 'E'];
+      if (ori === 1) return ['E', 'S'];
+      if (ori === 2) return ['S', 'W'];
+      return ['W', 'N'];
+    }
+    case 't_split': {
+      const ori = ((tile.orientation % 4) + 4) % 4;
+      if (ori === 0) return ['N', 'E', 'S'];
+      if (ori === 1) return ['E', 'S', 'W'];
+      if (ori === 2) return ['S', 'W', 'N'];
+      return ['W', 'N', 'E'];
+    }
+    case 'cross_bridge':
+    case 'reactor':
+    case 'coolant':
+    case 'capacitor':
+      return ['N', 'E', 'S', 'W'];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Pure BFS helper computing whether each cardinal port (N/E/S/W) of a reactor or
+ * coolant source tile reaches at least one active (non-disabled) external perimeter facility.
+ */
+export function computeSourcePortConnections(grid, sourceTile, externalSystems = EXTERNAL_SYSTEMS, disabledSystems = null) {
+  const result = { N: false, E: false, S: false, W: false };
+  if (
+    !grid?.tiles ||
+    !sourceTile ||
+    sourceTile.row === undefined ||
+    sourceTile.col === undefined ||
+    sourceTile.status !== 'nominal' ||
+    (sourceTile.empTimer || 0) > 0
+  ) {
+    return result;
+  }
+
+  const tiles = grid.tiles;
+  const rows = grid.rows || tiles.length;
+  const cols = grid.cols || tiles[0]?.length || 0;
+  const systems = Array.isArray(externalSystems) ? externalSystems : EXTERNAL_SYSTEMS;
+  const disabledSet = disabledSystems instanceof Set
+    ? disabledSystems
+    : (disabledSystems ? new Set(disabledSystems) : new Set());
+
+  const blockedKeys = new Set();
+  for (let r = 0; r < rows; r++) {
+    const rowArr = tiles[r];
+    if (!rowArr) continue;
+    for (let c = 0; c < cols; c++) {
+      const t = rowArr[c];
+      if (t && (t.type === 'reactor' || t.type === 'coolant')) {
+        blockedKeys.add(`${r},${c}`);
+      }
+    }
+  }
+
+  const startPorts = getLocalConduitPorts(sourceTile);
+  const sourceKey = `${sourceTile.row},${sourceTile.col}`;
+
+  for (const dir of SOURCE_PORT_DIRS) {
+    if (!startPorts.includes(dir)) continue;
+
+    const offset = SOURCE_PORT_OFFSETS[dir];
+    const startNr = sourceTile.row + offset.dr;
+    const startNc = sourceTile.col + offset.dc;
+    if (startNr < 0 || startNr >= rows || startNc < 0 || startNc >= cols) continue;
+
+    const firstKey = `${startNr},${startNc}`;
+    if (blockedKeys.has(firstKey)) continue;
+
+    const firstNbr = tiles[startNr]?.[startNc];
+    const firstPorts = getLocalConduitPorts(firstNbr);
+    if (!firstPorts.includes(SOURCE_PORT_OPPOSITES[dir])) continue;
+
+    const visited = new Set([sourceKey, firstKey]);
+    const queue = [{ row: startNr, col: startNc }];
+    let head = 0;
+
+    while (head < queue.length && !result[dir]) {
+      const curr = queue[head++];
+      const tile = tiles[curr.row]?.[curr.col];
+      const ports = getLocalConduitPorts(tile);
+
+      for (const sys of systems) {
+        if (disabledSet.has(sys.key)) continue;
+        if (ports.includes(sys.side) && sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col)) {
+          result[dir] = true;
+          break;
+        }
+      }
+      if (result[dir]) break;
+
+      for (const nextDir of ports) {
+        const nextOffset = SOURCE_PORT_OFFSETS[nextDir];
+        const nr = curr.row + nextOffset.dr;
+        const nc = curr.col + nextOffset.dc;
+        if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+
+        const nbrKey = `${nr},${nc}`;
+        if (blockedKeys.has(nbrKey) || visited.has(nbrKey)) continue;
+
+        const nbrPorts = getLocalConduitPorts(tiles[nr]?.[nc]);
+        if (nbrPorts.includes(SOURCE_PORT_OPPOSITES[nextDir])) {
+          visited.add(nbrKey);
+          queue.push({ row: nr, col: nc });
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
 /**
  * Discovers shared segments between Power and Coolant shortest paths.
  */
@@ -2933,6 +3066,75 @@ export class EngineerController {
   }
 
   /**
+   * Resolves cardinal port connection states (N/E/S/W) for a reactor or coolant tile.
+   */
+  getSourcePortStates(tile) {
+    const empty = { N: false, E: false, S: false, W: false };
+    if (!tile || (tile.type !== 'reactor' && tile.type !== 'coolant')) return empty;
+    if (tile.row !== undefined && tile.col !== undefined) {
+      const key = `${tile.row},${tile.col}`;
+      const portMap = tile.type === 'reactor' ? this.powerMap?.reactorPorts : this.powerMap?.coolantPorts;
+      const recorded = portMap?.[key];
+      if (recorded) {
+        return {
+          N: Boolean(recorded.N),
+          E: Boolean(recorded.E),
+          S: Boolean(recorded.S),
+          W: Boolean(recorded.W),
+        };
+      }
+      if (this.grid?.tiles) {
+        return computeSourcePortConnections(
+          this.grid,
+          tile,
+          this.externalSystems,
+          this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems
+        );
+      }
+    }
+    return empty;
+  }
+
+  /**
+   * Draws 4 cardinal (N/E/S/W) facility connection terminals on a reactor or coolant tile
+   * using fillRect and strokeRect only (zero shadowBlur or path calls).
+   */
+  drawSourceConnectors(ctx, x, y, size, portStates) {
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    const inner = size * 0.32;
+    const span = size * 0.5 - inner;
+    const halfW = Math.max(3.5, Math.round(size * 0.085));
+    const inset = 1.5;
+
+    const rects = {
+      N: [cx - halfW, y, halfW * 2, span],
+      S: [cx - halfW, cy + inner, halfW * 2, span],
+      W: [x, cy - halfW, span, halfW * 2],
+      E: [cx + inner, cy - halfW, span, halfW * 2],
+    };
+
+    for (const dir of SOURCE_PORT_DIRS) {
+      const connected = Boolean(portStates?.[dir]);
+      const [rx, ry, rw, rh] = rects[dir];
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(rx, ry, rw, rh);
+
+      ctx.fillStyle = connected ? '#22c55e' : '#334155';
+      if (dir === 'N' || dir === 'S') {
+        ctx.fillRect(rx + inset, ry, rw - inset * 2, rh);
+      } else {
+        ctx.fillRect(rx, ry + inset, rw, rh - inset * 2);
+      }
+
+      ctx.strokeStyle = connected ? '#4ade80' : '#475569';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    }
+  }
+
+  /**
    * Draws a single conduit tile on the 14x10 matrix.
    */
   drawTile(ctx, tile, x, y, size) {
@@ -2961,6 +3163,7 @@ export class EngineerController {
 
     switch (tile.type) {
       case 'reactor': {
+        this.drawSourceConnectors(ctx, x, y, size, this.getSourcePortStates(tile));
         const pulse = 0.8 + 0.2 * Math.sin(this._animTime * 4);
         ctx.fillStyle = `rgba(220, 38, 38, ${pulse})`;
         ctx.beginPath();
@@ -2979,7 +3182,7 @@ export class EngineerController {
           : Boolean(this.powerMap?.reactorCooled ?? this.ship?.powerMap?.reactorCooled ?? true);
         ctx.fillStyle = isCooled ? '#10b981' : '#f59e0b';
         ctx.beginPath();
-        ctx.arc(x + size - 3, cy, 3.5, 0, Math.PI * 2);
+        ctx.arc(x + size - 6, y + 6, 3.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#0f172a';
         ctx.lineWidth = 1;
@@ -3035,6 +3238,7 @@ export class EngineerController {
       }
 
       case 'coolant': {
+        this.drawSourceConnectors(ctx, x, y, size, this.getSourcePortStates(tile));
         const pulse = 0.8 + 0.2 * Math.sin(this._animTime * 3);
         ctx.fillStyle = `rgba(34, 197, 94, ${pulse})`;
         ctx.beginPath();

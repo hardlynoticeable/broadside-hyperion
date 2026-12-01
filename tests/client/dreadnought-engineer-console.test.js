@@ -415,4 +415,49 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     expect(dom.ids['btn-fire-flak'].textContent).toBe('DETONATE FLAK BURST');
     expect(dom.ids['weapon-row-flak'].classList.contains('alert-flash-red')).toBe(false);
   });
+
+  it('drawTile renders 44px Dreadnought reactor & coolant 4-port connectors without throwing', () => {
+    const dom = setupMockDocument();
+    cleanup = () => dom.restore();
+
+    const eng = new EngineerController({ isActive: false });
+    const dn = makeShipFromGrid('dreadnought');
+    eng.updateHUD(dn);
+
+    const fillRectCalls = [];
+    const arcCalls = [];
+    let currentFill = '';
+    const noop = () => {};
+    const ctx = {
+      get fillStyle() { return currentFill; },
+      set fillStyle(v) { currentFill = v; },
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      beginPath: noop,
+      arc: (...args) => arcCalls.push(args),
+      fill: noop,
+      stroke: noop,
+      fillText: noop,
+      fillRect: (...args) => fillRectCalls.push({ color: currentFill, args }),
+      strokeRect: noop,
+    };
+
+    const leftReactor = dn.grid.tiles[3][4];
+    const rightCoolant = dn.grid.tiles[7][16];
+
+    expect(() => {
+      eng.drawTile(ctx, leftReactor, 100, 100, DREADNOUGHT_TILE_SIZE);
+      eng.drawTile(ctx, rightCoolant, 200, 200, DREADNOUGHT_TILE_SIZE);
+    }).not.toThrow();
+
+    expect(fillRectCalls.some(c => c.color === '#22c55e')).toBe(true);
+    expect(fillRectCalls.some(c => c.color === '#334155')).toBe(true);
+    // Reactor cooling dot positioned in top-right corner (x + size - 6, y + 6)
+    expect(arcCalls.some(a => a[0] === 100 + DREADNOUGHT_TILE_SIZE - 6 && a[1] === 100 + 6 && a[2] === 3.5)).toBe(true);
+
+    eng.destroy();
+  });
 });

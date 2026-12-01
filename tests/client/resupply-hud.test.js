@@ -1,6 +1,6 @@
 /**
  * BROADSIDE HYPERION - Weapons depot resupply HUD (W2): #resupply-banner markup, the
- * updateResupplyUI state texts and hidden cases, the 2.5 s restocked notice (own team only),
+ * updateResupplyUI state texts and hidden cases, the 0.5 s restocked notice (own team only),
  * the playResupplyComplete chirp, and the 2D fallback resupply ring radius.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -41,7 +41,7 @@ function liveShip(resupply, overrides = {}) {
 }
 
 function resupplyState(state, extra = {}) {
-  return { state, progress: 0.4, timeRemaining: 3.2, relSpeed: 23.4, maxRelSpeed: 15, gap: 60, ...extra };
+  return { state, progress: 0.4, timeRemaining: 0.6, relSpeed: 23.4, gap: 60, ...extra };
 }
 
 describe('Weapons depot resupply HUD', () => {
@@ -75,18 +75,9 @@ describe('Weapons depot resupply HUD', () => {
       const client = newClient();
       const dom = createResupplyDom();
       globalThis.document = dom.doc;
-      client.updateResupplyUI(liveShip(resupplyState('docking', { timeRemaining: 3.25 })), 'playing', 1000);
+      client.updateResupplyUI(liveShip(resupplyState('docking', { timeRemaining: 0.65 })), 'playing', 1000);
       expect(dom.classes.has('hidden')).toBe(false);
-      expect(dom.text.textContent).toBe('WEAPONS DEPOT — LOADING TORPEDOES 3.3s');
-    });
-
-    it('too_fast shows the matching-speed prompt with relative and max speed', () => {
-      const client = newClient();
-      const dom = createResupplyDom();
-      globalThis.document = dom.doc;
-      client.updateResupplyUI(liveShip(resupplyState('too_fast', { relSpeed: 23.4, maxRelSpeed: 15 })), 'playing', 1000);
-      expect(dom.classes.has('hidden')).toBe(false);
-      expect(dom.text.textContent).toBe('WEAPONS DEPOT IN RANGE — MATCH SPEED (23.4 / 15 M/S)');
+      expect(dom.text.textContent).toBe('WEAPONS DEPOT — LOADING TORPEDOES 0.7s');
     });
 
     it('unpowered shows the reactor-offline text', () => {
@@ -151,18 +142,32 @@ describe('Weapons depot resupply HUD', () => {
   });
 
   describe('restocked notice', () => {
-    it('shows TORPEDOES RESTOCKED for own team and expires after 2.5 s', () => {
+    it('shows TORPEDOES RESTOCKED +1 for own team and expires after 500 ms', () => {
       const client = newClient('alpha');
       const dom = createResupplyDom();
       globalThis.document = dom.doc;
-      client.handleResupplyLiveEvent({ type: 'resupply_complete', shipId: 'alpha', amount: 3, magazine: 12 }, 1000);
-      client.updateResupplyUI(liveShip(resupplyState('docking')), 'playing', 1500);
-      expect(dom.text.textContent).toBe('TORPEDOES RESTOCKED +3 (MAGAZINE 12)');
+      client.handleResupplyLiveEvent({ type: 'resupply_complete', shipId: 'alpha', amount: 1, magazine: 12 }, 1000);
+      client.updateResupplyUI(liveShip(resupplyState('docking')), 'playing', 1200);
+      expect(dom.text.textContent).toBe('TORPEDOES RESTOCKED +1 (MAGAZINE 12)');
       expect(dom.classes.has('resupply-banner-restocked')).toBe(true);
 
-      // 2.5 s later the status returns (docking here)
-      client.updateResupplyUI(liveShip(resupplyState('docking')), 'playing', 3500);
-      expect(dom.text.textContent).toBe('WEAPONS DEPOT — LOADING TORPEDOES 3.2s');
+      // 500 ms later the status returns (docking here)
+      client.updateResupplyUI(liveShip(resupplyState('docking')), 'playing', 1500);
+      expect(dom.text.textContent).toBe('WEAPONS DEPOT — LOADING TORPEDOES 0.6s');
+      expect(dom.classes.has('resupply-banner-restocked')).toBe(false);
+    });
+
+    it('defaults amount to +1 when omitted and hides after 500 ms when ship left range', () => {
+      const client = newClient('alpha');
+      const dom = createResupplyDom();
+      globalThis.document = dom.doc;
+      client.handleResupplyLiveEvent({ type: 'resupply_complete', shipId: 'alpha', magazine: 7 }, 1000);
+      client.updateResupplyUI(liveShip(null), 'playing', 1200);
+      expect(dom.classes.has('hidden')).toBe(false);
+      expect(dom.text.textContent).toBe('TORPEDOES RESTOCKED +1 (MAGAZINE 7)');
+
+      client.updateResupplyUI(liveShip(null), 'playing', 1500);
+      expect(dom.classes.has('hidden')).toBe(true);
       expect(dom.classes.has('resupply-banner-restocked')).toBe(false);
     });
 
@@ -246,19 +251,19 @@ describe('Weapons depot resupply HUD', () => {
       return { ctx: proxy, arcs };
     }
 
-    it('draws the range ring at depot hit radius (50) plus resupplyRange', () => {
+    it('draws the range ring at depot hit radius (125) plus resupplyRange', () => {
       const renderer = new SpaceRenderer(null);
       const { ctx, arcs } = recordingCtx();
       renderer.drawMunitionsDerelict(ctx, { pos: { x: 0, y: 0 }, resupplyRange: 100 }, []);
       expect(arcs.length).toBeGreaterThan(0);
-      expect(arcs[0][2]).toBe(150);
+      expect(arcs[0][2]).toBe(225);
     });
 
-    it('defaults to a 100 m surface gap when resupplyRange is absent', () => {
+    it('defaults to a 150 m surface gap when resupplyRange is absent', () => {
       const renderer = new SpaceRenderer(null);
       const { ctx, arcs } = recordingCtx();
       renderer.drawMunitionsDerelict(ctx, { pos: { x: 0, y: 0 } }, []);
-      expect(arcs[0][2]).toBe(150);
+      expect(arcs[0][2]).toBe(275);
     });
   });
 });

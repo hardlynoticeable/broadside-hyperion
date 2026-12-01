@@ -2434,11 +2434,11 @@ export class HelmController {
   }
 
   /**
-   * Shows the fixed-bow gun alignment cue (Dreadnought Main Gun & Corvette Fixed Railgun).
+   * Shows the fixed-bow gun alignment cue (Dreadnought Main Gun, Frigate & Corvette Fixed Railgun).
    * Visible while a bow-align request is active (mainGunAlignRequest > 0) or while the weapon
    * is fully charged and off the bow cone. Once the bore is inside the cone, a request shows
    * "MAIN GUN ON BORESIGHT" / "RAILGUN ON BORESIGHT" until it expires.
-   * Hidden for other hulls (Frigate), outside playing/lobby, and when the battle has ended or the ship is destroyed.
+   * Hidden outside playing/lobby and when the battle has ended or the ship is destroyed.
    *
    * @param {object} ship - Player's ship snapshot
    */
@@ -2452,7 +2452,9 @@ export class HelmController {
     const stateAllowed = !state || state === 'playing' || state === 'lobby';
     const isDreadnought = ship?.hullClass === 'dreadnought';
     const isCorvette = ship?.hullClass === 'corvette';
-    const eligible = (isDreadnought || isCorvette) && Boolean(gun) && stateAllowed &&
+    const isFrigate = ship?.hullClass === 'frigate';
+    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || gun?.fixed);
+    const eligible = isFixedBow && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();
 
     let text = null;

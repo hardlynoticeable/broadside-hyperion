@@ -9,6 +9,7 @@ import { getRcsGasJetBitmap } from '../../public/js/textures.js';
 import { getShipHullProfile, sampleShipHull } from '../../public/js/ship-hull.js';
 import { getYamatoHullGeometry } from '../../public/js/yamato-mesh.js';
 import { getRocinanteHullGeometry } from '../../public/js/rocinante-mesh.js';
+import { getNebulonHullGeometry } from '../../public/js/nebulon-mesh.js';
 
 const HULL_DIMS = {
   corvette: { L: 40, W: 20, H: 10 },
@@ -192,47 +193,26 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
     }
   });
 
-  it('seats all emitters flush on the Frigate superellipse hull and clears the dorsal railgun', () => {
+  it('seats all emitters flush (< 0.15m) on the Nebulon-B Frigate hull mesh with twin bowDorsal vents', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
+    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const nebGeo = getNebulonHullGeometry();
 
-    for (const hullClass of ['frigate']) {
-      const { L, W, H } = HULL_DIMS[hullClass];
-      const profile = getShipHullProfile(hullClass);
-      const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
-
-      for (const [podId, pod] of mesh.rcsPods.entries()) {
-        for (const nozzle of pod.nozzles) {
-          const x = pod.group.position.x + nozzle.position.x;
-          const y = pod.group.position.y + nozzle.position.y;
-          const z = pod.group.position.z + nozzle.position.z;
-
-          const { halfWidth, top, bottom } = sampleShipHull(hullClass, x / L);
-          const hw = halfWidth * W;
-          const zt = top * H;
-          const zb = bottom * H;
-          const zc = (zt + zb) / 2;
-          const hh = (zt - zb) / 2;
-
-          const superellipseVal =
-            Math.pow(Math.abs(y) / hw, profile.n) +
-            Math.pow(Math.abs(z - zc) / hh, profile.n);
-          expect(Math.abs(superellipseVal - 1)).toBeLessThan(0.05);
-
-          // Roll pods sit on hull shoulders, not detached at bounding corners (hw, top/bot)
-          if (podId === 'dorsalRoll' || podId === 'ventralRoll') {
-            expect(Math.abs(y)).toBeLessThan(hw - 0.5);
-            expect(Math.abs(z)).toBeLessThan(Math.max(Math.abs(zt), Math.abs(zb)) - 0.5);
-          }
-        }
+    for (const [, pod] of mesh.rcsPods.entries()) {
+      for (const nozzle of pod.nozzles) {
+        const x = pod.group.position.x + nozzle.position.x;
+        const y = pod.group.position.y + nozzle.position.y;
+        const z = pod.group.position.z + nozzle.position.z;
+        const dist = nearestTriangleDistance(nebGeo, x, y, z);
+        expect(dist).toBeLessThan(0.15);
       }
+    }
 
-      // Twin bowDorsal vents straddle the railgun (y in [-2.5, +2.5])
-      const bowDorsal = mesh.rcsPods.get('bowDorsal');
-      expect(bowDorsal.plumes.length).toBe(2);
-      for (const nozzle of bowDorsal.nozzles) {
-        const worldY = bowDorsal.group.position.y + nozzle.position.y;
-        expect(Math.abs(worldY)).toBeGreaterThan(2.6);
-      }
+    const bowDorsal = mesh.rcsPods.get('bowDorsal');
+    expect(bowDorsal.plumes.length).toBe(2);
+    for (const nozzle of bowDorsal.nozzles) {
+      const worldY = bowDorsal.group.position.y + nozzle.position.y;
+      expect(Math.abs(worldY)).toBeGreaterThan(2.6);
     }
   });
 

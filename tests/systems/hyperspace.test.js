@@ -24,6 +24,7 @@ import {
   updateHyperspaceState,
 } from '../../src/systems/hyperspace.js';
 import { generateSector } from '../../src/world/sector-generator.js';
+import { ARENA_RADIUS, SECTOR_Z_HALF_EXTENT } from '../../src/physics/constants.js';
 
 describe('Hyperspace System — Constants & State Creation', () => {
   it('exports expected timing and tuning constants', () => {
@@ -33,12 +34,12 @@ describe('Hyperspace System — Constants & State Creation', () => {
     expect(HYPERSPACE_JUMP_DURATION).toBe(2.2);
     expect(HYPERSPACE_REBOOT_STAGE1_SEC).toBe(4.0);
     expect(HYPERSPACE_REBOOT_TOTAL_SEC).toBe(7.0);
-    expect(HYPERSPACE_MIN_JUMP_DIST).toBe(1200);
-    expect(HYPERSPACE_MAX_JUMP_DIST).toBe(4200);
+    expect(HYPERSPACE_MIN_JUMP_DIST).toBe(1800);
+    expect(HYPERSPACE_MAX_JUMP_DIST).toBe(6300);
     expect(HYPERSPACE_FORWARD_HALF_ANGLE).toBeCloseTo(Math.PI / 3, 5);
-    expect(HYPERSPACE_CLEARANCE_PADDING).toBe(180);
-    expect(HYPERSPACE_ARENA_EDGE_MARGIN).toBe(220);
-    expect(HYPERSPACE_Z_EDGE_MARGIN).toBe(200);
+    expect(HYPERSPACE_CLEARANCE_PADDING).toBe(270);
+    expect(HYPERSPACE_ARENA_EDGE_MARGIN).toBe(330);
+    expect(HYPERSPACE_Z_EDGE_MARGIN).toBe(300);
   });
 
   it('creates initial hyperspace state with ready status', () => {
@@ -336,7 +337,7 @@ describe('Empty-Space Jump Target Sampling', () => {
       // Must be within arena boundary
       const arenaDist = Math.hypot(dest.x, dest.y);
       expect(arenaDist).toBeLessThanOrEqual(sector.arenaRadius - 27 - HYPERSPACE_ARENA_EDGE_MARGIN);
-      expect(Math.abs(dest.z)).toBeLessThanOrEqual(1500 - HYPERSPACE_Z_EDGE_MARGIN);
+      expect(Math.abs(dest.z)).toBeLessThanOrEqual(SECTOR_Z_HALF_EXTENT - HYPERSPACE_Z_EDGE_MARGIN);
 
       // Forward direction: dot product with forward vector must be positive
       const F = ship.body.getForwardVector();
@@ -348,7 +349,7 @@ describe('Empty-Space Jump Target Sampling', () => {
   it('handles boundary-facing ship fallback without generating coordinates outside the arena', () => {
     const sector = generateSector(999);
     // Position ship near arena boundary facing outward
-    const arenaRadius = sector.arenaRadius || 5250;
+    const arenaRadius = sector.arenaRadius || ARENA_RADIUS;
     const ship = {
       id: 'pinned_ship',
       body: {
@@ -366,7 +367,7 @@ describe('Empty-Space Jump Target Sampling', () => {
     expect(dest).toBeDefined();
     const arenaDist = Math.hypot(dest.x, dest.y);
     expect(arenaDist).toBeLessThanOrEqual(arenaRadius - 27 - HYPERSPACE_ARENA_EDGE_MARGIN);
-    expect(Math.abs(dest.z)).toBeLessThanOrEqual(1500 - HYPERSPACE_Z_EDGE_MARGIN);
+    expect(Math.abs(dest.z)).toBeLessThanOrEqual(SECTOR_Z_HALF_EXTENT - HYPERSPACE_Z_EDGE_MARGIN);
   });
 
   it('avoids falling back to an obstructed origin {0,0,0} when Passes 1-3 fail empty-space checks, selecting best clearance candidate via getCandidateClearanceScore', () => {

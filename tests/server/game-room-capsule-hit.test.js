@@ -29,20 +29,20 @@ function laserAt(id, pos) {
 }
 
 describe('GameRoom capsule hit volume (dreadnought)', () => {
-  it('a laser 40 m off the beam misses where the old 63 m sphere would hit', () => {
+  it('a laser 100 m off the beam misses where the old 149.85 m sphere would hit', () => {
     const { room, alpha } = makeRoom();
     expect(alpha.hullClass).toBe('dreadnought');
     const before = { ...alpha.shields.hp };
-    room.projectiles.push(laserAt('miss', { x: 0, y: 40, z: 0 }));
+    room.projectiles.push(laserAt('miss', { x: 0, y: 100, z: 0 }));
     room.step(1 / 60);
     expect(alpha.shields.hp).toEqual(before);
     expect(alpha.hullHp).toBe(alpha.maxHullHp);
   });
 
-  it('a laser 28 m off the beam misses (capsule 22 m + bolt radius 5 = 27 m)', () => {
+  it('a laser 58 m off the beam misses (capsule 52.33 m + bolt radius 5 = 57.33 m)', () => {
     const { room, alpha } = makeRoom();
     const before = { ...alpha.shields.hp };
-    room.projectiles.push(laserAt('edge_miss', { x: 0, y: 28, z: 0 }));
+    room.projectiles.push(laserAt('edge_miss', { x: 0, y: 58, z: 0 }));
     room.step(1 / 60);
     expect(alpha.shields.hp).toEqual(before);
   });
@@ -51,7 +51,7 @@ describe('GameRoom capsule hit volume (dreadnought)', () => {
     const { room, alpha } = makeRoom();
     const before = alpha.shields.hp.starboard;
     const portBefore = alpha.shields.hp.port;
-    room.projectiles.push(laserAt('hit_stbd', { x: 10, y: 22, z: 0 }));
+    room.projectiles.push(laserAt('hit_stbd', { x: 10, y: 52, z: 0 }));
     room.step(1 / 60);
     expect(alpha.shields.hp.starboard).toBeLessThan(before);
     expect(alpha.shields.hp.port).toBe(portBefore);
@@ -59,9 +59,9 @@ describe('GameRoom capsule hit volume (dreadnought)', () => {
 
   it('a laser at the bow tip registers on the fore shield, stern tip on aft, -Y on port', () => {
     const cases = [
-      ['fore', { x: 74, y: 0, z: 0 }],
-      ['aft', { x: -74, y: 0, z: 0 }],
-      ['port', { x: 0, y: -21, z: 0 }],
+      ['fore', { x: 176, y: 0, z: 0 }],
+      ['aft', { x: -176, y: 0, z: 0 }],
+      ['port', { x: 0, y: -51, z: 0 }],
     ];
     for (const [quad, pos] of cases) {
       const { room, alpha } = makeRoom();
@@ -75,7 +75,7 @@ describe('GameRoom capsule hit volume (dreadnought)', () => {
   it('a stationary asteroid beside the beam at 50 m clearance does not collide', () => {
     const { room, alpha } = makeRoom();
     room.sector.asteroids = [{
-      id: 'ast_beam', pos: { x: 0, y: 22 + 40 + 20, z: 0 }, radius: 20, hp: 500, maxHp: 500,
+      id: 'ast_beam', pos: { x: 0, y: 52.33 + 50 + 20, z: 0 }, radius: 20, hp: 500, maxHp: 500,
       destroyed: false, shapeSeed: 1, vertices: [],
     }];
     const hp = alpha.hullHp;

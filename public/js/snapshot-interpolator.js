@@ -68,6 +68,18 @@ function advanceVec(p, v, sec) {
   return out;
 }
 
+function lerpTurretList(listA, listB, t) {
+  const byId = new Map();
+  for (const x of listA) if (x && x.id !== undefined) byId.set(x.id, x);
+  return listB.map((tu) => {
+    const pa = tu ? byId.get(tu.id) : null;
+    if (!pa || !isNum(pa.yaw) || !isNum(tu.yaw)) return tu;
+    const nt = { ...tu, yaw: lerpAngle(pa.yaw, tu.yaw, t) };
+    if (isNum(pa.elev) && isNum(tu.elev)) nt.elev = lerp(pa.elev, tu.elev, t);
+    return nt;
+  });
+}
+
 function validVec(v) {
   return Boolean(v) && isNum(v.x) && isNum(v.y);
 }
@@ -322,19 +334,19 @@ export class SnapshotInterpolator {
     if (isNum(sa.rollAngle) && isNum(sb.rollAngle)) s.rollAngle = lerpAngle(sa.rollAngle, sb.rollAngle, t);
     const ta = sa.weapons?.turrets;
     const tb = sb.weapons?.turrets;
-    if (Array.isArray(ta) && Array.isArray(tb) && tb.length) {
-      const byId = new Map();
-      for (const x of ta) if (x && x.id !== undefined) byId.set(x.id, x);
-      s.weapons = {
-        ...sb.weapons,
-        turrets: tb.map((tu) => {
-          const pa = tu ? byId.get(tu.id) : null;
-          if (!pa || !isNum(pa.yaw) || !isNum(tu.yaw)) return tu;
-          const nt = { ...tu, yaw: lerpAngle(pa.yaw, tu.yaw, t) };
-          if (isNum(pa.elev) && isNum(tu.elev)) nt.elev = lerp(pa.elev, tu.elev, t);
-          return nt;
-        }),
-      };
+    const pa = sa.weapons?.pdcs;
+    const pb = sb.weapons?.pdcs;
+    const hasTurrets = Array.isArray(ta) && Array.isArray(tb) && tb.length > 0;
+    const hasPdcs = Array.isArray(pa) && Array.isArray(pb) && pb.length > 0;
+    if (hasTurrets || hasPdcs) {
+      const nextWeapons = { ...sb.weapons };
+      if (hasTurrets) {
+        nextWeapons.turrets = lerpTurretList(ta, tb, t);
+      }
+      if (hasPdcs) {
+        nextWeapons.pdcs = lerpTurretList(pa, pb, t);
+      }
+      s.weapons = nextWeapons;
     }
     return s;
   }

@@ -187,4 +187,25 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
     const fixedPm = grid.solvePowerFlow();
     expect(fixedPm.reactorCooled).toBe(true);
   });
+
+  it('tracks reactorPorts and coolantPorts for both dual-grid reactors and coolants and zeroes a broken source', () => {
+    const grid = new ConduitGrid10x10('dreadnought');
+    const pm = grid.solvePowerFlow();
+
+    expect(Object.keys(pm.reactorPorts).sort()).toEqual(['3,16', '3,4']);
+    expect(Object.keys(pm.coolantPorts).sort()).toEqual(['7,16', '7,4']);
+
+    expect(Object.values(pm.reactorPorts['3,4']).some(Boolean)).toBe(true);
+    expect(Object.values(pm.reactorPorts['3,16']).some(Boolean)).toBe(true);
+    expect(Object.values(pm.coolantPorts['7,4']).some(Boolean)).toBe(true);
+    expect(Object.values(pm.coolantPorts['7,16']).some(Boolean)).toBe(true);
+
+    // Break Left Reactor (3,4) -> its 4 ports become false while Right Reactor (3,16) stays connected
+    const rightBefore = { ...pm.reactorPorts['3,16'] };
+    expect(grid.damageTile(3, 4)).toBe(true);
+    const pmBroken = grid.solvePowerFlow();
+
+    expect(pmBroken.reactorPorts['3,4']).toEqual({ N: false, E: false, S: false, W: false });
+    expect(pmBroken.reactorPorts['3,16']).toEqual(rightBefore);
+  });
 });

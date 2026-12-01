@@ -911,7 +911,7 @@ export class ConduitGrid10x10 {
    *
    * @param {{ row: number, col: number }|Array<{ row: number, col: number }>} sourcePosOrList
    * @param {{ row: number, col: number }|Array<{ row: number, col: number }>|null} forbiddenPosOrList
-   * @returns {{ sideReached: object, sideCounts: object, reached: Set<string>, reachableTiles: Set<string>, paths: object }}
+   * @returns {{ sideReached: object, sideCounts: object, reached: Set<string>, reachableTiles: Set<string>, paths: object, portConnected: object }}
    */
   traceResourcePaths(sourcePosOrList, forbiddenPosOrList) {
     const sources = Array.isArray(sourcePosOrList)
@@ -930,6 +930,7 @@ export class ConduitGrid10x10 {
     const reached = new Set();
     const reachableTiles = new Set();
     const paths = {};
+    const portConnected = {};
     const sideTokensBySys = {};
     for (const key of this.subsystemNodes) {
       sideTokensBySys[key] = new Set();
@@ -937,7 +938,11 @@ export class ConduitGrid10x10 {
 
     const blockedKeys = new Set();
     for (const s of sources) {
-      if (s) blockedKeys.add(`${s.row},${s.col}`);
+      if (s) {
+        const key = `${s.row},${s.col}`;
+        blockedKeys.add(key);
+        portConnected[key] = { N: false, E: false, S: false, W: false };
+      }
     }
     for (const f of forbidden) {
       if (f) blockedKeys.add(`${f.row},${f.col}`);
@@ -946,12 +951,13 @@ export class ConduitGrid10x10 {
     for (let srcIdx = 0; srcIdx < sources.length; srcIdx++) {
       const sourcePos = sources[srcIdx];
       if (!sourcePos) continue;
+      const sourceKey = `${sourcePos.row},${sourcePos.col}`;
       const startTile = this.getTile(sourcePos.row, sourcePos.col);
       if (!startTile || startTile.status !== 'nominal' || (startTile.empTimer && startTile.empTimer > 0)) {
         continue;
       }
 
-      reachableTiles.add(`${sourcePos.row},${sourcePos.col}`);
+      reachableTiles.add(sourceKey);
       const startPorts = this.getTilePorts(startTile);
 
       for (const dir of PORT_DIRECTIONS) {
@@ -974,7 +980,7 @@ export class ConduitGrid10x10 {
           continue;
         }
 
-        const visited = new Set([`${sourcePos.row},${sourcePos.col}`, firstKey]);
+        const visited = new Set([sourceKey, firstKey]);
         const parentMap = new Map();
         parentMap.set(firstKey, { row: sourcePos.row, col: sourcePos.col });
         const queue = [{ row: startNr, col: startNc }];
@@ -993,6 +999,7 @@ export class ConduitGrid10x10 {
             if (ports.includes(sys.side)) {
               const isBorderCell = sys.cells.some(([cr, cc]) => cr === curr.row && cc === curr.col);
               if (isBorderCell) {
+                portConnected[sourceKey][dir] = true;
                 sideReached[dir].add(sys.key);
                 sideTokensBySys[sys.key]?.add(sideToken);
                 reached.add(sys.key);
@@ -1047,7 +1054,7 @@ export class ConduitGrid10x10 {
       sideCounts[key] = sideTokensBySys[key]?.size || 0;
     }
 
-    return { sideReached, sideCounts, reached, reachableTiles, paths };
+    return { sideReached, sideCounts, reached, reachableTiles, paths, portConnected };
   }
 
   /**
@@ -1239,6 +1246,7 @@ export class ConduitGrid10x10 {
       reached: new Set(),
       reachableTiles: new Set(),
       paths: {},
+      portConnected: {},
     });
 
     const powerRes = reactorOnline
@@ -1348,6 +1356,23 @@ export class ConduitGrid10x10 {
 
     powerMap.powerPaths = powerRes.paths;
     powerMap.coolantPaths = coolantRes.paths;
+    const buildPortMap = (positions, rawPortMap) => {
+      const out = {};
+      for (const p of positions) {
+        if (!p) continue;
+        const k = `${p.row},${p.col}`;
+        const src = rawPortMap?.[k];
+        out[k] = {
+          N: Boolean(src?.N),
+          E: Boolean(src?.E),
+          S: Boolean(src?.S),
+          W: Boolean(src?.W),
+        };
+      }
+      return out;
+    };
+    powerMap.reactorPorts = buildPortMap(reactors, powerRes?.portConnected);
+    powerMap.coolantPorts = buildPortMap(coolants, coolantRes?.portConnected);
     powerMap.boostedSystems = Array.from(this.boostedSystems);
     powerMap.capacitorSurgingCount = capacitorSurgingCount;
 

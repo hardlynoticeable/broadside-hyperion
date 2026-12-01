@@ -2363,6 +2363,19 @@ html, body {
   border-color: rgba(248, 113, 113, 0.55);
 }
 
+.target-weapon-btn.is-out-of-arc {
+  background: rgba(127, 29, 29, 0.72);
+  border-color: #ef4444;
+  color: #fecaca;
+  opacity: 0.78;
+  cursor: not-allowed;
+}
+
+.target-weapon-btn.is-out-of-arc .tw-badge {
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+}
+
 .target-weapon-btn.target-bow-align-btn {
   min-height: 36px;
   background: rgba(30, 58, 138, 0.75);
@@ -4852,12 +4865,6 @@ body.drydock-open #top-hud-bar {
   justify-content: flex-end;
 }
 
-.lcars-station-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--lcars-gap);
-}
-
 .lcars-nav-pill {
   display: inline-flex;
   align-items: center;
@@ -4876,74 +4883,12 @@ body.drydock-open #top-hud-bar {
   transition: background-color 180ms ease, filter 140ms ease, box-shadow 180ms ease;
 }
 
-.lcars-station-pill[data-lcars-station="helm"]:not(.btn-pending):not(.is-pending) {
-  background: var(--lcars-sky);
-}
-
-.lcars-station-pill[data-lcars-station="weapons"]:not(.btn-pending):not(.is-pending) {
-  background: var(--lcars-periwinkle);
-}
-
-.lcars-station-pill[data-lcars-station="engineer"]:not(.btn-pending):not(.is-pending) {
-  background: var(--lcars-apricot);
-}
-
-.lcars-station-pill:not(.btn-pending):not(.is-pending):hover {
-  filter: brightness(1.12);
-}
-
-.lcars-station-pill.active:not(.btn-pending):not(.is-pending) {
-  background: var(--lcars-ice);
-  box-shadow: 0 0 0 2px var(--lcars-amber);
-}
-
-.lcars-nav-code {
-  background: rgba(7, 9, 15, 0.16);
-  border-radius: 999px;
-  padding: 2px 6px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 800;
-  color: var(--lcars-ink);
-}
-
 .lcars-pill-spectate {
   background: var(--lcars-lilac);
 }
 
 .lcars-pill-spectate:hover {
   filter: brightness(1.12);
-}
-
-.lcars-station-pill.btn-pending,
-.lcars-station-pill.is-pending {
-  border-radius: 999px;
-  gap: 6px;
-}
-
-.lcars-station-pill.btn-pending .lcars-nav-code,
-.lcars-station-pill.is-pending .lcars-nav-code {
-  order: 1;
-  color: #7dd3fc;
-  background: rgba(56, 189, 248, 0.15);
-}
-
-.lcars-station-pill.btn-pending .lcars-nav-title,
-.lcars-station-pill.is-pending .lcars-nav-title {
-  display: none;
-}
-
-.lcars-station-pill.btn-pending::before,
-.lcars-station-pill.is-pending::before {
-  order: 2;
-  width: 11px;
-  height: 11px;
-}
-
-.lcars-station-pill.btn-pending::after,
-.lcars-station-pill.is-pending::after {
-  order: 3;
-  font-size: 10px;
 }
 
 /* LCARS Left Vertical Spine & Workspace */

@@ -20,7 +20,7 @@ varying vec3 vRimDir;
 varying float vRegion;
 
 void main() {
-  vLocalPos = position;
+  vLocalPos = position / 1.15;
   vLocalNormal = normalize(normal);
   vNormal = normalize(normalMatrix * normal);
   vRegion = aRegion;

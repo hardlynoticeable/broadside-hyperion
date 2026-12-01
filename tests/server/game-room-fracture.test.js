@@ -140,7 +140,9 @@ describe('GameRoom asteroid fracture integration', () => {
     room.sector.asteroidFragments = [frag];
 
     const ship = room.ships.alpha;
-    const rShip = (ship.body.length || 60) * 0.4;
+    const rShip = ship.body.hull?.hitShape === 'capsule'
+      ? ship.body.hull.shieldCapsule.radius
+      : (ship.body.length || 60) * 0.4;
     ship.body.pos = { x: frag.pos.x - (rShip + frag.radius - 2), y: frag.pos.y, z: 0 };
     ship.body.vel = { x: 80, y: 0, z: 0 };
     const hullBefore = ship.hullHp;

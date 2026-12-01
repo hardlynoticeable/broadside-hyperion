@@ -10,7 +10,7 @@ export const ROCK_COLLISION_GRACE_SEC = 0.75;
 // so fragments with the same parentId ignore each other until both are this old.
 export const FRAGMENT_SIBLING_GRACE_SEC = 4.0;
 export const ASTEROID_MAX_SPIN = 1.5;
-export const TORPEDO_ASTEROID_MASS = 400;
+export const TORPEDO_ASTEROID_MASS = 1600;
 export const ASTEROID_DENSITY = 2.0;
 
 const FRAGMENT_DENSITY = 2.0;

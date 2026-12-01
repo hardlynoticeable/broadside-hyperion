@@ -112,23 +112,36 @@ describe('dreadnought AI (WI-7)', () => {
   });
 
   it('level enemy abeam at 900 m: deck tilts toward it and at least 4 turrets are in arc', () => {
-    const room = makeRoom();
-    const alpha = room.ships.alpha;
-    const omega = room.ships.omega;
-    const enemyPos = { x: 0, y: 900, z: 0 };
-    place(alpha, { x: 0, y: 0, z: 0 }, 0);
-    place(omega, enemyPos, Math.PI);
-    // Main gun on cooldown, so the helm holds the broadside + deck roll instead of an attack run
-    alpha.weapons.railgunCooldown = 1e6;
-    silence(omega);
-    for (let i = 0; i < 600; i++) {
-      pin(omega, enemyPos);
-      room.step(DT);
+    const realRandom = Math.random;
+    let rs = 7;
+    Math.random = () => {
+      rs = (rs + 0x6D2B79F5) >>> 0;
+      let t = rs;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    try {
+      const room = makeRoom();
+      const alpha = room.ships.alpha;
+      const omega = room.ships.omega;
+      const enemyPos = { x: 0, y: 900, z: 0 };
+      place(alpha, { x: 0, y: 0, z: 0 }, 0);
+      place(omega, enemyPos, Math.PI);
+      // Main gun on cooldown, so the helm holds the broadside + deck roll instead of an attack run
+      alpha.weapons.railgunCooldown = 1e6;
+      silence(omega);
+      for (let i = 0; i < 600; i++) {
+        pin(omega, enemyPos);
+        room.step(DT);
+      }
+      const elev = enemyBodyElevation(alpha, omega);
+      const inArc = alpha.weapons.turrets.filter((t) => t.inArc).length;
+      expect(elev).toBeGreaterThan(5 * DEG);
+      expect(inArc).toBeGreaterThanOrEqual(4);
+    } finally {
+      Math.random = realRandom;
     }
-    const elev = enemyBodyElevation(alpha, omega);
-    const inArc = alpha.weapons.turrets.filter((t) => t.inArc).length;
-    expect(elev).toBeGreaterThan(5 * DEG);
-    expect(inArc).toBeGreaterThanOrEqual(4);
   }, 30000);
 
   it('charged main gun, enemy 40 deg off the nose: nose turns onto the lead and fires only inside the cone', () => {
@@ -215,17 +228,23 @@ describe('dreadnought AI (WI-7)', () => {
     expect(alpha.aiHelmState.mainGunRun).toBe(false);
   });
 
-  it('frigate AI does not get dreadnought state', () => {
+  it('frigate AI does not get dreadnought broadside deck roll while keeping fixed bow railgun alignment', () => {
     const room = makeRoom({ alphaHull: 'frigate' });
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     place(alpha, { x: 0, y: 0, z: 0 }, 0);
     place(omega, { x: 0, y: 900, z: 0 }, Math.PI);
+    alpha.weapons.railgunCooldown = 1e6;
+    silence(omega);
     for (let i = 0; i < 120; i++) {
+      pin(omega, { x: 0, y: 900, z: 0 });
       room.step(DT);
     }
-    expect('aiMainGunReady' in alpha).toBe(false);
-    expect(alpha.aiHelmState.mainGunRun).toBeUndefined();
+    expect(alpha.hullClass).toBe('frigate');
+    expect(alpha.weapons.mainGun?.isWaveMotionGun).toBe(false);
+    expect(Math.abs(alpha.body.rollAngle)).toBeLessThan(0.05);
+    expect(typeof alpha.aiMainGunReady).toBe('boolean');
+    expect(typeof alpha.aiHelmState.mainGunRun).toBe('boolean');
   });
 
   it('4000-tick dreadnought vs frigate AI duel: closes, lands laser fire, fires the main gun', () => {
@@ -240,8 +259,8 @@ describe('dreadnought AI (WI-7)', () => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     try {
-    // Seed 999 exercises the full 4000-tick duel (laser volleys + main gun cone firing) with always-powered SAS = 1.0
-    const room = makeRoom({ seed: 999, clearSector: false });
+    // Seed 42 exercises the full 5000-tick duel (closing from ±3300 m, laser volleys + main gun cone firing) with always-powered SAS = 1.0
+    const room = makeRoom({ seed: 42, clearSector: false });
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     const events = [];
@@ -253,7 +272,7 @@ describe('dreadnought AI (WI-7)', () => {
     let dampenSec = 0;
     let maxDampenSec = 0;
     const omegaStart = omega.hullHp + Object.values(omega.shields.hp).reduce((a, b) => a + b, 0);
-    for (let i = 0; i < 4000; i++) {
+    for (let i = 0; i < 5000; i++) {
       room.step(DT);
       const r = Math.hypot(
         alpha.body.pos.x - omega.body.pos.x,

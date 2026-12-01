@@ -97,7 +97,7 @@ function directionHitsHazard(pos, dir, roomState, lookAhead = 280) {
   for (const well of sector.gravityWells || []) {
     const wp = well.pos || well;
     if (!wp) continue;
-    const dangerR = Math.max(260, (well.pullRadius || 750) * 0.45) + 150;
+    const dangerR = Math.max(500, (well.pullRadius || 1500) * 0.45) + 150;
     const ox = (wp.x ?? 0) - px;
     const oy = (wp.y ?? 0) - py;
     const oz = (wp.z ?? 0) - pz;
@@ -115,7 +115,7 @@ function directionHitsHazard(pos, dir, roomState, lookAhead = 280) {
     const oy = rock.pos.y - py;
     const oz = (rock.pos.z ?? 0) - pz;
     const proj = ox * dir.x + oy * dir.y + oz * (dir.z || 0);
-    const r = (rock.radius || 40) + pad;
+    const r = (rock.radius || 140) + pad;
     if (proj < 0 || proj > lookAhead + r) return false;
     const cx = ox - dir.x * proj;
     const cy = oy - dir.y * proj;
@@ -179,8 +179,8 @@ export function computeAutoDodgeCommand(ship, enemyShip, roomState, dt = 1 / 60)
   const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
   const caps = getThrusterDirectionCaps(body);
   const hitRadius = isCapsuleHull(body)
-    ? (body.hull?.shieldCapsule?.radius || 22)
-    : (body.length || 60) * 0.45;
+    ? (body.hull?.shieldCapsule?.radius || 52.33)
+    : (body.length || 300) * 0.45;
 
   // Priority 1: Live incoming enemy railgun slug
   let urgentSlug = null;
@@ -290,8 +290,14 @@ export function computeAutoDodgeCommand(ship, enemyShip, roomState, dt = 1 / 60)
       const jink1 = flip * (Math.sin(phase) >= 0 ? 1 : -1);
       const jink2 = flip * 0.75 * Math.cos(phase * 0.75);
 
-      const isEnemyDread = Boolean(enemyShip.hullClass === 'dreadnought' || enemyShip.weapons?.mainGun);
-      const isSmallSelf = ship.hullClass !== 'dreadnought' && !ship.weapons?.mainGun;
+      const isEnemyDread = Boolean(
+        enemyShip.hullClass === 'dreadnought' ||
+        enemyShip.weapons?.mainGun?.waveMotion === true ||
+        enemyShip.weapons?.mainGun?.isWaveMotionGun === true
+      );
+      const isSmallSelf = ship.hullClass !== 'dreadnought' &&
+        ship.weapons?.mainGun?.waveMotion !== true &&
+        ship.weapons?.mainGun?.isWaveMotionGun !== true;
       const orbitBias = (isEnemyDread && isSmallSelf && dist < 1000) ? 0.65 * flip : 0;
 
       desiredWorldDir = normVec({

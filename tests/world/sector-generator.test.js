@@ -46,24 +46,24 @@ describe('Procedural Sector Generator & Hazards', () => {
       expect(sector.asteroids.length).toBeLessThanOrEqual(18);
 
       for (const ast of sector.asteroids) {
-        expect(ast.radius).toBeGreaterThanOrEqual(70);
-        expect(ast.radius).toBeLessThanOrEqual(180);
+        expect(ast.radius).toBeGreaterThanOrEqual(140);
+        expect(ast.radius).toBeLessThanOrEqual(360);
         expect(ast.vertices.length).toBeGreaterThanOrEqual(8);
         expect(ast.oreVeins.length).toBeGreaterThanOrEqual(1);
       }
     });
 
-    it('Phase 12: verifies expanded arena radius (5250m), Z half-extent (1500m), spawn points (±2200m), and safe radius (750m)', () => {
-      expect(ARENA_RADIUS).toBe(5250);
-      expect(SECTOR_Z_HALF_EXTENT).toBe(1500);
-      expect(DEFAULT_SPAWN_OFFSET_X).toBe(2200);
-      expect(SPAWN_SAFE_RADIUS).toBe(750);
+    it('Phase 12: verifies expanded arena radius (7875m), Z half-extent (2250m), spawn points (±3300m), and safe radius (1125m)', () => {
+      expect(ARENA_RADIUS).toBe(7875);
+      expect(SECTOR_Z_HALF_EXTENT).toBe(2250);
+      expect(DEFAULT_SPAWN_OFFSET_X).toBe(3300);
+      expect(SPAWN_SAFE_RADIUS).toBe(1125);
       expect(SHIP_SPAWN_POINTS).toEqual([
-        { x: -2200, y: 0, z: 0 },
-        { x: 2200, y: 0, z: 0 },
+        { x: -3300, y: 0, z: 0 },
+        { x: 3300, y: 0, z: 0 },
       ]);
       const sector = generateSector(42);
-      expect(sector.arenaRadius).toBe(5250);
+      expect(sector.arenaRadius).toBe(7875);
     });
 
     it('enforces SPAWN_SAFE_RADIUS (750m) exclusion zone for all celestial bodies across 50+ seeds', () => {
@@ -127,11 +127,11 @@ describe('Procedural Sector Generator & Hazards', () => {
       // Gravity wells
       expect(sector.gravityWells.length).toBeGreaterThanOrEqual(1);
       for (const well of sector.gravityWells) {
-        expect(well.mass).toBeGreaterThanOrEqual(350);
-        expect(well.mass).toBeLessThanOrEqual(600);
-        expect(well.pullRadius).toBe(750);
-        expect(well.eventHorizonRadius).toBe(35);
-        expect(well.epsilon).toBe(25);
+        expect(well.mass).toBeGreaterThanOrEqual(875);
+        expect(well.mass).toBeLessThanOrEqual(1500);
+        expect(well.pullRadius).toBe(1500);
+        expect(well.eventHorizonRadius).toBe(87.5);
+        expect(well.epsilon).toBe(62.5);
       }
 
       // Debris chunks
@@ -389,7 +389,7 @@ describe('Procedural Sector Generator & Hazards', () => {
     });
   });
 
-  describe('Orbital Munitions Derelict (Tractor Resupply)', () => {
+  describe('Orbital Munitions Derelict (Automatic Resupply)', () => {
     let derelict;
     let ship;
 
@@ -398,9 +398,8 @@ describe('Procedural Sector Generator & Hazards', () => {
         id: 'derelict_alpha',
         pos: { x: 500, y: 500 },
         vel: { x: 0, y: 0 },
-        resupplyRange: 80,
-        maxRelativeSpeed: 15,
-        requiredTractorTime: 5.0,
+        resupplyRange: 150,
+        resupplyInterval: 1.0,
         progressByShip: {},
       };
 
@@ -409,55 +408,62 @@ describe('Procedural Sector Generator & Hazards', () => {
 
       ship = {
         id: 'ship_tractor',
-        pos: { x: 500, y: 540 }, // 40m distance (within 80m)
-        vel: { x: 5, y: 0 },      // 5 m/s rel speed (< 15 m/s)
-        powerMap: { cargo_tractor: 1.5 }, // Active tractor beam power
+        pos: { x: 500, y: 540 }, // 40m centre distance (0m surface gap, within 100m)
+        vel: { x: 5, y: 0 },
+        powerMap: { reactorOnline: true },
         weapons,
       };
     });
 
-    it('resupplies +3 torpedoes after 5.0 continuous seconds of powered tractor hold', () => {
+    it('automatically resupplies +1 torpedo per second without cargo_tractor power', () => {
       expect(ship.weapons.magazine).toBe(2);
 
-      // Advance by 4.9 seconds: not yet complete
-      for (let i = 0; i < 49; i++) {
+      // Advance by 0.9 seconds: not yet complete
+      for (let i = 0; i < 9; i++) {
         updateMunitionsDerelict(derelict, [ship], 0.1);
       }
       expect(ship.weapons.magazine).toBe(2);
-      expect(derelict.progressByShip[ship.id]).toBeCloseTo(4.9, 2);
+      expect(derelict.progressByShip[ship.id]).toBeCloseTo(0.9, 2);
 
-      // Final 0.2s completes the 5.0s requirement
+      // Next 0.2s completes the 1.0s interval and preserves 0.1s remainder
       const events = updateMunitionsDerelict(derelict, [ship], 0.2);
       expect(events.length).toBe(1);
       expect(events[0].type).toBe('resupply_complete');
-      expect(ship.weapons.magazine).toBe(5); // 2 + 3 = 5!
-      expect(derelict.progressByShip[ship.id]).toBe(0); // Progress reset
+      expect(events[0].amount).toBe(1);
+      expect(ship.weapons.magazine).toBe(3);
+      expect(derelict.progressByShip[ship.id]).toBeCloseTo(0.1, 2);
     });
 
-    it('resets progress if relative velocity exceeds 15 m/s', () => {
-      // Accumulate 3 seconds
-      for (let i = 0; i < 30; i++) {
-        updateMunitionsDerelict(derelict, [ship], 0.1);
-      }
-      expect(derelict.progressByShip[ship.id]).toBeCloseTo(3.0, 2);
-
-      // Ship accelerates to 20 m/s
-      ship.vel.x = 20;
-      updateMunitionsDerelict(derelict, [ship], 0.1);
-      expect(derelict.progressByShip[ship.id]).toBe(0);
+    it('continues resupplying during high-speed flyby while in range', () => {
+      ship.vel.x = 60;
+      const events = updateMunitionsDerelict(derelict, [ship], 1.0);
+      expect(events).toHaveLength(1);
+      expect(ship.weapons.magazine).toBe(3);
+      expect(ship.resupplyStatus.state).toBe('docking');
     });
 
-    it('resets progress if cargo tractor power is lost', () => {
-      // Accumulate 2 seconds
-      for (let i = 0; i < 20; i++) {
+    it('stops and resets progress immediately when moving out of range', () => {
+      for (let i = 0; i < 6; i++) {
         updateMunitionsDerelict(derelict, [ship], 0.1);
       }
-      expect(derelict.progressByShip[ship.id]).toBeCloseTo(2.0, 2);
+      expect(derelict.progressByShip[ship.id]).toBeCloseTo(0.6, 2);
 
-      // Engineer cuts tractor power
-      ship.powerMap.cargo_tractor = 0;
+      ship.pos.y = 800; // 300m centre dist -> 175m surface gap (> 150m range)
       updateMunitionsDerelict(derelict, [ship], 0.1);
       expect(derelict.progressByShip[ship.id]).toBe(0);
+      expect(ship.resupplyStatus).toBeNull();
+    });
+
+    it('resets progress if reactor goes offline', () => {
+      for (let i = 0; i < 6; i++) {
+        updateMunitionsDerelict(derelict, [ship], 0.1);
+      }
+      expect(derelict.progressByShip[ship.id]).toBeCloseTo(0.6, 2);
+
+      ship.powerMap.reactorOnline = false;
+      updateMunitionsDerelict(derelict, [ship], 0.1);
+      expect(derelict.progressByShip[ship.id]).toBe(0);
+      expect(ship.resupplyStatus.state).toBe('unpowered');
     });
   });
 
@@ -473,7 +479,7 @@ describe('Procedural Sector Generator & Hazards', () => {
       }
     });
 
-    it('createAsteroidDebrisChunks spawns dynamic cover chunks with radius in 10..22, mass in 200..450, and radial ejection at 35..120 m/s', () => {
+    it('createAsteroidDebrisChunks spawns dynamic cover chunks with radius in 20..44, mass in 200..450, and radial ejection at 35..120 m/s', () => {
       const asteroid = {
         id: 'ast_test_99',
         pos: { x: 500, y: -300 },
@@ -487,8 +493,8 @@ describe('Procedural Sector Generator & Hazards', () => {
 
       for (const chunk of chipChunks) {
         expect(chunk.id).toContain('ast_test_99');
-        expect(chunk.radius).toBeGreaterThanOrEqual(10);
-        expect(chunk.radius).toBeLessThanOrEqual(22);
+        expect(chunk.radius).toBeGreaterThanOrEqual(20);
+        expect(chunk.radius).toBeLessThanOrEqual(44);
         expect(chunk.mass).toBeGreaterThanOrEqual(200);
         expect(chunk.mass).toBeLessThanOrEqual(450);
 
@@ -509,8 +515,8 @@ describe('Procedural Sector Generator & Hazards', () => {
       const shatterChunks = createAsteroidDebrisChunks(asteroid, null, 6);
       expect(shatterChunks.length).toBe(6);
       for (const chunk of shatterChunks) {
-        expect(chunk.radius).toBeGreaterThanOrEqual(10);
-        expect(chunk.radius).toBeLessThanOrEqual(22);
+        expect(chunk.radius).toBeGreaterThanOrEqual(20);
+        expect(chunk.radius).toBeLessThanOrEqual(44);
         expect(chunk.mass).toBeGreaterThanOrEqual(200);
         expect(chunk.mass).toBeLessThanOrEqual(450);
         const speed = Math.hypot(chunk.vel.x, chunk.vel.y);
@@ -702,7 +708,7 @@ describe('Asteroid well relocation & rigid-body drift (WI-2)', () => {
 });
 
 describe('Asteroid minimal-move relocation (WI-8)', () => {
-  it('moves relocated asteroids at most 1500 m unless the random fallback was used', () => {
+  it('moves relocated asteroids at most 2250 m unless the random fallback was used', () => {
     let fallbacks = 0;
     let moved = 0;
     for (let seed = 1; seed <= 50; seed++) {
@@ -715,7 +721,7 @@ describe('Asteroid minimal-move relocation (WI-8)', () => {
         const b = before.asteroids[i];
         const d = Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y, a.pos.z - b.pos.z);
         if (d > 0) moved++;
-        if (d > 1500) big++;
+        if (d > 2250) big++;
       });
       expect(big).toBeLessThanOrEqual(stats.fallbacks);
     }

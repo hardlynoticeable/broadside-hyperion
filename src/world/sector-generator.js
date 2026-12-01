@@ -4,7 +4,7 @@
  * Implements deterministic seeded sector generation (Mulberry32 PRNG),
  * procedural asteroids with ore veins, drifting rigid-body debris fields,
  * micro-singularities (gravity wells),
- * ion storm nebulae, and orbital munitions derelict (+3 torpedo resupply).
+ * ion storm nebulae, and orbital munitions derelict (+1 torpedo/s resupply).
  */
 
 import {
@@ -30,14 +30,16 @@ export const SHIP_SPAWN_POINTS = [
   { x: DEFAULT_SPAWN_OFFSET_X, y: 0, z: 0 },
 ];
 // Counter-clockwise orbital headings on the arena map:
-// Alpha at (-2200, 0) faces South (+PI/2); Omega at (+2200, 0) faces North (-PI/2).
+// Alpha at (-3300, 0) faces South (+PI/2); Omega at (+3300, 0) faces North (-PI/2).
 export const SHIP_SPAWN_ANGLES = [Math.PI / 2, -Math.PI / 2];
-export const SPAWN_SAFE_RADIUS = 750; // Minimum edge-to-spawn clearance (m)
-export const DERELICT_MAX_HP = 300;
+export const SPAWN_SAFE_RADIUS = 1125; // Minimum edge-to-spawn clearance (m)
+export const DERELICT_MAX_HP = 450;
 // Weapons depot resupply: surface gap (ship hull edge to depot hull edge) at or below this is in range
-export const DERELICT_RESUPPLY_RANGE_M = 100;
+export const DERELICT_RESUPPLY_RANGE_M = 150;
+export const DERELICT_RESUPPLY_INTERVAL_SEC = 1.0;
+export const DERELICT_RESUPPLY_AMOUNT = 1;
 // Mirrors DERELICT_HIT_RADIUS (weapons.js); not imported because weapons.js imports this module
-const DERELICT_SURFACE_RADIUS = 50;
+const DERELICT_SURFACE_RADIUS = 125;
 // Mirrors CONTACT_SPHERE_FACTOR (hull-shape.js) for sphere hulls
 const SPHERE_CONTACT_FACTOR = 0.4;
 // Mirrors the +6 overfill cap in WeaponSystem.resupplyTorpedoes
@@ -59,9 +61,9 @@ export const STAGE1_BIT_SPEED = [18, 45];
 export const FRAGMENT_COUNT = [4, 6]; // informational: actual count comes from computeFractureCells
 export const STAGE1_BITS = [4, 6];
 export const STAGE2_BITS = [6, 8];
-export const WORMHOLE_RING_RADIUS = 40;
-export const ASTEROID_WELL_SPAWN_MARGIN = 150; // extra clearance beyond well pull radius + asteroid radius (PLAN.md A2)
-export const MIN_WORMHOLE_PAIR_SEPARATION = 1600;
+export const WORMHOLE_RING_RADIUS = 100;
+export const ASTEROID_WELL_SPAWN_MARGIN = 225; // extra clearance beyond well pull radius + asteroid radius (PLAN.md A2)
+export const MIN_WORMHOLE_PAIR_SEPARATION = 2400;
 // Ion storm nebulae (PLAN.md WI-4)
 export const NEBULA_RADIUS_SCALE = 1.75; // nebulae are 75% larger than the original 380..560m clouds
 export const ION_SURGE_INTERVAL_MIN_SEC = 12.0; // shortest random time between ion surges
@@ -129,10 +131,10 @@ export function sampleSafePosition(rng, minR, maxR, entityRadius, extraMargin = 
       return candidate;
     }
   }
-  // Deterministic Fallback: place along the Y-axis corridor where |x| is far from +-900
+  // Deterministic Fallback: place along the Y-axis corridor where |x| is far from +-3300
   const signY = rng() < 0.5 ? 1 : -1;
-  const fallbackY = signY * Math.max(minR, SPAWN_SAFE_RADIUS + entityRadius + extraMargin + 150);
-  const fallbackX = (rng() - 0.5) * 300; // |x| <= 150, so >= 750m in X alone from +-900
+  const fallbackY = signY * Math.max(minR, SPAWN_SAFE_RADIUS + entityRadius + extraMargin + 225);
+  const fallbackX = (rng() - 0.5) * 450; // |x| <= 225
   const fallbackZ = zHalfExtent > 0 ? (rng() * 2 - 1) * (zHalfExtent * 0.7) : 0;
   return { x: fallbackX, y: fallbackY, z: fallbackZ };
 }
@@ -192,7 +194,7 @@ function keepNebulaClearOfSpawns(pos, radius) {
  */
 export function generateSector(seed = 12345, options = {}) {
   const rng = createSeededRng(seed);
-  const arenaRadius = options.arenaRadius || ARENA_RADIUS || 5250;
+  const arenaRadius = options.arenaRadius || ARENA_RADIUS || 7875;
 
   // 1. Procedural Asteroids (14–18 craggy asteroids)
   const numAsteroids = 14 + Math.floor(rng() * 5); // 14 to 18
@@ -200,23 +202,23 @@ export function generateSector(seed = 12345, options = {}) {
   const oreTypes = ['titanium', 'plasma_crystal', 'ferrite'];
 
   for (let i = 0; i < numAsteroids; i++) {
-    const radius = 70 + rng() * 110; // 70m to 180m
+    const radius = (70 + rng() * 110) * 2.0; // 140m to 360m
     let pos = null;
 
     let targetZ;
     if (i === 0) {
       targetZ = 0; // Primary orbital anchor asteroid
     } else if (i % 3 === 1) {
-      targetZ = 200 + rng() * 600; // Above z > 150
+      targetZ = 300 + rng() * 900; // Above z > 300
     } else if (i % 3 === 2) {
-      targetZ = -200 - rng() * 600; // Below z < -150
+      targetZ = -300 - rng() * 900; // Below z < -300
     } else {
-      targetZ = (rng() * 2 - 1) * 120; // Near orbital plane
+      targetZ = (rng() * 2 - 1) * 180; // Near orbital plane
     }
 
     for (let attempt = 0; attempt < 40; attempt++) {
       const angle = rng() * Math.PI * 2;
-      const dist = 825 + rng() * (arenaRadius * 0.78 - 825);
+      const dist = 1237.5 + rng() * (arenaRadius * 0.78 - 1237.5);
       const candidate = {
         x: Math.cos(angle) * dist,
         y: Math.sin(angle) * dist,
@@ -234,8 +236,8 @@ export function generateSector(seed = 12345, options = {}) {
     if (!pos) {
       for (let fbAttempt = 0; fbAttempt < 40; fbAttempt++) {
         const signY = rng() < 0.5 ? 1 : -1;
-        const fallbackY = signY * Math.max(825, SPAWN_SAFE_RADIUS + radius * 1.2 + 150 + rng() * 400);
-        const fallbackX = (rng() - 0.5) * 300;
+        const fallbackY = signY * Math.max(1237.5, SPAWN_SAFE_RADIUS + radius * 1.2 + 225 + rng() * 600);
+        const fallbackX = (rng() - 0.5) * 450;
         const candidate = { x: fallbackX, y: fallbackY, z: targetZ };
         const overlaps = asteroids.some(
           a => Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
@@ -248,8 +250,8 @@ export function generateSector(seed = 12345, options = {}) {
       if (!pos) {
         const signY = rng() < 0.5 ? 1 : -1;
         pos = {
-          x: (rng() - 0.5) * 300,
-          y: signY * (SPAWN_SAFE_RADIUS + radius * 1.2 + 200 + i * 50),
+          x: (rng() - 0.5) * 450,
+          y: signY * Math.max(1237.5, SPAWN_SAFE_RADIUS + radius * 1.2 + 300 + i * 75),
           z: targetZ,
         };
       }
@@ -304,7 +306,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   for (let f = 0; f < numFields; f++) {
     const fieldRadius = 280 + rng() * 120; // 280..400m
-    const fieldPos = sampleSafePosition(rng, 1125, arenaRadius * 0.72, fieldRadius, 50, 40, 750);
+    const fieldPos = sampleSafePosition(rng, 1687.5, arenaRadius * 0.72, fieldRadius, 50, 40, 1125);
 
     // 12–25 drifting rigid-body debris chunks
     const numChunks = 12 + Math.floor(rng() * 14);
@@ -360,19 +362,19 @@ export function generateSector(seed = 12345, options = {}) {
   const numWells = 2;
   const gravityWells = [];
   for (let w = 0; w < numWells; w++) {
-    const wellZ = (w % 2 === 0 ? 1 : -1) * (270 + rng() * 480);
+    const wellZ = (w % 2 === 0 ? 1 : -1) * (405 + rng() * 720);
     let pos;
     if (w === 0) {
-      pos = sampleSafePosition(rng, 1425, arenaRadius * 0.65, 350, 0, 40, 0);
+      pos = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 40, 0);
       pos.z = wellZ;
     } else {
       const w0 = gravityWells[0].pos;
       let pos1 = null;
       for (let attempt = 0; attempt < 40; attempt++) {
-        const candidate = sampleSafePosition(rng, 1425, arenaRadius * 0.65, 350, 0, 1, 0);
+        const candidate = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 1, 0);
         candidate.z = wellZ;
         const distToW0 = Math.hypot(candidate.x - w0.x, candidate.y - w0.y, candidate.z - w0.z);
-        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 350, 0)) {
+        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 600, 0)) {
           pos1 = candidate;
           break;
         }
@@ -388,10 +390,10 @@ export function generateSector(seed = 12345, options = {}) {
       pairId: 'singularity_' + (w === 0 ? 1 : 0),
       wormholeRadius: WORMHOLE_RING_RADIUS,
       pos,
-      mass: 350 + rng() * 250,
-      eventHorizonRadius: 35,
-      pullRadius: 750,
-      epsilon: 25,
+      mass: (350 + rng() * 250) * 2.5,
+      eventHorizonRadius: 87.5,
+      pullRadius: 1500,
+      epsilon: 62.5,
     });
   }
 
@@ -407,8 +409,8 @@ export function generateSector(seed = 12345, options = {}) {
     // later value, including the munitions derelict) is unchanged by the size increase.
     const baseRadius = 380 + rng() * 180;
     const radius = baseRadius * NEBULA_RADIUS_SCALE; // 665..980m
-    const nebZ = (n % 2 === 0 ? 1 : -1) * (240 + rng() * 480);
-    const pos = sampleSafePosition(rng, 1050, arenaRadius * 0.68, baseRadius, 0, 40, 0);
+    const nebZ = (n % 2 === 0 ? 1 : -1) * (360 + rng() * 720);
+    const pos = sampleSafePosition(rng, 1575, arenaRadius * 0.68, baseRadius, 0, 40, 0);
     pos.z = nebZ;
     keepNebulaClearOfSpawns(pos, radius);
     const id = 'nebula_' + n;
@@ -427,7 +429,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 5. Orbital Munitions Derelict (1 supply hulk)
   // Anchored on orbital plane (z = 0) with 3D velocity drift for resupply compatibility
-  const dPos = sampleSafePosition(rng, 675, 1800, 35, 0, 40, 0);
+  const dPos = sampleSafePosition(rng, 1012.5, 2700, 87.5, 0, 40, 0);
   dPos.z = 0;
   const velZ = (rng() - 0.5) * 2;
   const munitionsDerelict = {
@@ -438,10 +440,9 @@ export function generateSector(seed = 12345, options = {}) {
       y: (rng() - 0.5) * 4,
       z: Math.abs(velZ) < 0.1 ? 0.5 : velZ,
     },
-    radius: 35,
+    radius: 87.5,
     resupplyRange: DERELICT_RESUPPLY_RANGE_M,
-    maxRelativeSpeed: 15,
-    requiredTractorTime: 5.0,
+    resupplyInterval: DERELICT_RESUPPLY_INTERVAL_SEC,
     progressByShip: {},
     cooldown: 0,
     hp: DERELICT_MAX_HP,
@@ -466,7 +467,7 @@ export function generateSector(seed = 12345, options = {}) {
 function wellClearanceOf(pos, radius, wells) {
   let best = Infinity;
   for (const w of wells) {
-    const need = (w.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN;
+    const need = (w.pullRadius ?? 1500) + radius + ASTEROID_WELL_SPAWN_MARGIN;
     const d = Math.hypot(pos.x - w.pos.x, pos.y - w.pos.y, (pos.z || 0) - (w.pos.z || 0));
     best = Math.min(best, d - need);
   }
@@ -484,12 +485,12 @@ function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
   let well = null;
   let worst = Infinity;
   for (const w of wells) {
-    const need = (w.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN;
+    const need = (w.pullRadius ?? 1500) + radius + ASTEROID_WELL_SPAWN_MARGIN;
     const d = Math.hypot(ast.pos.x - w.pos.x, ast.pos.y - w.pos.y, ast.pos.z - (w.pos.z || 0));
     if (d - need < worst) { worst = d - need; well = w; }
   }
   if (!well) return false;
-  const need = (well.pullRadius ?? 750) + radius + ASTEROID_WELL_SPAWN_MARGIN + 1;
+  const need = (well.pullRadius ?? 1500) + radius + ASTEROID_WELL_SPAWN_MARGIN + 1;
   const dz = ast.pos.z - (well.pos.z || 0);
   if (Math.abs(dz) >= need) return false;
   const h = Math.sqrt(need * need - dz * dz);
@@ -500,7 +501,7 @@ function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
   const passes = (c) => {
     if (wellClearanceOf(c, radius, wells) < 0) return false;
     const o = Math.hypot(c.x, c.y);
-    if (o < 825 || o > arenaRadius * 0.78) return false;
+    if (o < 1237.5 || o > arenaRadius * 0.78) return false;
     if (asteroids.some((a, j) => j !== i && Math.hypot(c.x - a.pos.x, c.y - a.pos.y, c.z - a.pos.z) < a.radius + radius)) return false;
     return isClearOfSpawns(c, radius * 1.2, 0);
   };
@@ -532,8 +533,8 @@ function relocateAsteroidsFromWells(asteroids, wells, seed, arenaRadius, stats) 
     const tryPass = (resampleZ) => {
       for (let attempt = 0; attempt < 200; attempt++) {
         const angle = prng() * Math.PI * 2;
-        const dist = 825 + prng() * (arenaRadius * 0.78 - 825);
-        const z = resampleZ ? (prng() * 2 - 1) * 800 : ast.pos.z;
+        const dist = 1237.5 + prng() * (arenaRadius * 0.78 - 1237.5);
+        const z = resampleZ ? (prng() * 2 - 1) * 1200 : ast.pos.z;
         const candidate = { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist, z };
         const clear = wellClearanceOf(candidate, radius, wells);
         const overlaps = asteroids.some(
@@ -615,9 +616,9 @@ export function updateIonNebulae(nebulae = [], ships = [], dt = 1 / 60, rng = Ma
 /**
  * Surface gap between a ship's hull and the munitions derelict's hull, in metres.
  * Distance from the depot centre to the ship's hull axis (capsule axis for the
- * dreadnought, the centre for sphere hulls), minus the ship hull radius (capsule
+ * frigate/dreadnought, the centre for sphere hulls), minus the ship hull radius (capsule
  * radius, or length * 0.4 for sphere hulls, 0 for plain objects without hull info),
- * minus the depot's surface radius (DERELICT_HIT_RADIUS, 50), floored at 0.
+ * minus the depot's surface radius (DERELICT_HIT_RADIUS, 125), floored at 0.
  *
  * @param {object} ship - GameRoom ship (uses ship.body) or a plain { pos } object
  * @param {object} derelict - munitions derelict ({ pos })
@@ -645,9 +646,10 @@ function isMagazineFull(weapons) {
 
 /**
  * Updates Orbital Munitions Derelict:
- * Resupplies +3 Torpedoes to a ship whose hull is within DERELICT_RESUPPLY_RANGE_M (100 m
- * surface gap) with relative speed < 15 m/s, powered reactor, and held for 5.0 seconds.
- * The magazine must be below the cap (maxMagazine + 6); a full magazine does not dock.
+ * Automatically resupplies +1 Torpedo per second (at any relative speed) to a ship whose hull
+ * is within DERELICT_RESUPPLY_RANGE_M (150 m surface gap) with an online reactor.
+ * Partial progress resets immediately if the ship leaves range, is destroyed, loses reactor power,
+ * or reaches the magazine cap (maxMagazine + 6).
  * Sets ship.resupplyStatus each call (null when out of range, destroyed, or depot destroyed).
  *
  * @param {object} derelict - munitions derelict
@@ -673,11 +675,13 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
     derelict.pos.z = (derelict.pos.z || 0) + (derelict.vel.z || 0) * dt;
   }
 
+  const progressMap = (derelict.progressByShip ??= {});
   const range = derelict.resupplyRange ?? DERELICT_RESUPPLY_RANGE_M;
-  const maxRelSpeed = derelict.maxRelativeSpeed || 15;
-  const requiredTime = derelict.requiredTractorTime || 5.0;
+  const interval = derelict.resupplyInterval ?? DERELICT_RESUPPLY_INTERVAL_SEC;
+  const EPS = 1e-9;
 
   for (const ship of ships) {
+    if (!ship) continue;
     const shipId = ship.id || 'alpha';
     ship.resupplyStatus = null;
     const sPos = ship.body?.pos || ship.pos;
@@ -686,7 +690,7 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
 
     const gap = derelictResupplyGap(ship, derelict);
     if (ship.destroyed || gap > range) {
-      derelict.progressByShip[shipId] = 0;
+      progressMap[shipId] = 0;
       continue;
     }
 
@@ -695,45 +699,51 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
     const dvz = (sVel?.z || 0) - (derelict.vel?.z || 0);
     const relSpeed = Math.hypot(dvx, dvy, dvz);
 
-    const powered = (
+    const powered = Boolean(
       ship.powerMap?.reactorOnline
         ?? ship.grid?.lastPowerMap?.reactorOnline
-        ?? (ship.powerMap?.cargo_tractor !== undefined ? ship.powerMap.cargo_tractor > 0 : true)
+        ?? true
     );
-    const slowEnough = relSpeed < maxRelSpeed;
 
     let state;
-    if (isMagazineFull(ship.weapons)) state = 'full';
-    else if (!powered) state = 'unpowered';
-    else if (!slowEnough) state = 'too_fast';
-    else state = 'docking';
-
-    let progress = derelict.progressByShip[shipId] || 0;
-    if (state === 'docking') {
-      progress += dt;
-      if (progress >= requiredTime) {
+    let progress = 0;
+    if (isMagazineFull(ship.weapons)) {
+      state = 'full';
+      progress = 0;
+    } else if (!powered) {
+      state = 'unpowered';
+      progress = 0;
+    } else {
+      state = 'docking';
+      progress = (progressMap[shipId] || 0) + dt;
+      while (progress + EPS >= interval && !isMagazineFull(ship.weapons)) {
+        const prevMag = ship.weapons?.magazine;
         if (ship.weapons && typeof ship.weapons.resupplyTorpedoes === 'function') {
-          ship.weapons.resupplyTorpedoes(3);
+          ship.weapons.resupplyTorpedoes(DERELICT_RESUPPLY_AMOUNT);
         }
-        progress = 0;
+        progress = Math.max(0, progress - interval);
         events.push({
           type: 'resupply_complete',
           shipId,
-          amount: 3,
+          amount: DERELICT_RESUPPLY_AMOUNT,
           magazine: ship.weapons?.magazine ?? null,
         });
+        if (typeof prevMag === 'number' && ship.weapons?.magazine === prevMag) {
+          break;
+        }
       }
-    } else {
-      progress = 0;
+      if (isMagazineFull(ship.weapons)) {
+        state = 'full';
+        progress = 0;
+      }
     }
-    derelict.progressByShip[shipId] = progress;
+    progressMap[shipId] = progress;
 
     ship.resupplyStatus = {
       state,
-      progress: Math.min(1, progress / requiredTime),
-      timeRemaining: Math.max(0, requiredTime - progress),
+      progress: state === 'docking' ? Math.min(1, progress / interval) : 0,
+      timeRemaining: state === 'docking' ? Math.max(0, interval - progress) : (state === 'unpowered' ? interval : 0),
       relSpeed,
-      maxRelSpeed,
       gap,
     };
   }
@@ -754,8 +764,8 @@ export function updateMunitionsDerelict(derelict, ships = [], dt = 1 / 60) {
  */
 export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Math.random, opts = {}) {
   const {
-    radiusMin = 10,
-    radiusMax = 22,
+    radiusMin = 20,
+    radiusMax = 44,
     speedMin = 35,
     speedMax = 120,
     inheritVel = null,
@@ -770,7 +780,7 @@ export function createAsteroidDebrisChunks(asteroid, impactPos, count, rng = Mat
   const hasImpact = impactPos && typeof impactPos.x === 'number' && typeof impactPos.y === 'number';
 
   for (let i = 0; i < count; i++) {
-    const chunkRadius = radiusMin + rng() * (radiusMax - radiusMin); // default 10..22
+    const chunkRadius = radiusMin + rng() * (radiusMax - radiusMin); // default (10 + rng() * 12) * 2.0 -> 20..44 m
     const mass = 200 + rng() * 250;      // 200..450
 
     let theta;
@@ -886,7 +896,7 @@ export function createAsteroidFragments(asteroid, { breakTime = 0, impactPos = n
       }
     }
 
-    const radius = Math.max(18, cell.boundRadius * 0.85);
+    const radius = Math.max(36, cell.boundRadius * 0.85);
     const hp = Math.round(radius * 2.5);
     frags.push({
       id: `${asteroid.id}_frag_${i}`,
@@ -999,7 +1009,7 @@ export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = AR
         const ry = (wp.y ?? 0) - ast.pos.y;
         const rz = (wp.z ?? 0) - ast.pos.z;
         const distSq = rx * rx + ry * ry + rz * rz;
-        const R = well.pullRadius ?? 750;
+        const R = well.pullRadius ?? 1500;
         const d = Math.sqrt(distSq);
         if (d >= R) continue;
         let k = 1;
@@ -1007,7 +1017,7 @@ export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = AR
           const s = (d - 0.7 * R) / (0.3 * R);
           k = 1 - s * s * (3 - 2 * s);
         }
-        const eps = well.epsilon ?? 15.0;
+        const eps = well.epsilon ?? 62.5;
         const f = k * (GRAVITY_G * (well.mass ?? 1000.0)) / Math.pow(distSq + eps * eps, 1.5);
         vel.x += f * rx * dt;
         vel.y += f * ry * dt;

@@ -21,6 +21,27 @@ import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export { clampAngularVelocity };
 
+const AUTO_ORIENT_KP = 6.0;              // s^-1 outer attitude-to-rate gain (replaces 4.5 * SHIP_PACING_SCALE = 2.7)
+const AUTO_ORIENT_KV = 14.0;             // s^-1 inner rate-loop gain (zeta = 0.764, Kv*dt = 0.233 < 1)
+const AUTO_ORIENT_BRAKE_FACTOR = 0.65;   // fraction of alphaAvail for braking curve (up from 0.55)
+const AUTO_ORIENT_KI = 2.0;              // s^-2 integral trim gain
+const AUTO_ORIENT_INT_ENGAGE_ERR = 0.20; // rad (~11.5°); prevents windup during large slews
+
+/**
+ * Computes C^1-smooth desired angular rate for auto-orientation:
+ * linear PD zone near zero error seamlessly transitioning into a braking curve.
+ */
+function computeSmoothOrientRate(err, alphaAvail, maxRate) {
+  const absErr = Math.abs(err);
+  if (absErr < 1e-9 || maxRate <= 0) return 0;
+  const aBrake = AUTO_ORIENT_BRAKE_FACTOR * Math.max(0.01, alphaAvail);
+  const eLin = aBrake / (AUTO_ORIENT_KP * AUTO_ORIENT_KP);
+  const mag = absErr <= eLin
+    ? AUTO_ORIENT_KP * absErr
+    : Math.sqrt(2 * aBrake * (absErr - 0.5 * eLin));
+  return Math.sign(err) * Math.min(maxRate, mag);
+}
+
 /**
  * Computes manual control authority factor [0, 1] given commanded input [-1, 1],
  * current angular rate (rad/s), and maximum allowable manual rate (rad/s).
@@ -439,9 +460,14 @@ export class RigidBody {
   setAutoOrientMode(mode) {
     this.turnAndBurn = false;
     const validModes = ['prograde', 'retrograde', 'target', 'anti_target', 'face_enemy', 'away_enemy', 'level', 'stabilize'];
-    if (validModes.includes(mode)) {
+    const nextMode = validModes.includes(mode) ? mode : null;
+    if (nextMode !== this.autoOrientMode) {
+      this.sasPid.integralError = 0;
+      this.sasPitchPid.integralError = 0;
+    }
+    if (nextMode !== null) {
       this.autoDodge = false;
-      this.autoOrientMode = mode;
+      this.autoOrientMode = nextMode;
       this.sasActive = true;
     } else {
       this.autoOrientMode = null;
@@ -487,7 +513,11 @@ export class RigidBody {
   cancelTurnAndBurn() {
     if (!this.turnAndBurn) return;
     this.turnAndBurn = false;
-    if (this.autoOrientMode === 'retrograde') this.autoOrientMode = null;
+    if (this.autoOrientMode === 'retrograde') {
+      this.autoOrientMode = null;
+      this.sasPid.integralError = 0;
+      this.sasPitchPid.integralError = 0;
+    }
     this.setMainDriveThrottle(0);
   }
 
@@ -599,6 +629,42 @@ export class RigidBody {
     }
 
     return null;
+  }
+
+  /**
+   * Computes 3D line-of-sight angular velocity feedforward rates (rad/s) for target tracking modes.
+   */
+  resolveAutoOrientLosRates(navContext = null) {
+    if (
+      !['target', 'face_enemy', 'anti_target', 'away_enemy'].includes(this.autoOrientMode) ||
+      !navContext?.enemyKnown ||
+      !navContext?.enemyPos
+    ) {
+      return { yawLos: 0, pitchLos: 0 };
+    }
+
+    const dx = navContext.enemyPos.x - this.pos.x;
+    const dy = navContext.enemyPos.y - this.pos.y;
+    const dz = (navContext.enemyPos.z ?? 0) - (this.pos.z ?? 0);
+    const rhoSq = dx * dx + dy * dy;
+    const rho = Math.sqrt(rhoSq);
+    const distSq = rhoSq + dz * dz;
+    const dist = Math.sqrt(distSq);
+
+    const vxRel = (navContext.enemyVel?.x ?? 0) - (this.vel.x || 0);
+    const vyRel = (navContext.enemyVel?.y ?? 0) - (this.vel.y || 0);
+    const vzRel = (navContext.enemyVel?.z ?? 0) - (this.vel.z || 0);
+
+    const distFade = Math.max(0, Math.min(1, (dist - 30) / 50));
+    const rhoFade = Math.max(0, Math.min(1, (rho - 20) / 40));
+    const fade = distFade * rhoFade;
+
+    const yawLos = rhoSq > 1e-4 ? ((dx * vyRel - dy * vxRel) / rhoSq) * fade : 0;
+    const rhoDot = rho > 1e-4 ? (dx * vxRel + dy * vyRel) / rho : 0;
+    const pitchLosRaw = distSq > 1e-4 ? ((rho * vzRel - dz * rhoDot) / distSq) * fade : 0;
+    const isAnti = this.autoOrientMode === 'anti_target' || this.autoOrientMode === 'away_enemy';
+    const pitchLos = isAnti ? -pitchLosRaw : pitchLosRaw;
+    return { yawLos, pitchLos };
   }
 
   /**
@@ -853,16 +919,13 @@ export class RigidBody {
       ? 0.5 * this.length * F_main * Math.sin(gimbalLimit)
       : 0;
 
-    // SAS PID integral windup fix: reset integral when manual command active or angular rate negligible
-    if (this.manualTurnCommanded || Math.abs(this.omega) <= 1e-4) {
-      this.sasPid.integralError = 0;
-    }
-    if (this.manualPitchCommanded || Math.abs(this.pitchOmega) <= 1e-4) {
-      this.sasPitchPid.integralError = 0;
-    }
+    // SAS PID integral windup fix: reset integral when manual command active
+    if (this.manualTurnCommanded) this.sasPid.integralError = 0;
+    if (this.manualPitchCommanded) this.sasPitchPid.integralError = 0;
 
     let tauDesiredWorldYaw = null;
     let tauPitchDesiredWorld = null;
+    const losRates = this.resolveAutoOrientLosRates(navContext);
 
     // World yaw steering calculation
     if (!this.manualTurnCommanded && (this.sasActive || this.autoOrientMode) && sasIsPowered) {
@@ -874,18 +937,27 @@ export class RigidBody {
 
         const alphaAvail = (tauRcsAvail + tauGimbalMax) / this.inertia;
         const absErr = Math.abs(angleErr);
-        const signErr = Math.sign(angleErr);
         const maxAutoYaw = this.maxAutoOrientYawRate !== null
           ? Math.min(MAX_SPIN_RATE, this.maxAutoOrientYawRate)
           : Math.min(MAX_SPIN_RATE, 3.5 * SHIP_PACING_SCALE);
-        const rawOmegaDes = absErr < 0.12
-          ? (4.5 * SHIP_PACING_SCALE * angleErr)
-          : signErr * Math.min(maxAutoYaw, Math.sqrt(2 * 0.55 * Math.max(0.01, alphaAvail) * absErr));
-        const omegaDes = Math.max(-maxAutoYaw, Math.min(maxAutoYaw, rawOmegaDes));
+        const rawOmegaDes = computeSmoothOrientRate(angleErr, alphaAvail, maxAutoYaw);
+        const yawAlignFade = Math.max(0, Math.min(1, 1 - (absErr - 0.15) / 0.35));
+        const yawFf = losRates.yawLos * yawAlignFade;
 
-        const alphaDesired = 8.0 * (omegaDes - this.omega);
-        tauDesiredWorldYaw = this.inertia * alphaDesired;
-        this.sasPid.integralError = 0;
+        const maxIntRate = Math.min(0.25, 0.35 * maxAutoYaw);
+        const maxInt = maxIntRate / AUTO_ORIENT_KI;
+        if (absErr < AUTO_ORIENT_INT_ENGAGE_ERR) {
+          const preDes = rawOmegaDes + yawFf + AUTO_ORIENT_KI * this.sasPid.integralError;
+          if (Math.abs(preDes) < maxAutoYaw || angleErr * this.sasPid.integralError < 0) {
+            this.sasPid.integralError = Math.max(-maxInt, Math.min(maxInt, this.sasPid.integralError + angleErr * dt));
+          }
+        } else {
+          this.sasPid.integralError = 0;
+        }
+
+        const omegaDes = Math.max(-maxAutoYaw, Math.min(maxAutoYaw, rawOmegaDes + yawFf + AUTO_ORIENT_KI * this.sasPid.integralError));
+        const alphaDesired = AUTO_ORIENT_KV * (omegaDes - this.omega);
+        tauDesiredWorldYaw = this.inertia * alphaDesired * cosP;
       } else if (this.sasActive) {
         if (Math.abs(this.omega) > 1e-4) {
           const e = -this.omega;
@@ -896,7 +968,7 @@ export class RigidBody {
           const desiredAlpha =
             this.sasPid.kp * e +
             this.sasPid.ki * this.sasPid.integralError;
-          tauDesiredWorldYaw = this.inertia * desiredAlpha;
+          tauDesiredWorldYaw = this.inertia * desiredAlpha * cosP;
         } else {
           this.sasPid.integralError = 0;
         }
@@ -911,20 +983,29 @@ export class RigidBody {
       if (targetPitch !== null) {
         const clampedTargetPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, targetPitch));
         const pitchErr = clampedTargetPitch - this.pitch;
+        const absPitchErr = Math.abs(pitchErr);
         const alphaPitchAvail = (tauRcsAvail + tauGimbalMax) / this.pitchInertia;
-        const absErr = Math.abs(pitchErr);
-        const signErr = Math.sign(pitchErr);
         const maxAutoPitch = this.maxAutoOrientPitchRate !== null
           ? Math.min(MAX_SPIN_RATE, this.maxAutoOrientPitchRate)
           : Math.min(MAX_SPIN_RATE, 3.0 * SHIP_PACING_SCALE);
-        const rawPitchOmegaDes = absErr < 0.12
-          ? (4.5 * SHIP_PACING_SCALE * pitchErr)
-          : signErr * Math.min(maxAutoPitch, Math.sqrt(2 * 0.55 * Math.max(0.01, alphaPitchAvail) * absErr));
-        const pitchOmegaDes = Math.max(-maxAutoPitch, Math.min(maxAutoPitch, rawPitchOmegaDes));
+        const rawPitchOmegaDes = computeSmoothOrientRate(pitchErr, alphaPitchAvail, maxAutoPitch);
+        const pitchAlignFade = Math.max(0, Math.min(1, 1 - (absPitchErr - 0.15) / 0.35));
+        const pitchFf = Math.abs(targetPitch) >= MAX_PITCH_RAD ? 0 : losRates.pitchLos * pitchAlignFade;
 
-        const alphaDesired = 8.0 * (pitchOmegaDes - this.pitchOmega);
+        const maxPitchIntRate = Math.min(0.25, 0.35 * maxAutoPitch);
+        const maxPitchInt = maxPitchIntRate / AUTO_ORIENT_KI;
+        if (absPitchErr < AUTO_ORIENT_INT_ENGAGE_ERR && !(Math.abs(this.pitch) >= MAX_PITCH_RAD - 1e-4 && pitchErr * this.pitch >= 0)) {
+          const prePitchDes = rawPitchOmegaDes + pitchFf + AUTO_ORIENT_KI * this.sasPitchPid.integralError;
+          if (Math.abs(prePitchDes) < maxAutoPitch || pitchErr * this.sasPitchPid.integralError < 0) {
+            this.sasPitchPid.integralError = Math.max(-maxPitchInt, Math.min(maxPitchInt, this.sasPitchPid.integralError + pitchErr * dt));
+          }
+        } else {
+          this.sasPitchPid.integralError = 0;
+        }
+
+        const pitchOmegaDes = Math.max(-maxAutoPitch, Math.min(maxAutoPitch, rawPitchOmegaDes + pitchFf + AUTO_ORIENT_KI * this.sasPitchPid.integralError));
+        const alphaDesired = AUTO_ORIENT_KV * (pitchOmegaDes - this.pitchOmega);
         tauPitchDesiredWorld = this.pitchInertia * alphaDesired;
-        this.sasPitchPid.integralError = 0;
       } else if (this.sasActive) {
         if (Math.abs(this.pitchOmega) > 1e-4) {
           const e = -this.pitchOmega;
@@ -1175,85 +1256,74 @@ export class RigidBody {
       }
     }
 
+    // Balanced-couple + deficit-spill torque allocator for SAS / auto-orientation RCS
+    const allocateAutoTorquePair = (keyA, keyB, tauNeedMag, usedMap, forceAxis, isYaw) => {
+      const bankA = this.thrusters[keyA];
+      const bankB = this.thrusters[keyB];
+      const availA = Boolean(bankA && bankA.health > 0 && bankA.powered && rcsIsPowered);
+      const availB = Boolean(bankB && bankB.health > 0 && bankB.powered && rcsIsPowered);
+      if (!availA && !availB) return false;
+
+      const tauPerUnit = 0.4 * this.length * effectiveRcsThrust * rcsScale;
+      if (tauPerUnit <= 0) return false;
+
+      const healthA = availA ? Math.max(0, Math.min(1, bankA.health / 100)) : 0;
+      const healthB = availB ? Math.max(0, Math.min(1, bankB.health / 100)) : 0;
+      const headA = availA ? Math.max(0, 1 - (usedMap[keyA] || 0)) : 0;
+      const headB = availB ? Math.max(0, 1 - (usedMap[keyB] || 0)) : 0;
+      const maxTauA = headA * healthA * tauPerUnit;
+      const maxTauB = headB * healthB * tauPerUnit;
+
+      let tauA = Math.min(maxTauA, 0.5 * tauNeedMag);
+      let tauB = Math.min(maxTauB, 0.5 * tauNeedMag);
+      const deficit = tauNeedMag - (tauA + tauB);
+      if (deficit > 1e-6) {
+        const extraA = Math.min(maxTauA - tauA, deficit);
+        tauA += extraA;
+        tauB += Math.min(maxTauB - tauB, deficit - extraA);
+      }
+
+      const fKey = isYaw ? 'fy' : 'fz';
+      const applyBank = (key, bank, health, tauAlloc) => {
+        if (tauAlloc <= 1e-6 || health <= 0) return;
+        const used = usedMap[key] || 0;
+        const addThrottle = Math.min(Math.max(0, 1 - used), tauAlloc / (health * tauPerUnit));
+        if (addThrottle <= 0) return;
+        bank.throttle = Math.min(1, used + addThrottle);
+        bank.isFiring = true;
+        const F = addThrottle * effectiveRcsThrust * health * rcsScale;
+        const fComp = F * (this.thrusterMounts[key][fKey] || 0);
+        netLocalForce[forceAxis] += fComp;
+        if (isYaw) {
+          netTorque += this.thrusterMounts[key].rx * fComp;
+        } else {
+          netPitchTorque += this.thrusterMounts[key].rx * fComp;
+        }
+      };
+
+      applyBank(keyA, bankA, healthA, tauA);
+      applyBank(keyB, bankB, healthB, tauB);
+      return true;
+    };
+
     // 4. Auto-Orientation & SAS Yaw Controller (RCS cooperation: only asks RCS for remaining torque needed)
     if ((this.sasActive || this.autoOrientMode) && sasIsPowered && !this.manualTurnCommanded && tauDesired !== null) {
       const tauRemaining = tauDesired - tauGimbalYaw;
 
       if (Math.abs(tauRemaining) > 1e-4) {
-        const tauNominalMax = 0.8 * this.length * effectiveRcsThrust * rcsScale;
-        const commandedThrottle = tauNominalMax > 0 ? Math.min(1.0, Math.abs(tauRemaining) / tauNominalMax) : 0;
-
         if (tauRemaining > 0) {
-          const bp = this.thrusters.bowPort;
-          const ss = this.thrusters.sternStarboard;
-          const bpAvail = bp.health > 0 && bp.powered && rcsIsPowered;
-          const ssAvail = ss.health > 0 && ss.powered && rcsIsPowered;
-
-          if (bpAvail || ssAvail) {
-            if (bpAvail) {
-              const avail = Math.max(0, 1 - (usedBankThrottle.bowPort || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, bp.health / 100));
-                bp.throttle = Math.min(1, (usedBankThrottle.bowPort || 0) + addThrottle);
-                bp.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fy = F * this.thrusterMounts.bowPort.fy;
-                netLocalForce.y += fy;
-                netTorque += this.thrusterMounts.bowPort.rx * fy;
-              }
-            }
-            if (ssAvail) {
-              const avail = Math.max(0, 1 - (usedBankThrottle.sternStarboard || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, ss.health / 100));
-                ss.throttle = Math.min(1, (usedBankThrottle.sternStarboard || 0) + addThrottle);
-                ss.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fy = F * this.thrusterMounts.sternStarboard.fy;
-                netLocalForce.y += fy;
-                netTorque += this.thrusterMounts.sternStarboard.rx * fy;
-              }
-            }
-          } else if (this.modules?.helm === 'reaction_wheel') {
+          if (
+            !allocateAutoTorquePair('bowPort', 'sternStarboard', tauRemaining, usedBankThrottle, 'y', true) &&
+            this.modules?.helm === 'reaction_wheel'
+          ) {
             const tauRwMax = 0.25 * (0.8 * this.length * effectiveRcsThrust);
             netTorque += Math.min(tauRwMax, tauRemaining);
           }
-        } else if (tauRemaining < 0) {
-          const bs = this.thrusters.bowStarboard;
-          const sp = this.thrusters.sternPort;
-          const bsAvail = bs.health > 0 && bs.powered && rcsIsPowered;
-          const spAvail = sp.health > 0 && sp.powered && rcsIsPowered;
-
-          if (bsAvail || spAvail) {
-            if (bsAvail) {
-              const avail = Math.max(0, 1 - (usedBankThrottle.bowStarboard || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, bs.health / 100));
-                bs.throttle = Math.min(1, (usedBankThrottle.bowStarboard || 0) + addThrottle);
-                bs.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fy = F * this.thrusterMounts.bowStarboard.fy;
-                netLocalForce.y += fy;
-                netTorque += this.thrusterMounts.bowStarboard.rx * fy;
-              }
-            }
-            if (spAvail) {
-              const avail = Math.max(0, 1 - (usedBankThrottle.sternPort || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, sp.health / 100));
-                sp.throttle = Math.min(1, (usedBankThrottle.sternPort || 0) + addThrottle);
-                sp.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fy = F * this.thrusterMounts.sternPort.fy;
-                netLocalForce.y += fy;
-                netTorque += this.thrusterMounts.sternPort.rx * fy;
-              }
-            }
-          } else if (this.modules?.helm === 'reaction_wheel') {
+        } else {
+          if (
+            !allocateAutoTorquePair('bowStarboard', 'sternPort', -tauRemaining, usedBankThrottle, 'y', true) &&
+            this.modules?.helm === 'reaction_wheel'
+          ) {
             const tauRwMax = 0.25 * (0.8 * this.length * effectiveRcsThrust);
             netTorque += Math.max(-tauRwMax, tauRemaining);
           }
@@ -1266,77 +1336,10 @@ export class RigidBody {
       const tauPitchRemaining = tauPitchDesired - tauGimbalPitch;
 
       if (Math.abs(tauPitchRemaining) > 1e-4) {
-        const tauPitchNominalMax = 0.8 * this.length * effectiveRcsThrust * rcsScale;
-        const commandedThrottle = tauPitchNominalMax > 0 ? Math.min(1.0, Math.abs(tauPitchRemaining) / tauPitchNominalMax) : 0;
-
         if (tauPitchRemaining > 0) {
-          const bv = this.thrusters.bowVentral;
-          const sd = this.thrusters.sternDorsal;
-          const bvAvail = bv.health > 0 && bv.powered && rcsIsPowered;
-          const sdAvail = sd.health > 0 && sd.powered && rcsIsPowered;
-
-          if (bvAvail || sdAvail) {
-            if (bvAvail) {
-              const avail = Math.max(0, 1 - (usedPitchThrottle.bowVentral || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, bv.health / 100));
-                bv.throttle = Math.min(1, (usedPitchThrottle.bowVentral || 0) + addThrottle);
-                bv.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fz = F * this.thrusterMounts.bowVentral.fz;
-                netLocalForce.z += fz;
-                netPitchTorque += this.thrusterMounts.bowVentral.rx * fz;
-              }
-            }
-            if (sdAvail) {
-              const avail = Math.max(0, 1 - (usedPitchThrottle.sternDorsal || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, sd.health / 100));
-                sd.throttle = Math.min(1, (usedPitchThrottle.sternDorsal || 0) + addThrottle);
-                sd.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fz = F * this.thrusterMounts.sternDorsal.fz;
-                netLocalForce.z += fz;
-                netPitchTorque += this.thrusterMounts.sternDorsal.rx * fz;
-              }
-            }
-          }
-        } else if (tauPitchRemaining < 0) {
-          const bd = this.thrusters.bowDorsal;
-          const sv = this.thrusters.sternVentral;
-          const bdAvail = bd.health > 0 && bd.powered && rcsIsPowered;
-          const svAvail = sv.health > 0 && sv.powered && rcsIsPowered;
-
-          if (bdAvail || svAvail) {
-            if (bdAvail) {
-              const avail = Math.max(0, 1 - (usedPitchThrottle.bowDorsal || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, bd.health / 100));
-                bd.throttle = Math.min(1, (usedPitchThrottle.bowDorsal || 0) + addThrottle);
-                bd.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fz = F * this.thrusterMounts.bowDorsal.fz;
-                netLocalForce.z += fz;
-                netPitchTorque += this.thrusterMounts.bowDorsal.rx * fz;
-              }
-            }
-            if (svAvail) {
-              const avail = Math.max(0, 1 - (usedPitchThrottle.sternVentral || 0));
-              const addThrottle = Math.min(avail, commandedThrottle);
-              if (addThrottle > 0) {
-                const healthFactor = Math.max(0, Math.min(1, sv.health / 100));
-                sv.throttle = Math.min(1, (usedPitchThrottle.sternVentral || 0) + addThrottle);
-                sv.isFiring = true;
-                const F = addThrottle * effectiveRcsThrust * healthFactor * rcsScale;
-                const fz = F * this.thrusterMounts.sternVentral.fz;
-                netLocalForce.z += fz;
-                netPitchTorque += this.thrusterMounts.sternVentral.rx * fz;
-              }
-            }
-          }
+          allocateAutoTorquePair('bowVentral', 'sternDorsal', tauPitchRemaining, usedPitchThrottle, 'z', false);
+        } else {
+          allocateAutoTorquePair('bowDorsal', 'sternVentral', -tauPitchRemaining, usedPitchThrottle, 'z', false);
         }
       }
     }

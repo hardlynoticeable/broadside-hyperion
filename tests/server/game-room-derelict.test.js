@@ -51,14 +51,14 @@ describe('GameRoom — destructible munitions derelict', () => {
     }
   });
 
-  it('starts at 300 HP and a laser hit reduces it and emits derelict_hit', () => {
-    expect(derelict.hp).toBe(300);
+  it('starts at 450 HP and a laser hit reduces it and emits derelict_hit', () => {
+    expect(derelict.hp).toBe(450);
     shot('laser', 18);
     room.step(DT);
-    expect(derelict.hp).toBe(282);
+    expect(derelict.hp).toBe(432);
     const hits = ofType('derelict_hit');
     expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({ derelictId: derelict.id, hp: 282, maxHp: 300, sourceId: 'alpha', weapon: 'laser' });
+    expect(hits[0]).toMatchObject({ derelictId: derelict.id, hp: 432, maxHp: 450, sourceId: 'alpha', weapon: 'laser' });
     expect(derelict.destroyed).toBe(false);
   });
 
@@ -71,7 +71,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     expect(derelict.destroyed).toBe(true);
     const d = ofType('derelict_destroyed');
     expect(d).toHaveLength(1);
-    expect(d[0]).toMatchObject({ derelictId: derelict.id, radius: 300, cause: 'torpedo', killerId: 'alpha' });
+    expect(d[0]).toMatchObject({ derelictId: derelict.id, radius: 600, cause: 'torpedo', killerId: 'alpha' });
     expect(derelict.blastApplied).toBe(true);
   });
 
@@ -79,7 +79,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     const omega = room.ships.omega;
     omega.body.pos = { x: 100, y: 0, z: 0 };
     const before = Object.values(omega.shields.hp).reduce((a, b) => a + b, 0);
-    shot('torpedo', 400);
+    shot('torpedo', 500);
     room.step(DT);
     const after = Object.values(omega.shields.hp).reduce((a, b) => a + b, 0);
     expect(after).toBeLessThan(before);
@@ -88,10 +88,10 @@ describe('GameRoom — destructible munitions derelict', () => {
     expect(hits[0].targetId).toBe('omega');
   });
 
-  it('ship at 400 m is unaffected', () => {
+  it('ship at 700 m is unaffected', () => {
     const omega = room.ships.omega;
-    omega.body.pos = { x: 400, y: 0, z: 0 };
-    shot('torpedo', 400);
+    omega.body.pos = { x: 700, y: 0, z: 0 };
+    shot('torpedo', 500);
     room.step(DT);
     expect(ofType('derelict_explosion_hit')).toHaveLength(0);
     expect(ofType('derelict_destroyed')).toHaveLength(1);
@@ -101,7 +101,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     const omega = room.ships.omega;
     omega.body.pos = { x: 100, y: 0, z: 0 };
     omega.hyperspace.state = 'jumping';
-    shot('torpedo', 400);
+    shot('torpedo', 500);
     room.step(DT);
     expect(ofType('derelict_explosion_hit')).toHaveLength(0);
   });
@@ -114,7 +114,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     ast.hp = ast.maxHp = 100;
     const chunk = { pos: { x: 120, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, mass: 300 };
     room.sector.dynamicDebrisChunks = [chunk];
-    shot('torpedo', 400);
+    shot('torpedo', 500);
     room.step(DT);
     expect(ast.hp).toBeLessThan(100);
     expect(chunk.vel.x).toBeGreaterThan(0);
@@ -126,7 +126,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     omega.shields.hp = { fore: 0, aft: 0, port: 0, starboard: 0 };
     omega.hullHp = 20;
     omega.body.hullHp = 20;
-    shot('torpedo', 400, 'alpha');
+    shot('torpedo', 500, 'alpha');
     room.step(DT);
     const kb = ofType('killing_blow');
     expect(kb).toHaveLength(1);
@@ -171,14 +171,14 @@ describe('GameRoom — destructible munitions derelict', () => {
     alpha.powerMap.weapons_flak = 1.0;
     alpha.body.pos = { x: derelict.pos.x + 100, y: 0, z: 0 };
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(240);
+    expect(derelict.hp).toBe(390);
     expect(ofType('derelict_hit')).toHaveLength(1);
 
     // 50% flak health -> 30 damage at 100% power
     alpha.weapons.flakCooldown = 0;
     alpha.weapons.flakHardware.health = 50;
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(210);
+    expect(derelict.hp).toBe(360);
     expect(ofType('derelict_hit')).toHaveLength(2);
 
     // Zero power blocks flak
@@ -186,14 +186,14 @@ describe('GameRoom — destructible munitions derelict', () => {
     alpha.weapons.flakCooldown = 0;
     alpha.powerMap.weapons_flak = 0;
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(210);
+    expect(derelict.hp).toBe(360);
     expect(alpha.weapons.flakCooldown).toBe(0);
 
     // Zero coolant still fires flak (builds heat toward thermal failure)
     alpha.powerMap.weapons_flak = 1.0;
     alpha.powerMap.coolantMap.weapons_flak = 0;
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(150);
+    expect(derelict.hp).toBe(300);
     expect(alpha.weapons.flakCooldown).toBeGreaterThan(0);
     expect(alpha.weapons.flakHeat).toBeGreaterThan(0);
 
@@ -201,7 +201,7 @@ describe('GameRoom — destructible munitions derelict', () => {
     alpha.weapons.flakCooldown = 0;
     alpha.weapons.flakHardware.health = 0;
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(150);
+    expect(derelict.hp).toBe(300);
     expect(alpha.weapons.flakCooldown).toBe(0);
 
     // Out of range does not damage derelict
@@ -210,20 +210,20 @@ describe('GameRoom — destructible munitions derelict', () => {
     alpha.weapons.flakCooldown = 0;
     alpha.body.pos = { x: derelict.pos.x + 2000, y: 0, z: 0 };
     room.handleClientMessage('p1', { type: 'weapons_input', fireFlak: true });
-    expect(derelict.hp).toBe(150);
+    expect(derelict.hp).toBe(300);
   });
 
   it('snapshot carries derelict hp/maxHp/destroyed and a new match resets it', () => {
     shot('laser', 18);
     room.step(DT);
     const snap = room.getSnapshot();
-    expect(snap.sector.munitionsDerelict).toMatchObject({ hp: 282, maxHp: 300, destroyed: false });
+    expect(snap.sector.munitionsDerelict).toMatchObject({ hp: 432, maxHp: 450, destroyed: false });
     damageDerelict(derelict, 1000, { cause: 'test', sourceId: 'alpha' });
     room.step(DT);
     expect(room.getSnapshot().sector.munitionsDerelict.destroyed).toBe(true);
     room.restartMatch(42);
     const fresh = room.sector.munitionsDerelict;
-    expect(fresh.hp).toBe(300);
+    expect(fresh.hp).toBe(450);
     expect(fresh.destroyed).toBe(false);
     expect(fresh.blastApplied).toBe(false);
   });

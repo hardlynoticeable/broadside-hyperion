@@ -7,21 +7,42 @@ import {
   DREADNOUGHT_SHIELD_CAPSULE,
   DREADNOUGHT_TURRETS,
   DREADNOUGHT_MAIN_GUN,
+  DREADNOUGHT_TORPEDO_TUBES,
 } from '../../public/js/dreadnought-spec.js';
 import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
   CORVETTE_HAS_LASERS,
+  CORVETTE_TORPEDO_TUBES,
 } from '../../public/js/corvette-spec.js';
+import {
+  FRIGATE_SHIELD_CAPSULE,
+  FRIGATE_TURRETS,
+  FRIGATE_FIXED_RAILGUN,
+  FRIGATE_PDC_MOUNTS,
+  FRIGATE_TORPEDO_TUBES,
+  FRIGATE_LASER_MAX_RANGE,
+  FRIGATE_TURRET_YAW_SLEW,
+  FRIGATE_TURRET_ELEV_SLEW,
+  FRIGATE_TURRET_LASER_DAMAGE,
+  FRIGATE_TURRET_LASER_HEAT,
+  FRIGATE_TURRET_LASER_COOLDOWN,
+  FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
+  FRIGATE_TURRET_LASER_LIFETIME,
+} from '../../public/js/frigate-spec.js';
+
+export const CORVETTE_SCALE = 46 / 40;
+export const FRIGATE_SCALE = 300 / 60;
+export const DREADNOUGHT_SCALE = 333 / 140;
 
 export const MAX_PITCH_RAD = (80 * Math.PI) / 180;
 export const MAX_GIMBAL_RAD = (20 * Math.PI) / 180;
-export const SECTOR_Z_HALF_EXTENT = 1500;
-export const DEFAULT_SPAWN_OFFSET_X = 2200;
+export const SECTOR_Z_HALF_EXTENT = 2250;
+export const DEFAULT_SPAWN_OFFSET_X = 3300;
 
 export const SHIP_PACING_SCALE = 0.60;
 export const MAX_SPIN_RATE = Math.PI; // 1 revolution every 2 seconds (~3.14159 rad/s)
-export const DAMPENING_FIELD_WIDTH = 750; // outer 750m spherical shell inside ARENA_RADIUS (4500m..5250m)
+export const DAMPENING_FIELD_WIDTH = 1125; // outer 1125m spherical shell inside ARENA_RADIUS (6750m..7875m)
 export const DAMPENING_FIELD_MAX_RATE = 0.10; // up to 10% per second decay at arena edge
 
 export const RCS_THRUSTER_KEYS = Object.freeze([
@@ -64,55 +85,70 @@ export function getRcsTranslationScale(hullClassKey = 'corvette') {
 export const HULL_CLASSES = {
   corvette: {
     mass: 1000,
-    length: 40,
-    width: 20,
-    height: 12,
-    momentOfInertia: (1 / 12) * 1000 * (40 * 40 + 20 * 20), // 166,666.67 kg*m^2
-    pitchInertia: (1 / 12) * 1000 * (40 * 40 + 12 * 12), // 145,333.33 kg*m^2
+    length: 46,
+    width: 23,
+    height: 13.8,
+    momentOfInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)),
+    pitchInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)),
     armor: 40,
     maxHullHp: 600,
     rcsThrust: 30000,
     mainThrust: 150000,
     maxReactorPower: 8.8,
     maxTorpedoes: 6,
-    rollMomentOfInertia: (1 / 6) * 1000 * (20 * 20), // 66,666.67 kg*m^2
+    rollMomentOfInertia: CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
     maxManualYawRate: 1.2,
     maxManualPitchRate: 0.975,
     maxManualRollRate: 1.65,
     maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
   },
   frigate: {
-    mass: 1800,
-    length: 60,
-    width: 28,
-    height: 18,
-    momentOfInertia: (1 / 12) * 1800 * (60 * 60 + 28 * 28), // 657,600 kg*m^2
-    pitchInertia: (1 / 12) * 1800 * (60 * 60 + 18 * 18), // 588,600 kg*m^2
+    mass: 2000,
+    length: 300,
+    width: 80,
+    height: 120,
+    momentOfInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)),
+    pitchInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 24 * 24)),
     armor: 75,
-    maxHullHp: 1000,
-    rcsThrust: 39000,
-    mainThrust: 192000,
+    maxHullHp: 1200,
+    rcsThrust: 42000,
+    mainThrust: 210000,
     maxReactorPower: 8.8,
     maxTorpedoes: 8,
-    rollMomentOfInertia: (1 / 6) * 1800 * (28 * 28), // 235,200 kg*m^2
-    maxManualYawRate: 0.72,
-    maxManualPitchRate: 0.60,
-    maxManualRollRate: 1.08,
+    rollMomentOfInertia: FRIGATE_SCALE * 240000,
+    maxManualYawRate: 0.68,
+    maxManualPitchRate: 0.56,
+    maxManualRollRate: 1.05,
+    hitShape: 'capsule',
+    shieldCapsule: FRIGATE_SHIELD_CAPSULE,
+    turrets: FRIGATE_TURRETS,
+    mainGun: FRIGATE_FIXED_RAILGUN,
+    laserMaxRange: FRIGATE_LASER_MAX_RANGE,
+    torpedoConeHalfAngle: FRIGATE_TORPEDO_TUBES.coneHalfAngle,
+    torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes,
+    pdcMounts: FRIGATE_PDC_MOUNTS,
+    turretYawSlew: FRIGATE_TURRET_YAW_SLEW,
+    turretElevSlew: FRIGATE_TURRET_ELEV_SLEW,
+    turretLaserDamage: FRIGATE_TURRET_LASER_DAMAGE,
+    turretLaserHeat: FRIGATE_TURRET_LASER_HEAT,
+    turretLaserCooldown: FRIGATE_TURRET_LASER_COOLDOWN,
+    turretLaserOverheatCooldown: FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
+    turretLaserLifetime: FRIGATE_TURRET_LASER_LIFETIME,
   },
   dreadnought: {
     mass: 5120,
-    length: 140,
-    width: 20,
-    height: 22,
-    momentOfInertia: (1 / 12) * 5120 * (140 * 140 + 20 * 20), // 8,533,333.33 kg*m^2
-    pitchInertia: (1 / 12) * 5120 * (140 * 140 + 22 * 22), // 8,569,173.33 kg*m^2
+    length: 333,
+    width: 20 * DREADNOUGHT_SCALE,
+    height: 22 * DREADNOUGHT_SCALE,
+    momentOfInertia: DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
+    pitchInertia: DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
     armor: 120,
     maxHullHp: 2400,
     rcsThrust: 72000,
     mainThrust: 288000,
     maxReactorPower: 12.8,
     maxTorpedoes: 12,
-    rollMomentOfInertia: 860000, // explicit override (Yamato roll inertia), read by RigidBody
+    rollMomentOfInertia: DREADNOUGHT_SCALE * 860000, // explicit override (Yamato roll inertia), read by RigidBody
     maxManualYawRate: 0.18,
     maxManualPitchRate: 0.16,
     maxManualRollRate: 0.295,
@@ -131,6 +167,17 @@ export const CORVETTE_ARMAMENT = Object.freeze({
   hasLasers: CORVETTE_HAS_LASERS,
   mainGun: CORVETTE_FIXED_RAILGUN,
   pdcMounts: CORVETTE_PDC_MOUNTS,
+  torpedoConeHalfAngle: CORVETTE_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: CORVETTE_TORPEDO_TUBES.tubes,
+});
+
+export const FRIGATE_ARMAMENT = Object.freeze({
+  hasLasers: true,
+  mainGun: FRIGATE_FIXED_RAILGUN,
+  turrets: FRIGATE_TURRETS,
+  pdcMounts: FRIGATE_PDC_MOUNTS,
+  torpedoConeHalfAngle: FRIGATE_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes,
 });
 
 export const DREADNOUGHT_ARMAMENT = Object.freeze({
@@ -138,6 +185,8 @@ export const DREADNOUGHT_ARMAMENT = Object.freeze({
   mainGun: DREADNOUGHT_MAIN_GUN,
   turrets: DREADNOUGHT_TURRETS,
   dualFlak: true,
+  torpedoConeHalfAngle: DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: DREADNOUGHT_TORPEDO_TUBES.tubes,
 });
 
 const DEFAULT_ARMAMENT = Object.freeze({
@@ -150,6 +199,7 @@ const DEFAULT_ARMAMENT = Object.freeze({
  */
 export function getHullArmament(hullClassKey = 'frigate') {
   if (hullClassKey === 'corvette') return CORVETTE_ARMAMENT;
+  if (hullClassKey === 'frigate') return FRIGATE_ARMAMENT;
   if (hullClassKey === 'dreadnought') return DREADNOUGHT_ARMAMENT;
   return DEFAULT_ARMAMENT;
 }
@@ -319,7 +369,7 @@ export function getThrusterMounts(hullClassKey = 'corvette') {
 }
 
 export const G = 50000.0;
-export const ARENA_RADIUS = 5250.0;
+export const ARENA_RADIUS = 7875.0;
 export const COLLISION_RESTITUTION = 0.65;
 
 /**

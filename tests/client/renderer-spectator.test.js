@@ -710,6 +710,66 @@ describe('SpaceRenderer.renderMiniGrid10x10', () => {
     expect(fillTextCalls).toContain('C');
   });
 
+  it('renderMiniGrid10x10 draws 4-port source connectors when cellSize >= 10 and omits them when cellSize < 10', () => {
+    const makeCtxWithColors = () => {
+      const fills = [];
+      let fillStyle = '';
+      return {
+        fills,
+        ctx: {
+          get fillStyle() { return fillStyle; },
+          set fillStyle(v) { fillStyle = v; },
+          strokeStyle: '',
+          lineWidth: 1,
+          font: '',
+          textAlign: 'left',
+          textBaseline: 'alphabetic',
+          save: vi.fn(),
+          restore: vi.fn(),
+          translate: vi.fn(),
+          fillRect: vi.fn((...args) => fills.push({ color: fillStyle, args })),
+          strokeRect: vi.fn(),
+          beginPath: vi.fn(),
+          arc: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillText: vi.fn(),
+        },
+      };
+    };
+
+    const tiles = Array.from({ length: 10 }, (_, r) =>
+      Array.from({ length: 14 }, (_, c) => ({
+        row: r,
+        col: c,
+        type: (r === 2 && c === 3) ? 'reactor' : ((r === 2 && c === 10) ? 'coolant' : 'empty'),
+        status: 'nominal',
+        empTimer: 0,
+      }))
+    );
+    const gridData = {
+      rows: 10,
+      cols: 14,
+      tiles,
+      lastPowerMap: {
+        reactorPorts: { '2,3': { N: true, E: false, S: true, W: true } },
+        coolantPorts: { '2,10': { N: false, E: true, S: true, W: false } },
+      },
+    };
+
+    // Large size (700 -> cellSize = 50 >= 10): draws 3+2=5 green & 1+2=3 unlit connector rects (perimeter bars use cellSize=50)
+    const large = makeCtxWithColors();
+    SpaceRenderer.renderMiniGrid10x10(large.ctx, gridData, [], 0, 0, 700, '#38bdf8');
+    expect(large.fills.filter(f => f.color === '#22c55e')).toHaveLength(5);
+    expect(large.fills.filter(f => f.color === '#334155' && f.args[2] < 50 && f.args[3] < 50)).toHaveLength(3);
+
+    // Tiny size (100 -> cellSize ~ 7.14 < 10): omits connector rects
+    const tiny = makeCtxWithColors();
+    SpaceRenderer.renderMiniGrid10x10(tiny.ctx, gridData, [], 0, 0, 100, '#38bdf8');
+    expect(tiny.fills.filter(f => f.color === '#22c55e')).toHaveLength(0);
+    expect(tiny.fills.filter(f => f.color === '#334155' && f.args[2] < 7 && f.args[3] < 7)).toHaveLength(0);
+  });
+
   it('Phase 14 Slice 2: SpaceRenderer.render() clears explodedShips when replayActive transitions false -> true so triggerShipExplosion3D triggers during replay', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
@@ -1382,20 +1442,28 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(mounts.find(m => m.id === 'dorsalRoll').angle).toBe(Math.PI);
     expect(mounts.find(m => m.id === 'ventralRoll').angle).toBe(Math.PI);
 
-    // 5. Verify railgunGroup on ship mesh and articulated rotation tracking
+    // 5. Verify fixed chin railgun and articulated Nebulon-B turrets on Frigate
     expect(mesh.railgunGroup).toBeDefined();
     expect(mesh.railgunGroup.name).toBe('railgunGroup');
+    expect(mesh.userData.fixedMainGun).toBe(true);
+    expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(4);
     renderer.syncShips3D({
       alpha: {
+        hullClass: 'frigate',
         pos: { x: 0, y: 0 },
         angle: 0,
-        weapons: { railgunAngle: 0.5, turretAngle: 1.2 },
+        weapons: {
+          railgunAngle: 0.5,
+          turretAngle: 1.2,
+          turrets: [{ id: 'laser_fwd_dorsal', yaw: 0.5, elev: 0.2 }],
+        },
       },
     });
     const alphaMesh = renderer.shipMeshes.get('alpha');
     expect(alphaMesh.railgunGroup).toBeDefined();
-    expect(alphaMesh.railgunGroup.rotation.z).toBeCloseTo(-0.5, 4);
-    expect(alphaMesh.turretGroup.rotation.z).toBeCloseTo(-1.2, 4);
+    expect(alphaMesh.railgunGroup.rotation.z).toBe(0);
+    expect(alphaMesh.nebulonTurrets.laser_fwd_dorsal.yawGroup.rotation.z).toBeCloseTo(-0.5, 4);
+    expect(alphaMesh.nebulonTurrets.laser_fwd_dorsal.elevGroup.rotation.y).toBeCloseTo(-0.2, 4);
   });
 
   it('updates camera3d.aspect on resize() and scales cleanly for portrait (aspect < 1) without squishing', () => {
@@ -2139,7 +2207,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         // (child-less) group at the bow muzzle, and the visible guns are the 5 Yamato turrets.
         expect(mesh.turretGroup.visible).toBe(false);
         expect(mesh.userData.fixedMainGun).toBe(true);
-        expect(mesh.railgunGroup.position.x).toBeCloseTo(70, 3);
+        expect(mesh.railgunGroup.position.x).toBeCloseTo(166.5, 3);
       } else if (hullClass === 'corvette') {
         // Rocinante: legacy ventral turret is hidden, bow railgun is fixed, and 6 PDC turrets articulate.
         expect(mesh.turretGroup.visible).toBe(false);
@@ -2147,16 +2215,28 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         expect(mesh.rocinantePdcs.length).toBe(6);
         expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(3);
       } else {
-        expect(mesh.turretGroup.children.length).toBeGreaterThanOrEqual(4); // collar, housing, mantlet, sensorBox, recoilGroup
-        expect(mesh.barrelRecoilGroup.children.length).toBeGreaterThanOrEqual(6); // 2 barrels, 2 shrouds, 2 muzzle collars
-        expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(7); // trunnion, rails, coils, conduits, brakes, breech
+        // Nebulon-B Frigate: legacy ventral turret is hidden, chin railgun is fixed, 4 laser turrets & 4 PDC turrets articulate.
+        expect(mesh.turretGroup.visible).toBe(false);
+        expect(mesh.userData.fixedMainGun).toBe(true);
+        expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(6);
       }
 
       // Class-specific enriched sub-mesh counts
       if (hullClass === 'corvette') {
         expect(mesh.userData.commsDish).toBeDefined();
       } else if (hullClass === 'frigate') {
-        expect(mesh.userData.radarDish).toBeDefined();
+        const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
+        expect(hull).toBeDefined();
+        expect(hull.material.vertexColors).toBe(true);
+        expect(Object.keys(mesh.nebulonTurrets).sort()).toEqual([
+          'laser_broadside_port',
+          'laser_broadside_stbd',
+          'laser_fwd_dorsal',
+          'laser_fwd_ventral',
+        ]);
+        expect(mesh.nebulonPdcs).toHaveLength(4);
+        expect(mesh.torpedoTubesGroup).toBeDefined();
+        expect(mesh.enginePlumes).toHaveLength(7);
       } else if (hullClass === 'dreadnought') {
         // Yamato: one vertex-coloured hull mesh, 5 articulated laser turrets, 30 instanced flak guns
         const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
@@ -2171,15 +2251,22 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       }
     }
 
-    // syncShips3D updates navStrobeMat opacity and rotates Frigate radar dish
+    // syncShips3D updates navStrobeMat opacity and animates Nebulon-B laser turrets
     const ships = {
-      alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0 },
+      alpha: {
+        team: 'alpha',
+        hullClass: 'frigate',
+        pos: { x: 0, y: 0, z: 0 },
+        angle: 0,
+        pitch: 0,
+        weapons: { turrets: [{ id: 'laser_fwd_dorsal', yaw: 0.35, elev: 0.15 }] },
+      },
     };
     renderer.animTime = 0.25;
     renderer.syncShips3D(ships, {}, 0.05);
     const shipMesh = renderer.shipMeshes.get('alpha');
     expect(shipMesh.userData.navStrobeMat.opacity).toBeGreaterThan(0);
-    expect(shipMesh.userData.radarDish.rotation.z).toBeGreaterThan(0);
+    expect(shipMesh.nebulonTurrets.laser_fwd_dorsal.yawGroup.rotation.z).toBeCloseTo(-0.35, 4);
   });
 
   it('Phase 11 Slice 2B: seeded syncAsteroids3D produces non-uniform craggy vertices within safe radial bounds and preserves mesh damage emissive glow', () => {
@@ -2286,9 +2373,9 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
   describe('Phase 15 Slice 1: Core 3D BSG (2003) Replay Camera Director', () => {
     it('exports BSG_HULL_RADII with exact hull radii', () => {
       expect(BSG_HULL_RADII).toEqual({
-        corvette: 40,
-        frigate: 60,
-        dreadnought: 90,
+        corvette: 46,
+        frigate: 300,
+        dreadnought: 214,
       });
     });
 
@@ -2970,104 +3057,113 @@ describe('Shield quadrant orientation', () => {
 
   it('extends port and starboard shields around dorsal (+Z) and ventral (-Z) to meet at the y = 0 midline without covering fore/aft', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const radii = { corvette: 28, frigate: 42 };
-    for (const hc of ['corvette', 'frigate']) {
-      const R = radii[hc];
-      const mesh = renderer.createShipMesh3D(hc, 'alpha');
+    const R = 32.2;
+    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
 
-      const box = (key) => {
-        const geo = mesh.shieldQuads[key].surface.geometry;
-        geo.computeBoundingBox();
-        return geo.boundingBox;
-      };
-
-      const portBox = box('port');
-      const stbdBox = box('starboard');
-      const foreBox = box('fore');
-      const aftBox = box('aft');
-
-      // Port and starboard reach full ±R vertically (+Z dorsal and -Z ventral)
-      expect(portBox.max.z).toBeCloseTo(R, 3);
-      expect(portBox.min.z).toBeCloseTo(-R, 3);
-      expect(stbdBox.max.z).toBeCloseTo(R, 3);
-      expect(stbdBox.min.z).toBeCloseTo(-R, 3);
-
-      // Port (y >= 0) and starboard (y <= 0) meet at the y = 0 midline
-      expect(portBox.min.y).toBeCloseTo(0, 3);
-      expect(portBox.max.y).toBeCloseTo(R, 3);
-      expect(stbdBox.max.y).toBeCloseTo(0, 3);
-      expect(stbdBox.min.y).toBeCloseTo(-R, 3);
-
-      // Port and starboard do not extend all the way to the front (+R) or back (-R)
-      expect(portBox.max.x).toBeLessThan(R * 0.85);
-      expect(portBox.min.x).toBeGreaterThan(-R * 0.85);
-      expect(stbdBox.max.x).toBeLessThan(R * 0.85);
-      expect(stbdBox.min.x).toBeGreaterThan(-R * 0.85);
-
-      // Fore and aft do not wrap to the top/bottom poles
-      expect(foreBox.max.z).toBeLessThan(R * 0.75);
-      expect(foreBox.min.z).toBeGreaterThan(-R * 0.75);
-      expect(aftBox.max.z).toBeLessThan(R * 0.75);
-      expect(aftBox.min.z).toBeGreaterThan(-R * 0.75);
-    }
-  });
-
-  it('builds the dreadnought shield as a capsule (radius 22, tip 74) split into port/starboard barrel+end zones and fore/aft caps', () => {
-    const renderer = new SpaceRenderer(createMockCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
-    const R = 22;
-    const seg = 74 - R;
-    const eps = 0.05;
     const box = (key) => {
       const geo = mesh.shieldQuads[key].surface.geometry;
       geo.computeBoundingBox();
       return geo.boundingBox;
     };
-    const port = box('port');
-    const stbd = box('starboard');
-    const fore = box('fore');
-    const aft = box('aft');
 
-    // port (three +Y) and starboard (three -Y) meet at the y = 0 midline
-    expect(port.min.y).toBeGreaterThan(-eps);
-    expect(port.max.y).toBeCloseTo(R, 2);
-    expect(stbd.max.y).toBeLessThan(eps);
-    expect(stbd.min.y).toBeCloseTo(-R, 2);
-    // both wrap fully over the dorsal and ventral sides
-    expect(port.max.z).toBeCloseTo(R, 2);
-    expect(port.min.z).toBeCloseTo(-R, 2);
-    // barrel spans the straight segment, end zones reach 45 deg past it
-    expect(port.min.x).toBeLessThan(-seg);
-    expect(port.max.x).toBeGreaterThan(seg);
-    expect(port.max.x).toBeLessThanOrEqual(seg + R * Math.cos(Math.PI / 4) + eps);
-    // fore cap lies beyond the cylinder join, aft cap mirrors it
-    expect(fore.min.x).toBeGreaterThanOrEqual(seg - eps);
-    expect(fore.max.x).toBeCloseTo(seg + R, 2);
-    expect(aft.max.x).toBeLessThanOrEqual(-seg + eps);
-    expect(aft.min.x).toBeCloseTo(-seg - R, 2);
-    // fore/aft only cover 45 deg: they never wrap to the beam
-    expect(fore.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
-    expect(aft.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
+    const portBox = box('port');
+    const stbdBox = box('starboard');
+    const foreBox = box('fore');
+    const aftBox = box('aft');
 
-    // every shield vertex lies on the capsule surface
-    for (const key of ['port', 'starboard', 'fore', 'aft']) {
-      const p = mesh.shieldQuads[key].surface.geometry.attributes.position;
-      let worst = 0;
-      for (let i = 0; i < p.count; i++) {
-        const cx = Math.max(-seg, Math.min(seg, p.getX(i)));
-        const d = Math.hypot(p.getX(i) - cx, p.getY(i), p.getZ(i));
-        worst = Math.max(worst, Math.abs(d - R));
+    // Port and starboard reach full ±R vertically (+Z dorsal and -Z ventral)
+    expect(portBox.max.z).toBeCloseTo(R, 3);
+    expect(portBox.min.z).toBeCloseTo(-R, 3);
+    expect(stbdBox.max.z).toBeCloseTo(R, 3);
+    expect(stbdBox.min.z).toBeCloseTo(-R, 3);
+
+    // Port (y >= 0) and starboard (y <= 0) meet at the y = 0 midline
+    expect(portBox.min.y).toBeCloseTo(0, 3);
+    expect(portBox.max.y).toBeCloseTo(R, 3);
+    expect(stbdBox.max.y).toBeCloseTo(0, 3);
+    expect(stbdBox.min.y).toBeCloseTo(-R, 3);
+
+    // Port and starboard do not extend all the way to the front (+R) or back (-R)
+    expect(portBox.max.x).toBeLessThan(R * 0.85);
+    expect(portBox.min.x).toBeGreaterThan(-R * 0.85);
+    expect(stbdBox.max.x).toBeLessThan(R * 0.85);
+    expect(stbdBox.min.x).toBeGreaterThan(-R * 0.85);
+
+    // Fore and aft do not wrap to the top/bottom poles
+    expect(foreBox.max.z).toBeLessThan(R * 0.75);
+    expect(foreBox.min.z).toBeGreaterThan(-R * 0.75);
+    expect(aftBox.max.z).toBeLessThan(R * 0.75);
+    expect(aftBox.min.z).toBeGreaterThan(-R * 0.75);
+  });
+
+  it('builds frigate and dreadnought shields as capsules split into port/starboard barrel+end zones and fore/aft caps', () => {
+    const renderer = new SpaceRenderer(createMockCanvas());
+    const capsuleSpecs = {
+      frigate: { R: 62, tipHalfLength: 162 },
+      dreadnought: { R: 52.33, tipHalfLength: 176.01 },
+    };
+    const meshes = {};
+    for (const [hullClass, { R, tipHalfLength }] of Object.entries(capsuleSpecs)) {
+      const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
+      meshes[hullClass] = mesh;
+      const seg = tipHalfLength - R;
+      const eps = 0.05;
+      const box = (key) => {
+        const geo = mesh.shieldQuads[key].surface.geometry;
+        geo.computeBoundingBox();
+        return geo.boundingBox;
+      };
+      const port = box('port');
+      const stbd = box('starboard');
+      const fore = box('fore');
+      const aft = box('aft');
+
+      // port (three +Y) and starboard (three -Y) meet at the y = 0 midline
+      expect(port.min.y).toBeGreaterThan(-eps);
+      expect(port.max.y).toBeCloseTo(R, 2);
+      expect(stbd.max.y).toBeLessThan(eps);
+      expect(stbd.min.y).toBeCloseTo(-R, 2);
+      // both wrap fully over the dorsal and ventral sides
+      expect(port.max.z).toBeCloseTo(R, 2);
+      expect(port.min.z).toBeCloseTo(-R, 2);
+      // barrel spans the straight segment, end zones reach 45 deg past it
+      expect(port.min.x).toBeLessThan(-seg);
+      expect(port.max.x).toBeGreaterThan(seg);
+      expect(port.max.x).toBeLessThanOrEqual(seg + R * Math.cos(Math.PI / 4) + eps);
+      // fore cap lies beyond the cylinder join, aft cap mirrors it
+      expect(fore.min.x).toBeGreaterThanOrEqual(seg - eps);
+      expect(fore.max.x).toBeCloseTo(seg + R, 2);
+      expect(aft.max.x).toBeLessThanOrEqual(-seg + eps);
+      expect(aft.min.x).toBeCloseTo(-seg - R, 2);
+      // fore/aft only cover 45 deg: they never wrap to the beam
+      expect(fore.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
+      expect(aft.max.y).toBeLessThan(R * Math.sin(Math.PI / 4) + eps);
+
+      // every shield vertex lies on the capsule surface
+      for (const key of ['port', 'starboard', 'fore', 'aft']) {
+        const p = mesh.shieldQuads[key].surface.geometry.attributes.position;
+        let worst = 0;
+        for (let i = 0; i < p.count; i++) {
+          const cx = Math.max(-seg, Math.min(seg, p.getX(i)));
+          const d = Math.hypot(p.getX(i) - cx, p.getY(i), p.getZ(i));
+          worst = Math.max(worst, Math.abs(d - R));
+        }
+        expect(worst < 1e-3).toBe(true);
       }
-      expect(worst < 1e-3).toBe(true);
+
+      // materials follow the same rules as the sphere patches
+      for (const q of Object.values(mesh.shieldQuads)) {
+        expect(q.surface.material.side).toBe(THREE.FrontSide);
+        expect(q.surface.material.depthWrite).toBe(false);
+        expect(q.surface.material.opacity).toBeCloseTo(0.10, 2);
+        expect(q.wire.material.opacity).toBeCloseTo(0.16, 2);
+      }
     }
 
-    // materials follow the same rules as the sphere patches
-    for (const q of Object.values(mesh.shieldQuads)) {
-      expect(q.surface.material.side).toBe(THREE.FrontSide);
-      expect(q.surface.material.depthWrite).toBe(false);
-      expect(q.surface.material.opacity).toBeCloseTo(0.10, 2);
-      expect(q.wire.material.opacity).toBeCloseTo(0.16, 2);
-    }
+    // Frigate and Dreadnought use separately cached capsule geometries
+    expect(meshes.frigate.shieldQuads.fore.surface.geometry).not.toBe(
+      meshes.dreadnought.shieldQuads.fore.surface.geometry
+    );
   });
 });
 
@@ -3506,9 +3602,17 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
       expect(mesh.dampeningAuraMesh.visible).toBe(true);
       expect(mesh.userData.hullGlowMaterials[0].mat.emissive.getHex()).toBe(0xf59e0b);
 
-      // 5. Destroyed ship hides dampening aura
+      // 5. Destroyed ship hides dampening aura immediately, ramps hull glow during engulfment, and resets base emissive once engulfed
       const shipDestroyed = { ...shipAlpha, destroyed: true };
       renderer.syncShips3D({ alpha: shipDestroyed }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+      expect(mesh.dampeningAuraMesh.visible).toBe(false);
+      expect(mesh.visible).toBe(true);
+      expect(mesh.userData.hullGlowMaterials[0].mat.emissive.getHex()).toBe(0xf97316);
+
+      const exp = renderer.explosions3D.find(e => e.id === 'alpha');
+      exp.life = exp.climaxAt + 0.12;
+      renderer.syncShips3D({ alpha: shipDestroyed }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+      expect(mesh.visible).toBe(false);
       expect(mesh.dampeningAuraMesh.visible).toBe(false);
       expect(mesh.userData.hullGlowMaterials[0].mat.emissive.getHex()).toBe(0x000000);
     });
@@ -4143,6 +4247,160 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       expect(renderer.explosions3D.map(e => e.id)).toEqual(['s2', 's3', 's4', 's5']);
       expect(oldestSpy).toHaveBeenCalled();
       expect(renderer.scene.children).not.toContain(oldest.group);
+    });
+
+    it('keeps large ships (frigate 300m, dreadnought 333m) visible until climax engulfment (t=1.72s) with shields/plumes hidden, then transitions to hull chunks', () => {
+      for (const [hullClass, expectedScale] of [['frigate', 2.2], ['dreadnought', 2.5]]) {
+        const canvas = createMockCanvas();
+        const renderer = new SpaceRenderer(canvas);
+        const ship = {
+          team: 'omega',
+          hullClass,
+          pos: { x: 400, y: -200, z: 60 },
+          angle: 0.4,
+          pitch: -0.15,
+          rollAngle: 0.6,
+          destroyed: false,
+          mainDrive: { throttle: 1.0 },
+          thrusters: {
+            bowPort: { firing: true, throttle: 1.0 },
+            dorsalRoll: { firing: true, throttle: 1.0 },
+          },
+          shields: {
+            hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
+            maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
+          },
+        };
+
+        // Pre-destruction frame establishes live mesh, shields, and plumes
+        renderer.syncShips3D({ omega: ship }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+        const mesh = renderer.shipMeshes.get('omega');
+        expect(mesh.visible).toBe(true);
+        expect(mesh.shieldQuads.fore.group.visible).toBe(true);
+        expect(mesh.drivePlumeGroup.visible).toBe(true);
+
+        // Destruction frame (t < 1.72 s): ship stays visible while engulfed, shields/plumes/strobes hidden, glow ramps
+        const driftingDestroyed = { ...ship, destroyed: true, pos: { x: 430, y: -210, z: 65 } };
+        renderer.syncShips3D({ omega: driftingDestroyed }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+        const exp = renderer.explosions3D.find(e => e.id === 'omega');
+        expect(exp).toBeDefined();
+        expect(exp.scale).toBeCloseTo(expectedScale, 5);
+        expect(mesh.visible).toBe(true);
+        expect(mesh.shieldGroup.visible).toBe(false);
+        for (const q of Object.values(mesh.shieldQuads)) {
+          expect(q.group.visible).toBe(false);
+        }
+        expect(mesh.drivePlumeGroup.visible).toBe(false);
+        expect(mesh.engineLight.intensity).toBe(0);
+        for (const pod of mesh.rcsPods.values()) {
+          const entries = pod.plumes || [{ mesh: pod.plume }];
+          for (const entry of entries) {
+            if (entry.mesh) expect(entry.mesh.visible).toBe(false);
+          }
+        }
+        if (mesh.userData?.navStrobeMat) {
+          expect(mesh.userData.navStrobeMat.opacity).toBe(0);
+        }
+        expect(mesh.userData.hullGlowMaterials[0].mat.emissive.getHex()).toBe(0xf97316);
+        expect(mesh.userData.hullGlowMaterials[0].mat.emissiveIntensity).toBeCloseTo(0.8, 3);
+
+        // Explosion anchor tracks drifting ship while visible
+        const driftedPos = { x: 480, y: -230, z: 70 };
+        renderer.syncParticles3D([], 0.8, false);
+        renderer.syncShips3D({ omega: { ...driftingDestroyed, pos: driftedPos } }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+        expect(mesh.visible).toBe(true);
+        expect(exp.group.position.x).toBeCloseTo(480, 4);
+        expect(exp.group.position.y).toBeCloseTo(230, 4);
+        expect(exp.group.position.z).toBeCloseTo(70, 4);
+        expect(mesh.userData.hullGlowMaterials[0].mat.emissiveIntensity).toBeCloseTo(0.8 + 1.8 * (0.8 / 1.6), 3);
+
+        // Advance to climax + 0.12s (t = 1.72s+): climaxCore engulfs hull, secondWave hull chunks launch, ship hides & glow resets
+        renderer.syncParticles3D([], 0.95, false); // t = 1.75s >= 1.72s
+        expect(exp.climaxFired).toBe(true);
+        expect(exp.climaxCore.visible).toBe(true);
+        const secondWavePlates = exp.fragments.filter(f => f.launchAt === exp.climaxAt && !f.isEmber);
+        expect(secondWavePlates.length).toBeGreaterThan(0);
+        expect(secondWavePlates.some(f => f.dragBase === 0.995)).toBe(true);
+        expect(secondWavePlates.every(f => f.mesh.visible)).toBe(true);
+
+        renderer.syncShips3D({ omega: { ...driftingDestroyed, pos: driftedPos } }, { cameraMode: 'spectator', myShipTeam: 'alpha' });
+        expect(mesh.visible).toBe(false);
+        expect(mesh.userData.hullGlowMaterials[0].mat.emissive.getHex()).toBe(0x000000);
+        expect(mesh.userData.hullGlowMaterials[0].mat.emissiveIntensity).toBe(0);
+      }
+    });
+
+    it('respects isOwnShipInPov and 2D drawShip visibility during pre-climax engulfment', () => {
+      const canvas = createMockCanvas();
+      const renderer = new SpaceRenderer(canvas);
+      const shipAlpha = {
+        team: 'alpha',
+        hullClass: 'frigate',
+        pos: { x: 100, y: 50, z: 0 },
+        angle: 0,
+        pitch: 0,
+        rollAngle: 0,
+        destroyed: true,
+      };
+
+      renderer.syncShips3D({ alpha: shipAlpha }, { cameraMode: 'helm_pov', myShipTeam: 'alpha' });
+      const mesh = renderer.shipMeshes.get('alpha');
+      expect(mesh.visible).toBe(true);
+      for (const child of mesh.hullRollGroup.children) {
+        expect(child.visible).toBe(false);
+      }
+
+      // 2D drawShip renders engulfed hull before t = 1.72s, skips once engulfed
+      const hullSpy = vi.spyOn(renderer, 'drawHullPlates');
+      const ctx = createMockContext();
+      renderer.drawShip(ctx, shipAlpha, '#38bdf8', true, false);
+      expect(hullSpy).toHaveBeenCalledTimes(1);
+
+      renderer.syncParticles3D([], 1.75, false);
+      renderer.drawShip(ctx, shipAlpha, '#38bdf8', true, false);
+      expect(hullSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('scales frigate (2.2) and dreadnought (2.5) explosions and distributes secondaries/puffs/smoke/hull chunks along rotated hull axis', () => {
+      for (const [hullClass, L, expectedScale] of [['corvette', 46, 0.75], ['frigate', 300, 2.2], ['dreadnought', 333, 2.5]]) {
+        const renderer = new SpaceRenderer(createMockCanvas());
+        const angle = 0.7;
+        const pitch = 0.25;
+        const rollAngle = 0.5;
+        renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, hullClass, 'alpha', {
+          angle,
+          pitch,
+          rollAngle,
+        });
+        const exp = renderer.explosions3D[0];
+        expect(exp.scale).toBeCloseTo(expectedScale, 5);
+        expect(exp.secondaries.length).toBe(9);
+        expect(exp.smoke.length).toBe(6);
+
+        // Ship forward unit vector in Three.js world space: (cosA*cosP, -sinA*cosP, sinP)
+        const fwd = new THREE.Vector3(
+          Math.cos(angle) * Math.cos(pitch),
+          -Math.sin(angle) * Math.cos(pitch),
+          Math.sin(pitch)
+        );
+        const secProj = exp.secondaries.map(s => s.mesh.position.dot(fwd));
+        const minSec = Math.min(...secProj);
+        const maxSec = Math.max(...secProj);
+        expect(minSec).toBeLessThan(-0.25 * L);
+        expect(maxSec).toBeGreaterThan(0.25 * L);
+        expect(maxSec - minSec).toBeGreaterThan(0.65 * L);
+
+        const puffProj = exp.puffs.map(p => p.mesh.position.dot(fwd));
+        expect(Math.max(...puffProj) - Math.min(...puffProj)).toBeGreaterThan(0.45 * L);
+
+        const smokeProj = exp.smoke.map(s => s.mesh.position.dot(fwd));
+        expect(Math.max(...smokeProj) - Math.min(...smokeProj)).toBeGreaterThan(0.50 * L);
+
+        const secondWaveHullChunks = exp.fragments.filter(f => f.launchAt === exp.climaxAt && f.dragBase === 0.995);
+        expect(secondWaveHullChunks.length).toBeGreaterThanOrEqual(3);
+        const fragProj = secondWaveHullChunks.map(f => f.mesh.position.dot(fwd));
+        expect(Math.max(...fragProj) - Math.min(...fragProj)).toBeGreaterThan(0.35 * L);
+      }
     });
   });
 });

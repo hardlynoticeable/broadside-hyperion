@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
+import { createSnapshotDeltaEncoder } from '../../src/server/snapshot-delta.js';
 
 const DT = 1 / 60;
 
@@ -137,19 +138,30 @@ describe('ship-level precision', () => {
     expect(w.chargeProgress).toBeCloseTo(0.999, 9);
   });
 
-  it('weapons key set is unchanged for non-dreadnought ships', () => {
+  it('weapons key set matches Nebulon-B frigate wire fields and omits turrets/torpedoCone on generic turret-less hull', () => {
     const room = makeRoom();
     const keys = Object.keys(room.serializeShip(room.ships.alpha).weapons);
     const expected = [
       'activeOrders', 'aimPitch', 'chargeProgress', 'charging', 'cooldown', 'flakBurstRadius', 'flakCooldown',
-      'flakEffectiveness', 'flakHealth', 'flakOnline', 'hasLasers', 'heat', 'laserHealth', 'magazine', 'maxHeat', 'maxMagazine',
-      'overheated', 'railgunAngle', 'railgunCooldown', 'railgunHealth', 'railgunHeat', 'railgunJammed',
+      'flakEffectiveness', 'flakHealth', 'flakOnline', 'hasLasers', 'heat', 'laserHealth', 'laserMaxRange',
+      'magazine', 'mainGun', 'maxHeat', 'maxMagazine',
+      'overheated', 'pdcs', 'railgunAngle', 'railgunCooldown', 'railgunHealth', 'railgunHeat', 'railgunJammed',
       'railgunLocalAngle', 'railgunLocalPitch', 'railgunMaxRange', 'railgunOverheated', 'railgunPitch',
       'railgunSlewRate', 'railgunTargetAngle', 'railgunTargetPitch', 'stabilizerHealth', 'stabilizerPower',
-      'stabilizerPowered', 'targetedSubsystem', 'torpedoCooldown', 'torpedoHealth', 'torpedoHeat',
-      'torpedoOverheated', 'torpedoType', 'turretPitch',
+      'stabilizerPowered', 'targetedSubsystem', 'torpedoConeHalfAngle', 'torpedoCooldown', 'torpedoHealth', 'torpedoHeat',
+      'torpedoOverheated', 'torpedoType', 'turretPitch', 'turrets',
     ];
     expect([...keys].sort()).toEqual([...expected].sort());
+
+    const corvRoom = new GameRoom({ id: 'wi1_corv', seed: 4242, aiEnabled: false });
+    corvRoom.configureDrydock('alpha', { hullClass: 'corvette' });
+    corvRoom.startMatch(4242);
+    corvRoom.step(DT);
+    const corvWeapons = corvRoom.serializeShip(corvRoom.ships.alpha).weapons;
+    expect(corvWeapons.turrets).toBeUndefined();
+    expect(corvWeapons.torpedoConeHalfAngle).toBeCloseTo(Math.PI / 4, 3);
+    expect(corvWeapons.pdcs).toHaveLength(6);
+    expect(corvWeapons.mainGun).toEqual(expect.objectContaining({ fixed: true, waveMotion: false }));
   });
 
   it('thermal heat is 2 dp across every heat field', () => {
@@ -199,5 +211,34 @@ describe('ship-level precision', () => {
     ship.shields.hp.fore = 123.4567;
     const hp = room.serializeShip(ship).shields.hp;
     expect(hp.fore).toBe(123.46);
+  });
+
+  it('powerMap.reactorPorts and coolantPorts survive JSON round-trip and delta updates on tile rotation', () => {
+    const room = makeRoom();
+    const ship = room.ships.alpha;
+    const serialized = JSON.parse(JSON.stringify(room.serializeShip(ship)));
+
+    expect(serialized.powerMap.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
+    expect(serialized.powerMap.coolantPorts['2,10']).toEqual({ N: false, E: true, S: true, W: false });
+
+    const encoder = createSnapshotDeltaEncoder();
+    const snap1 = room.getSnapshot({ drainEvents: false });
+    const enc1 = encoder.encode(snap1);
+    const msg1 = JSON.parse(enc1.getFullJson());
+    expect(msg1.snapshot.ships.alpha.powerMap.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
+
+    // Unchanged tick omits ships.alpha.powerMap
+    const snapSame = room.getSnapshot({ drainEvents: false });
+    const msgSame = JSON.parse(encoder.encode(snapSame).deltaJson);
+    expect(msgSame.unchanged).toContain('ships.alpha.powerMap');
+
+    // Rotate tile (1, 3) (T1 -> T3, removing S port) directly North of reactor (2,3) -> reactorPorts['2,3'].N flips to false
+    ship.grid.rotateTile(1, 3);
+    ship.grid.rotateTile(1, 3);
+    room.step(DT);
+    const snap2 = room.getSnapshot({ drainEvents: false });
+    const msg2 = JSON.parse(encoder.encode(snap2).deltaJson);
+    expect(msg2.unchanged).not.toContain('ships.alpha.powerMap');
+    expect(msg2.snapshot.ships.alpha.powerMap.reactorPorts['2,3']).toEqual({ N: false, E: false, S: true, W: true });
   });
 });

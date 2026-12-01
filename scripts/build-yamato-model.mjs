@@ -46,7 +46,7 @@ const opt = (name, def) => {
 const OUT = opt('--out', 'public/js/yamato-model-data.js');
 const DEBUG_DIR = opt('--debug', null);
 
-const TARGET_LENGTH_M = 140;
+const TARGET_LENGTH_M = 333;
 const HULL_TARGET_TRIS = Number(opt('--hull-tris', 16000));
 const HOUSE_TARGET_TRIS = { main: 260, secondary: 160 };
 const PALETTE_SIZE = 20;

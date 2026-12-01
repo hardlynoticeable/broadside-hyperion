@@ -13,7 +13,12 @@
 
 import * as THREE from 'three';
 import { YAMATO_MODEL } from './yamato-model-data.js';
-import { DREADNOUGHT_SHIELD_CAPSULE } from './dreadnought-spec.js';
+import {
+  DREADNOUGHT_SCALE,
+  DREADNOUGHT_SHIELD_CAPSULE,
+  DREADNOUGHT_TURRET_BARRELS,
+  DREADNOUGHT_TORPEDO_TUBES,
+} from './dreadnought-spec.js';
 
 // ---------------------------------------------------------------------------
 // Decoding
@@ -148,11 +153,12 @@ const _barbetteGeos = {};
  */
 export function getYamatoBarrelGeometry(type) {
   if (!_barrelGeos[type]) {
+    const S = DREADNOUGHT_SCALE;
     const b = YAMATO_MODEL.templates[type].barrels;
     const isMain = type === 'main';
-    const rBreech = isMain ? 0.48 : 0.33;
-    const rMid = isMain ? 0.42 : 0.29;
-    const rTip = isMain ? 0.34 : 0.24;
+    const rBreech = (isMain ? 0.48 : 0.33) * S;
+    const rMid = (isMain ? 0.42 : 0.29) * S;
+    const rTip = (isMain ? 0.34 : 0.24) * S;
     const len = b.length;
     const len1 = len * 0.34;
     const len2 = len * 0.56;
@@ -186,10 +192,11 @@ export function getYamatoBarrelGeometry(type) {
  */
 export function getYamatoMuzzleTipsGeometry(type) {
   if (!_muzzleTipGeos[type]) {
+    const S = DREADNOUGHT_SCALE;
     const b = YAMATO_MODEL.templates[type].barrels;
     const isMain = type === 'main';
-    const rTip = isMain ? 0.34 : 0.24;
-    const tipLen = isMain ? 0.32 : 0.22;
+    const rTip = (isMain ? 0.34 : 0.24) * S;
+    const tipLen = (isMain ? 0.32 : 0.22) * S;
     const parts = [];
     for (const off of b.offsets) {
       const cap = new THREE.CylinderGeometry(rTip * 1.09, rTip * 1.14, tipLen, 10);
@@ -209,17 +216,18 @@ export function getYamatoMuzzleTipsGeometry(type) {
  */
 export function getYamatoBarbetteGeometry(type) {
   if (!_barbetteGeos[type]) {
+    const S = DREADNOUGHT_SCALE;
     const isMain = type === 'main';
-    const topR = isMain ? 2.35 : 1.50;
-    const botR = isMain ? 2.65 : 1.72;
-    const ring = new THREE.CylinderGeometry(topR, botR, 0.60, 14);
+    const topR = (isMain ? 2.35 : 1.50) * S;
+    const botR = (isMain ? 2.65 : 1.72) * S;
+    const ring = new THREE.CylinderGeometry(topR, botR, 0.60 * S, 14);
     ring.rotateX(Math.PI / 2);
-    ring.translate(-0.20, 0, -0.05);
+    ring.translate(-0.20 * S, 0, -0.05 * S);
 
-    const earY = isMain ? 2.85 : 1.75;
-    const earZ = isMain ? 0.85 : 0.95;
-    const earX = isMain ? -0.75 : -0.45;
-    const earDims = isMain ? [0.95, 0.72, 0.55] : [0.65, 0.50, 0.42];
+    const earY = (isMain ? 2.85 : 1.75) * S;
+    const earZ = (isMain ? 0.85 : 0.95) * S;
+    const earX = (isMain ? -0.75 : -0.45) * S;
+    const earDims = isMain ? [0.95 * S, 0.72 * S, 0.55 * S] : [0.65 * S, 0.50 * S, 0.42 * S];
     const earPort = new THREE.BoxGeometry(earDims[0], earDims[1], earDims[2]);
     earPort.translate(earX, earY, earZ);
     const earStbd = new THREE.BoxGeometry(earDims[0], earDims[1], earDims[2]);
@@ -332,7 +340,7 @@ export function sampleYamatoWidthAtZ(x, zTarget, side = 1) {
   if (_yamatoSampleCache.has(key)) return _yamatoSampleCache.get(key);
 
   const { mesh, raycaster } = getYamatoRaycastContext();
-  _yamatoRayOrigin.set(x, s * 50, zTarget);
+  _yamatoRayOrigin.set(x, s * 150, zTarget);
   _yamatoRayDir.set(0, -s, 0);
   raycaster.set(_yamatoRayOrigin, _yamatoRayDir);
   const hits = raycaster.intersectObject(mesh, false);
@@ -352,7 +360,7 @@ export function sampleYamatoDeckZAtY(x, yTarget, side = 1) {
   if (_yamatoSampleCache.has(key)) return _yamatoSampleCache.get(key);
 
   const { mesh, raycaster } = getYamatoRaycastContext();
-  _yamatoRayOrigin.set(x, yTarget, s * 50);
+  _yamatoRayOrigin.set(x, yTarget, s * 150);
   _yamatoRayDir.set(0, 0, -s);
   raycaster.set(_yamatoRayOrigin, _yamatoRayDir);
   const hits = raycaster.intersectObject(mesh, false);
@@ -410,9 +418,66 @@ export function buildYamatoTurrets(houseMaterial, barrelMaterials, muzzleTipMate
     }
     yawGroup.add(elevGroup);
 
-    turrets[def.id] = { yawGroup, elevGroup, def };
+    const specBarrels = DREADNOUGHT_TURRET_BARRELS[def.type] || tmpl.barrels;
+    const muzzleLocal = new THREE.Vector3(specBarrels.length, 0, 0);
+    elevGroup.userData.muzzleLocal = muzzleLocal.clone();
+
+    turrets[def.id] = {
+      yawGroup,
+      elevGroup,
+      def,
+      barrelLength: specBarrels.length,
+      barrelOffsets: specBarrels.offsets,
+      muzzleLocal,
+    };
   }
   return turrets;
+}
+
+// ---------------------------------------------------------------------------
+// Bow Torpedo Shutter Apertures
+// ---------------------------------------------------------------------------
+
+let _yamatoTorpGeos = null;
+function getYamatoTorpedoTubeGeometries() {
+  if (_yamatoTorpGeos) return _yamatoTorpGeos;
+  const S = DREADNOUGHT_SCALE;
+  const shroud = new THREE.BoxGeometry(2.0 * S, 0.72 * S, 0.56 * S);
+  const aperture = new THREE.CylinderGeometry(0.24 * S, 0.24 * S, 0.14 * S, 8);
+  aperture.rotateZ(-Math.PI / 2);
+  _yamatoTorpGeos = { shroud, aperture };
+  return _yamatoTorpGeos;
+}
+
+/**
+ * Builds subtle Yamato bow torpedo shutter apertures at `DREADNOUGHT_TORPEDO_TUBES.tubes`
+ * (`x: 167, y: ±5, z: 6` physics -> `(x, -y, z)` Three.js), with all geometry at `x <= 167`
+ * so `±45°` forward torpedo cones clear completely.
+ */
+export function buildYamatoTorpedoTubes(tubeMat, glowMat) {
+  const g = getYamatoTorpedoTubeGeometries();
+  const S = DREADNOUGHT_SCALE;
+  const group = new THREE.Group();
+  group.name = 'yamatoTorpedoTubes';
+
+  for (const tube of DREADNOUGHT_TORPEDO_TUBES.tubes) {
+    const portGroup = new THREE.Group();
+    portGroup.name = `yamatoTorp_${tube.id}`;
+    portGroup.position.set(tube.x, -tube.y, tube.z);
+
+    const shroud = new THREE.Mesh(g.shroud, tubeMat);
+    shroud.name = `yamatoTorpShroud_${tube.id}`;
+    shroud.position.set(-1.02 * S, 0, 0);
+    portGroup.add(shroud);
+
+    const aperture = new THREE.Mesh(g.aperture, glowMat);
+    aperture.name = `yamatoTorpAperture_${tube.id}`;
+    aperture.position.set(-0.08 * S, 0, 0);
+    portGroup.add(aperture);
+
+    group.add(portGroup);
+  }
+  return group;
 }
 
 /**
@@ -532,17 +597,21 @@ function paramPatch(nu, nv, fn, seg) {
   return g;
 }
 
-let _capsule = null;
+const _capsuleCache = new Map();
 /**
- * Four shield zone geometries for the capsule (axis along local +X through the origin):
+ * Four shield zone geometries for a capsule (axis along local +X through the origin):
  * `port` / `starboard` = half-cylinder barrel plus the 45..90 degree end zones on that
  * half (split at the y = 0 plane), `fore` / `aft` = 0..45 degree spherical caps.
- * Cached and shared across ships.
+ * Cached by `radius:tipHalfLength` and shared across ships.
  */
-export function getCapsuleShieldGeometries() {
-  if (_capsule) return _capsule;
-  const R = DREADNOUGHT_SHIELD_CAPSULE.radius;
-  const seg = DREADNOUGHT_SHIELD_CAPSULE.tipHalfLength - R;
+export function getCapsuleShieldGeometries(spec = DREADNOUGHT_SHIELD_CAPSULE) {
+  const s = spec || DREADNOUGHT_SHIELD_CAPSULE;
+  const R = s.radius;
+  const key = `${R}:${s.tipHalfLength}`;
+  const cached = _capsuleCache.get(key);
+  if (cached) return cached;
+
+  const seg = s.tipHalfLength - R;
   const PI = Math.PI;
 
   // Half index: +1 = port (y >= 0), -1 = starboard (y <= 0)
@@ -564,15 +633,16 @@ export function getCapsuleShieldGeometries() {
     return merged;
   };
 
-  _capsule = {
+  const entry = {
     port: side(1),
     starboard: side(-1),
     fore: sphereZone(1, 0, PI / 4, true, 1),
     aft: sphereZone(-1, 0, PI / 4, true, 1),
   };
-  for (const g of Object.values(_capsule)) {
+  for (const g of Object.values(entry)) {
     g.computeBoundingBox();
     g.computeBoundingSphere();
   }
-  return _capsule;
+  _capsuleCache.set(key, entry);
+  return entry;
 }

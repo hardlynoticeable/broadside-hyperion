@@ -77,35 +77,70 @@ import {
   sampleYamatoDeckZAtY,
   buildYamatoTurrets,
   buildYamatoFlak,
+  buildYamatoTorpedoTubes,
   applyYamatoTurretPoses,
   getCapsuleShieldGeometries,
 } from './yamato-mesh.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_SHIELD_CAPSULE } from './dreadnought-spec.js';
-import { CORVETTE_PDC_MOUNTS, computePdcMountAim } from './corvette-spec.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_SCALE, turretBodyDir } from './dreadnought-spec.js';
+import { CORVETTE_DIMS, CORVETTE_SCALE, CORVETTE_PDC_MOUNTS, computePdcMountAim } from './corvette-spec.js';
 import { createRocinanteHullMaterial } from './rocinante-shader.js';
 import {
   getRocinanteHullGeometry,
   buildRocinanteDriveBell,
   buildRocinantePdcs,
   buildRocinanteRailgun,
+  buildRocinanteTorpedoTubes,
   sampleRocinanteSurface,
 } from './rocinante-mesh.js';
+import {
+  FRIGATE_DIMS,
+  FRIGATE_SCALE,
+  FRIGATE_SHIELD_CAPSULE,
+  FRIGATE_TURRETS,
+  FRIGATE_TURRET_BARRELS,
+  FRIGATE_FIXED_RAILGUN,
+  FRIGATE_PDC_MOUNTS,
+} from './frigate-spec.js';
+import { NEBULON_MODEL } from './nebulon-model-data.js';
+import {
+  getNebulonHullGeometry,
+  buildNebulonTurrets,
+  applyNebulonTurretPoses,
+  buildNebulonPdcs,
+  buildNebulonRailgun,
+  buildNebulonTorpedoTubes,
+  sampleNebulonSurface,
+  getNebulonMountPoints,
+} from './nebulon-mesh.js';
 
 /** Dreadnought (Yamato) ship-local dimensions: length / beam / height in metres. */
-const DREADNOUGHT_DIMS = { L: YAMATO_MODEL.length, W: 20, H: 22 };
+const DREADNOUGHT_DIMS = { L: YAMATO_MODEL.length, W: 20 * DREADNOUGHT_SCALE, H: 22 * DREADNOUGHT_SCALE };
 
 /**
  * POV eye offsets (ship-local x forward, z up) for the Helm and Weapons cameras.
  * The eyes sit on each ship's command deck and inside its shield: dreadnought on the Yamato
- * bridge tower forward face (inside the 22 m capsule), frigate on the bridge-island glass,
- * corvette in the nose cockpit canopy.
+ * bridge tower forward face (inside the capsule), frigate on the Nebulon-B forward pod
+ * upper bridge brow (inside the capsule), corvette in the nose cockpit canopy.
  * @param {string} hullClass
  * @returns {{ helm: { x: number, z: number }, weapons: { x: number, z: number } }}
  */
 export function getPovEyeOffsets(hullClass) {
-  if (hullClass === 'dreadnought') return { helm: { x: -6.5, z: 19.5 }, weapons: { x: -9, z: 20.8 } };
-  if (hullClass === 'corvette') return { helm: { x: 16.8, z: 2.6 }, weapons: { x: 16.0, z: 3.2 } };
-  return { helm: { x: -1.6, z: 10.3 }, weapons: { x: -2.4, z: 11.2 } };
+  if (hullClass === 'dreadnought') {
+    return {
+      helm: { x: -6.5 * DREADNOUGHT_SCALE, z: 19.5 * DREADNOUGHT_SCALE },
+      weapons: { x: -9 * DREADNOUGHT_SCALE, z: 20.8 * DREADNOUGHT_SCALE },
+    };
+  }
+  if (hullClass === 'corvette') {
+    return {
+      helm: { x: 16.8 * CORVETTE_SCALE, z: 2.6 * CORVETTE_SCALE },
+      weapons: { x: 16.0 * CORVETTE_SCALE, z: 3.2 * CORVETTE_SCALE },
+    };
+  }
+  return {
+    helm: { x: 25.0 * FRIGATE_SCALE, z: 8.6 * FRIGATE_SCALE },
+    weapons: { x: 23.8 * FRIGATE_SCALE, z: 9.4 * FRIGATE_SCALE },
+  };
 }
 
 /** Cap on the WebGL backing-store pixel ratio (fill-rate saver on high-DPI tablets). */
@@ -113,12 +148,12 @@ export const MAX_RENDER_PIXEL_RATIO = 1.5;
 /** Floor for the quality-driven WebGL pixel ratio (the canvas is CSS-stretched below 1). */
 export const MIN_RENDER_PIXEL_RATIO = 0.5;
 
-export const BSG_HULL_RADII ={ corvette: 40, frigate: 60, dreadnought: 90 };
+export const BSG_HULL_RADII = { corvette: 46, frigate: 300, dreadnought: Math.round(90 * DREADNOUGHT_SCALE) };
 
 export const RCS_JET_SPECS = {
-  corvette:    { nozzleScale: 0.62, plumeLength: 6.5,  outerRadius: 1.45, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  frigate:     { nozzleScale: 0.82, plumeLength: 8.5,  outerRadius: 1.85, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  dreadnought: { nozzleScale: 1.15, plumeLength: 12.0, outerRadius: 2.40, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  corvette:    { nozzleScale: 0.71, plumeLength: 7.5,  outerRadius: 1.67, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  frigate:     { nozzleScale: 3.0,  plumeLength: 32.0, outerRadius: 6.8,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  dreadnought: { nozzleScale: 2.75, plumeLength: 28.5, outerRadius: 5.7,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
 };
 const RCS_PLUME_OUTER_OPACITY = 0.11;
 const RCS_PLUME_CORE_OPACITY = 0.19;
@@ -583,11 +618,19 @@ const TURRET_STREAK_CORE_LEN = 14;
 const TURRET_STREAK_GLOW_R = 0.7;
 const TURRET_STREAK_GLOW_LEN = 16;
 
-/** Lateral barrel offsets (m) of a dreadnought turret from its Yamato template; a single centre barrel when unknown. */
+/** Lateral barrel offsets (m) of a dreadnought or frigate turret; a single centre barrel when unknown. */
 function turretBarrelOffsets(id) {
-  const def = YAMATO_MODEL.turrets?.find((t) => t.id === id);
-  const offs = def ? YAMATO_MODEL.templates[def.type]?.barrels?.offsets : null;
-  return Array.isArray(offs) && offs.length ? offs : [0];
+  const yamatoDef = YAMATO_MODEL.turrets?.find((t) => t.id === id);
+  if (yamatoDef) {
+    const offs = YAMATO_MODEL.templates[yamatoDef.type]?.barrels?.offsets;
+    if (Array.isArray(offs) && offs.length) return offs;
+  }
+  const frigateDef = FRIGATE_TURRETS.find((t) => t.id === id);
+  if (frigateDef) {
+    const offs = FRIGATE_TURRET_BARRELS[frigateDef.kind]?.offsets;
+    if (Array.isArray(offs) && offs.length) return offs;
+  }
+  return [0];
 }
 
 // Stage 1 is a thick, slow cloud that hides the swap from the intact asteroid to its medium chunks:
@@ -612,6 +655,10 @@ const EXPLOSION_COLOR_WHITE = new THREE.Color(0xffffff);
 const EXPLOSION_COLOR_YELLOW = new THREE.Color(0xfde047);
 const EXPLOSION_COLOR_ORANGE = new THREE.Color(0xf97316);
 const EXPLOSION_COLOR_RED = new THREE.Color(0xb91c1c);
+const ENGULF_GLOW_START = new THREE.Color(0xf97316);
+const ENGULF_GLOW_END = new THREE.Color(0xfef08a);
+const HULL_EXPLOSION_LENGTHS = { corvette: 46, frigate: 300, dreadnought: 333 };
+const HULL_EXPLOSION_SCALES = { corvette: 0.75, frigate: 2.2, dreadnought: 2.5 };
 const EXPLOSION_LIGHT_HOT = new THREE.Color(0xfff1b8);
 const EXPLOSION_LIGHT_COOL = new THREE.Color(0xea580c);
 
@@ -821,7 +868,7 @@ export class SpaceRenderer {
     this.initStarfield3D();
     this.initCosmicBackdrop3D();
     this.initWarpStreaks3D();
-    this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 20000);
+    this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 40000);
 
     // 2. Dual-Mode WebGL / 2D Canvas Fallback
     this.webglRenderer = null;
@@ -2087,30 +2134,190 @@ export class SpaceRenderer {
     if (!pool || this._muzzleEventSeen.has(ev)) return 0;
     this._muzzleEventSeen.add(ev);
 
+    const shipMesh = ev.shipId && this.shipMeshes ? this.shipMeshes.get(ev.shipId) : null;
+    if (shipMesh) {
+      (shipMesh.group || shipMesh).updateMatrixWorld(true);
+    }
     let started = 0;
+    const muzzleVec = new THREE.Vector3();
     for (const t of ev.turrets) {
-      const p = t?.pos;
+      if (!t) continue;
+      const offs = turretBarrelOffsets(t.id);
+      const yamTurret = shipMesh?.yamatoTurrets?.[t.id];
+      if (yamTurret?.elevGroup) {
+        const yOffs = Array.isArray(yamTurret.barrelOffsets) && yamTurret.barrelOffsets.length
+          ? yamTurret.barrelOffsets
+          : offs;
+        const muzzleLocal = yamTurret.muzzleLocal || yamTurret.elevGroup.userData?.muzzleLocal;
+        const mx = muzzleLocal?.x ?? yamTurret.barrelLength ?? 0;
+        const mz = muzzleLocal?.z ?? 0;
+        const sideSize = yOffs.includes(0) ? MUZZLE_FLASH_LASER_SIZE * 0.7 : MUZZLE_FLASH_LASER_SIZE * 0.8;
+        for (const off of yOffs) {
+          muzzleVec.set(mx, off, mz).applyMatrix4(yamTurret.elevGroup.matrixWorld);
+          this._startMuzzleFlash(
+            pool,
+            muzzleVec,
+            MUZZLE_FLASH_LASER_TINT,
+            off === 0 ? MUZZLE_FLASH_LASER_SIZE : sideSize,
+            MUZZLE_FLASH_LASER_LIFE
+          );
+          started++;
+        }
+        continue;
+      }
+
+      const fDef = FRIGATE_TURRETS.find((ft) => ft.id === t.id);
+      const nebTurret = fDef && shipMesh?.nebulonTurrets?.[t.id];
+      if (nebTurret?.elevGroup) {
+        const len = FRIGATE_TURRET_BARRELS[fDef.kind]?.length ?? FRIGATE_TURRET_BARRELS.nebulon.length;
+        const sideSize = offs.includes(0) ? MUZZLE_FLASH_LASER_SIZE * 0.7 : MUZZLE_FLASH_LASER_SIZE * 0.8;
+        for (const off of offs) {
+          muzzleVec.set(len, off, 0).applyMatrix4(nebTurret.elevGroup.matrixWorld);
+          this._startMuzzleFlash(
+            pool,
+            muzzleVec,
+            MUZZLE_FLASH_LASER_TINT,
+            off === 0 ? MUZZLE_FLASH_LASER_SIZE : sideSize,
+            MUZZLE_FLASH_LASER_LIFE
+          );
+          started++;
+        }
+        continue;
+      }
+
+      const p = t.pos;
       if (!p) continue;
-      const ap = t.aimPitch || 0;
-      const aa = t.aimAngle || 0;
-      const dx = Math.cos(ap) * Math.cos(aa);
-      const dy = Math.cos(ap) * Math.sin(aa);
-      // `pos` is already the centre-barrel muzzle. The two side barrels are offset laterally
-      // (horizontal, perpendicular to the bolt direction). Physics +Y is starboard, so port is (dy, -dx).
-      const hl = Math.hypot(dx, dy) || 1;
-      const lx = dy / hl;
-      const ly = -dx / hl;
+      let tx = 0;
+      let ty = 1;
+      let tz = 0;
+      {
+        const ap = t.aimPitch || 0;
+        const aa = t.aimAngle || 0;
+        const dx = Math.cos(ap) * Math.cos(aa);
+        const dy = Math.cos(ap) * Math.sin(aa);
+        const dz = Math.sin(ap);
+        if (fDef?.normal) {
+          // Physics lateral = bolt x mount.normal; convert to Three.js (x, -y, z).
+          const [nx, ny, nz] = fDef.normal;
+          const vx = dy * nz - dz * ny;
+          const vy = dz * nx - dx * nz;
+          const vz = dx * ny - dy * nx;
+          const vLen = Math.hypot(vx, vy, vz) || 1;
+          tx = vx / vLen;
+          ty = -vy / vLen;
+          tz = vz / vLen;
+        } else {
+          // Physics +Y is starboard, so port is (dy, -dx, 0) -> Three.js (dy/hl, dx/hl, 0).
+          const hl = Math.hypot(dx, dy) || 1;
+          tx = dy / hl;
+          ty = dx / hl;
+          tz = 0;
+        }
+      }
       const z0 = p.z || 0;
-      this._startMuzzleFlash(pool, { x: p.x, y: -p.y, z: z0 }, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE, MUZZLE_FLASH_LASER_LIFE);
-      started++;
-      for (const off of turretBarrelOffsets(t.id)) {
+      if (offs.includes(0)) {
+        this._startMuzzleFlash(pool, { x: p.x, y: -p.y, z: z0 }, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE, MUZZLE_FLASH_LASER_LIFE);
+        started++;
+      }
+      const sideSize = offs.includes(0) ? MUZZLE_FLASH_LASER_SIZE * 0.7 : MUZZLE_FLASH_LASER_SIZE * 0.8;
+      for (const off of offs) {
         if (off === 0) continue;
-        // Model offsets are +Y port in three space; (lx, ly) is the physics port direction.
-        this._startMuzzleFlash(pool, { x: p.x + lx * off, y: -(p.y + ly * off), z: z0 }, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE * 0.7, MUZZLE_FLASH_LASER_LIFE);
+        this._startMuzzleFlash(
+          pool,
+          { x: p.x + tx * off, y: -p.y + ty * off, z: z0 + tz * off },
+          MUZZLE_FLASH_LASER_TINT,
+          sideSize,
+          MUZZLE_FLASH_LASER_LIFE
+        );
         started++;
       }
     }
     return started;
+  }
+
+  /**
+   * Spawns a cyan muzzle flash from MUZZLE_FLASH_POOL and muzzle sparks for a Corvette/Frigate
+   * fixed-bow/chin railgun shot (`!ev.mainGun`), using `mesh.railgunGroup.barrelTipLocal`
+   * transformed by `matrixWorld`, or falling back to `ev.muzzlePos` when mesh is absent.
+   *
+   * @param {object} ev - railgun_fired event.
+   * @returns {number} 1 if spawned, 0 otherwise.
+   */
+  spawnRailgunMuzzleFlash(ev) {
+    if (!ev || ev.type !== 'railgun_fired' || ev.mainGun) return 0;
+    const pool = this._ensureMuzzleFlashPool();
+    if (!pool || this._muzzleEventSeen.has(ev)) return 0;
+    this._muzzleEventSeen.add(ev);
+
+    const mesh = ev.shipId && this.shipMeshes ? this.shipMeshes.get(ev.shipId) : null;
+    let muzzleWorld = null;
+    if (mesh?.railgunGroup?.barrelTipLocal) {
+      (mesh.group || mesh).updateMatrixWorld(true);
+      muzzleWorld = mesh.railgunGroup.barrelTipLocal.clone().applyMatrix4(mesh.railgunGroup.matrixWorld);
+    } else if (ev.muzzlePos) {
+      muzzleWorld = { x: ev.muzzlePos.x ?? 0, y: -(ev.muzzlePos.y ?? 0), z: ev.muzzlePos.z ?? 0 };
+    } else if (ev.pos) {
+      muzzleWorld = { x: ev.pos.x ?? 0, y: -(ev.pos.y ?? 0), z: ev.pos.z ?? 0 };
+    }
+    if (!muzzleWorld) return 0;
+
+    this._startMuzzleFlash(pool, muzzleWorld, MUZZLE_FLASH_LASER_TINT, MUZZLE_FLASH_LASER_SIZE * 1.25, MUZZLE_FLASH_FLAK_LIFE);
+    if (this.scene) {
+      const sparkCount = this._fxCount(4, 1);
+      const aa = ev.aimAngle ?? 0;
+      const ap = ev.aimPitch ?? 0;
+      const dirX = Math.cos(ap) * Math.cos(aa);
+      const dirY = -Math.cos(ap) * Math.sin(aa);
+      const dirZ = Math.sin(ap);
+      for (let i = 0; i < sparkCount; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: i % 2 === 0 ? 0x38bdf8 : 0xe0f2fe,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const pMesh = new THREE.Mesh(this._getSparkGeometries().octa, mat);
+        pMesh.scale.setScalar(0.65 + Math.random() * 0.45);
+        pMesh.position.set(muzzleWorld.x, muzzleWorld.y, muzzleWorld.z);
+        const spd = 110 + Math.random() * 140;
+        this.scene.add(pMesh);
+        this.particles3D.push({
+          mesh: pMesh,
+          vx: dirX * spd + (Math.random() - 0.5) * 90,
+          vy: dirY * spd + (Math.random() - 0.5) * 90,
+          vz: dirZ * spd + (Math.random() - 0.5) * 90,
+          rx: (Math.random() - 0.5) * 8,
+          ry: (Math.random() - 0.5) * 8,
+          rz: (Math.random() - 0.5) * 8,
+          life: 0,
+          maxLife: 0.22 + Math.random() * 0.16,
+          baseOpacity: mat.opacity,
+        });
+      }
+      while (this.particles3D.length > this._fxCount(150, 30)) {
+        const oldest = this.particles3D.shift();
+        this._disposeParticle(oldest);
+      }
+    }
+    return 1;
+  }
+
+  /**
+   * Spawns an amber muzzle flash from MUZZLE_FLASH_POOL at the active torpedo tube world
+   * position (`ev.tubePos`, physics frame -> Three.js frame).
+   *
+   * @param {object} ev - torpedo_launched event.
+   * @returns {number} 1 if spawned, 0 otherwise.
+   */
+  spawnTorpedoMuzzleFlash(ev) {
+    if (!ev || ev.type !== 'torpedo_launched' || !ev.tubePos) return 0;
+    const pool = this._ensureMuzzleFlashPool();
+    if (!pool || this._muzzleEventSeen.has(ev)) return 0;
+    this._muzzleEventSeen.add(ev);
+    const p = { x: ev.tubePos.x ?? 0, y: -(ev.tubePos.y ?? 0), z: ev.tubePos.z ?? 0 };
+    this._startMuzzleFlash(pool, p, MUZZLE_FLASH_FLAK_TINT, MUZZLE_FLASH_FLAK_SIZE, MUZZLE_FLASH_FLAK_LIFE);
+    return 1;
   }
 
   /**
@@ -2125,19 +2332,25 @@ export class SpaceRenderer {
   spawnFlakMountMuzzleFlashes(ev) {
     if (!ev || ev.type !== 'flak_burst') return [];
     const mesh = this.shipMeshes ? this.shipMeshes.get(ev.shipId) : null;
-    if (Array.isArray(mesh?.rocinantePdcs) && mesh.rocinantePdcs.length > 0 && mesh.hullRollGroup) {
+    const pdcs = mesh?.pdcTurrets || mesh?.rocinantePdcs || mesh?.nebulonPdcs;
+    if (Array.isArray(pdcs) && pdcs.length > 0 && mesh.hullRollGroup) {
       const pool = this._ensureMuzzleFlashPool();
       if (!pool || this._muzzleEventSeen.has(ev)) return [];
       this._muzzleEventSeen.add(ev);
+      const pdcIdSet = Array.isArray(ev.pdcIds) ? new Set(ev.pdcIds) : null;
+      if (pdcIdSet && pdcIdSet.size === 0) return [];
       mesh.hullRollGroup.updateWorldMatrix(true, true);
       const origins = [];
-      for (let i = 0; i < mesh.rocinantePdcs.length; i++) {
-        const pdc = mesh.rocinantePdcs[i];
+      let flashIdx = 0;
+      for (let i = 0; i < pdcs.length; i++) {
+        const pdc = pdcs[i];
+        if (pdcIdSet && !pdcIdSet.has(pdc.id)) continue;
         const world = pdc.barrelTipLocal.clone();
         pdc.elevGroup.localToWorld(world);
-        const tint = i % 2 === 0 ? MUZZLE_FLASH_FLAK_TINT : MUZZLE_FLASH_LASER_TINT;
+        const tint = flashIdx % 2 === 0 ? MUZZLE_FLASH_FLAK_TINT : MUZZLE_FLASH_LASER_TINT;
         this._startMuzzleFlash(pool, world, tint, MUZZLE_FLASH_FLAK_SIZE, MUZZLE_FLASH_FLAK_LIFE);
         origins.push(world);
+        flashIdx++;
       }
       return origins;
     }
@@ -3938,14 +4151,15 @@ export class SpaceRenderer {
     const isAlpha = team === 'alpha';
     const teamColorHex = isAlpha ? 0x38bdf8 : 0xf43f5e;
 
-    let L = 60, W = 28, H = 14;
+    let L = FRIGATE_DIMS.L, W = FRIGATE_DIMS.W, H = FRIGATE_DIMS.H;
     if (hullClass === 'corvette') {
-      L = 40; W = 20; H = 10;
+      L = CORVETTE_DIMS.L; W = CORVETTE_DIMS.W; H = CORVETTE_DIMS.H;
     } else if (hullClass === 'dreadnought') {
       L = DREADNOUGHT_DIMS.L; W = DREADNOUGHT_DIMS.W; H = DREADNOUGHT_DIMS.H;
     }
     const isYamato = hullClass === 'dreadnought';
     const isRocinante = hullClass === 'corvette';
+    const isNebulon = hullClass === 'frigate';
 
     const shipGroup = new THREE.Group();
     shipGroup.name = `ship_${hullClass}_${team}`;
@@ -3966,8 +4180,8 @@ export class SpaceRenderer {
 
     // Painted skins. The hull carries most of the detail (panels, livery, windows,
     // stencils, drive staining), so the geometry below stays deliberately sparse.
-    // (The Yamato dreadnought is vertex coloured; the Rocinante uses a zero-texture procedural shader.)
-    const hullSkin = (isYamato || isRocinante) ? null : getShipLiverySkinBitmaps(hullClass, team);
+    // (Yamato & Nebulon-B are vertex coloured; Rocinante uses a zero-texture procedural shader.)
+    const hullSkin = (isYamato || isRocinante || isNebulon) ? null : getShipLiverySkinBitmaps(hullClass, team);
     const armorSkin = getArmorPlateSkinBitmaps();
     const liverySkin = getTeamLiverySkinBitmaps(team);
     const greebleSkin = getGreebleSkinBitmaps();
@@ -3982,17 +4196,23 @@ export class SpaceRenderer {
       ? (x) => sampleYamatoHull(x).halfWidth
       : isRocinante
         ? (x, z = 0) => Math.abs(sampleRocinanteSurface([x, 0, z], [0, 1, 0]).y)
-        : (x) => sampleShipHull(hullClass, x / L).halfWidth * W;
+        : isNebulon
+          ? (x, z = 0) => Math.abs(sampleNebulonSurface([x, 0, z], [0, 1, 0]).y)
+          : (x) => sampleShipHull(hullClass, x / L).halfWidth * W;
     const topAt = isYamato
       ? (x) => sampleYamatoHull(x).top
       : isRocinante
         ? (x, y = 0) => sampleRocinanteSurface([x, y, 0], [0, 0, 1]).z
-        : (x) => sampleShipHull(hullClass, x / L).top * H;
+        : isNebulon
+          ? (x, y = 0) => sampleNebulonSurface([x, y, 0], [0, 0, 1]).z
+          : (x) => sampleShipHull(hullClass, x / L).top * H;
     const botAt = isYamato
       ? (x) => sampleYamatoHull(x).bottom
       : isRocinante
         ? (x, y = 0) => sampleRocinanteSurface([x, y, 0], [0, 0, -1]).z
-        : (x) => sampleShipHull(hullClass, x / L).bottom * H;
+        : isNebulon
+          ? (x, y = 0) => sampleNebulonSurface([x, y, 0], [0, 0, -1]).z
+          : (x) => sampleShipHull(hullClass, x / L).bottom * H;
 
     // Materials
     const mainHullMat = isYamato
@@ -4005,15 +4225,23 @@ export class SpaceRenderer {
       })
       : isRocinante
         ? createRocinanteHullMaterial(team)
-        : new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: hullSkin.map,
-          bumpMap: hullSkin.bumpMap,
-          bumpScale: 0.45,
-          roughnessMap: hullSkin.roughnessMap,
-          roughness: 0.9,
-          metalness: 0.35,
-        });
+        : isNebulon
+          ? new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            flatShading: true,
+            roughness: 0.58,
+            metalness: 0.42,
+          })
+          : new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: hullSkin.map,
+            bumpMap: hullSkin.bumpMap,
+            bumpScale: 0.45,
+            roughnessMap: hullSkin.roughnessMap,
+            roughness: 0.9,
+            metalness: 0.35,
+          });
 
     const armorPlateMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
@@ -4095,49 +4323,63 @@ export class SpaceRenderer {
     hullRollGroup.userData.navStrobeMat = navStrobeMat;
 
     // ONE lofted hull surface carries the silhouette, livery, panels and windows.
-    // (Dreadnought: the shared, decoded Yamato mesh; Rocinante: low-poly procedural shader mesh.)
+    // (Dreadnought: Yamato mesh; Rocinante: low-poly procedural shader mesh; Frigate: Nebulon-B mesh.)
     const hullMesh = new THREE.Mesh(
       isYamato
         ? getYamatoHullGeometry()
-        : (isRocinante ? getRocinanteHullGeometry() : buildShipHullGeometry(hullClass, { L, W, H })),
+        : (isRocinante
+          ? getRocinanteHullGeometry()
+          : (isNebulon ? getNebulonHullGeometry() : buildShipHullGeometry(hullClass, { L, W, H }))),
       mainHullMat
     );
     hullMesh.name = 'hull';
     hullRollGroup.add(hullMesh);
 
     // Port navigation light (Red, +Y in local coords)
-    const navSideY = hwAt(-0.05 * L) + 0.3;
+    const navLightR = isRocinante ? 1.0 * CORVETTE_SCALE : 2.5;
+    const navSideY = hwAt(-0.05 * L) + (isRocinante ? 0.3 * CORVETTE_SCALE : 0.75);
     const navLightZ = isYamato ? sampleYamatoHull(-0.05 * L).zAtHalfWidth : (isRocinante ? 0 : H * 0.08);
-    const portNavLight = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    const portNavLight = new THREE.Mesh(new THREE.SphereGeometry(navLightR, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     portNavLight.name = 'navLight_port';
     portNavLight.position.set(-L * 0.05, navSideY, navLightZ);
     hullRollGroup.add(portNavLight);
 
     // Starboard navigation light (Green, -Y in local coords)
-    const stbdNavLight = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    const stbdNavLight = new THREE.Mesh(new THREE.SphereGeometry(navLightR, 8, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
     stbdNavLight.name = 'navLight_starboard';
     stbdNavLight.position.set(-L * 0.05, -navSideY, navLightZ);
     hullRollGroup.add(stbdNavLight);
 
     // Pulsing white dorsal & ventral beacon
-    const dorsalStrobe = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), navStrobeMat);
+    const dorsalStrobe = new THREE.Mesh(new THREE.SphereGeometry(navLightR, 8, 8), navStrobeMat);
     dorsalStrobe.name = 'strobe_dorsal';
-    const dorsalBeaconZ = topAt(-0.12 * L) + 0.6;
+    const strobeOffset = isRocinante ? 0.6 * CORVETTE_SCALE : 1.5;
+    const dorsalBeaconZ = topAt(-0.12 * L) + strobeOffset;
     dorsalStrobe.position.set(-L * 0.12, 0, dorsalBeaconZ);
     hullRollGroup.add(dorsalStrobe);
 
-    const ventralStrobe = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 8), navStrobeMat);
+    const ventralStrobe = new THREE.Mesh(new THREE.SphereGeometry(navLightR, 8, 8), navStrobeMat);
     ventralStrobe.name = 'strobe_ventral';
-    ventralStrobe.position.set(-L * 0.12, 0, botAt(-0.12 * L) - 0.6);
+    ventralStrobe.position.set(-L * 0.12, 0, botAt(-0.12 * L) - strobeOffset);
     hullRollGroup.add(ventralStrobe);
 
+    if (isNebulon) {
+      portNavLight.position.copy(sampleNebulonSurface([18.0 * FRIGATE_SCALE, 0, 4.5 * FRIGATE_SCALE], [0, 1, 0]));
+      stbdNavLight.position.copy(sampleNebulonSurface([18.0 * FRIGATE_SCALE, 0, 4.5 * FRIGATE_SCALE], [0, -1, 0]));
+      dorsalStrobe.position.copy(sampleNebulonSurface([-7.0 * FRIGATE_SCALE, 0, 0], [0, 0, 1]));
+      ventralStrobe.position.copy(sampleNebulonSurface([-7.0 * FRIGATE_SCALE, 0, 0], [0, 0, -1]));
+    }
+
     // Engine gimbal articulation group, pinned at the stern drive
-    // (Dreadnought: pinned at the Yamato engine nozzle; Rocinante: pinned at Epstein bell throat.)
-    const gimbalMountX = isYamato ? YAMATO_MODEL.engineNozzle.pos[0] : (isRocinante ? -15.5 : -L * 0.44);
+    // (Dreadnought: Yamato engine nozzle; Rocinante: Epstein bell throat; Frigate: Nebulon-B stern engine cluster.)
+    const gimbalMountX = isYamato
+      ? YAMATO_MODEL.engineNozzle.pos[0]
+      : (isRocinante ? -15.5 * CORVETTE_SCALE : (isNebulon ? -26.5 * FRIGATE_SCALE : -L * 0.44));
+    const gimbalMountZ = isYamato ? YAMATO_MODEL.engineNozzle.pos[2] : (isNebulon ? 4.46 * FRIGATE_SCALE : 0);
     const gimbalPivotGroup = new THREE.Group();
     gimbalPivotGroup.name = 'gimbalPivotGroup';
     gimbalPivotGroup.rotation.order = 'ZYX';
-    gimbalPivotGroup.position.set(gimbalMountX, 0, isYamato ? YAMATO_MODEL.engineNozzle.pos[2] : 0);
+    gimbalPivotGroup.position.set(gimbalMountX, 0, gimbalMountZ);
     hullRollGroup.add(gimbalPivotGroup);
     shipGroup.gimbalPivotGroup = gimbalPivotGroup;
     shipGroup.userData.gimbalPivotGroup = gimbalPivotGroup;
@@ -4145,8 +4387,8 @@ export class SpaceRenderer {
 
     // The Yamato mesh carries its own engine nozzle, so the dreadnought skips the collar,
     // drive bells and flank louvres below.
+    const plasmaMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
     if (!isYamato) {
-      const plasmaMat = new THREE.MeshBasicMaterial({ color: teamColorHex, map: plumeTex });
       if (isRocinante) {
         const rociBell = buildRocinanteDriveBell(darkNozzleMat, plasmaMat);
         rociBell.position.x = -gimbalMountX;
@@ -4157,6 +4399,35 @@ export class SpaceRenderer {
           const surf = sampleRocinanteSurface([-L * 0.22, 0, 0], [0, sign, 0]);
           const louvre = new THREE.Mesh(louvreGeo, radiatorMaterial);
           louvre.position.set(-L * 0.22, surf.y + sign * (W * 0.01), surf.z);
+          hullRollGroup.add(louvre);
+        }
+      } else if (isNebulon) {
+        // 7 stern engine nozzles + glowing throats mounted relative to gimbalPivotGroup
+        const nozzles = NEBULON_MODEL.engineNozzles || [];
+        for (const n of nozzles) {
+          const nr = Math.max(0.65 * FRIGATE_SCALE, Math.min(0.95 * FRIGATE_SCALE, (n.radius || 0.246 * FRIGATE_SCALE) * 3.0));
+          const collarLen = 1.6 * FRIGATE_SCALE;
+          const collarGeo = new THREE.CylinderGeometry(nr * 0.78, nr, collarLen, 12, 1, true);
+          collarGeo.rotateZ(Math.PI / 2);
+          const throatGeo = new THREE.RingGeometry(nr * 0.42, nr * 0.78, 12);
+          throatGeo.rotateY(Math.PI / 2);
+          const nx = n.pos[0] - gimbalMountX;
+          const ny = n.pos[1];
+          const nz = n.pos[2] - gimbalMountZ;
+          const collar = new THREE.Mesh(collarGeo, darkNozzleMat);
+          collar.position.set(nx + collarLen * 0.35, ny, nz);
+          gimbalPivotGroup.add(collar);
+          const throat = new THREE.Mesh(throatGeo, plasmaMat);
+          throat.position.set(nx - 0.12 * FRIGATE_SCALE, ny, nz);
+          gimbalPivotGroup.add(throat);
+        }
+
+        // Flank radiator vents along the midsection spar
+        const louvreGeo = new THREE.BoxGeometry(L * 0.11, 0.28 * FRIGATE_SCALE, 1.35 * FRIGATE_SCALE);
+        for (const sign of [1, -1]) {
+          const surf = sampleNebulonSurface([-10.0 * FRIGATE_SCALE, 0, 6.1 * FRIGATE_SCALE], [0, sign, 0]);
+          const louvre = new THREE.Mesh(louvreGeo, radiatorMaterial);
+          louvre.position.set(-10.0 * FRIGATE_SCALE, surf.y + sign * 0.08 * FRIGATE_SCALE, surf.z);
           hullRollGroup.add(louvre);
         }
       } else {
@@ -4213,19 +4484,20 @@ export class SpaceRenderer {
     };
 
     if (hullClass === 'corvette') {
+      const S = CORVETTE_SCALE;
       // Rocinante-style dorsal comms dish seated flush on the mid-hull dorsal spine (clear of aft PDC).
       const dishGroup = new THREE.Group();
       dishGroup.name = 'commsDish';
-      const dishBase = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.95, 1.1, 8), darkGreebleMat);
-      const dishBowl = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.8, 10, 1, true), teamAccentMat);
+      const dishBase = new THREE.Mesh(new THREE.CylinderGeometry(0.65 * S, 0.95 * S, 1.1 * S, 8), darkGreebleMat);
+      const dishBowl = new THREE.Mesh(new THREE.ConeGeometry(1.6 * S, 0.8 * S, 10, 1, true), teamAccentMat);
       dishBowl.rotateX(-Math.PI / 4);
-      dishBowl.position.set(0, 0, 0.95);
+      dishBowl.position.set(0, 0, 0.95 * S);
       dishGroup.add(dishBase);
       dishGroup.add(dishBowl);
-      dishGroup.position.set(-4.0, 0, topAt(-4.0) + 0.45);
+      dishGroup.position.set(-4.0 * S, 0, topAt(-4.0 * S) + 0.45 * S);
       hullRollGroup.add(dishGroup);
       shipGroup.userData.commsDish = dishGroup;
-    } else if (hullClass === 'frigate') {
+    } else if (hullClass === 'frigate' && !isNebulon) {
       // Two-tier bridge island on the dorsal spine, with a single mast.
       const t1 = topAt(-L * 0.08) - 0.4;
       addTier(-L * 0.08, 0, t1, H * 0.24, L * 0.1, W * 0.2, 0.82, armorPlateMat);
@@ -4246,7 +4518,7 @@ export class SpaceRenderer {
       hullRollGroup.add(radarDish);
       shipGroup.userData.radarDish = radarDish;
       hullRollGroup.userData.radarDish = radarDish;
-    } else if (!isYamato) {
+    } else if (!isYamato && !isNebulon) {
       // (Legacy lofted-hull dreadnought superstructure; the dreadnought now uses the Yamato mesh.)
       // Yamato-style pagoda: three stepped tiers, twin masts, and a flat-decked broadside.
       const cx = -L * 0.12;
@@ -4281,8 +4553,8 @@ export class SpaceRenderer {
       }
     }
 
-    // Bow-forward canopy bubble (frigate only; Rocinante uses its armored dorsal sensor visor).
-    if (hullClass !== 'dreadnought' && !isRocinante) {
+    // Bow-forward canopy bubble (legacy lofted frigate only; Nebulon-B, Yamato & Rocinante skip it).
+    if (!isYamato && !isRocinante && !isNebulon) {
       const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 16, 10), canopyMat);
       canopy.name = 'canopy';
       canopy.scale.set(1.1, 1.0, 0.9);
@@ -4290,8 +4562,8 @@ export class SpaceRenderer {
       hullRollGroup.add(canopy);
     }
 
-    // Dreadnought & Rocinante: the legacy ventral turret is hidden (kept for handle compatibility) and the
-    // railgun is FIXED to the bow. Rocinante adds 6 articulated PDC turrets. Both stay under hullRollGroup.
+    // Dreadnought, Rocinante & Nebulon-B: legacy ventral turret is hidden (kept for handle compatibility)
+    // and the railgun is FIXED to the bow/chin. All weapon mounts stay under hullRollGroup.
     let turretGroup;
     let barrelRecoilGroup;
     let railgunGroup;
@@ -4350,6 +4622,59 @@ export class SpaceRenderer {
       for (const pdc of rocinantePdcs) hullRollGroup.add(pdc.group);
       shipGroup.rocinantePdcs = rocinantePdcs;
       hullRollGroup.rocinantePdcs = rocinantePdcs;
+      shipGroup.pdcTurrets = rocinantePdcs;
+      hullRollGroup.pdcTurrets = rocinantePdcs;
+
+      const torpedoTubes = buildRocinanteTorpedoTubes(darkGreebleMat, teamAccentMat);
+      hullRollGroup.add(torpedoTubes);
+      shipGroup.torpedoTubesGroup = torpedoTubes;
+      hullRollGroup.torpedoTubesGroup = torpedoTubes;
+    } else if (isNebulon) {
+      turretGroup = new THREE.Group();
+      turretGroup.name = 'turretGroup';
+      turretGroup.rotation.order = 'ZYX';
+      turretGroup.visible = false;
+      hullRollGroup.add(turretGroup);
+      barrelRecoilGroup = new THREE.Group();
+      barrelRecoilGroup.name = 'barrelRecoilGroup';
+      turretGroup.add(barrelRecoilGroup);
+      shipGroup.turretGroup = turretGroup;
+      hullRollGroup.turretGroup = turretGroup;
+      shipGroup.barrelRecoilGroup = barrelRecoilGroup;
+
+      const breechMat = new THREE.MeshStandardMaterial({
+        color: 0xf3e8ff,
+        map: greebleSkin.map,
+        bumpMap: greebleSkin.bumpMap,
+        bumpScale: 0.45,
+        emissive: 0xc084fc,
+        emissiveMap: plumeTex,
+        emissiveIntensity: 1.2,
+        roughness: 0.25,
+        metalness: 0.9,
+      });
+      railgunGroup = buildNebulonRailgun(armorPlateMat, darkGreebleMat, breechMat);
+      hullRollGroup.add(railgunGroup);
+      shipGroup.railgunGroup = railgunGroup;
+      hullRollGroup.railgunGroup = railgunGroup;
+      shipGroup.userData.fixedMainGun = true;
+
+      const nebulonTurrets = buildNebulonTurrets(armorPlateMat, darkNozzleMat, teamAccentMat);
+      for (const t of Object.values(nebulonTurrets)) hullRollGroup.add(t.group);
+      shipGroup.nebulonTurrets = nebulonTurrets;
+      hullRollGroup.nebulonTurrets = nebulonTurrets;
+
+      const nebulonPdcs = buildNebulonPdcs(armorPlateMat, darkNozzleMat, darkGreebleMat);
+      for (const pdc of nebulonPdcs) hullRollGroup.add(pdc.group);
+      shipGroup.nebulonPdcs = nebulonPdcs;
+      hullRollGroup.nebulonPdcs = nebulonPdcs;
+      shipGroup.pdcTurrets = nebulonPdcs;
+      hullRollGroup.pdcTurrets = nebulonPdcs;
+
+      const torpedoTubes = buildNebulonTorpedoTubes(darkGreebleMat, teamAccentMat);
+      hullRollGroup.add(torpedoTubes);
+      shipGroup.torpedoTubesGroup = torpedoTubes;
+      hullRollGroup.torpedoTubesGroup = torpedoTubes;
     } else {
       // Rotating multi-barrel turret on the ventral side, aimed by the weapons station.
       // It hangs below the keel so it stays clear of the dorsal railgun and the RCS pods.
@@ -4501,6 +4826,7 @@ export class SpaceRenderer {
 
     let mounts;
     if (isYamato) {
+      const S = DREADNOUGHT_SCALE;
       const sBow = sampleYamatoHull(0.4 * L);
       const sStern = sampleYamatoHull(-0.4 * L);
       const sternTop = sampleYamatoHull(-0.35 * L).top;
@@ -4508,15 +4834,15 @@ export class SpaceRenderer {
       const bowStbdPos = [0.4 * L, -sampleYamatoWidthAtZ(0.4 * L, sBow.zAtHalfWidth, -1), sBow.zAtHalfWidth];
       const sternPortPos = [-0.4 * L, sampleYamatoWidthAtZ(-0.4 * L, sStern.zAtHalfWidth, 1), sStern.zAtHalfWidth];
       const sternStbdPos = [-0.4 * L, -sampleYamatoWidthAtZ(-0.4 * L, sStern.zAtHalfWidth, -1), sStern.zAtHalfWidth];
-      const drPri = [0, sampleYamatoWidthAtZ(0, 2.2, 1), 2.2];
-      const drCnt = [0, -sampleYamatoWidthAtZ(0, -3.5, -1), -3.5];
-      const vrPri = [0, sampleYamatoWidthAtZ(0, -3.5, 1), -3.5];
-      const vrCnt = [0, -sampleYamatoWidthAtZ(0, 2.2, -1), 2.2];
+      const drPri = [0, sampleYamatoWidthAtZ(0, 2.2 * S, 1), 2.2 * S];
+      const drCnt = [0, -sampleYamatoWidthAtZ(0, -3.5 * S, -1), -3.5 * S];
+      const vrPri = [0, sampleYamatoWidthAtZ(0, -3.5 * S, 1), -3.5 * S];
+      const vrCnt = [0, -sampleYamatoWidthAtZ(0, 2.2 * S, -1), 2.2 * S];
       const bdPos = [0.35 * L, 0, sampleYamatoDeckZAtY(0.35 * L, 0, 1)];
       const bvPos = [0.35 * L, 0, sampleYamatoDeckZAtY(0.35 * L, 0, -1)];
       const sdPodPos = [-0.35 * L, 0, sternTop];
-      const sdPortPos = [-0.35 * L, 3.5, sampleYamatoDeckZAtY(-0.35 * L, 3.5, 1)];
-      const sdStbdPos = [-0.35 * L, -3.5, sampleYamatoDeckZAtY(-0.35 * L, -3.5, 1)];
+      const sdPortPos = [-0.35 * L, 3.5 * S, sampleYamatoDeckZAtY(-0.35 * L, 3.5 * S, 1)];
+      const sdStbdPos = [-0.35 * L, -3.5 * S, sampleYamatoDeckZAtY(-0.35 * L, -3.5 * S, 1)];
       const svPos = [-0.35 * L, 0, sampleYamatoDeckZAtY(-0.35 * L, 0, -1)];
 
       mounts = [
@@ -4532,21 +4858,22 @@ export class SpaceRenderer {
         { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
       ];
     } else if (isRocinante) {
+      const S = CORVETTE_SCALE;
       const toArr = (v) => [v.x, v.y, v.z];
-      const bowPortPos = toArr(sampleRocinanteSurface([15.0, 0, -1.3], [0, 1, 0]));
-      const bowStbdPos = toArr(sampleRocinanteSurface([15.0, 0, -1.3], [0, -1, 0]));
-      const sternPortPos = toArr(sampleRocinanteSurface([-13.5, 0, 0], [0, 1, 0]));
-      const sternStbdPos = toArr(sampleRocinanteSurface([-13.5, 0, 0], [0, -1, 0]));
-      const drPri = toArr(sampleRocinanteSurface([0, 3.0, 3.2], [0, 1, 0]));
-      const drCnt = toArr(sampleRocinanteSurface([0, -3.0, -3.2], [0, -1, 0]));
-      const vrPri = toArr(sampleRocinanteSurface([0, 3.0, -3.2], [0, 1, 0]));
-      const vrCnt = toArr(sampleRocinanteSurface([0, -3.0, 3.2], [0, -1, 0]));
-      const bdPodPos = toArr(sampleRocinanteSurface([10.5, 0, 0], [0, 0, 1]));
-      const bdPortPos = toArr(sampleRocinanteSurface([10.5, 2.9, 0], [0, 0, 1]));
-      const bdStbdPos = toArr(sampleRocinanteSurface([10.5, -2.9, 0], [0, 0, 1]));
-      const bvPos = toArr(sampleRocinanteSurface([14.0, 0, -1.5], [0, 0, -1]));
-      const sdPos = toArr(sampleRocinanteSurface([-13.5, 0, 0], [0, 0, 1]));
-      const svPos = toArr(sampleRocinanteSurface([-13.5, 0, 0], [0, 0, -1]));
+      const bowPortPos = toArr(sampleRocinanteSurface([15.0 * S, 0, -1.3 * S], [0, 1, 0]));
+      const bowStbdPos = toArr(sampleRocinanteSurface([15.0 * S, 0, -1.3 * S], [0, -1, 0]));
+      const sternPortPos = toArr(sampleRocinanteSurface([-13.5 * S, 0, 0], [0, 1, 0]));
+      const sternStbdPos = toArr(sampleRocinanteSurface([-13.5 * S, 0, 0], [0, -1, 0]));
+      const drPri = toArr(sampleRocinanteSurface([0, 3.0 * S, 3.2 * S], [0, 1, 0]));
+      const drCnt = toArr(sampleRocinanteSurface([0, -3.0 * S, -3.2 * S], [0, -1, 0]));
+      const vrPri = toArr(sampleRocinanteSurface([0, 3.0 * S, -3.2 * S], [0, 1, 0]));
+      const vrCnt = toArr(sampleRocinanteSurface([0, -3.0 * S, 3.2 * S], [0, -1, 0]));
+      const bdPodPos = toArr(sampleRocinanteSurface([10.5 * S, 0, 0], [0, 0, 1]));
+      const bdPortPos = toArr(sampleRocinanteSurface([10.5 * S, 2.9 * S, 0], [0, 0, 1]));
+      const bdStbdPos = toArr(sampleRocinanteSurface([10.5 * S, -2.9 * S, 0], [0, 0, 1]));
+      const bvPos = toArr(sampleRocinanteSurface([14.0 * S, 0, -1.5 * S], [0, 0, -1]));
+      const sdPos = toArr(sampleRocinanteSurface([-13.5 * S, 0, 0], [0, 0, 1]));
+      const svPos = toArr(sampleRocinanteSurface([-13.5 * S, 0, 0], [0, 0, -1]));
 
       mounts = [
         { id: 'bowPort', pos: bowPortPos, dir: [0, 1, 0], emitters: [{ pos: bowPortPos, dir: [0, 1, 0] }] },
@@ -4557,6 +4884,38 @@ export class SpaceRenderer {
         { id: 'ventralRoll', pos: vrPri, dir: [0, 1, 0], emitters: [{ pos: vrPri, dir: [0, 1, 0] }, { pos: vrCnt, dir: [0, -1, 0] }] },
         { id: 'bowDorsal', pos: bdPodPos, dir: [0, 0, 1], emitters: [{ pos: bdPortPos, dir: [0, 0, 1] }, { pos: bdStbdPos, dir: [0, 0, 1] }] },
         { id: 'bowVentral', pos: bvPos, dir: [0, 0, -1], emitters: [{ pos: bvPos, dir: [0, 0, -1] }] },
+        { id: 'sternDorsal', pos: sdPos, dir: [0, 0, 1], emitters: [{ pos: sdPos, dir: [0, 0, 1] }] },
+        { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
+      ];
+    } else if (isNebulon) {
+      const S = FRIGATE_SCALE;
+      const toArr = (v) => [v.x, v.y, v.z];
+      const bowPortPos = toArr(sampleNebulonSurface([21.5 * S, 0, 1.5 * S], [0, 1, 0]));
+      const bowStbdPos = toArr(sampleNebulonSurface([21.5 * S, 0, 1.5 * S], [0, -1, 0]));
+      const sternPortPos = toArr(sampleNebulonSurface([-24.5 * S, 0, 4.2 * S], [0, 1, 0]));
+      const sternStbdPos = toArr(sampleNebulonSurface([-24.5 * S, 0, 4.2 * S], [0, -1, 0]));
+      const drPri = toArr(sampleNebulonSurface([19.0 * S, 0, 6.0 * S], [0, 1, 0]));
+      const drCnt = toArr(sampleNebulonSurface([19.0 * S, 0, -4.0 * S], [0, -1, 0]));
+      const vrPri = toArr(sampleNebulonSurface([19.0 * S, 0, -4.0 * S], [0, 1, 0]));
+      const vrCnt = toArr(sampleNebulonSurface([19.0 * S, 0, 6.0 * S], [0, -1, 0]));
+      const bdPodPos = toArr(sampleNebulonSurface([20.5 * S, 0, 0], [0, 0, 1]));
+      const bdPortPos = toArr(sampleNebulonSurface([20.5 * S, 2.8 * S, 0], [0, 0, 1]));
+      const bdStbdPos = toArr(sampleNebulonSurface([20.5 * S, -2.8 * S, 0], [0, 0, 1]));
+      const bvPodPos = toArr(sampleNebulonSurface([20.5 * S, 2.6 * S, 0], [0, 0, -1]));
+      const bvPortPos = bvPodPos;
+      const bvStbdPos = toArr(sampleNebulonSurface([20.5 * S, -2.6 * S, 0], [0, 0, -1]));
+      const sdPos = toArr(sampleNebulonSurface([-24.5 * S, 0, 0], [0, 0, 1]));
+      const svPos = toArr(sampleNebulonSurface([-24.5 * S, 0, 0], [0, 0, -1]));
+
+      mounts = [
+        { id: 'bowPort', pos: bowPortPos, dir: [0, 1, 0], emitters: [{ pos: bowPortPos, dir: [0, 1, 0] }] },
+        { id: 'bowStarboard', pos: bowStbdPos, dir: [0, -1, 0], emitters: [{ pos: bowStbdPos, dir: [0, -1, 0] }] },
+        { id: 'sternPort', pos: sternPortPos, dir: [0, 1, 0], emitters: [{ pos: sternPortPos, dir: [0, 1, 0] }] },
+        { id: 'sternStarboard', pos: sternStbdPos, dir: [0, -1, 0], emitters: [{ pos: sternStbdPos, dir: [0, -1, 0] }] },
+        { id: 'dorsalRoll', pos: drPri, dir: [0, 1, 0], emitters: [{ pos: drPri, dir: [0, 1, 0] }, { pos: drCnt, dir: [0, -1, 0] }] },
+        { id: 'ventralRoll', pos: vrPri, dir: [0, 1, 0], emitters: [{ pos: vrPri, dir: [0, 1, 0] }, { pos: vrCnt, dir: [0, -1, 0] }] },
+        { id: 'bowDorsal', pos: bdPodPos, dir: [0, 0, 1], emitters: [{ pos: bdPortPos, dir: [0, 0, 1] }, { pos: bdStbdPos, dir: [0, 0, 1] }] },
+        { id: 'bowVentral', pos: bvPodPos, dir: [0, 0, -1], emitters: [{ pos: bvPortPos, dir: [0, 0, -1] }, { pos: bvStbdPos, dir: [0, 0, -1] }] },
         { id: 'sternDorsal', pos: sdPos, dir: [0, 0, 1], emitters: [{ pos: sdPos, dir: [0, 0, 1] }] },
         { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
       ];
@@ -4686,35 +5045,74 @@ export class SpaceRenderer {
     // Main drive: layered plasma plumes + engine PointLight, parented to gimbalPivotGroup
     const drivePlumeGroup = new THREE.Group();
     drivePlumeGroup.name = 'drivePlumeGroup';
-    // (Dreadnought: the pivot already sits at the nozzle; Rocinante: at Epstein bell exit x=-20.0.)
+    // (Dreadnought: at nozzle; Rocinante: at Epstein bell exit; Nebulon-B: at 7-nozzle stern plane.)
+    const nebExitX = NEBULON_MODEL.engineNozzles?.[0]?.pos?.[0] ?? (-28.847 * FRIGATE_SCALE);
     drivePlumeGroup.position.set(
-      isYamato ? 0 : (isRocinante ? -20.0 - gimbalMountX : -L * 0.48 - gimbalMountX),
+      isYamato ? 0 : (isRocinante ? -20.0 * CORVETTE_SCALE - gimbalMountX : (isNebulon ? nebExitX - gimbalMountX : -L * 0.48 - gimbalMountX)),
       0,
       0
     );
-    const plumeCoreR = isYamato ? YAMATO_MODEL.engineNozzle.radius * 0.6 : (isRocinante ? 1.85 : W * 0.12);
-    const plumeOuterR = isYamato ? YAMATO_MODEL.engineNozzle.radius : (isRocinante ? 3.2 : W * 0.22);
+    if (isNebulon) {
+      const nozzles = NEBULON_MODEL.engineNozzles || [];
+      const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
+      const outerConeMat = new THREE.MeshBasicMaterial({
+        color: teamColorHex,
+        map: plumeTex,
+        transparent: true,
+        opacity: 0.65,
+      });
+      const enginePlumes = [];
+      for (const n of nozzles) {
+        const nr = Math.max(0.65 * FRIGATE_SCALE, Math.min(0.95 * FRIGATE_SCALE, (n.radius || 0.246 * FRIGATE_SCALE) * 3.0));
+        const coreLen = L * 0.24;
+        const outerLen = L * 0.38;
+        const coreGeo = new THREE.ConeGeometry(nr * 0.62, coreLen, 10);
+        coreGeo.rotateZ(Math.PI / 2);
+        coreGeo.translate(-coreLen * 0.5, 0, 0);
+        const outerGeo = new THREE.ConeGeometry(nr * 1.15, outerLen, 10);
+        outerGeo.rotateZ(Math.PI / 2);
+        outerGeo.translate(-outerLen * 0.5, 0, 0);
 
-    const coreConeGeo = new THREE.ConeGeometry(plumeCoreR, L * 0.35, 12);
-    coreConeGeo.rotateZ(Math.PI / 2);
-    coreConeGeo.translate(-L * 0.175, 0, 0);
-    const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
-    const coreConeMesh = new THREE.Mesh(coreConeGeo, coreConeMat);
-    drivePlumeGroup.add(coreConeMesh);
+        const px = n.pos[0] - nebExitX;
+        const py = n.pos[1];
+        const pz = n.pos[2] - gimbalMountZ;
 
-    const outerConeGeo = new THREE.ConeGeometry(plumeOuterR, L * 0.55, 12);
-    outerConeGeo.rotateZ(Math.PI / 2);
-    outerConeGeo.translate(-L * 0.275, 0, 0);
-    const outerConeMat = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      map: plumeTex,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const outerConeMesh = new THREE.Mesh(outerConeGeo, outerConeMat);
-    drivePlumeGroup.add(outerConeMesh);
+        const coreMesh = new THREE.Mesh(coreGeo, coreConeMat);
+        coreMesh.position.set(px, py, pz);
+        drivePlumeGroup.add(coreMesh);
 
-    const engineLight = new THREE.PointLight(teamColorHex, 0, 250);
+        const outerMesh = new THREE.Mesh(outerGeo, outerConeMat);
+        outerMesh.position.set(px, py, pz);
+        drivePlumeGroup.add(outerMesh);
+
+        enginePlumes.push({ coreMesh, outerMesh });
+      }
+      shipGroup.enginePlumes = enginePlumes;
+    } else {
+      const plumeCoreR = isYamato ? YAMATO_MODEL.engineNozzle.radius * 0.6 : (isRocinante ? 1.85 * CORVETTE_SCALE : W * 0.12);
+      const plumeOuterR = isYamato ? YAMATO_MODEL.engineNozzle.radius : (isRocinante ? 3.2 * CORVETTE_SCALE : W * 0.22);
+
+      const coreConeGeo = new THREE.ConeGeometry(plumeCoreR, L * 0.35, 12);
+      coreConeGeo.rotateZ(Math.PI / 2);
+      coreConeGeo.translate(-L * 0.175, 0, 0);
+      const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
+      const coreConeMesh = new THREE.Mesh(coreConeGeo, coreConeMat);
+      drivePlumeGroup.add(coreConeMesh);
+
+      const outerConeGeo = new THREE.ConeGeometry(plumeOuterR, L * 0.55, 12);
+      outerConeGeo.rotateZ(Math.PI / 2);
+      outerConeGeo.translate(-L * 0.275, 0, 0);
+      const outerConeMat = new THREE.MeshBasicMaterial({
+        color: teamColorHex,
+        map: plumeTex,
+        transparent: true,
+        opacity: 0.65,
+      });
+      const outerConeMesh = new THREE.Mesh(outerConeGeo, outerConeMat);
+      drivePlumeGroup.add(outerConeMesh);
+    }
+
+    const engineLight = new THREE.PointLight(teamColorHex, 0, hullClass === 'corvette' ? 280 : 600);
     engineLight.position.set(-L * 0.1, 0, 0);
     drivePlumeGroup.add(engineLight);
 
@@ -4766,28 +5164,34 @@ export class SpaceRenderer {
       shipGroup.userData.flakMounts = flak.userData.flakMounts;
       shipGroup.userData.yamatoFlak = flak;
 
+      const torpedoTubes = buildYamatoTorpedoTubes(darkGreebleMat, teamAccentMat);
+      hullRollGroup.add(torpedoTubes);
+      shipGroup.torpedoTubesGroup = torpedoTubes;
+      hullRollGroup.torpedoTubesGroup = torpedoTubes;
+
       // Team identity: small emissive running lights on the hull skin (bow, stern, bridge top).
       const teamLights = new THREE.Group();
       teamLights.name = 'teamLights';
-      const teamLightGeo = new THREE.SphereGeometry(0.45, 8, 6);
+      const teamLightGeo = new THREE.SphereGeometry(0.45 * DREADNOUGHT_SCALE, 8, 6);
       const teamLightMat = new THREE.MeshBasicMaterial({ color: teamColorHex });
-      for (const lx of [60, -60]) {
+      for (const lx of [60 * DREADNOUGHT_SCALE, -60 * DREADNOUGHT_SCALE]) {
         const sec = sampleYamatoHull(lx);
         for (const side of [1, -1]) {
           const lamp = new THREE.Mesh(teamLightGeo, teamLightMat);
-          lamp.position.set(lx, side * Math.max(0, sec.halfWidth - 0.1), sec.zAtHalfWidth);
+          lamp.position.set(lx, side * Math.max(0, sec.halfWidth - 0.1 * DREADNOUGHT_SCALE), sec.zAtHalfWidth);
           teamLights.add(lamp);
         }
       }
       const towerLamp = new THREE.Mesh(teamLightGeo, teamLightMat);
-      towerLamp.position.set(-13, 0, sampleYamatoHull(-13).top + 0.4);
+      towerLamp.position.set(-13 * DREADNOUGHT_SCALE, 0, sampleYamatoHull(-13 * DREADNOUGHT_SCALE).top + 0.4 * DREADNOUGHT_SCALE);
       teamLights.add(towerLamp);
       hullRollGroup.add(teamLights);
     }
 
-    // (Dreadnought: capsule zones from getCapsuleShieldGeometries(), not sphere patches.)
-    const shieldRadius = (hullClass === 'corvette' ? 28 : 42);
-    const capsuleGeos = isYamato ? getCapsuleShieldGeometries() : null;
+    // (Dreadnought & Frigate: capsule zones from getCapsuleShieldGeometries(), not sphere patches.)
+    const capsuleSpec = isYamato ? DREADNOUGHT_SHIELD_CAPSULE : (isNebulon ? FRIGATE_SHIELD_CAPSULE : null);
+    const capsuleGeos = capsuleSpec ? getCapsuleShieldGeometries(capsuleSpec) : null;
+    const shieldRadius = Math.round(28 * CORVETTE_SCALE * 10) / 10; // 32.2 for corvette
     // SphereGeometry patches are centred on local -X at rotateZ(0). Ship nose is +X and
     // starboard is -Y (three.js space mirrors sim +Y), so each patch is rotated to match:
     // fore -> +X, aft -> -X, starboard -> -Y, port -> +Y.
@@ -4864,8 +5268,9 @@ export class SpaceRenderer {
     });
     const dampeningAuraMesh = new THREE.Mesh(auraGeo, auraMat);
     dampeningAuraMesh.name = 'dampeningAuraMesh';
-    // (Dreadnought: Yamato is 140 m long with a 27 m tall bridge tower, so the ellipsoid is taller.)
+    // (Dreadnought: Yamato is 333 m long with a tall bridge tower, so the ellipsoid is taller.)
     if (isYamato) dampeningAuraMesh.scale.set(L * 0.66, W * 0.85, H * 1.3);
+    else if (isNebulon) dampeningAuraMesh.scale.set(L * 0.66, W * 0.85, H * 0.95);
     else dampeningAuraMesh.scale.set(L * 0.68, W * 0.78, H * 0.95);
     dampeningAuraMesh.visible = false;
     shipGroup.add(dampeningAuraMesh);
@@ -4878,7 +5283,7 @@ export class SpaceRenderer {
   /**
    * Syncs Arena perimeter in 3D scene.
    */
-  syncArena3D(radius = 5250) {
+  syncArena3D(radius = 7875) {
     if (!this.arenaMesh || this.arenaMesh.userData.radius !== radius) {
       if (this.arenaMesh) {
         this.scene.remove(this.arenaMesh);
@@ -5335,11 +5740,13 @@ export class SpaceRenderer {
     for (let w = 0; w < wells.length; w++) {
       const well = wells[w];
       const id = `well_${w}`;
+      const horizon = well.eventHorizonRadius || 87.5;
       let mesh = this.wellMeshes.get(id);
 
-      if (!mesh) {
+      if (!mesh || mesh.userData.horizon !== horizon) {
+        if (mesh) this.scene.remove(mesh);
         mesh = new THREE.Group();
-        const horizon = well.eventHorizonRadius || 45;
+        mesh.userData.horizon = horizon;
 
         // 1. Black event horizon sphere
         const horizonMesh = new THREE.Mesh(
@@ -6248,12 +6655,13 @@ export class SpaceRenderer {
       group.userData.flickerMats = [guideMat, ringLightAmberMat, ringLightCyanMat];
       for (const m of group.userData.flickerMats) m.userData.baseColor = m.color.clone();
 
-      // 80m Tractor Range Ring
+      // Resupply Range Ring (108..110 * 2.5 = 270..275 m world radius = 125 hit radius + 150 resupply range)
       const tractorRing = new THREE.Mesh(
-        new THREE.RingGeometry(78, 80, 64),
+        new THREE.RingGeometry(108, 110, 64),
         new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.3, side: THREE.DoubleSide })
       );
       group.add(tractorRing);
+      group.scale.setScalar(2.5);
 
       this.derelictMesh = group;
       this.scene.add(this.derelictMesh);
@@ -6274,8 +6682,9 @@ export class SpaceRenderer {
     }
 
     const hp = Number(derelict.hp);
-    const maxHp = Number(derelict.maxHp);
-    const damaged = !destroyed && Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0 && hp / maxHp < 0.5;
+    const rawMaxHp = Number(derelict.maxHp);
+    const maxHp = Number.isFinite(rawMaxHp) && rawMaxHp > 0 ? rawMaxHp : 450;
+    const damaged = !destroyed && Number.isFinite(hp) && maxHp > 0 && hp / maxHp < 0.5;
     this._updateDerelictFlicker(this.derelictMesh.userData, damaged);
   }
 
@@ -6325,19 +6734,82 @@ export class SpaceRenderer {
       }
 
       if (ship.destroyed) {
-        mesh.visible = false;
-        if (mesh.dampeningAuraMesh) mesh.dampeningAuraMesh.visible = false;
+        const rollAngle = ship.rollAngle !== undefined
+          ? ship.rollAngle
+          : ((ship.rollState || 0) * Math.PI);
+        if (!this.explodedShips.has(team)) {
+          this.triggerShipExplosion3D(team, ship.pos, ship.hullClass || 'frigate', team, {
+            angle: ship.angle || 0,
+            pitch: ship.pitch || 0,
+            rollAngle,
+          });
+        }
+        const activeExp = this.explosions3D.find(e => e.id === team);
+        const engulfDone = !activeExp || activeExp.life >= activeExp.climaxAt + 0.12;
+        mesh.visible = !engulfDone;
+
+        const auraMesh = mesh.dampeningAuraMesh || mesh.hullRollGroup?.dampeningAuraMesh;
+        if (auraMesh) auraMesh.visible = false;
         const glowMats = mesh.userData?.hullGlowMaterials || mesh.hullRollGroup?.userData?.hullGlowMaterials;
-        if (glowMats) {
+
+        if (!engulfDone) {
+          mesh.position.set(ship.pos?.x || 0, -(ship.pos?.y || 0), ship.pos?.z || 0);
+          mesh.rotation.order = 'ZYX';
+          mesh.rotation.z = -(ship.angle || 0);
+          mesh.rotation.y = -(ship.pitch || 0);
+          mesh.scale.set(1, 1, 1);
+          if (mesh.hullRollGroup) {
+            mesh.hullRollGroup.rotation.order = 'ZYX';
+            mesh.hullRollGroup.rotation.x = rollAngle;
+          }
+          if (activeExp?.group) {
+            activeExp.group.position.copy(mesh.position);
+          }
+
+          const shipTeam = ship.team || team;
+          const isOwnShipInPov = (cameraMode === 'helm_pov' || cameraMode === 'weapons_pov') && shipTeam === myTeam;
+          if (mesh.hullRollGroup && Array.isArray(mesh.hullRollGroup.children)) {
+            for (const child of mesh.hullRollGroup.children) {
+              if (child === mesh.shieldGroup) {
+                child.visible = false;
+              } else {
+                child.visible = !isOwnShipInPov;
+              }
+            }
+          }
+          if (mesh.shieldQuads) {
+            for (const qObj of Object.values(mesh.shieldQuads)) {
+              if (qObj?.group) qObj.group.visible = false;
+            }
+          }
+          if (mesh.drivePlumeGroup) mesh.drivePlumeGroup.visible = false;
+          if (mesh.engineLight) mesh.engineLight.intensity = 0;
+          if (mesh.rcsPods) {
+            for (const pod of mesh.rcsPods.values()) {
+              const entries = pod.plumes || [{ mesh: pod.plume }];
+              for (const entry of entries) {
+                if (entry.mesh) entry.mesh.visible = false;
+              }
+            }
+          }
+          if (mesh.userData?.navStrobeMat) mesh.userData.navStrobeMat.opacity = 0;
+
+          if (glowMats) {
+            const engulfRatio = Math.max(0, Math.min(1, activeExp.life / Math.max(0.01, activeExp.climaxAt)));
+            for (const entry of glowMats) {
+              if (entry.mat && entry.mat.emissive) {
+                entry.mat.emissive.lerpColors(ENGULF_GLOW_START, ENGULF_GLOW_END, engulfRatio);
+                entry.mat.emissiveIntensity = 0.8 + 1.8 * engulfRatio;
+              }
+            }
+          }
+        } else if (glowMats) {
           for (const entry of glowMats) {
             if (entry.mat && entry.mat.emissive) {
               entry.mat.emissive.setHex(entry.baseColor);
               entry.mat.emissiveIntensity = entry.baseIntensity;
             }
           }
-        }
-        if (!this.explodedShips.has(team)) {
-          this.triggerShipExplosion3D(team, ship.pos, ship.hullClass || 'frigate', team);
         }
         continue;
       }
@@ -6429,76 +6901,96 @@ export class SpaceRenderer {
         mesh.turretGroup.rotation.z = -(turretAngle - (ship.angle || 0));
         mesh.turretGroup.rotation.y = -(turretPitch - (ship.pitch || 0));
       }
-      // Dreadnought laser turrets: physics body-frame yaw (+ starboard) / elev (+ up) per turret.
-      // Missing data keeps the rest pose (fore turrets at the bow, aft turrets at the stern, level).
+      // Dreadnought & Frigate laser turrets: physics body-frame yaw (+ starboard) / elev (+ up) per turret.
+      // Missing data keeps the rest pose.
       if (mesh.yamatoTurrets) {
         applyYamatoTurretPoses(mesh.yamatoTurrets, ship.weapons?.turrets);
       }
-      // Rocinante 6 articulated PDC turrets: track nearest incoming enemy torpedo within 1200m,
-      // or fall back to gunner aim / ship nose.
-      if (Array.isArray(mesh.rocinantePdcs) && mesh.rocinantePdcs.length > 0) {
-        const projectiles = Array.isArray(options?.projectiles) ? options.projectiles : (this._latestProjectiles || []);
-        const sx = ship.pos?.x || 0;
-        const sy = ship.pos?.y || 0;
-        const sz = ship.pos?.z || 0;
-        let nearestTorp = null;
-        let bestDistSq = 1200 * 1200;
-        for (let i = 0; i < projectiles.length; i++) {
-          const p = projectiles[i];
-          if (!p || p.type !== 'torpedo' || !p.pos) continue;
-          if (p.shooterId === ship.id || p.shooterId === (ship.team || team)) continue;
-          const dx = (p.pos.x || 0) - sx;
-          const dy = (p.pos.y || 0) - sy;
-          const dz = (p.pos.z || 0) - sz;
-          const dSq = dx * dx + dy * dy + dz * dz;
-          if (dSq <= bestDistSq) {
-            bestDistSq = dSq;
-            nearestTorp = p;
+      if (mesh.nebulonTurrets) {
+        applyNebulonTurretPoses(mesh.nebulonTurrets, ship.weapons?.turrets);
+      }
+      // Articulated PDC turrets (Rocinante 6x or Nebulon-B 4x): apply server poses when present,
+      // otherwise track nearest incoming enemy torpedo within 1200m or fall back to gunner aim.
+      const pdcTurrets = mesh.pdcTurrets || mesh.rocinantePdcs || mesh.nebulonPdcs;
+      if (Array.isArray(pdcTurrets) && pdcTurrets.length > 0) {
+        const serverPdcs = Array.isArray(ship.weapons?.pdcs) && ship.weapons.pdcs.length > 0
+          ? ship.weapons.pdcs
+          : null;
+        if (serverPdcs) {
+          for (const p of serverPdcs) {
+            if (!p) continue;
+            const pdc = pdcTurrets.find((t) => t.id === p.id);
+            if (!pdc) continue;
+            const azGroup = pdc.azimuthGroup || pdc.yawGroup;
+            if (azGroup && Number.isFinite(p.yaw)) azGroup.rotation.z = -p.yaw;
+            if (pdc.elevGroup && Number.isFinite(p.elev)) pdc.elevGroup.rotation.y = -p.elev;
           }
-        }
-        let wx, wy, wz;
-        if (nearestTorp) {
-          wx = (nearestTorp.pos.x || 0) - sx;
-          wy = (nearestTorp.pos.y || 0) - sy;
-          wz = (nearestTorp.pos.z || 0) - sz;
         } else {
-          const aimYaw = ship.weapons?.turretAngle ?? ship.turretAngle ?? ship.weapons?.railgunTargetAngle ?? angle;
-          const aimPitch = ship.weapons?.turretPitch ?? pitch;
-          wx = Math.cos(aimYaw) * Math.cos(aimPitch);
-          wy = Math.sin(aimYaw) * Math.cos(aimPitch);
-          wz = Math.sin(aimPitch);
-        }
-        if (!this._pdcScratch) {
-          this._pdcScratch = {
-            v: new THREE.Vector3(),
-            e: new THREE.Euler(0, 0, 0, 'ZYX'),
-            qShip: new THREE.Quaternion(),
-            qRoll: new THREE.Quaternion(),
-            xAxis: new THREE.Vector3(1, 0, 0),
-          };
-        }
-        const sc = this._pdcScratch;
-        sc.v.set(wx, -wy, wz);
-        if (sc.v.lengthSq() > 1e-10) {
-          sc.v.normalize();
-          sc.e.set(0, -pitch, -angle, 'ZYX');
-          sc.qShip.setFromEuler(sc.e);
-          sc.qRoll.setFromAxisAngle(sc.xAxis, rollAngle);
-          sc.qShip.multiply(sc.qRoll).invert();
-          sc.v.applyQuaternion(sc.qShip);
-        } else {
-          sc.v.set(1, 0, 0);
-        }
-        const bodyDir = { x: sc.v.x, y: -sc.v.y, z: sc.v.z };
-        const maxStep = Math.max(0.05, 10.0 * Math.max(0.016, dt));
-        for (const pdc of mesh.rocinantePdcs) {
-          const aim = computePdcMountAim(pdc.mount, bodyDir);
-          const targetAz = -aim.yaw;
-          const targetEl = -aim.elev;
-          const dAz = Math.atan2(Math.sin(targetAz - pdc.azimuthGroup.rotation.z), Math.cos(targetAz - pdc.azimuthGroup.rotation.z));
-          const dEl = Math.atan2(Math.sin(targetEl - pdc.elevGroup.rotation.y), Math.cos(targetEl - pdc.elevGroup.rotation.y));
-          pdc.azimuthGroup.rotation.z += Math.max(-maxStep, Math.min(maxStep, dAz));
-          pdc.elevGroup.rotation.y += Math.max(-maxStep, Math.min(maxStep, dEl));
+          const projectiles = Array.isArray(options?.projectiles) ? options.projectiles : (this._latestProjectiles || []);
+          const sx = ship.pos?.x || 0;
+          const sy = ship.pos?.y || 0;
+          const sz = ship.pos?.z || 0;
+          let nearestTorp = null;
+          let bestDistSq = 1200 * 1200;
+          for (let i = 0; i < projectiles.length; i++) {
+            const p = projectiles[i];
+            if (!p || p.type !== 'torpedo' || !p.pos) continue;
+            if (p.shooterId === ship.id || p.shooterId === (ship.team || team)) continue;
+            const dx = (p.pos.x || 0) - sx;
+            const dy = (p.pos.y || 0) - sy;
+            const dz = (p.pos.z || 0) - sz;
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq <= bestDistSq) {
+              bestDistSq = dSq;
+              nearestTorp = p;
+            }
+          }
+          let wx, wy, wz;
+          if (nearestTorp) {
+            wx = (nearestTorp.pos.x || 0) - sx;
+            wy = (nearestTorp.pos.y || 0) - sy;
+            wz = (nearestTorp.pos.z || 0) - sz;
+          } else {
+            const aimYaw = ship.weapons?.turretAngle ?? ship.turretAngle ?? ship.weapons?.railgunTargetAngle ?? angle;
+            const aimPitch = ship.weapons?.turretPitch ?? pitch;
+            wx = Math.cos(aimYaw) * Math.cos(aimPitch);
+            wy = Math.sin(aimYaw) * Math.cos(aimPitch);
+            wz = Math.sin(aimPitch);
+          }
+          if (!this._pdcScratch) {
+            this._pdcScratch = {
+              v: new THREE.Vector3(),
+              e: new THREE.Euler(0, 0, 0, 'ZYX'),
+              qShip: new THREE.Quaternion(),
+              qRoll: new THREE.Quaternion(),
+              xAxis: new THREE.Vector3(1, 0, 0),
+            };
+          }
+          const sc = this._pdcScratch;
+          sc.v.set(wx, -wy, wz);
+          if (sc.v.lengthSq() > 1e-10) {
+            sc.v.normalize();
+            sc.e.set(0, -pitch, -angle, 'ZYX');
+            sc.qShip.setFromEuler(sc.e);
+            sc.qRoll.setFromAxisAngle(sc.xAxis, rollAngle);
+            sc.qShip.multiply(sc.qRoll).invert();
+            sc.v.applyQuaternion(sc.qShip);
+          } else {
+            sc.v.set(1, 0, 0);
+          }
+          const bodyDir = { x: sc.v.x, y: -sc.v.y, z: sc.v.z };
+          const maxStep = Math.max(0.05, 10.0 * Math.max(0.016, dt));
+          for (const pdc of pdcTurrets) {
+            const azGroup = pdc.azimuthGroup || pdc.yawGroup;
+            if (!azGroup || !pdc.elevGroup) continue;
+            const aim = computePdcMountAim(pdc.mount, bodyDir);
+            const targetAz = -aim.yaw;
+            const targetEl = -aim.elev;
+            const dAz = Math.atan2(Math.sin(targetAz - azGroup.rotation.z), Math.cos(targetAz - azGroup.rotation.z));
+            const dEl = Math.atan2(Math.sin(targetEl - pdc.elevGroup.rotation.y), Math.cos(targetEl - pdc.elevGroup.rotation.y));
+            azGroup.rotation.z += Math.max(-maxStep, Math.min(maxStep, dAz));
+            pdc.elevGroup.rotation.y += Math.max(-maxStep, Math.min(maxStep, dEl));
+          }
         }
       }
       // The dreadnought & corvette main guns are FIXED to the hull, so railgunGroup never rotates.
@@ -7013,10 +7505,29 @@ export class SpaceRenderer {
     const rng = createPrng(hashStr(`${shipId}:${hullClass}:${team}`));
     const seedPhase = rng() * Math.PI * 2;
 
-    // Optional { scale, color }: scale multiplies every size/radius/velocity, color tints glare, rings and fireball.
+    // Optional { scale, color, angle, pitch, rollAngle }: scale multiplies every size/radius/velocity,
+    // color tints glare, rings and fireball, and custom scale disables hull-length distribution (e.g. derelict).
+    const hasCustomScale = options?.scale !== undefined;
     const optScale = Number.isFinite(options?.scale) ? options.scale : 1;
     const tintHex = options?.color !== undefined ? options.color : null;
-    const scale = (hullClass === 'dreadnought' ? 1.6 : (hullClass === 'corvette' ? 0.75 : 1.0)) * optScale;
+    const baseHullScale = HULL_EXPLOSION_SCALES[hullClass] ?? HULL_EXPLOSION_SCALES.frigate;
+    const scale = baseHullScale * optScale;
+    const L = hasCustomScale ? 0 : (HULL_EXPLOSION_LENGTHS[hullClass] ?? HULL_EXPLOSION_LENGTHS.frigate);
+    const refMesh = !hasCustomScale ? this.shipMeshes?.get(shipId) : null;
+    const shipAngle = Number.isFinite(options?.angle)
+      ? options.angle
+      : (refMesh ? -(refMesh.rotation?.z || 0) : 0);
+    const shipPitch = Number.isFinite(options?.pitch)
+      ? options.pitch
+      : (refMesh ? -(refMesh.rotation?.y || 0) : 0);
+    const shipRoll = Number.isFinite(options?.rollAngle)
+      ? options.rollAngle
+      : (refMesh?.hullRollGroup?.rotation?.x || 0);
+    const hullQuat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, -shipPitch, -shipAngle, 'ZYX')
+    ).multiply(
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), shipRoll)
+    );
     const teamColorHex = tintHex !== null ? tintHex : ((team === 'omega') ? 0xf43f5e : 0x38bdf8);
     const CLIMAX_T = 1.6;
 
@@ -7059,6 +7570,23 @@ export class SpaceRenderer {
       }
       return { x: 0, y: 0, z: 0 };
     };
+    const hullDistributedPos = (alongFrac, radialScale) => {
+      let lx, ly, lz;
+      if (L > 0) {
+        lx = alongFrac * L;
+        const theta = rng() * Math.PI * 2;
+        const r = Math.sqrt(rng()) * radialScale;
+        ly = r * Math.cos(theta);
+        lz = r * Math.sin(theta);
+      } else {
+        const sOff = randInSphere(radialScale);
+        lx = sOff.x;
+        ly = sOff.y;
+        lz = sOff.z;
+      }
+      const v = new THREE.Vector3(lx, ly, lz).applyQuaternion(hullQuat);
+      return { x: v.x, y: v.y, z: v.z };
+    };
 
     // 1. Blast core and outer fireball
     const core = addPlasmaSphere({
@@ -7082,7 +7610,7 @@ export class SpaceRenderer {
     });
     fireball.scale.setScalar(40 * scale);
 
-    // 1b. Turbulent fireball puffs
+    // 1b. Turbulent fireball puffs (distributed across [-0.40 * L, +0.40 * L])
     const puffs = [];
     for (let i = 0; i < this._fxCount(10, 3); i++) {
       const mesh = addPlasmaSphere({
@@ -7095,7 +7623,7 @@ export class SpaceRenderer {
         crustStrength: 0.92,
         seed: (i + 1) * 0.173 + rng() * 0.05,
       });
-      const off = randInSphere(30 * scale);
+      const off = hullDistributedPos((rng() * 2 - 1) * 0.40, L > 0 ? 0.07 * L : 30 * scale);
       mesh.position.set(off.x, off.y, off.z);
       puffs.push({ mesh, rate: 0.7 + rng() * 0.6, size: (0.7 + rng() * 0.6) });
     }
@@ -7154,7 +7682,14 @@ export class SpaceRenderer {
     shock.visible = false;
     group.add(shock);
 
-    // 6. Secondary detonation chain (accelerating)
+    // 6. Secondary detonation chain (accelerating, distributed across bow, midships, and stern)
+    const secBins = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    for (let k = secBins.length - 1; k > 0; k--) {
+      const j = Math.floor(rng() * (k + 1));
+      const tmp = secBins[k];
+      secBins[k] = secBins[j];
+      secBins[j] = tmp;
+    }
     const secondaries = [];
     for (let i = 0; i < 9; i++) {
       const t = 0.1 + 1.45 * (1 - Math.pow(1 - i / 9, 1.8));
@@ -7168,17 +7703,26 @@ export class SpaceRenderer {
         crustStrength: 0.25,
         seed: (i + 1) * 0.27 + rng() * 0.08,
       }, false);
-      const off = randInSphere(45 * scale);
+      const alongFrac = ((secBins[i] + 0.15 + rng() * 0.7) / 9 - 0.5) * 0.90;
+      const off = hullDistributedPos(alongFrac, L > 0 ? Math.max(8 * scale, 0.08 * L) : 45 * scale);
       mesh.position.set(off.x, off.y, off.z);
       secondaries.push({ mesh, t, radius: (8 + 14 * i / 8) * scale, fired: false });
     }
 
-    // 7. Smoke / plasma cloud (normal blending, appears after climax)
+    // 7. Smoke / plasma cloud (normal blending, appears after climax along hull footprint)
+    const smokeBins = [0, 1, 2, 3, 4, 5];
+    for (let k = smokeBins.length - 1; k > 0; k--) {
+      const j = Math.floor(rng() * (k + 1));
+      const tmp = smokeBins[k];
+      smokeBins[k] = smokeBins[j];
+      smokeBins[j] = tmp;
+    }
     const smoke = [];
     const smokeA = new THREE.Color(0x1e1b2e);
     const smokeB = new THREE.Color(0x3b2f4a);
     for (let i = 0; i < 6; i++) {
-      const off = randInSphere(80 * scale);
+      const alongFrac = ((smokeBins[i] + 0.15 + rng() * 0.7) / 6 - 0.5) * 0.80;
+      const off = hullDistributedPos(alongFrac, L > 0 ? 0.12 * L : 80 * scale);
       const mat = createExplosionSmokeMaterial({
         color: smokeA.clone().lerp(smokeB, rng()),
         opacity: 0,
@@ -7202,13 +7746,15 @@ export class SpaceRenderer {
       });
     }
 
-    // 8. 48 tumbling wreckage shards, hull chunks and embers (half launch at the climax)
+    // 8. Tumbling wreckage shards, hull chunks and embers (half launch at the climax)
     const debrisSkin = getDebrisSkinBitmaps();
     const FRAG_COUNT = 2 * this._fxCount(24, 6);
+    const halfFrags = FRAG_COUNT / 2;
     const fragments = [];
     for (let i = 0; i < FRAG_COUNT; i++) {
-      const secondWave = i >= FRAG_COUNT / 2;
-      const isHullChunk = i % 2 === 0 && i < 12;
+      const secondWave = i >= halfFrags;
+      const waveIdx = secondWave ? (i - halfFrags) : i;
+      const isHullChunk = i % 2 === 0 && (secondWave ? waveIdx < Math.max(8, Math.floor(halfFrags * 0.65)) : waveIdx < 6);
       let fragMesh;
       const baseOpacity = 0.95;
       const isEmber = i % 2 !== 0;
@@ -7228,8 +7774,12 @@ export class SpaceRenderer {
         fragMesh = new THREE.Mesh(sparkGeo, addMat(sparkColor, baseOpacity));
       }
 
+      const alongFrac = secondWave ? (rng() * 2 - 1) * 0.45 : (rng() * 2 - 1) * 0.35;
+      const fragOff = hullDistributedPos(alongFrac, L > 0 ? 0.06 * L : 8 * scale);
+      fragMesh.position.set(fragOff.x, fragOff.y, fragOff.z);
+
       let speed = isHullChunk ? (15 + rng() * 30) * scale : (60 + rng() * 180) * scale;
-      if (secondWave) speed *= 1.6;
+      if (secondWave) speed *= isHullChunk ? 1.1 : 1.6;
       const theta = (i / FRAG_COUNT) * Math.PI * 2 + (rng() - 0.5) * 0.3;
       const phi = (rng() - 0.5) * Math.PI;
       const vx = speed * Math.cos(phi) * Math.cos(theta);
@@ -7247,7 +7797,7 @@ export class SpaceRenderer {
         launchAt: secondWave ? CLIMAX_T : 0,
         isEmber,
         emberPhase: rng() * Math.PI * 2,
-        dragBase: isHullChunk ? 0.992 : 0.96,
+        dragBase: isHullChunk ? 0.995 : 0.96,
       });
     }
 
@@ -7511,9 +8061,21 @@ export class SpaceRenderer {
           continue;
         }
 
-        // Dreadnought laser volley: muzzle flash at each turret barrel tip (no-op for other hulls)
+        // Dreadnought/Frigate laser volley: muzzle flash at each turret barrel tip (no-op for other hulls)
         if (ev.type === 'laser_fired') {
           this.spawnTurretMuzzleFlashes(ev);
+          continue;
+        }
+
+        // Corvette/Frigate railgun muzzle flash & sparks (Main Gun uses WaveMotionFx)
+        if (ev.type === 'railgun_fired') {
+          if (!ev.mainGun) this.spawnRailgunMuzzleFlash(ev);
+          continue;
+        }
+
+        // Bow torpedo tube launch flash
+        if (ev.type === 'torpedo_launched') {
+          if (ev.tubePos) this.spawnTorpedoMuzzleFlash(ev);
           continue;
         }
 
@@ -7697,6 +8259,56 @@ export class SpaceRenderer {
           }
 
           this.spawnFlakMountSparks(flakMountOrigins);
+          if (ev.type === 'flak_burst' && Array.isArray(ev.pdcMuzzles) && ev.targetPos && this.scene) {
+            const tx = ev.targetPos.x ?? 0;
+            const ty = -(ev.targetPos.y ?? 0);
+            const tz = ev.targetPos.z ?? 0;
+            const useMountOrigins = flakMountOrigins.length === ev.pdcMuzzles.length;
+            for (let mi = 0; mi < ev.pdcMuzzles.length; mi++) {
+              const m = ev.pdcMuzzles[mi];
+              if (!m?.pos && !useMountOrigins) continue;
+              const origin = useMountOrigins ? flakMountOrigins[mi] : null;
+              const ox = origin ? origin.x : (m.pos.x ?? 0);
+              const oy = origin ? origin.y : -(m.pos.y ?? 0);
+              const oz = origin ? origin.z : (m.pos.z ?? 0);
+              const dx = tx - ox;
+              const dy = ty - oy;
+              const dz = tz - oz;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist < 1e-3) continue;
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const nz = dz / dist;
+              const spd = Math.min(1400, Math.max(450, dist / 0.2));
+              const mat = new THREE.MeshBasicMaterial({
+                color: 0xfbbf24,
+                transparent: true,
+                opacity: 0.95,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+              });
+              const pMesh = new THREE.Mesh(this._getSparkGeometries().octa, mat);
+              pMesh.scale.setScalar(0.8);
+              pMesh.position.set(ox, oy, oz);
+              this.scene.add(pMesh);
+              this.particles3D.push({
+                mesh: pMesh,
+                vx: nx * spd,
+                vy: ny * spd,
+                vz: nz * spd,
+                rx: 0,
+                ry: 0,
+                rz: 0,
+                life: 0,
+                maxLife: 0.18,
+                baseOpacity: mat.opacity,
+              });
+            }
+            while (this.particles3D.length > this._fxCount(150, 30)) {
+              const oldest = this.particles3D.shift();
+              this._disposeParticle(oldest);
+            }
+          }
         }
       }
     }
@@ -7884,7 +8496,7 @@ export class SpaceRenderer {
       }
     }
 
-    this.syncArena3D(sector.arenaRadius || 5250);
+    this.syncArena3D(sector.arenaRadius || 7875);
     this.syncAsteroids3D(sector.asteroids, dt, sector.time);
     this.syncAsteroidFragments3D(sector.asteroidFragments || []);
     this.syncGravityWells3D(sector.gravityWells, dt);
@@ -8022,7 +8634,7 @@ export class SpaceRenderer {
     const sector = snapshot.sector || {};
 
     // 4. Arena Boundary
-    this.drawArenaBoundary(ctx, sector.arenaRadius || 5250);
+    this.drawArenaBoundary(ctx, sector.arenaRadius || 7875);
 
     // 5. Gravity Wells
     if (sector.gravityWells) {
@@ -8305,8 +8917,8 @@ export class SpaceRenderer {
   drawGravityWell(ctx, well) {
     const x = well.pos?.x ?? well.x ?? 0;
     const y = well.pos?.y ?? well.y ?? 0;
-    const pullRadius = well.pullRadius || 1200;
-    const horizon = well.eventHorizonRadius || 45;
+    const pullRadius = well.pullRadius || 1500;
+    const horizon = well.eventHorizonRadius || 87.5;
 
     ctx.save();
     ctx.translate(x, y);
@@ -8678,8 +9290,9 @@ export class SpaceRenderer {
     const dx = derelict.pos?.x ?? derelict.x ?? 0;
     const dy = derelict.pos?.y ?? derelict.y ?? 0;
     // Ring sits at the hull surface gap plus the depot's hit radius (approximate surface range).
-    const DERELICT_HIT_RADIUS_2D = 50;
-    const resupplyRange = DERELICT_HIT_RADIUS_2D + (derelict.resupplyRange ?? 100);
+    const DERELICT_HIT_RADIUS_2D = 125;
+    const resupplyRange = DERELICT_HIT_RADIUS_2D + (derelict.resupplyRange ?? 150);
+    const S = 2.5;
 
     ctx.save();
     ctx.translate(dx, dy);
@@ -8694,25 +9307,27 @@ export class SpaceRenderer {
 
     ctx.rotate(this.animTime * 0.05);
     ctx.fillStyle = '#1e293b';
-    ctx.fillRect(-28, -20, 56, 40);
+    ctx.fillRect(-28 * S, -20 * S, 56 * S, 40 * S);
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 2;
-    ctx.strokeRect(-28, -20, 56, 40);
+    ctx.strokeRect(-28 * S, -20 * S, 56 * S, 40 * S);
 
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(-18, -14, 8, 28);
-    ctx.fillRect(10, -14, 8, 28);
+    ctx.fillRect(-18 * S, -14 * S, 8 * S, 28 * S);
+    ctx.fillRect(10 * S, -14 * S, 8 * S, 28 * S);
 
     ctx.beginPath();
-    ctx.arc(0, 0, 4, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4 * S, 0, Math.PI * 2);
     ctx.fillStyle = Math.sin(this.animTime * 4) > 0 ? '#fbbf24' : '#78350f';
     ctx.fill();
 
     if (derelict.progressByShip) {
+      const interval = derelict.resupplyInterval || 1.0;
       for (const [shipTeam, progress] of Object.entries(derelict.progressByShip)) {
         if (progress > 0) {
+          const frac = Math.min(1, progress / interval);
           ctx.beginPath();
-          ctx.arc(0, 0, 36, -Math.PI / 2, -Math.PI / 2 + (progress / 5.0) * Math.PI * 2);
+          ctx.arc(0, 0, 36 * S, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
           ctx.strokeStyle = shipTeam === 'alpha' ? '#38bdf8' : '#f43f5e';
           ctx.lineWidth = 4;
           ctx.stroke();
@@ -8823,7 +9438,12 @@ export class SpaceRenderer {
    * Also ensures 3D mesh roll rotation is kept synchronized.
    */
   drawShip(ctx, ship, teamColor, isPlayerShip, hideHull = false) {
-    if (!ship || ship.destroyed) return;
+    if (!ship) return;
+    const team = (teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega';
+    if (ship.destroyed) {
+      const activeExp = this.explosions3D.find(e => e.id === team);
+      if (!activeExp || activeExp.life >= activeExp.climaxAt + 0.12) return;
+    }
 
     if (ship.hyperspace?.state === 'jumping') {
       const jt = ship.hyperspace.jumpTimer ?? 0;
@@ -8832,7 +9452,6 @@ export class SpaceRenderer {
     if (ship.wormhole?.state === 'transit' && (ship.wormhole.timer ?? 0) >= 0.8) return;
 
     // Sync 3D hullRollGroup rotation if mesh exists
-    const team = (teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega';
     const mesh = this.shipMeshes.get(team);
     if (mesh && mesh.hullRollGroup) {
       const rollAngle = ship.rollAngle !== undefined
@@ -8907,14 +9526,18 @@ export class SpaceRenderer {
     }
 
     if (!hideHull) {
-      this.drawMainDrivePlume(ctx, ship, hullClass);
-      this.drawRcsThrusterPlumes(ctx, ship, hullClass);
+      if (!ship.destroyed) {
+        this.drawMainDrivePlume(ctx, ship, hullClass);
+        this.drawRcsThrusterPlumes(ctx, ship, hullClass);
+      }
       this.drawHullPlates(ctx, ship, hullClass, teamColor);
       this.drawRadiatorHeatVents(ctx, ship, hullClass);
       this.drawCockpitAndRunningLights(ctx, ship, hullClass);
       this.drawArticulatedTurrets(ctx, ship, hullClass);
     }
-    this.drawHexagonalShields(ctx, ship, hullClass, teamColor);
+    if (!ship.destroyed) {
+      this.drawHexagonalShields(ctx, ship, hullClass, teamColor);
+    }
 
     ctx.restore();
   }
@@ -8923,7 +9546,7 @@ export class SpaceRenderer {
     const throttle = getEffectiveMainThrottle(ship);
     if (throttle <= 0) return;
 
-    const lFactor = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
+    const lFactor = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? CORVETTE_DIMS.L / 2 : FRIGATE_DIMS.L / 2);
     const plumeLength = (lFactor + Math.random() * 12) * throttle;
 
     ctx.save();
@@ -8954,8 +9577,8 @@ export class SpaceRenderer {
     } else if (ship.hullClass) {
       hullClass = ship.hullClass;
     }
-    const L = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L : (hullClass === 'corvette' ? 40 : 60);
-    const W = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W : (hullClass === 'corvette' ? 20 : 28);
+    const L = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L : (hullClass === 'corvette' ? CORVETTE_DIMS.L : FRIGATE_DIMS.L);
+    const W = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W : (hullClass === 'corvette' ? CORVETTE_DIMS.W : FRIGATE_DIMS.W);
 
     const mounts = [
       { id: 'bowPort', x: L * 0.4, y: -W * 0.5, angle: Math.PI },
@@ -9013,10 +9636,10 @@ export class SpaceRenderer {
   drawHullPlates(ctx, ship, hullClass, teamColor) {
     ctx.save();
 
-    let halfL = 30;
-    let halfW = 14;
+    let halfL = FRIGATE_DIMS.L / 2;
+    let halfW = FRIGATE_DIMS.W / 2;
     if (hullClass === 'corvette') {
-      halfL = 20; halfW = 10;
+      halfL = CORVETTE_DIMS.L / 2; halfW = CORVETTE_DIMS.W / 2;
     } else if (hullClass === 'dreadnought') {
       halfL = DREADNOUGHT_DIMS.L / 2; halfW = DREADNOUGHT_DIMS.W / 2;
     }
@@ -9024,29 +9647,30 @@ export class SpaceRenderer {
     ctx.beginPath();
     if (hullClass === 'corvette') {
       // Sleek stepped Rocinante silhouette + aft drive pods + Epstein drive bell
-      ctx.moveTo(18, 0);
-      ctx.lineTo(15.5, 2.55);
-      ctx.lineTo(12, 3.4);
-      ctx.lineTo(4.3, 3.85);
-      ctx.lineTo(4, 5.15);
-      ctx.lineTo(-8.4, 5.15);
-      ctx.lineTo(-8.4, 5.8);
-      ctx.lineTo(-13.9, 5.8);
-      ctx.lineTo(-14.75, 3.8);
-      ctx.lineTo(-17.1, 3.76);
-      ctx.lineTo(-17.1, 2.5);
-      ctx.lineTo(-20, 3.45);
-      ctx.lineTo(-20, -3.45);
-      ctx.lineTo(-17.1, -2.5);
-      ctx.lineTo(-17.1, -3.76);
-      ctx.lineTo(-14.75, -3.8);
-      ctx.lineTo(-13.9, -5.8);
-      ctx.lineTo(-8.4, -5.8);
-      ctx.lineTo(-8.4, -5.15);
-      ctx.lineTo(4, -5.15);
-      ctx.lineTo(4.3, -3.85);
-      ctx.lineTo(12, -3.4);
-      ctx.lineTo(15.5, -2.55);
+      const s = CORVETTE_SCALE;
+      ctx.moveTo(18 * s, 0);
+      ctx.lineTo(15.5 * s, 2.55 * s);
+      ctx.lineTo(12 * s, 3.4 * s);
+      ctx.lineTo(4.3 * s, 3.85 * s);
+      ctx.lineTo(4 * s, 5.15 * s);
+      ctx.lineTo(-8.4 * s, 5.15 * s);
+      ctx.lineTo(-8.4 * s, 5.8 * s);
+      ctx.lineTo(-13.9 * s, 5.8 * s);
+      ctx.lineTo(-14.75 * s, 3.8 * s);
+      ctx.lineTo(-17.1 * s, 3.76 * s);
+      ctx.lineTo(-17.1 * s, 2.5 * s);
+      ctx.lineTo(-20 * s, 3.45 * s);
+      ctx.lineTo(-20 * s, -3.45 * s);
+      ctx.lineTo(-17.1 * s, -2.5 * s);
+      ctx.lineTo(-17.1 * s, -3.76 * s);
+      ctx.lineTo(-14.75 * s, -3.8 * s);
+      ctx.lineTo(-13.9 * s, -5.8 * s);
+      ctx.lineTo(-8.4 * s, -5.8 * s);
+      ctx.lineTo(-8.4 * s, -5.15 * s);
+      ctx.lineTo(4 * s, -5.15 * s);
+      ctx.lineTo(4.3 * s, -3.85 * s);
+      ctx.lineTo(12 * s, -3.4 * s);
+      ctx.lineTo(15.5 * s, -2.55 * s);
     } else if (hullClass === 'dreadnought') {
       // Yamato silhouette: pointed bow, widest amidships, narrow stern.
       ctx.moveTo(halfL, 0);
@@ -9063,15 +9687,27 @@ export class SpaceRenderer {
       ctx.lineTo(halfL * 0.45, -halfW * 0.9);
       ctx.lineTo(halfL * 0.8, -halfW * 0.45);
     } else {
-      ctx.moveTo(halfL, halfW * 0.2);
-      ctx.lineTo(halfL * 0.85, halfW * 0.7);
-      ctx.lineTo(-halfL * 0.3, halfW);
-      ctx.lineTo(-halfL, halfW * 0.8);
-      ctx.lineTo(-halfL * 0.85, 0);
-      ctx.lineTo(-halfL, -halfW * 0.8);
-      ctx.lineTo(-halfL * 0.3, -halfW);
-      ctx.lineTo(halfL * 0.85, -halfW * 0.7);
-      ctx.lineTo(halfL, -halfW * 0.2);
+      // EF76 Nebulon-B Escort Frigate: hammerhead forward pod, narrow spar, flared stern engine block
+      const s = FRIGATE_SCALE;
+      ctx.moveTo(30 * s, 0);
+      ctx.lineTo(28 * s, 3.8 * s);
+      ctx.lineTo(22 * s, 6.2 * s);
+      ctx.lineTo(14 * s, 6.0 * s);
+      ctx.lineTo(10 * s, 2.2 * s);
+      ctx.lineTo(8 * s, 1.4 * s);
+      ctx.lineTo(-15 * s, 1.4 * s);
+      ctx.lineTo(-19 * s, 4.6 * s);
+      ctx.lineTo(-24 * s, 5.6 * s);
+      ctx.lineTo(-30 * s, 4.8 * s);
+      ctx.lineTo(-30 * s, -4.8 * s);
+      ctx.lineTo(-24 * s, -5.6 * s);
+      ctx.lineTo(-19 * s, -4.6 * s);
+      ctx.lineTo(-15 * s, -1.4 * s);
+      ctx.lineTo(8 * s, -1.4 * s);
+      ctx.lineTo(10 * s, -2.2 * s);
+      ctx.lineTo(14 * s, -6.0 * s);
+      ctx.lineTo(22 * s, -6.2 * s);
+      ctx.lineTo(28 * s, -3.8 * s);
     }
     ctx.closePath();
 
@@ -9110,7 +9746,7 @@ export class SpaceRenderer {
       ctx.shadowBlur = heatRatio * 12;
     }
 
-    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
+    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? CORVETTE_DIMS.L / 2 : FRIGATE_DIMS.L / 2);
     for (let f = 0; f < 3; f++) {
       const rx = -halfL * 0.4 - f * 4;
       ctx.fillRect(rx, -6, 2, 4);
@@ -9120,8 +9756,8 @@ export class SpaceRenderer {
   }
 
   drawCockpitAndRunningLights(ctx, ship, hullClass) {
-    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? 20 : 30);
-    const halfW = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W / 2 : (hullClass === 'corvette' ? 10 : 14);
+    const halfL = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.L / 2 : (hullClass === 'corvette' ? CORVETTE_DIMS.L / 2 : FRIGATE_DIMS.L / 2);
+    const halfW = hullClass === 'dreadnought' ? DREADNOUGHT_DIMS.W / 2 : (hullClass === 'corvette' ? CORVETTE_DIMS.W / 2 : FRIGATE_DIMS.W / 2);
 
     ctx.save();
     ctx.beginPath();
@@ -9150,17 +9786,22 @@ export class SpaceRenderer {
     if (hullClass === 'dreadnought') {
       // Five laser turrets at their physical mounts (2D +y = starboard, like the physics frame).
       const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
+      const S = DREADNOUGHT_SCALE;
       ctx.save();
       for (const t of DREADNOUGHT_TURRETS) {
         const pose = poses.find((p) => p && p.id === t.id);
-        const yaw = pose && Number.isFinite(pose.yaw) ? pose.yaw : t.restYaw;
+        const yaw = pose && Number.isFinite(pose.yaw) ? pose.yaw : (t.restYaw ?? 0);
+        const elev = pose && Number.isFinite(pose.elev) ? pose.elev : (t.restElev ?? 0);
+        const dir = turretBodyDir(yaw, elev, t);
+        const xyLen = Math.hypot(dir.x, dir.y);
+        const xyYaw = xyLen > 1e-6 ? Math.atan2(dir.y, dir.x) : (t.restYaw ?? 0);
         const isMain = t.kind === 'main';
-        const offsets = isMain ? [-1.5, 0, 1.5] : [-1.0, 0, 1.0];
-        const bLen = isMain ? 9.5 : 6.0;
-        const houseR = isMain ? 3.8 : 2.9;
+        const offsets = isMain ? [-1.5 * S, 0, 1.5 * S] : [-1.0 * S, 0, 1.0 * S];
+        const bLen = (isMain ? 9.5 : 6.0) * S * xyLen;
+        const houseR = (isMain ? 3.8 : 2.9) * S;
         ctx.save();
         ctx.translate(t.x, t.y);
-        ctx.rotate(yaw);
+        ctx.rotate(xyYaw);
         ctx.fillStyle = '#94a3b8';
         ctx.strokeStyle = '#e2e8f0';
         ctx.lineWidth = 0.8;
@@ -9170,7 +9811,7 @@ export class SpaceRenderer {
         ctx.stroke();
         ctx.fillStyle = '#e2e8f0';
         for (const off of offsets) {
-          ctx.fillRect(0.6, off - 0.55, bLen, 1.1);
+          ctx.fillRect(0.6 * S, off - 0.55 * S, bLen, 1.1 * S);
         }
         ctx.restore();
       }
@@ -9179,29 +9820,83 @@ export class SpaceRenderer {
     }
     if (hullClass === 'corvette') {
       // Fixed bow railgun rails + 6 small PDC turret pips
+      const S = CORVETTE_SCALE;
+      const pdcPoses = Array.isArray(ship.weapons?.pdcs) ? ship.weapons.pdcs : [];
       ctx.save();
       ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(14, -1.1, 5.6, 0.7);
-      ctx.fillRect(14, 0.4, 5.6, 0.7);
+      ctx.fillRect(14 * S, -1.1 * S, 5.6 * S, 0.7 * S);
+      ctx.fillRect(14 * S, 0.4 * S, 5.6 * S, 0.7 * S);
       for (const m of CORVETTE_PDC_MOUNTS) {
+        const pose = pdcPoses.find((p) => p && p.id === m.id);
+        const yaw = pose && Number.isFinite(pose.yaw) ? pose.yaw : (m.restYaw ?? 0);
+        const elev = pose && Number.isFinite(pose.elev) ? pose.elev : (m.restElev ?? 0);
+        const dir = turretBodyDir(yaw, elev, m);
+        const xyLen = Math.hypot(dir.x, dir.y);
+        const xyYaw = xyLen > 1e-6 ? Math.atan2(dir.y, dir.x) : 0;
         ctx.save();
         ctx.translate(m.x, m.y);
+        ctx.rotate(xyYaw);
         ctx.fillStyle = '#475569';
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 0.7;
         ctx.beginPath();
-        ctx.arc(0, 0, 1.15, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1.15 * S, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#0f172a';
-        ctx.fillRect(0.2, -0.35, 1.5, 0.7);
+        ctx.fillRect(0.2 * S, -0.35 * S, 1.5 * S * Math.max(0.2, xyLen), 0.7 * S);
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
+    if (hullClass === 'frigate') {
+      // Fixed chin railgun + 4 articulated twin laser turrets + 4 flak PD turrets
+      const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
+      ctx.save();
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(FRIGATE_FIXED_RAILGUN.x - 2.9, -0.59, 5.8, 0.34);
+      ctx.fillRect(FRIGATE_FIXED_RAILGUN.x - 2.9, 0.25, 5.8, 0.34);
+      for (const m of FRIGATE_PDC_MOUNTS) {
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        ctx.fillStyle = '#475569';
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (const t of FRIGATE_TURRETS) {
+        const pose = poses.find((p) => p && p.id === t.id);
+        const yaw = pose && Number.isFinite(pose.yaw) ? pose.yaw : (t.restYaw ?? 0);
+        const elev = pose && Number.isFinite(pose.elev) ? pose.elev : (t.restElev ?? 0);
+        const dir = turretBodyDir(yaw, elev, t);
+        const xyLen = Math.hypot(dir.x, dir.y);
+        const xyYaw = xyLen > 1e-6 ? Math.atan2(dir.y, dir.x) : Math.atan2(t.restDir?.[1] ?? 0, t.restDir?.[0] ?? 1);
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.rotate(xyYaw);
+        ctx.fillStyle = '#94a3b8';
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#e2e8f0';
+        for (const off of FRIGATE_TURRET_BARRELS.nebulon.offsets) {
+          ctx.fillRect(0.2, off - 0.08, FRIGATE_TURRET_BARRELS.nebulon.length * xyLen, 0.16);
+        }
         ctx.restore();
       }
       ctx.restore();
       return;
     }
     const turretAngle = ship.turretAngle !== undefined ? ship.turretAngle : 0;
-    const halfL = hullClass === 'corvette' ? 20 : 30;
+    const halfL = hullClass === 'corvette' ? CORVETTE_DIMS.L / 2 : FRIGATE_DIMS.L / 2;
 
     ctx.save();
     ctx.translate(halfL * 0.1, 0);
@@ -9224,10 +9919,13 @@ export class SpaceRenderer {
   drawHexagonalShields(ctx, ship, hullClass, teamColor) {
     const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
     const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
-    const isCapsule = hullClass === 'dreadnought';
-    const radius = isCapsule ? DREADNOUGHT_SHIELD_CAPSULE.radius : (hullClass === 'corvette' ? 26 : 38);
-    const capSeg = DREADNOUGHT_SHIELD_CAPSULE.tipHalfLength - DREADNOUGHT_SHIELD_CAPSULE.radius;
-    // Capsule (stadium) outline for the dreadnought, one piece per quadrant (2D +y = starboard).
+    const capsuleSpec = hullClass === 'dreadnought'
+      ? DREADNOUGHT_SHIELD_CAPSULE
+      : (hullClass === 'frigate' ? FRIGATE_SHIELD_CAPSULE : null);
+    const isCapsule = Boolean(capsuleSpec);
+    const radius = isCapsule ? capsuleSpec.radius : Math.round(26 * CORVETTE_SCALE * 10) / 10;
+    const capSeg = isCapsule ? (capsuleSpec.tipHalfLength - capsuleSpec.radius) : 0;
+    // Capsule (stadium) outline for dreadnought & frigate, one piece per quadrant (2D +y = starboard).
     const capsulePath = (key) => {
       const q = Math.PI / 4;
       if (key === 'fore') { ctx.moveTo(capSeg, 0); ctx.arc(capSeg, 0, radius, -q, q); return; }
@@ -9402,6 +10100,28 @@ export class SpaceRenderer {
     const offsetY = (size - gridH) / 2;
 
     const tiles = gridData.tiles || [];
+    const powerMap = gridData.lastPowerMap || gridData.powerMap || {};
+
+    const drawMiniSourceConnectors = (tx, ty, tileType, r, c) => {
+      if (cellSize < 10) return;
+      const portMap = tileType === 'reactor' ? powerMap.reactorPorts : powerMap.coolantPorts;
+      const ports = portMap?.[`${r},${c}`];
+      const cw = Math.max(3, Math.round(cellSize * 0.22));
+      const halfW = cw / 2;
+      const cx = tx + cellSize / 2;
+      const cy = ty + cellSize / 2;
+      const rects = {
+        N: [cx - halfW, ty, cw, 2],
+        E: [tx + cellSize - 2, cy - halfW, 2, cw],
+        S: [cx - halfW, ty + cellSize - 2, cw, 2],
+        W: [tx, cy - halfW, 2, cw],
+      };
+      for (const dir of ['N', 'E', 'S', 'W']) {
+        ctx.fillStyle = ports?.[dir] ? '#22c55e' : '#334155';
+        const [rx, ry, rw, rh] = rects[dir];
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+    };
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -9421,6 +10141,7 @@ export class SpaceRenderer {
           ctx.strokeStyle = '#ef4444';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(tx + 2, ty + 2, cellSize - 4, cellSize - 4);
+          drawMiniSourceConnectors(tx, ty, 'reactor', r, c);
 
           ctx.fillStyle = '#ffffff';
           ctx.font = `bold ${Math.floor(cellSize * 0.3)}px monospace`;
@@ -9434,6 +10155,7 @@ export class SpaceRenderer {
           ctx.strokeStyle = '#22c55e';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(tx + 2, ty + 2, cellSize - 4, cellSize - 4);
+          drawMiniSourceConnectors(tx, ty, 'coolant', r, c);
 
           ctx.fillStyle = '#ffffff';
           ctx.font = `bold ${Math.floor(cellSize * 0.3)}px monospace`;
@@ -9503,7 +10225,6 @@ export class SpaceRenderer {
     }
 
     // Perimeter system status indicators around outer edges
-    const powerMap = gridData.lastPowerMap || {};
     const coolantMap = powerMap.coolantMap || powerMap.coolant || {};
     const extSystems = gridData.externalSystems || [
       { key: 'weapons_flak', label: 'FLAK CANNONS', short: 'FLAK', side: 'N', cells: [[0, 1], [0, 2]] },
@@ -9673,7 +10394,7 @@ export class SpaceRenderer {
     }
 
     if (!this.pipCamera) {
-      this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 20000);
+      this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 40000);
     }
 
     const shipX = myShip.pos?.x || 0;
@@ -9697,8 +10418,8 @@ export class SpaceRenderer {
       cosP * cosR,
     );
 
-    // Longer hulls (the 140 m dreadnought) need the PiP cameras pulled back to keep the ship in frame.
-    const pipScale = myShip.hullClass === 'dreadnought' ? 1.7 : 1;
+    // Longer hulls (333 m dreadnought, 300 m frigate) need the PiP cameras pulled back to keep the ship in frame.
+    const pipScale = myShip.hullClass === 'dreadnought' ? 4.0 : (myShip.hullClass === 'frigate' ? 3.8 : 1.15);
     const myTeam = myShip.team || 'alpha';
     const myMesh = this.shipMeshes ? this.shipMeshes.get(myTeam) : null;
     const savedVisibility = myMesh && myMesh.hullRollGroup ? myMesh.hullRollGroup.children.map((c) => ({ child: c, visible: c.visible })) : null;
@@ -9832,7 +10553,7 @@ export class SpaceRenderer {
       // 1. Check enemy ship sphere
       if (enemyShip && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
         const enemyThree = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
-        const radius = (enemyShip.radius || 40) * 1.5;
+        const radius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
         const sphere = new THREE.Sphere(enemyThree, radius);
         if (raycaster.ray.intersectsSphere(sphere)) {
           targetX = enemyShip.pos.x;
@@ -9947,7 +10668,7 @@ export class SpaceRenderer {
       // 1. Check enemy ship sphere if targetAvailable is not false
       if (enemyShip && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
         const enemyPos = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
-        const enemyRadius = (enemyShip.radius || 40) * 1.5;
+        const enemyRadius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
         const sphere = new THREE.Sphere(enemyPos, enemyRadius);
         if (raycaster.ray.intersectsSphere(sphere)) {
           return { x: enemyShip.pos.x, y: enemyShip.pos.y, z: enemyShip.pos.z || 0, targetType: 'ship', target: enemyShip };
@@ -10164,7 +10885,7 @@ export class SpaceRenderer {
 
     const w = canvas.width || 160;
     const h = canvas.height || 160;
-    const ARENA_RADIUS = snapshot?.sector?.arenaRadius || 5250;
+    const ARENA_RADIUS = snapshot?.sector?.arenaRadius || 7875;
     const cx = w / 2;
     const cy = h / 2;
     const rX = Math.min(w, h) / 2 - 4;
@@ -10281,7 +11002,7 @@ export class SpaceRenderer {
         const p = project3D(well.pos || well);
         drawStem(p, 'rgba(192, 132, 252, 0.4)');
 
-        const pullRx = Math.max(3, (well.pullRadius || 1200) * scale);
+        const pullRx = Math.max(3, (well.pullRadius || 1500) * scale);
         const pullRy = Math.max(2, pullRx * tiltY);
         drawTiltedCircle(p.ex, p.ey, pullRx, pullRy);
         ctx.strokeStyle = 'rgba(192, 132, 252, 0.25)';

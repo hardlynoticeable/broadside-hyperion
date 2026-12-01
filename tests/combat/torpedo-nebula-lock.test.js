@@ -70,9 +70,9 @@ describe('torpedo lock inside Ion Nebula', () => {
   });
 
   it('reacquires the target after exiting the cloud when the target is visible', () => {
-    // Torpedo starts inside a small cloud and must leave it; target is outside any cloud
-    const cloud = cloudAt(0, 0, 60);
+    // Torpedo starts inside a small cloud centered on its bow tube spawn and must leave it; target is outside any cloud
     const { weapons, torp, target } = setup({ targetPos: { x: 0, y: 2000, z: 0 } });
+    const cloud = cloudAt(torp.pos.x, torp.pos.y, 60);
     const rng = seeded(9);
     // Phase 1: inside the cloud, lost
     weapons.updateProjectiles([torp], DT, [target], [], [cloud], [], rng);

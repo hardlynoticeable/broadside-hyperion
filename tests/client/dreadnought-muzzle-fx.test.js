@@ -182,11 +182,30 @@ describe('dreadnought flak mount muzzle flashes', () => {
     expect(activeSlots(renderer).length).toBe(8);
   });
 
-  it('a frigate flak_burst (no flakMounts) creates no mount flashes', () => {
+  it('a frigate flak_burst creates 4 mount flashes at its 4 articulated PDC barrel tips while a hull without flak mounts creates 0', () => {
     const renderer = makeRenderer();
     const frigate = renderer.createShipMesh3D('frigate', 'omega');
+    frigate.position.set(-40, 20, 0);
+    frigate.updateMatrixWorld(true);
     renderer.shipMeshes.set('omega', frigate);
-    renderer.syncParticles3D([{ type: 'flak_burst', shipId: 'omega', pos: { x: 0, y: 0, z: 0 }, destroyedProjectiles: 0 }], 0, false, null);
+
+    expect(frigate.nebulonPdcs).toHaveLength(4);
+    const expectedPdcTips = frigate.nebulonPdcs.map((pdc) => pdc.elevGroup.localToWorld(pdc.barrelTipLocal.clone()));
+
+    renderer.syncParticles3D([{ type: 'flak_burst', shipId: 'omega', pos: { x: -40, y: 20, z: 0 }, destroyedProjectiles: 0 }], 0, false, null);
+    const frigateFlashes = activeSlots(renderer);
+    expect(frigateFlashes.length).toBe(4);
+    for (const s of frigateFlashes) {
+      expect(matchesAnyCandidate(s.mesh.position, expectedPdcTips)).toBe(true);
+    }
+
+    renderer.clearEffects3D();
+    const bareHull = renderer.createShipMesh3D('custom', 'alpha');
+    expect(bareHull.userData.flakMounts).toBeUndefined();
+    expect(bareHull.rocinantePdcs).toBeUndefined();
+    expect(bareHull.nebulonPdcs).toBeUndefined();
+    renderer.shipMeshes.set('alpha', bareHull);
+    renderer.syncParticles3D([{ type: 'flak_burst', shipId: 'alpha', pos: { x: 0, y: 0, z: 0 }, destroyedProjectiles: 0 }], 0, false, null);
     expect(activeSlots(renderer).length).toBe(0);
   });
 });

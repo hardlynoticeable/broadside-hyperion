@@ -1,9 +1,27 @@
 /**
  * BROADSIDE HYPERION — Shared Gunnery Targeting & Intercept Math
  *
- * Pure ES module (zero DOM, zero Three.js imports) shared between the
+ * Pure ES module (zero Three.js / DOM imports) shared between the
  * authoritative Node simulation server and the browser Gunnery console.
  */
+
+import {
+  CORVETTE_TORPEDO_TUBES,
+  CORVETTE_PDC_MOUNTS,
+  computePdcMountAim,
+} from './corvette-spec.js';
+import {
+  FRIGATE_LASER_MAX_RANGE,
+  FRIGATE_TORPEDO_TUBES,
+  FRIGATE_PDC_MOUNTS,
+  getTorpedoConeAlignment,
+} from './frigate-spec.js';
+import {
+  DREADNOUGHT_TORPEDO_TUBES,
+  FLAK_CENTERLINE_OVERLAP_M,
+  bodyToWorld,
+  worldToBody,
+} from './dreadnought-spec.js';
 
 export const MAX_AIM_PITCH_RAD = (80 * Math.PI) / 180;
 
@@ -28,7 +46,7 @@ export const TARGET_ACQUIRE_TIME = Object.freeze({
 export const LASER_MUZZLE_SPEED = 1200;
 export const FLAK_BURST_RADIUS = 300;
 export const FLAK_GREEN_RADIUS = 225;
-export const DERELICT_HIT_RADIUS_M = 50;
+export const DERELICT_HIT_RADIUS_M = 125;
 export const WEAPON_GREEN_RATIO = 0.75;
 export const WEAPON_MAX_RANGES = Object.freeze({
   laser: 1500,
@@ -38,7 +56,7 @@ export const WEAPON_MAX_RANGES = Object.freeze({
 });
 export const DREADNOUGHT_LASER_MAX_RANGE = 1800;
 export const DREADNOUGHT_RAILGUN_MAX_RANGE = 6750;
-export const ASTEROID_DETECT_RANGE = 4500;
+export const ASTEROID_DETECT_RANGE = 6750;
 export const MAX_VISIBLE_ASTEROIDS = 12;
 
 export const WEAPON_COMPATIBILITY = Object.freeze({
@@ -123,8 +141,11 @@ export function getWeaponMaxRange(weapon, ship = null) {
     if (!hasShipLasers(ship)) return 0;
     const explicit = ship?.weapons?.laserMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
-    if (ship?.hullClass === 'dreadnought' || ship?.weapons?.turrets) {
+    if (ship?.hullClass === 'dreadnought') {
       return DREADNOUGHT_LASER_MAX_RANGE;
+    }
+    if (ship?.hullClass === 'frigate' || ship?.weapons?.turrets) {
+      return FRIGATE_LASER_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.laser;
   }
@@ -135,7 +156,11 @@ export function getWeaponMaxRange(weapon, ship = null) {
       ship?.hullClass === 'dreadnought' ||
       ship?.weapons?.mainGun?.waveMotion === true ||
       ship?.weapons?.mainGun?.isWaveMotionGun === true ||
-      (ship?.weapons?.mainGun && ship?.hullClass !== 'corvette' && ship?.weapons?.mainGun?.waveMotion !== false)
+      (ship?.weapons?.mainGun &&
+        ship?.hullClass !== 'corvette' &&
+        ship?.hullClass !== 'frigate' &&
+        ship?.weapons?.mainGun?.waveMotion !== false &&
+        ship?.weapons?.mainGun?.isWaveMotionGun !== false)
     ) {
       return DREADNOUGHT_RAILGUN_MAX_RANGE;
     }
@@ -149,9 +174,133 @@ export function getWeaponMaxRange(weapon, ship = null) {
 }
 
 /**
+ * Returns the forward torpedo launch cone half-angle (radians) for the given ship
+ * (45 deg for Corvette, Frigate, and Dreadnought, or explicit snapshot override).
+ *
+ * @param {object|null} ship
+ * @returns {number}
+ */
+export function getShipTorpedoConeHalfAngle(ship) {
+  if (Number.isFinite(ship?.weapons?.torpedoConeHalfAngle)) {
+    return ship.weapons.torpedoConeHalfAngle > 0 ? ship.weapons.torpedoConeHalfAngle : 0;
+  }
+  if (ship?.hullClass === 'corvette') return CORVETTE_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'frigate') return FRIGATE_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'dreadnought') return DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle;
+  return 0;
+}
+
+/**
+ * Evaluates whether `targetPos` lies inside a ship's forward torpedo launch cone
+ * (Corvette, Nebulon-B Frigate, and Yamato Dreadnought ±45° bow torpedo tubes).
+ *
+ * @param {object|null} ship
+ * @param {{ x: number, y: number, z?: number }|null} targetPos
+ * @param {number|null} [coneHalfAngle=null]
+ * @returns {{ hasCone: boolean, inArc: boolean, alignErr: number, coneRad: number }}
+ */
+export function isTargetInForwardTorpedoArc(ship, targetPos, coneHalfAngle = null) {
+  const rawCone = coneHalfAngle ?? getShipTorpedoConeHalfAngle(ship);
+  const coneRad = Number.isFinite(rawCone) && rawCone > 0 ? rawCone : 0;
+  if (!(coneRad > 0) || !ship?.pos || !targetPos) {
+    return { hasCone: false, inArc: true, alignErr: 0, coneRad: 0 };
+  }
+  const alignment = getTorpedoConeAlignment({ ...ship, pos: ship.pos }, targetPos);
+  return {
+    hasCone: true,
+    inArc: alignment.angle <= coneRad,
+    alignErr: alignment.angle,
+    coneRad,
+  };
+}
+
+/**
+ * Checks whether `targetPos` lies within the firing arc of at least one flak mount
+ * (Corvette 6x PDCs, Frigate 4x PDCs, or Dreadnought port/starboard casemate arcs).
+ *
+ * @param {object|null} ship
+ * @param {{ x: number, y: number, z?: number }|null} targetPos
+ * @returns {{ hasArc: boolean, inArc: boolean, bearingIds: string[] }}
+ */
+export function checkFlakBearing(ship, targetPos) {
+  if (!ship?.pos || !targetPos) {
+    return { hasArc: false, inArc: true, bearingIds: [] };
+  }
+  const pdcMounts = Array.isArray(ship?.weapons?.pdcMounts)
+    ? ship.weapons.pdcMounts
+    : (ship.hullClass === 'corvette'
+      ? CORVETTE_PDC_MOUNTS
+      : (ship.hullClass === 'frigate' ? FRIGATE_PDC_MOUNTS : null));
+
+  const pose = {
+    angle: ship.angle ?? 0,
+    pitch: ship.pitch ?? 0,
+    rollAngle: ship.rollAngle ?? 0,
+  };
+  const sx = ship.pos.x ?? 0;
+  const sy = ship.pos.y ?? 0;
+  const sz = ship.pos.z ?? 0;
+
+  if (Array.isArray(pdcMounts) && pdcMounts.length > 0) {
+    const bearingIds = [];
+    for (let i = 0; i < pdcMounts.length; i++) {
+      const m = pdcMounts[i];
+      if (!m) continue;
+      const mwLocal = bodyToWorld(m, pose);
+      const relWorld = {
+        x: (targetPos.x ?? 0) - (sx + mwLocal.x),
+        y: (targetPos.y ?? 0) - (sy + mwLocal.y),
+        z: (targetPos.z ?? 0) - (sz + mwLocal.z),
+      };
+      const bodyDirFromMount = worldToBody(relWorld, pose);
+      const aim = computePdcMountAim(m, bodyDirFromMount);
+      if (aim.inArc) bearingIds.push(m.id || String(i));
+    }
+    return { hasArc: true, inArc: bearingIds.length > 0, bearingIds };
+  }
+
+  if (ship.hullClass === 'dreadnought') {
+    const rel = {
+      x: (targetPos.x ?? 0) - sx,
+      y: (targetPos.y ?? 0) - sy,
+      z: (targetPos.z ?? 0) - sz,
+    };
+    const bodyRel = worldToBody(rel, pose);
+    if (Math.abs(bodyRel.z) > Math.max(35, Math.abs(bodyRel.y) * 2.5 + 35)) {
+      return { hasArc: true, inArc: false, bearingIds: [] };
+    }
+    const flakSides = ship.weapons?.flakSides;
+    const pm = ship.powerMap;
+    const isSideReady = (sideName) => {
+      if (!flakSides) return true;
+      const s = flakSides[sideName];
+      if (!s || s.failed || s.online === false || (s.health ?? 100) <= 0) return false;
+      if (pm) {
+        const sysKey = `weapons_flak_${sideName}`;
+        const hasSideKeys = 'weapons_flak_port' in pm || 'weapons_flak_starboard' in pm;
+        const pwr = sysKey in pm ? (pm[sysKey] ?? 0) : (hasSideKeys ? 0 : (pm.weapons_flak ?? 0));
+        if (pwr <= 0) return false;
+      }
+      return true;
+    };
+    const sides = [];
+    if (bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M && isSideReady('port')) sides.push('port');
+    if (bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M && isSideReady('starboard')) sides.push('starboard');
+    const anyGeomSide = bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M || bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M;
+    const anyReady = isSideReady('port') || isSideReady('starboard');
+    if (!anyReady && anyGeomSide) {
+      return { hasArc: true, inArc: true, bearingIds: [] };
+    }
+    return { hasArc: true, inArc: sides.length > 0, bearingIds: sides };
+  }
+
+  return { hasArc: false, inArc: true, bearingIds: [] };
+}
+
+/**
  * Evaluates the universal Red / Yellow / Green range band for ANY weapon against a target.
  * Green: <= 75% maxRange; Yellow: 75%..100% maxRange; Red: > 100% maxRange (out of range).
- * For Flak vs Weapons Depot ('derelict'), uses surface distance max(0, d - 50m).
+ * For Flak vs Weapons Depot ('derelict'), uses surface distance max(0, d - 125m).
  *
  * @param {'laser'|'railgun'|'torpedo'|'flak'} weapon
  * @param {number} distanceMeters
@@ -218,7 +367,7 @@ export const TARGET_OCCLUSION_LOSS_SEC = 2.0;
 /** Occluder spheres are shrunk slightly so a line grazing a rock's rim does not count. */
 export const TARGET_OCCLUSION_RADIUS_SCALE = 0.9;
 /** Fallback radius for the munitions derelict hulk (its spawn radius) when the snapshot has none. */
-export const DERELICT_OCCLUDER_RADIUS_M = 35;
+export const DERELICT_OCCLUDER_RADIUS_M = 87.5;
 /**
  * Occluder scale for medium asteroid fragments. A fragment's wire `radius` is 0.85 x the bounding
  * sphere of a wedge-shaped Voronoi cell, so 0.9 x radius made fragments hide targets the gunner
@@ -372,7 +521,7 @@ export function collectTargetCandidates(snapshot, myTeam = 'alpha') {
       enemy.name || 'ENEMY SHIP',
       enemy.pos,
       enemy.vel || { x: 0, y: 0, z: 0 },
-      enemy.radius || (enemy.hullClass === 'dreadnought' ? 74 : 40),
+      enemy.radius || (enemy.hullClass === 'dreadnought' ? 176 : (enemy.hullClass === 'frigate' ? 162 : 25)),
       enemy.hullHp,
       enemy.maxHullHp
     );

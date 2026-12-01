@@ -6,20 +6,39 @@
  * Renderer (three.js) frame is (x, -y, z); this module never touches three.
  */
 
+import {
+  turretDesired,
+  clampToArc,
+  turretBodyDir,
+} from './dreadnought-spec.js';
+
 export const DEG = Math.PI / 180;
 
-export const CORVETTE_DIMS = Object.freeze({ L: 40, W: 20, H: 12 });
+export const CORVETTE_SCALE = 46 / 40;
+
+export const CORVETTE_DIMS = Object.freeze({ L: 46, W: 23, H: 13.8 });
 
 export const CORVETTE_HAS_LASERS = false;
 
 export const CORVETTE_TORPEDO_COOLDOWN_SEC = 0;
 
+export const CORVETTE_TORPEDO_TUBES = Object.freeze({
+  coneHalfAngle: 45 * DEG,
+  tubes: Object.freeze([
+    Object.freeze({ id: 'torp_port', x: 20.2 * CORVETTE_SCALE, y: -1.3 * CORVETTE_SCALE, z: -1.7 * CORVETTE_SCALE }),
+    Object.freeze({ id: 'torp_stbd', x: 20.2 * CORVETTE_SCALE, y: 1.3 * CORVETTE_SCALE, z: -1.7 * CORVETTE_SCALE }),
+  ]),
+});
+
 export const CORVETTE_FIXED_RAILGUN = Object.freeze({
   id: 'corvette_railgun',
-  x: 16.5,
+  x: 16.5 * CORVETTE_SCALE,
   y: 0,
-  z: -1.7,
-  coneHalfAngle: 5 * DEG,
+  z: -1.7 * CORVETTE_SCALE,
+  muzzleX: 20.15 * CORVETTE_SCALE,
+  muzzleY: 0,
+  muzzleZ: -1.7 * CORVETTE_SCALE,
+  coneHalfAngle: 10 * DEG,
   chargeTime: 0.90,
   cooldown: 1.875,
   baseDamage: 312.5,
@@ -33,108 +52,112 @@ export const CORVETTE_FIXED_RAILGUN = Object.freeze({
 export const CORVETTE_PDC_MOUNTS = Object.freeze([
   Object.freeze({
     id: 'pdc_dorsal_aft',
-    x: -8.4,
+    x: -8.4 * CORVETTE_SCALE,
     y: 0,
-    z: 4.5,
+    z: 4.5 * CORVETTE_SCALE,
     normal: Object.freeze([0, 0, 1]),
     restDir: Object.freeze([1, 0, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
+    elevZones: Object.freeze([
+      Object.freeze({ relYawMin: 75 * DEG, relYawMax: 150 * DEG, symmetric: true, elevMin: 10 * DEG }),
+    ]),
   }),
   Object.freeze({
     id: 'pdc_ventral_aft',
-    x: -8.4,
+    x: -8.4 * CORVETTE_SCALE,
     y: 0,
-    z: -4.6,
+    z: -4.6 * CORVETTE_SCALE,
     normal: Object.freeze([0, 0, -1]),
     restDir: Object.freeze([1, 0, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
+    elevZones: Object.freeze([
+      Object.freeze({ relYawMin: 0, relYawMax: 20 * DEG, symmetric: true, elevMin: 57 * DEG }),
+      Object.freeze({ relYawMin: 20 * DEG, relYawMax: 40 * DEG, symmetric: true, elevMin: 55 * DEG }),
+      Object.freeze({ relYawMin: 40 * DEG, relYawMax: 55 * DEG, symmetric: true, elevMin: 48 * DEG }),
+      Object.freeze({ relYawMin: 55 * DEG, relYawMax: 75 * DEG, symmetric: true, elevMin: 30 * DEG }),
+      Object.freeze({ relYawMin: 75 * DEG, relYawMax: 150 * DEG, symmetric: true, elevMin: 10 * DEG }),
+    ]),
   }),
   Object.freeze({
     id: 'pdc_port_mid',
-    x: 1.3,
-    y: -5.6,
+    x: 1.3 * CORVETTE_SCALE,
+    y: -5.6 * CORVETTE_SCALE,
     z: 0,
     normal: Object.freeze([0, -1, 0]),
     restDir: Object.freeze([1, 0, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
   }),
   Object.freeze({
     id: 'pdc_stbd_mid',
-    x: 1.3,
-    y: 5.6,
+    x: 1.3 * CORVETTE_SCALE,
+    y: 5.6 * CORVETTE_SCALE,
     z: 0,
     normal: Object.freeze([0, 1, 0]),
     restDir: Object.freeze([1, 0, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
   }),
   Object.freeze({
     id: 'pdc_port_fwd',
-    x: 11.5,
-    y: -3.35,
-    z: 0.1,
+    x: 11.5 * CORVETTE_SCALE,
+    y: -3.35 * CORVETTE_SCALE,
+    z: 0.1 * CORVETTE_SCALE,
     normal: Object.freeze([0.24, -0.97, 0]),
     restDir: Object.freeze([0.97, -0.24, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
+    elevZones: Object.freeze([
+      Object.freeze({ relYawMin: 168 * DEG, relYawMax: Math.PI, symmetric: true, elevMin: 10 * DEG }),
+    ]),
   }),
   Object.freeze({
     id: 'pdc_stbd_fwd',
-    x: 11.5,
-    y: 3.35,
-    z: 0.1,
+    x: 11.5 * CORVETTE_SCALE,
+    y: 3.35 * CORVETTE_SCALE,
+    z: 0.1 * CORVETTE_SCALE,
     normal: Object.freeze([0.24, 0.97, 0]),
     restDir: Object.freeze([0.97, 0.24, 0]),
+    restYaw: 0,
+    restElev: 20 * DEG,
+    yawHalfArc: Math.PI,
+    elevMin: 2 * DEG,
+    elevMax: 88 * DEG,
+    elevZones: Object.freeze([
+      Object.freeze({ relYawMin: 168 * DEG, relYawMax: Math.PI, symmetric: true, elevMin: 10 * DEG }),
+    ]),
   }),
 ]);
 
-const MIN_PDC_NORMAL_DOT = -0.05;
-const CLAMPED_TANGENT_LEN = Math.sqrt(1 - MIN_PDC_NORMAL_DOT * MIN_PDC_NORMAL_DOT);
+export const MIN_PDC_NORMAL_DOT = 0.0;
 
 /**
- * Projects a body-frame target direction into the local tangent/elevation frame around `mount.normal`,
- * returning `{ yaw, elev, inHemisphere }` relative to `mount.restDir`, clamped so `normal · dir >= -0.05`
- * and PDC turrets never aim through the hull.
+ * Projects a body-frame target direction into the mount's local tangent/elevation frame
+ * around `mount.normal` and clamps it via `clampToArc` so PDC turrets obey `elevMin`,
+ * `elevMax`, and directional `elevZones` without aiming through the hull or pods.
  *
  * @param {{ normal: number[], restDir: number[] }} mount
  * @param {{ x?: number, y?: number, z?: number } | number[]} targetBodyDir
- * @returns {{ yaw: number, elev: number, inHemisphere: boolean }}
+ * @returns {{ yaw: number, elev: number, clampedDir: { x: number, y: number, z: number }, inArc: boolean, inHemisphere: boolean }}
  */
 export function computePdcMountAim(mount, targetBodyDir) {
-  const nArr = mount?.normal;
-  const rArr = mount?.restDir;
-
-  let nx = nArr ? (nArr[0] ?? 0) : 0;
-  let ny = nArr ? (nArr[1] ?? 0) : 0;
-  let nz = nArr ? (nArr[2] ?? 1) : 1;
-  const nLen = Math.hypot(nx, ny, nz) || 1;
-  nx /= nLen;
-  ny /= nLen;
-  nz /= nLen;
-
-  let rx = rArr ? (rArr[0] ?? 1) : 1;
-  let ry = rArr ? (rArr[1] ?? 0) : 0;
-  let rz = rArr ? (rArr[2] ?? 0) : 0;
-  const rDotN = rx * nx + ry * ny + rz * nz;
-  let ux = rx - rDotN * nx;
-  let uy = ry - rDotN * ny;
-  let uz = rz - rDotN * nz;
-  let uLen = Math.hypot(ux, uy, uz);
-  if (uLen < 1e-8) {
-    // Fallback tangent perpendicular to normal
-    if (Math.abs(nx) < 0.9) {
-      ux = 1 - nx * nx;
-      uy = -nx * ny;
-      uz = -nx * nz;
-    } else {
-      ux = -ny * nx;
-      uy = 1 - ny * ny;
-      uz = -ny * nz;
-    }
-    uLen = Math.hypot(ux, uy, uz) || 1;
-  }
-  ux /= uLen;
-  uy /= uLen;
-  uz /= uLen;
-
-  // v = n x u completes the right-handed orthonormal frame (u, v, n)
-  const vx = ny * uz - nz * uy;
-  const vy = nz * ux - nx * uz;
-  const vz = nx * uy - ny * ux;
-
   let dx;
   let dy;
   let dz;
@@ -150,34 +173,25 @@ export function computePdcMountAim(mount, targetBodyDir) {
 
   const dLen = Math.hypot(dx, dy, dz);
   if (dLen < 1e-12) {
-    return { yaw: 0, elev: 0, inHemisphere: true };
-  }
-  dx /= dLen;
-  dy /= dLen;
-  dz /= dLen;
-
-  let du = dx * ux + dy * uy + dz * uz;
-  let dv = dx * vx + dy * vy + dz * vz;
-  let dn = dx * nx + dy * ny + dz * nz;
-  const inHemisphere = dn >= MIN_PDC_NORMAL_DOT;
-
-  if (!inHemisphere) {
-    const horiz = Math.hypot(du, dv);
-    if (horiz > 1e-8) {
-      const scale = CLAMPED_TANGENT_LEN / horiz;
-      du *= scale;
-      dv *= scale;
-    } else {
-      du = CLAMPED_TANGENT_LEN;
-      dv = 0;
-    }
-    dn = MIN_PDC_NORMAL_DOT;
+    const restYaw = mount?.restYaw ?? 0;
+    const restElev = mount?.restElev ?? (20 * DEG);
+    return {
+      yaw: restYaw,
+      elev: restElev,
+      clampedDir: turretBodyDir(restYaw, restElev, mount),
+      inArc: true,
+      inHemisphere: true,
+    };
   }
 
-  const horizOut = Math.hypot(du, dv);
+  const desired = turretDesired(mount, { x: dx / dLen, y: dy / dLen, z: dz / dLen });
+  const clamped = clampToArc(mount, desired);
+  const clampedDir = turretBodyDir(clamped.yaw, clamped.elev, mount);
   return {
-    yaw: Math.atan2(dv, du),
-    elev: Math.atan2(dn, horizOut),
-    inHemisphere,
+    yaw: clamped.yaw,
+    elev: clamped.elev,
+    clampedDir,
+    inArc: clamped.inArc,
+    inHemisphere: clamped.inArc,
   };
 }

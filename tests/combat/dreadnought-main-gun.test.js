@@ -108,13 +108,15 @@ describe('Dreadnought fixed main gun', () => {
   });
 
   it('getMainGunAlignment reports error and cone', () => {
+    const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
     const { body, weapons } = makeShip();
     const a = weapons.getMainGunAlignment(body, 10 * DEG, 0);
     expect(a.alignErr).toBeCloseTo(10 * DEG, 9);
     expect(a.inCone).toBe(false);
     expect(a.coneRad).toBeCloseTo(2 * DEG, 12);
     expect(weapons.getMainGunAlignment(body, 1 * DEG, 0).inCone).toBe(true);
-    expect(new WeaponSystem('frigate').getMainGunAlignment(body, 0, 0)).toBeNull();
+    expect(new WeaponSystem(GENERIC_HULL).getMainGunAlignment(body, 0, 0)).toBeNull();
+    expect(new WeaponSystem('frigate').getMainGunAlignment(body, 0, 0).coneRad).toBeCloseTo(9 * DEG, 12);
   });
 
   it('railgun traverse is fixed to the hull', () => {
@@ -140,7 +142,7 @@ describe('Dreadnought fixed main gun', () => {
     expect(c.overflow).toBe(1590);
     expect(c.hp).toBe(0);
     const f = hit('frigate', HULL_CLASSES.frigate.maxHullHp);
-    expect(f.overflow).toBe(1550);
+    expect(f.overflow).toBe(1450);
     expect(f.hp).toBe(0);
     // Armor is not applied to railgun overflow by applyRailgunImpact: 2400 - (1750 - 260) = 910
     const d = hit('dreadnought', HULL_CLASSES.dreadnought.maxHullHp);
@@ -170,9 +172,10 @@ describe('Dreadnought fixed main gun', () => {
   });
 });
 
-describe('Frigate railgun is unchanged', () => {
-  it('keeps its charge time, damage, cooldown, slew and radius', () => {
-    const w = new WeaponSystem('frigate');
+describe('Generic rotating railgun & Nebulon-B Frigate fixed chin railgun', () => {
+  it('generic turret-less hull keeps 1.2s charge, 250 dmg, 2.5s cooldown, 20 deg/s slew and center origin', () => {
+    const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
+    const w = new WeaponSystem(GENERIC_HULL);
     expect(w.mainGun).toBeNull();
     expect(w.chargeTime).toBe(1.2);
     expect(w.railgunBaseDamage).toBe(250);
@@ -181,7 +184,7 @@ describe('Frigate railgun is unchanged', () => {
     w.updateRailgunTraverse(DT, 0, 1, RPOWER, 0, 0);
     expect(w.railgunSlewRate).toBeCloseTo(RAILGUN_MAX_SLEW_RATE, 12);
 
-    const body = new RigidBody('frigate', { x: 1, y: 2, z: 3 });
+    const body = new RigidBody(GENERIC_HULL, { x: 1, y: 2, z: 3 });
     body.id = 'alpha';
     w.chargeProgress = 1;
     const slug = w.releaseRailgun(body, 0.4, 1, 0.1);
@@ -190,6 +193,27 @@ describe('Frigate railgun is unchanged', () => {
     expect(slug.mainGun).toBeUndefined();
     expect(slug.pos).toEqual({ x: 1, y: 2, z: 3 });
     expect(slug.aimAngle).toBe(0.4);
+    expect(w.railgunCooldown).toBeCloseTo(2.5, 12);
+  });
+
+  it('frigate fixed chin railgun uses 1.35s charge, 360 dmg, 2.5s cooldown, +/-9 deg cone, and isWaveMotionGun: false', () => {
+    const w = new WeaponSystem('frigate');
+    expect(w.mainGun.id).toBe('frigate_railgun');
+    expect(w.mainGun.isWaveMotionGun).toBe(false);
+    expect(w.chargeTime).toBe(1.35);
+    expect(w.railgunBaseDamage).toBe(360);
+    expect(w.railgunCooldownSec).toBe(2.5);
+    w.updateRailgunTraverse(DT, 0, 1, RPOWER, 0, 0);
+    expect(w.railgunSlewRate).toBe(0);
+
+    const body = new RigidBody('frigate', { x: 1, y: 2, z: 3 });
+    body.id = 'alpha';
+    w.chargeProgress = 1;
+    const slug = w.releaseRailgun(body, 15 * DEG, 1, 0);
+    expect(slug.damage).toBe(360);
+    expect(slug.radius).toBe(6);
+    expect(slug.mainGun).toBeUndefined();
+    expect(angleBetween(slug.vel, { x: 1, y: 0, z: 0 })).toBeCloseTo(9 * DEG, 5);
     expect(w.railgunCooldown).toBeCloseTo(2.5, 12);
   });
 });

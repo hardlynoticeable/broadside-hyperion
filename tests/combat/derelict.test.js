@@ -12,7 +12,7 @@ import { generateSector, updateMunitionsDerelict } from '../../src/world/sector-
 import { isPointEmptySpace } from '../../src/systems/hyperspace.js';
 
 function makeDerelict(extra = {}) {
-  return { id: 'derelict_alpha', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 35, progressByShip: { a: 2 }, ...extra };
+  return { id: 'derelict_alpha', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 87.5, progressByShip: { a: 2 }, ...extra };
 }
 
 function makeShip(id, x, extra = {}) {
@@ -21,7 +21,7 @@ function makeShip(id, x, extra = {}) {
     hullClass: 'frigate',
     hullHp: 500,
     armor: 0,
-    shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } },
+    shields: { hp: { fore: 200, aft: 200, port: 200, starboard: 200 } },
     body: { pos: { x, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, length: 60, mass: 1000, angle: 0, rollState: 0 },
     ...extra,
   };
@@ -29,16 +29,16 @@ function makeShip(id, x, extra = {}) {
 
 describe('derelict constants and generator', () => {
   it('exposes the spec constants', () => {
-    expect(DERELICT_MAX_HP).toBe(300);
-    expect(DERELICT_HIT_RADIUS).toBe(50);
-    expect(DERELICT_EXPLOSION_SPEC).toEqual({ radius: 300, maxDamage: 120, impulse: 36000 });
+    expect(DERELICT_MAX_HP).toBe(450);
+    expect(DERELICT_HIT_RADIUS).toBe(125);
+    expect(DERELICT_EXPLOSION_SPEC).toEqual({ radius: 600, maxDamage: 180, impulse: 36000 });
     expect(FLAK_DERELICT_DAMAGE).toBe(60);
   });
 
   it('generator initializes derelict hp state', () => {
     const d = generateSector(42).munitionsDerelict;
-    expect(d.hp).toBe(300);
-    expect(d.maxHp).toBe(300);
+    expect(d.hp).toBe(450);
+    expect(d.maxHp).toBe(450);
     expect(d.destroyed).toBe(false);
     expect(d.destroyedBy).toBeNull();
     expect(d.destroyCause).toBeNull();
@@ -67,8 +67,8 @@ describe('damageDerelict', () => {
   it('lazily inits hp, reduces, and records destruction', () => {
     const d = makeDerelict();
     const r1 = damageDerelict(d, 100, { cause: 'laser', sourceId: 'alpha' });
-    expect(r1).toEqual({ hit: true, hp: 200, destroyed: false, justDestroyed: false });
-    expect(d.maxHp).toBe(300);
+    expect(r1).toEqual({ hit: true, hp: 350, destroyed: false, justDestroyed: false });
+    expect(d.maxHp).toBe(450);
     const r2 = damageDerelict(d, 500, { cause: 'railgun', sourceId: 'omega' });
     expect(r2.justDestroyed).toBe(true);
     expect(d.destroyed).toBe(true);
@@ -83,7 +83,7 @@ describe('damageDerelict', () => {
   it('ignores non-positive amounts', () => {
     const d = makeDerelict();
     expect(damageDerelict(d, 0).hit).toBe(false);
-    expect(d.hp).toBe(300);
+    expect(d.hp).toBe(450);
   });
 });
 
@@ -94,8 +94,8 @@ describe('applyDerelictExplosionBlast', () => {
     const ship = makeShip('alpha', 100);
     const res = applyDerelictExplosionBlast(makeDerelict(), { ships: [ship], rng });
     const shipRadius = 60 * 0.4;
-    const falloff = 1 - (100 - shipRadius) / 300;
-    const expected = 120 * falloff;
+    const falloff = 1 - (100 - shipRadius) / 600;
+    const expected = 180 * falloff;
     expect(res.damagedShips).toHaveLength(1);
     expect(res.damagedShips[0].rawDamage).toBeCloseTo(expected, 6);
     expect(res.damagedShips[0].shieldAbsorbed).toBeCloseTo(expected, 6);
@@ -103,11 +103,11 @@ describe('applyDerelictExplosionBlast', () => {
     expect(ship.hullHp).toBe(500);
   });
 
-  it('does not affect a ship at 400 m', () => {
-    const ship = makeShip('alpha', 400);
+  it('does not affect a ship at 700 m', () => {
+    const ship = makeShip('alpha', 700);
     const res = applyDerelictExplosionBlast(makeDerelict(), { ships: [ship], rng });
     expect(res.damagedShips).toEqual([]);
-    expect(ship.shields.hp.fore).toBe(100);
+    expect(ship.shields.hp.fore).toBe(200);
   });
 
   it('intangible ships are immune', () => {
@@ -143,13 +143,13 @@ describe('fireFlak vs derelict', () => {
   it('does 60 damage in range and none out of range', () => {
     const weapons = new WeaponSystem('frigate');
     const ship = { id: 'alpha', pos: { x: 0, y: 0, z: 0 } };
-    const near = makeDerelict({ pos: { x: weapons.burstRadius + DERELICT_HIT_RADIUS - 5, y: 0, z: 0 } });
+    const near = makeDerelict({ pos: { x: 0, y: weapons.burstRadius + DERELICT_HIT_RADIUS - 5, z: 0 } });
     const res = weapons.fireFlak(ship, [], near);
     expect(res.derelictDamage.hit).toBe(true);
-    expect(near.hp).toBe(300 - FLAK_DERELICT_DAMAGE);
+    expect(near.hp).toBe(450 - FLAK_DERELICT_DAMAGE);
 
     weapons.flakCooldown = 0;
-    const far = makeDerelict({ pos: { x: weapons.burstRadius + DERELICT_HIT_RADIUS + 20, y: 0, z: 0 } });
+    const far = makeDerelict({ pos: { x: 0, y: weapons.burstRadius + DERELICT_HIT_RADIUS + 20, z: 0 } });
     const res2 = weapons.fireFlak(ship, [], far);
     expect(res2.derelictDamage).toBeNull();
     expect(far.hp).toBeUndefined();

@@ -890,7 +890,7 @@ class SpectatorApp {
 
     const SAFE_NDC = 0.72;
     const SHIP_PAD = 320;
-    const minSpanDist = Math.max(750, 900 / Math.max(0.55, aspect)) / (2 * tanHalfFov);
+    const minSpanDist = Math.max(1125, 900 / Math.max(0.55, aspect)) / (2 * tanHalfFov);
     let requiredDist = minSpanDist;
 
     const refCenters = [this.targetCameraPos];
@@ -924,7 +924,7 @@ class SpectatorApp {
       desiredZoom = 0.22;
     }
 
-    const arenaRadius = snap?.sector?.arenaRadius || 5250;
+    const arenaRadius = snap?.sector?.arenaRadius || 7875;
     const minScaleDim = Math.min(viewW, effectiveHeight);
     const minZoom = Math.max(0.02, Math.min(desiredZoom, minScaleDim / (arenaRadius * 4.0)));
     desiredZoom = Math.max(minZoom, Math.min(0.85, desiredZoom));

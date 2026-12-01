@@ -6,7 +6,18 @@
  * finite torpedo magazines (heavy, EMP, swarm), and Point-Defense Flak.
  */
 
-import { HULL_CLASSES, MAX_PITCH_RAD, ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS, clampAngularVelocity } from '../physics/constants.js';
+import {
+  HULL_CLASSES,
+  CORVETTE_ARMAMENT,
+  FRIGATE_ARMAMENT,
+  DREADNOUGHT_ARMAMENT,
+  getHullArmament,
+  MAX_PITCH_RAD,
+  ARENA_RADIUS,
+  SHIP_PACING_SCALE,
+  SHIP_EXPLOSION_SPECS,
+  clampAngularVelocity,
+} from '../physics/constants.js';
 import { applyGravity } from '../physics/gravity.js';
 import { checkCircleCollision } from '../physics/collisions.js';
 import { isCapsuleHull, shipHitNormal, getShipAxisSegment, closestPointOnShipAxis } from '../physics/hull-shape.js';
@@ -36,9 +47,11 @@ import {
   TURRET_LASER_OVERHEAT_COOLDOWN,
   TURRET_LASER_LIFETIME,
   DREADNOUGHT_LASER_MAX_RANGE,
+  DREADNOUGHT_TORPEDO_COOLDOWN_SEC,
   FLAK_CENTERLINE_OVERLAP_M,
   bodyToWorld,
   worldToBody,
+  getMountFrame,
   turretDesired,
   clampToArc,
   turretBodyDir,
@@ -46,6 +59,13 @@ import {
   clampDirToCone,
   wrapAngle,
 } from '../../public/js/dreadnought-spec.js';
+import {
+  FRIGATE_TURRET_TRUNNION,
+  FRIGATE_TURRET_BARRELS,
+  FRIGATE_TORPEDO_COOLDOWN_SEC,
+  FRIGATE_TORPEDO_TUBES,
+  getTorpedoConeAlignment,
+} from '../../public/js/frigate-spec.js';
 import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/corvette-spec.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
@@ -55,8 +75,8 @@ export const LASER_MUZZLE_SPEED = 1200;
 export const FLAK_BASE_BURST_RADIUS = 300;
 export const FLAK_COLLATERAL_RADIUS_MULT = 1.25;
 export const FLAK_COLLATERAL_CHANCE_MULT = 0.55;
-export const DERELICT_HIT_RADIUS = 50;
-export const DERELICT_EXPLOSION_SPEC = Object.freeze({ radius: 300, maxDamage: 120, impulse: 36000 });
+export const DERELICT_HIT_RADIUS = 125;
+export const DERELICT_EXPLOSION_SPEC = Object.freeze({ radius: 600, maxDamage: 180, impulse: 36000 });
 export const FLAK_DERELICT_DAMAGE = 60;
 
 /**
@@ -241,11 +261,20 @@ export class WeaponSystem {
     const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
       ? hullClassKey
       : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.frigate);
+    const isDreadnoughtHull = hullClassKey === 'dreadnought'
+      || hull === HULL_CLASSES.dreadnought
+      || hull === DREADNOUGHT_ARMAMENT
+      || hull?.dualFlak === true;
     this.hullClass = typeof hullClassKey === 'string'
       ? hullClassKey
-      : (hull === HULL_CLASSES.corvette
+      : (hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT || hull?.hasLasers === false
         ? 'corvette'
-        : (Array.isArray(hull?.turrets) ? 'dreadnought' : 'frigate'));
+        : (isDreadnoughtHull ? 'dreadnought' : 'frigate'));
+    const isCanonicalHull = typeof hullClassKey === 'string'
+      || hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT
+      || hull === HULL_CLASSES.frigate || hull === FRIGATE_ARMAMENT
+      || hull === HULL_CLASSES.dreadnought || hull === DREADNOUGHT_ARMAMENT;
+    const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
     this.hasLasers = this.hullClass !== 'corvette';
 
     // Twin Pulse Lasers
@@ -254,12 +283,28 @@ export class WeaponSystem {
     this.maxHeat = 100;
     this.overheated = false;
     this.overheatTimer = 0;
-    this.cooldown = 0; // 4 shots/sec => 0.25s (Frigate); 0.5s per turret on Dreadnought
+    this.cooldown = 0; // 4 shots/sec => 0.25s (legacy); 0.35s per turret on Frigate; 0.5s per turret on Dreadnought
     this.laserMuzzleSpeed = LASER_MUZZLE_SPEED;
     this.laserBaseDamage = 18;
     this.laserShieldMultiplier = 2.0;
     this.laserHeatPerShot = 6;
-    this.laserMaxRange = !this.hasLasers ? 0 : (Array.isArray(hull.turrets) ? DREADNOUGHT_LASER_MAX_RANGE : 1500);
+    this.laserMaxRange = !this.hasLasers
+      ? 0
+      : (hull.laserMaxRange ?? (this.hullClass === 'dreadnought' ? DREADNOUGHT_LASER_MAX_RANGE : 1500));
+    this.turretYawSlew = hull.turretYawSlew ?? TURRET_YAW_SLEW;
+    this.turretElevSlew = hull.turretElevSlew ?? TURRET_ELEV_SLEW;
+    this.turretLaserDamage = hull.turretLaserDamage ?? TURRET_LASER_DAMAGE;
+    this.turretLaserHeat = hull.turretLaserHeat ?? TURRET_LASER_HEAT;
+    this.turretLaserCooldown = hull.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
+    this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
+    this.turretLaserLifetime = hull.turretLaserLifetime ?? TURRET_LASER_LIFETIME;
+    this.torpedoConeHalfAngle = hull.torpedoConeHalfAngle ?? armament?.torpedoConeHalfAngle ?? 0;
+    this.torpedoTubes = Array.isArray(hull.torpedoTubes)
+      ? hull.torpedoTubes
+      : (Array.isArray(armament?.torpedoTubes)
+        ? armament.torpedoTubes
+        : (isCanonicalHull && this.hullClass === 'frigate' ? FRIGATE_TORPEDO_TUBES.tubes : null));
+    this._nextTorpTube = 0;
 
     // Heavy Railgun
     this.charging = false;
@@ -268,7 +313,7 @@ export class WeaponSystem {
     this.chargeTime = 1.2;
     this.railgunCooldown = 0;
     this.railgunCooldownSec = RAILGUN_COOLDOWN_SEC;
-    this.mainGun = hull.mainGun || (this.hullClass === 'corvette' ? CORVETTE_FIXED_RAILGUN : null);
+    this.mainGun = hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? CORVETTE_FIXED_RAILGUN : null);
     if (this.mainGun) {
       this.chargeTime = this.mainGun.chargeTime;
       this.railgunCooldownSec = this.mainGun.cooldown;
@@ -307,7 +352,13 @@ export class WeaponSystem {
     this.magazine = initialMag;
     this.maxMagazine = initialMag;
     this.torpedoCooldown = 0;
-    this.torpedoCooldownSec = this.hullClass === 'corvette' ? CORVETTE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC;
+    this.torpedoCooldownSec = hull.torpedoCooldownSec ?? (
+      this.hullClass === 'corvette'
+        ? CORVETTE_TORPEDO_COOLDOWN_SEC
+        : (this.hullClass === 'dreadnought'
+          ? DREADNOUGHT_TORPEDO_COOLDOWN_SEC
+          : (this.hullClass === 'frigate' ? FRIGATE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC))
+    );
     this.lockProgress = 0;
     this.lockedTargetId = null;
     this.torpedoThermal = createThermalState();
@@ -323,7 +374,7 @@ export class WeaponSystem {
     this.flakOverheated = false;
     this._lastThermalFailures = [];
 
-    this.dualFlak = Boolean(hull?.dualFlak || hullClassKey === 'dreadnought' || Array.isArray(hull.turrets));
+    this.dualFlak = Boolean(hull?.dualFlak || this.hullClass === 'dreadnought');
     if (this.dualFlak) {
       const makeFlakSide = (side) => ({
         side,
@@ -347,28 +398,52 @@ export class WeaponSystem {
 
     this.projectiles = [];
 
-    // Movable laser turrets (dreadnought only; undefined for other hulls)
-    if (Array.isArray(hull.turrets)) {
-      this.turrets = hull.turrets.map((mount) => ({
+    // Movable laser turrets (Frigate and Dreadnought; undefined for Corvette)
+    const turretMounts = Array.isArray(hull.turrets)
+      ? hull.turrets
+      : (Array.isArray(armament?.turrets) ? armament.turrets : null);
+    if (turretMounts) {
+      this.turrets = turretMounts.map((mount) => {
+        const systemKey = mount.systemKey || (`weapons_${mount.id}`);
+        const initElev = mount.restElev ?? 0;
+        return {
+          id: mount.id,
+          systemKey,
+          mount,
+          yaw: mount.restYaw,
+          elev: initElev,
+          desiredYaw: mount.restYaw,
+          desiredElev: initElev,
+          inArc: false,
+          onTarget: false,
+          firing: false,
+          disabled: false,
+          powered: true,
+          hardware: systemKey === 'weapons_laser' ? this.laserHardware : { health: 100 },
+          thermal: createThermalState(),
+          heat: 0,
+          overheated: false,
+          overheatTimer: 0,
+          cooldown: 0,
+        };
+      });
+    }
+
+    // Articulated Point-Defense Cannons (Corvette 6x and Frigate 4x; null for Dreadnought/generic)
+    const pdcMounts = Array.isArray(hull.pdcMounts)
+      ? hull.pdcMounts
+      : (Array.isArray(armament?.pdcMounts) ? armament.pdcMounts : null);
+    if (Array.isArray(pdcMounts) && pdcMounts.length > 0) {
+      this.pdcs = pdcMounts.map((mount) => ({
         id: mount.id,
-        systemKey: mount.systemKey || (`weapons_${mount.id}`),
         mount,
-        yaw: mount.restYaw,
-        elev: 0,
-        desiredYaw: mount.restYaw,
-        desiredElev: 0,
-        inArc: false,
+        yaw: mount.restYaw ?? 0,
+        elev: mount.restElev ?? ((20 * Math.PI) / 180),
+        inArc: true,
         onTarget: false,
-        firing: false,
-        disabled: false,
-        powered: true,
-        hardware: { health: 100 },
-        thermal: createThermalState(),
-        heat: 0,
-        overheated: false,
-        overheatTimer: 0,
-        cooldown: 0,
       }));
+    } else {
+      this.pdcs = null;
     }
   }
 
@@ -446,7 +521,12 @@ export class WeaponSystem {
       this.cooldown = minReadyCd;
     }
     if (this.laserHardware) {
-      this.laserHardware.health = Math.round(sumHealth / this.turrets.length);
+      // Preserve exact fractional health when all turrets share `this.laserHardware` (e.g. Frigate 14x10
+      // repair drones add +0.025 HP/tick at 60 Hz; rounding per tick would truncate it back down).
+      const sharedHardware = this.turrets.every((t) => t.hardware === this.laserHardware);
+      if (!sharedHardware) {
+        this.laserHardware.health = Math.round(sumHealth / this.turrets.length);
+      }
     }
     if (this.laserThermal) {
       this.laserThermal.heat = maxHeat;
@@ -538,24 +618,170 @@ export class WeaponSystem {
       const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, tPower));
       const healthSlewFactor = Math.max(0.15, tHealth / 100);
       const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
-      const yawRate = TURRET_YAW_SLEW * rateMult;
-      const elevRate = TURRET_ELEV_SLEW * rateMult;
+      const yawRate = (this.turretYawSlew ?? TURRET_YAW_SLEW) * rateMult;
+      const elevRate = (this.turretElevSlew ?? TURRET_ELEV_SLEW) * rateMult;
 
-      // Yaw: slew in arc-relative space so the turret never sweeps through its rear dead zone.
-      const curRel = wrapAngle(t.yaw - m.restYaw);
-      const tgtRel = wrapAngle(clamped.yaw - m.restYaw);
+      // Yaw: slew in arc-relative space so restricted-arc turrets never sweep through their rear dead zone.
+      // Full-360° surface-normal turrets (yawHalfArc >= PI) take the shortest wrapped path.
+      const restYaw = m.restYaw ?? 0;
+      const curRel = wrapAngle(t.yaw - restYaw);
+      const tgtRel = wrapAngle(clamped.yaw - restYaw);
       const maxYaw = yawRate * dt;
-      const newRel = curRel + Math.min(maxYaw, Math.max(-maxYaw, (Math.abs(curRel) > m.yawHalfArc + 1e-9 || Math.abs(tgtRel) > m.yawHalfArc + 1e-9)
+      const fullYaw = m.yawHalfArc >= Math.PI - 1e-6;
+      const yawDelta = (fullYaw || Math.abs(curRel) > m.yawHalfArc + 1e-9 || Math.abs(tgtRel) > m.yawHalfArc + 1e-9)
         ? wrapAngle(tgtRel - curRel)
-        : tgtRel - curRel));
-      t.yaw = wrapAngle(m.restYaw + newRel);
+        : (tgtRel - curRel);
+      const newRel = curRel + Math.min(maxYaw, Math.max(-maxYaw, yawDelta));
+      t.yaw = wrapAngle(restYaw + newRel);
       const maxElev = elevRate * dt;
       t.elev += Math.min(maxElev, Math.max(-maxElev, clamped.elev - t.elev));
 
       t.onTarget = t.inArc
-        && angleBetween(turretBodyDir(t.yaw, t.elev), dir) <= TURRET_ON_TARGET_TOL;
+        && angleBetween(turretBodyDir(t.yaw, t.elev, m), dir) <= TURRET_ON_TARGET_TOL;
       t.firing = false;
     }
+  }
+
+  /**
+   * Slews every articulated PDC toward `targetPos` (or back to rest pose when `targetPos` is null).
+   * No-op for hulls without `this.pdcs`.
+   *
+   * @param {number} dt
+   * @param {object} body - { pos, angle, pitch, rollAngle }
+   * @param {{ x: number, y: number, z?: number }|null} [targetPos=null]
+   * @param {object|null} [powerMap=null]
+   */
+  updatePdcs(dt, body, targetPos = null, powerMap = null) {
+    if (!this.pdcs || !body || !body.pos) return;
+    const flakStatus = this.getFlakStatus(powerMap);
+    if (flakStatus.health <= 0 || flakStatus.failed) {
+      for (const pdc of this.pdcs) {
+        pdc.inArc = false;
+        pdc.onTarget = false;
+      }
+      return;
+    }
+    if (flakStatus.power <= 0) {
+      for (const pdc of this.pdcs) {
+        pdc.onTarget = false;
+      }
+      return;
+    }
+
+    const thermalEff = this.flakOverheated
+      ? 0.65
+      : (flakStatus.coolant >= 0.7 ? 1.0 : (0.4 + 0.6 * (flakStatus.coolant / 0.7)));
+    const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, flakStatus.power));
+    const healthSlewFactor = Math.max(0.15, flakStatus.health / 100);
+    const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
+    const yawRate = ((240 * Math.PI) / 180) * rateMult;
+    const elevRate = Math.PI * rateMult;
+
+    const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
+    const bx = body.pos.x ?? 0;
+    const by = body.pos.y ?? 0;
+    const bz = body.pos.z ?? 0;
+    const maxYaw = yawRate * dt;
+    const maxElev = elevRate * dt;
+
+    for (let i = 0; i < this.pdcs.length; i++) {
+      const pdc = this.pdcs[i];
+      const m = pdc.mount;
+      const restYaw = m.restYaw ?? 0;
+      const restElev = m.restElev ?? ((20 * Math.PI) / 180);
+
+      let targetYaw = restYaw;
+      let targetElev = restElev;
+      let inArc = true;
+      let bodyDir = null;
+
+      if (targetPos) {
+        const mwLocal = bodyToWorld(m, pose);
+        const relWorld = {
+          x: (targetPos.x ?? 0) - (bx + mwLocal.x),
+          y: (targetPos.y ?? 0) - (by + mwLocal.y),
+          z: (targetPos.z ?? 0) - (bz + mwLocal.z),
+        };
+        bodyDir = worldToBody(relWorld, pose);
+        const desired = turretDesired(m, bodyDir);
+        const clamped = clampToArc(m, desired);
+        targetYaw = clamped.yaw;
+        targetElev = clamped.elev;
+        inArc = clamped.inArc;
+      }
+
+      const halfArc = m.yawHalfArc ?? Math.PI;
+      const fullYaw = halfArc >= Math.PI - 1e-6;
+      const curRel = wrapAngle(pdc.yaw - restYaw);
+      const tgtRel = wrapAngle(targetYaw - restYaw);
+      const yawDelta = (fullYaw || Math.abs(curRel) > halfArc + 1e-9 || Math.abs(tgtRel) > halfArc + 1e-9)
+        ? wrapAngle(tgtRel - curRel)
+        : (tgtRel - curRel);
+      const newRel = curRel + Math.min(maxYaw, Math.max(-maxYaw, yawDelta));
+      pdc.yaw = wrapAngle(restYaw + newRel);
+      pdc.elev += Math.min(maxElev, Math.max(-maxElev, targetElev - pdc.elev));
+      pdc.inArc = inArc;
+      pdc.onTarget = Boolean(
+        targetPos && inArc && angleBetween(turretBodyDir(pdc.yaw, pdc.elev, m), bodyDir) <= TURRET_ON_TARGET_TOL
+      );
+    }
+  }
+
+  /**
+   * Returns every PDC mount whose firing arc bears on `targetPos`, along with its
+   * clamped `(yaw, elev)`, world muzzle position, and world aim unit direction.
+   *
+   * @param {object} body - { pos, angle, pitch, rollAngle }
+   * @param {{ x: number, y: number, z?: number }|null} targetPos
+   * @returns {Array<{ id: string, pdc: object, mount: object, yaw: number, elev: number, muzzlePos: { x: number, y: number, z: number }, aimDir: { x: number, y: number, z: number } }>}
+   */
+  getPdcBearingMounts(body, targetPos) {
+    if (!this.pdcs || !targetPos) return [];
+    const pose = { angle: body?.angle ?? 0, pitch: body?.pitch ?? 0, rollAngle: body?.rollAngle ?? 0 };
+    const shipPos = body?.pos || { x: 0, y: 0, z: 0 };
+    const bx = shipPos.x ?? 0;
+    const by = shipPos.y ?? 0;
+    const bz = shipPos.z ?? 0;
+    const bearing = [];
+
+    for (let i = 0; i < this.pdcs.length; i++) {
+      const pdc = this.pdcs[i];
+      const m = pdc.mount;
+      const mwLocal = bodyToWorld(m, pose);
+      const mountWorld = {
+        x: bx + mwLocal.x,
+        y: by + mwLocal.y,
+        z: bz + mwLocal.z,
+      };
+      const relWorld = {
+        x: (targetPos.x ?? 0) - mountWorld.x,
+        y: (targetPos.y ?? 0) - mountWorld.y,
+        z: (targetPos.z ?? 0) - mountWorld.z,
+      };
+      const bodyDirFromMount = worldToBody(relWorld, pose);
+      const desired = turretDesired(m, bodyDirFromMount);
+      const clamped = clampToArc(m, desired);
+      if (!clamped.inArc) continue;
+
+      const aimBodyDir = turretBodyDir(clamped.yaw, clamped.elev, m);
+      const aimDir = bodyToWorld(aimBodyDir, pose);
+      const barrelLen = m.barrelLen ?? 1.5;
+      const muzzlePos = {
+        x: mountWorld.x + aimDir.x * barrelLen,
+        y: mountWorld.y + aimDir.y * barrelLen,
+        z: mountWorld.z + aimDir.z * barrelLen,
+      };
+      bearing.push({
+        id: pdc.id,
+        pdc,
+        mount: m,
+        yaw: clamped.yaw,
+        elev: clamped.elev,
+        muzzlePos,
+        aimDir,
+      });
+    }
+    return bearing;
   }
 
   /**
@@ -624,12 +850,17 @@ export class WeaponSystem {
       const powerHeatMult = pwrClamped > 1.0 ? (1 + (pwrClamped - 1.0) * 1.8) : (0.5 + 0.5 * pwrClamped);
       const damageHeatMult = 1 + 0.5 * (1 - healthNorm);
       const wasOverheated = Boolean(t.overheated);
-      const perBolt = TURRET_LASER_DAMAGE * tPower * (wasOverheated ? 0.5 : 1);
-      const shotHeat = TURRET_LASER_HEAT * powerHeatMult * damageHeatMult;
-      const baseCd = TURRET_LASER_COOLDOWN / (0.65 + 0.35 * healthNorm);
+      const dmgPerShot = this.turretLaserDamage ?? TURRET_LASER_DAMAGE;
+      const heatPerShot = this.turretLaserHeat ?? TURRET_LASER_HEAT;
+      const cdBase = this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
+      const cdOverheat = this.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
+      const projLifetime = this.turretLaserLifetime ?? TURRET_LASER_LIFETIME;
+      const perBolt = dmgPerShot * tPower * (wasOverheated ? 0.5 : 1);
+      const shotHeat = heatPerShot * powerHeatMult * damageHeatMult;
+      const baseCd = cdBase / (0.65 + 0.35 * healthNorm);
 
       if (wasOverheated) {
-        t.cooldown = TURRET_LASER_OVERHEAT_COOLDOWN;
+        t.cooldown = cdOverheat;
         t.heat = Math.min(this.maxHeat, (t.heat || 0) + shotHeat);
       } else {
         t.cooldown = baseCd;
@@ -646,14 +877,17 @@ export class WeaponSystem {
       }
 
       const m = t.mount;
-      const tr = DREADNOUGHT_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
-      const bodyDir = turretBodyDir(t.yaw, t.elev);
-      const barrelLen = (DREADNOUGHT_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main).length;
-      // Origin = centre-barrel MUZZLE: trunnion (rotated by yaw) plus the barrel direction * length.
+      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
+      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
+      const barrelLen = barrelSpec.length;
+      const { u, v, n } = getMountFrame(m);
+      const bodyDir = turretBodyDir(t.yaw, t.elev, m);
+      const cy = Math.cos(t.yaw), sy = Math.sin(t.yaw);
+      // Origin = centre-barrel MUZZLE: trunnion (rotated by yaw in mount tangent frame) plus barrelDir * length.
       const local = {
-        x: m.x + tr[0] * Math.cos(t.yaw) + bodyDir.x * barrelLen,
-        y: m.y + tr[0] * Math.sin(t.yaw) + bodyDir.y * barrelLen,
-        z: m.z + tr[2] + bodyDir.z * barrelLen,
+        x: m.x + tr[0] * (cy * u.x + sy * v.x) + tr[2] * n.x + bodyDir.x * barrelLen,
+        y: m.y + tr[0] * (cy * u.y + sy * v.y) + tr[2] * n.y + bodyDir.y * barrelLen,
+        z: m.z + tr[0] * (cy * u.z + sy * v.z) + tr[2] * n.z + bodyDir.z * barrelLen,
       };
       const ow = bodyToWorld(local, pose);
       const dir = bodyToWorld(bodyDir, pose);
@@ -670,7 +904,7 @@ export class WeaponSystem {
         aimPitch: pitchOut,
         damage: perBolt,
         shieldMultiplier: this.laserShieldMultiplier,
-        lifetime: TURRET_LASER_LIFETIME,
+        lifetime: projLifetime,
         radius: 4,
         turretId: t.id,
       });
@@ -681,7 +915,7 @@ export class WeaponSystem {
     this.projectiles.push(...projectiles);
     this.cooldown = ready.every(t => t.overheated)
       ? Math.min(...ready.map(t => t.cooldown))
-      : TURRET_LASER_COOLDOWN;
+      : (this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN);
     this.syncTurretAggregates();
     return { projectiles, turretIds };
   }
@@ -961,20 +1195,27 @@ export class WeaponSystem {
       dirX = d.x; dirY = d.y; dirZ = d.z;
       effectiveAngle = Math.atan2(dirY, dirX);
       effectivePitch = Math.atan2(dirZ, Math.hypot(dirX, dirY));
-      originOffset = bodyToWorld({ x: this.mainGun.x, y: this.mainGun.y, z: this.mainGun.z }, pose);
+      originOffset = bodyToWorld({
+        x: this.mainGun.muzzleX ?? this.mainGun.x,
+        y: this.mainGun.muzzleY ?? this.mainGun.y,
+        z: this.mainGun.muzzleZ ?? this.mainGun.z,
+      }, pose);
     }
 
     const vx = (ship.vel.x ?? 0) + dirX * this.railgunMuzzleSpeed;
     const vy = (ship.vel.y ?? 0) + dirY * this.railgunMuzzleSpeed;
     const vz = (ship.vel.z ?? 0) + dirZ * this.railgunMuzzleSpeed;
 
+    const spawnPos = originOffset
+      ? { x: ship.pos.x + originOffset.x, y: ship.pos.y + originOffset.y, z: (ship.pos.z ?? 0) + originOffset.z }
+      : { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z ?? 0 };
+
     const slug = {
       id: 'railgun_' + Date.now() + '_' + (++_projSeq) + '_' + Math.random().toString(36).slice(2, 7),
       type: 'railgun',
       shooterId: ship.id,
-      pos: originOffset
-        ? { x: ship.pos.x + originOffset.x, y: ship.pos.y + originOffset.y, z: (ship.pos.z ?? 0) + originOffset.z }
-        : { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z ?? 0 },
+      pos: { ...spawnPos },
+      muzzlePos: { ...spawnPos },
       vel: { x: vx, y: vy, z: vz },
       speed: this.railgunMuzzleSpeed,
       aimAngle: effectiveAngle,
@@ -989,6 +1230,42 @@ export class WeaponSystem {
 
     this.projectiles.push(slug);
     return slug;
+  }
+
+  /**
+   * Returns the world position of the next torpedo tube muzzle to fire (falling back to `{ ...body.pos }`).
+   *
+   * @param {object} body - { pos, angle, pitch, rollAngle }
+   * @returns {{ x: number, y: number, z: number }}
+   */
+  getActiveTorpedoMuzzleWorld(body) {
+    const bx = body?.pos?.x ?? 0;
+    const by = body?.pos?.y ?? 0;
+    const bz = body?.pos?.z ?? 0;
+    if (!this.torpedoTubes || this.torpedoTubes.length === 0) {
+      return { x: bx, y: by, z: bz };
+    }
+    const tube = this.torpedoTubes[this._nextTorpTube % this.torpedoTubes.length];
+    const pose = { angle: body?.angle ?? 0, pitch: body?.pitch ?? 0, rollAngle: body?.rollAngle ?? 0 };
+    const offset = bodyToWorld(tube, pose);
+    return { x: bx + offset.x, y: by + offset.y, z: bz + offset.z };
+  }
+
+  /**
+   * Forward torpedo launcher cone alignment: angle between the nose (+X) and aim direction.
+   *
+   * @returns {{ alignErr: number, inCone: boolean, coneRad: number }|null} null for hulls with 360° launch
+   */
+  getTorpedoAlignment(body, aimAngle, aimPitch = 0) {
+    if (!(this.torpedoConeHalfAngle > 0)) return null;
+    const pose = { angle: body?.angle ?? 0, pitch: body?.pitch ?? 0, rollAngle: body?.rollAngle ?? 0 };
+    const res = getTorpedoConeAlignment(pose, aimAngle, aimPitch);
+    const coneRad = this.torpedoConeHalfAngle;
+    return {
+      alignErr: res.angle,
+      inCone: res.angle <= coneRad,
+      coneRad,
+    };
   }
 
   /**
@@ -1007,9 +1284,20 @@ export class WeaponSystem {
     if (this.magazine <= 0 || this.torpedoCooldown > 0 || power <= 0 || this.torpedoThermal?.failed || health <= 0) {
       return null;
     }
+    if (this.torpedoConeHalfAngle > 0) {
+      const align = this.getTorpedoAlignment(ship, aimAngle, aimPitch);
+      if (align && !align.inCone) {
+        return null;
+      }
+    }
 
     this.magazine--;
     this.torpedoCooldown = this.torpedoCooldownSec;
+
+    const spawnPos = this.getActiveTorpedoMuzzleWorld(ship);
+    if (this.torpedoTubes && this.torpedoTubes.length > 0) {
+      this._nextTorpTube++;
+    }
 
     let damage = 400;
     let turnRate = 2.5;
@@ -1067,7 +1355,8 @@ export class WeaponSystem {
       shooterId: ship.id,
       targetId,
       targetType: targetType || 'enemy',
-      pos: { x: ship.pos.x, y: ship.pos.y, z: ship.pos.z ?? 0 },
+      pos: { ...spawnPos },
+      tubePos: { ...spawnPos },
       vel: { x: vx, y: vy, z: vz },
       speed: muzzleSpeed,
       aimAngle,
@@ -1086,13 +1375,13 @@ export class WeaponSystem {
   }
 
   /**
-   * Resupplies torpedo magazine (e.g. from Munitions Derelict via Cargo Tractor).
+   * Resupplies torpedo magazine (e.g. from Munitions Derelict).
    * Capped at maxMagazine + 6.
    *
-   * @param {number} [amount=3]
+   * @param {number} [amount=1]
    * @returns {number} new magazine count
    */
-  resupplyTorpedoes(amount = 3) {
+  resupplyTorpedoes(amount = 1) {
     this.magazine = Math.min(this.magazine + amount, this.maxMagazine + 6);
     return this.magazine;
   }
@@ -1231,6 +1520,10 @@ export class WeaponSystem {
       z: (targetPos.z ?? 0) - (shipPos.z ?? 0),
     };
     const bodyRel = worldToBody(rel, pose);
+    // Broadside casemates cannot reach directly above the superstructure or straight below the keel centerline
+    if (Math.abs(bodyRel.z) > Math.max(35, Math.abs(bodyRel.y) * 2.5 + 35)) {
+      return false;
+    }
     if (side === 'port') return bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M;
     if (side === 'starboard') return bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M;
     return true;
@@ -1490,6 +1783,27 @@ export class WeaponSystem {
       };
     }
 
+    const body = ship?.body || ship;
+    let targetBearing = null;
+    if (this.pdcs && options?.targetPos) {
+      targetBearing = this.getPdcBearingMounts(body, options.targetPos);
+      if (targetBearing.length === 0) {
+        return {
+          fired: false,
+          outOfArc: true,
+          destroyedProjectiles: [],
+          derelictDamage: null,
+          effectiveRadius: 0,
+          collateralRadius: 0,
+          interceptChance: 0,
+          collateralChance: 0,
+          effectiveness: 0,
+          pdcIds: [],
+          pdcMuzzles: [],
+        };
+      }
+    }
+
     this.flakCooldown = this.flakCooldownSec ?? 2.0;
     const pwrClamped = Math.max(0.05, status.power);
     const powerHeatMult = pwrClamped > 1.0 ? (1 + (pwrClamped - 1.0) * 1.6) : (0.5 + 0.5 * pwrClamped);
@@ -1504,17 +1818,48 @@ export class WeaponSystem {
       this.flakOverheated = this.flakThermal.overheated;
     }
 
+    const bearingMap = new Map();
+    const recordBearing = (entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const b = entries[i];
+        if (!bearingMap.has(b.id)) {
+          b.pdc.yaw = b.yaw;
+          b.pdc.elev = b.elev;
+          b.pdc.inArc = true;
+          b.pdc.onTarget = true;
+          bearingMap.set(b.id, {
+            id: b.id,
+            pos: { ...b.muzzlePos },
+            aimDir: { ...b.aimDir },
+          });
+        }
+      }
+    };
+    if (targetBearing) {
+      recordBearing(targetBearing);
+    }
+
     const destroyedProjectiles = [];
 
     for (const p of list) {
       if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType)) {
         const dist = Math.hypot(p.pos.x - shipPos.x, p.pos.y - shipPos.y, (p.pos.z ?? 0) - (shipPos.z ?? 0));
-        if (dist <= status.effectiveRadius) {
+        const inPrimary = dist <= status.effectiveRadius;
+        const inCollateral = !inPrimary && dist <= status.collateralRadius && status.collateralChance > 0;
+        if (!inPrimary && !inCollateral) continue;
+
+        if (this.pdcs) {
+          const pBearing = this.getPdcBearingMounts(body, p.pos);
+          if (pBearing.length === 0) continue;
+          recordBearing(pBearing);
+        }
+
+        if (inPrimary) {
           if (status.interceptChance >= 1.0 || rng() < status.interceptChance) {
             p.destroyed = true;
             destroyedProjectiles.push(p);
           }
-        } else if (dist <= status.collateralRadius && status.collateralChance > 0) {
+        } else if (inCollateral) {
           if (status.collateralChance >= 1.0 || rng() < status.collateralChance) {
             p.destroyed = true;
             destroyedProjectiles.push(p);
@@ -1531,15 +1876,47 @@ export class WeaponSystem {
         (derelict.pos.z ?? 0) - (shipPos.z ?? 0)
       );
       if (dd <= status.effectiveRadius + DERELICT_HIT_RADIUS) {
-        derelictDamage = damageDerelict(derelict, status.derelictDamage, {
-          cause: 'flak',
-          sourceId: ship.id ?? ship.body?.id ?? null,
-          weapon: 'flak',
-        });
+        let canHitDerelict = true;
+        if (this.pdcs) {
+          const dBearing = this.getPdcBearingMounts(body, derelict.pos);
+          if (dBearing.length === 0) {
+            canHitDerelict = false;
+          } else {
+            recordBearing(dBearing);
+          }
+        }
+        if (canHitDerelict) {
+          derelictDamage = damageDerelict(derelict, status.derelictDamage, {
+            cause: 'flak',
+            sourceId: ship.id ?? ship.body?.id ?? null,
+            weapon: 'flak',
+          });
+        }
       }
     }
 
-    return {
+    if (this.pdcs && bearingMap.size === 0 && !options?.targetPos) {
+      let nearestBearing = null;
+      let bestDistSq = Infinity;
+      for (const p of list) {
+        if (!p || p.destroyed || p.shooterId === ship.id || (p.type !== 'torpedo' && !p.torpedoType) || !p.pos) continue;
+        const dx = p.pos.x - shipPos.x;
+        const dy = p.pos.y - shipPos.y;
+        const dz = (p.pos.z ?? 0) - (shipPos.z ?? 0);
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq >= bestDistSq) continue;
+        const pb = this.getPdcBearingMounts(body, p.pos);
+        if (pb.length > 0) {
+          bestDistSq = dSq;
+          nearestBearing = pb;
+        }
+      }
+      if (nearestBearing) {
+        recordBearing(nearestBearing);
+      }
+    }
+
+    const result = {
       fired: true,
       destroyedProjectiles,
       derelictDamage,
@@ -1549,6 +1926,11 @@ export class WeaponSystem {
       collateralChance: status.collateralChance,
       effectiveness: status.effectiveness,
     };
+    if (this.pdcs) {
+      result.pdcIds = Array.from(bearingMap.keys());
+      result.pdcMuzzles = Array.from(bearingMap.values());
+    }
+    return result;
   }
 
   /**
@@ -1627,7 +2009,7 @@ export class WeaponSystem {
 
     const torpOverheatMult = this.torpedoOverheated ? 0.30 : 1.0;
     const torpPowerFactor = (torpPower > 0 && !this.torpedoThermal?.failed)
-      ? (0.5 + 0.5 * Math.min(1.4, torpPower))
+      ? (0.5 + 0.5 * Math.min(1.0, torpPower))
       : 0;
     const torpHealthFactor = torpHealth > 0 ? (0.5 + 0.5 * (torpHealth / 100)) : 0;
     this.torpedoCooldown = Math.max(
@@ -1658,6 +2040,7 @@ export class WeaponSystem {
       }
     } else if (Array.isArray(this.turrets)) {
       this.cooldown = Math.max(0, (this.cooldown || 0) - dt);
+      const sharedFailureLogged = new Set();
       for (const t of this.turrets) {
         t.cooldown = Math.max(0, (t.cooldown || 0) - dt);
         const tHealth = Math.max(0, Math.min(100, t.hardware?.health ?? 100));
@@ -1689,7 +2072,23 @@ export class WeaponSystem {
         });
         if (tRes.failedNow) {
           if (t.hardware) t.hardware.health = 0;
-          this._lastThermalFailures.push({ system: t.systemKey, heat: t.thermal.heat });
+          if (!sharedFailureLogged.has(t.systemKey)) {
+            sharedFailureLogged.add(t.systemKey);
+            this._lastThermalFailures.push({ system: t.systemKey, heat: t.thermal.heat });
+          }
+          if (t.systemKey === 'weapons_laser') {
+            for (const other of this.turrets) {
+              if (other !== t && other.systemKey === 'weapons_laser') {
+                other.heat = Math.max(other.heat || 0, t.thermal.heat);
+                other.overheated = true;
+                if (other.thermal) {
+                  other.thermal.failed = true;
+                  other.thermal.heat = other.heat;
+                  other.thermal.overheated = true;
+                }
+              }
+            }
+          }
         }
         t.heat = t.thermal.heat;
         if (prevOverheated) {
@@ -2573,7 +2972,7 @@ export function applyBlastToShip(ship, blastPos, spec, rng = Math.random) {
     const q = closestPointOnShipAxis(hullBody, blastPos);
     effectiveDist = Math.max(0, Math.hypot(blastX - q.x, blastY - q.y, blastZ - q.z) - seg.radius);
   } else {
-    const shipRadius = (otherShip.body?.length || otherShip.length || 60) * 0.4;
+    const shipRadius = (otherShip.body?.length || otherShip.length || 300) * 0.4;
     effectiveDist = Math.max(0, centerDist - shipRadius);
   }
   if (effectiveDist >= spec.radius) return null;

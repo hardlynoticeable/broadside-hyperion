@@ -10,7 +10,7 @@ import { MAX_PITCH_RAD } from '../physics/constants.js';
 import { WORMHOLE_RING_RADIUS } from '../world/sector-generator.js';
 
 export const WORMHOLE_TRANSIT_SEC = 4.5;
-export const WORMHOLE_EXIT_DISTANCE = 150;
+export const WORMHOLE_EXIT_DISTANCE = 375;
 export const WORMHOLE_ESCAPE_MARGIN = 1.15;
 export const WORMHOLE_REENTRY_COOLDOWN_SEC = 5.0;
 export const WORMHOLE_ANTI_PINGPONG_DOT = 0.3;
@@ -270,7 +270,7 @@ export function beginDebrisWormholeTransit(item, kind, entryWell, exitWell, tran
     exitWellPos,
     exitDir,
     entrySpeed,
-    exitPullRadius: exitWell.pullRadius ?? 750,
+    exitPullRadius: exitWell.pullRadius ?? 1500,
     exitPos: {
       x: exitWellPos.x + exitDir.x * WORMHOLE_EXIT_DISTANCE,
       y: exitWellPos.y + exitDir.y * WORMHOLE_EXIT_DISTANCE,
@@ -283,7 +283,7 @@ export function completeDebrisWormholeTransit(record, wells) {
   const { item, exitDir } = record;
   if (record.kind === 'asteroid') {
     const w = record.exitWellPos;
-    const dist = (record.exitPullRadius ?? 750) + (item.radius || 0) + 50;
+    const dist = (record.exitPullRadius ?? 1500) + (item.radius || 0) + 50;
     const exitPos = { x: w.x + exitDir.x * dist, y: w.y + exitDir.y * dist, z: w.z + exitDir.z * dist };
     const speed = Math.min(record.entrySpeed || 0, ASTEROID_WORMHOLE_EXIT_MAX_SPEED);
     item.pos = { ...exitPos };

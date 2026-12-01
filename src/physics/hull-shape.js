@@ -1,9 +1,9 @@
 /**
  * BROADSIDE HYPERION - Ship hit volumes (pure).
  *
- * Sphere hulls (corvette, frigate) keep the legacy volumes: 0.45 L for
+ * Sphere hulls (corvette) keep the legacy volumes: 0.45 L for
  * projectile queries and 0.4 L for contacts and blasts. Capsule hulls
- * (`hull.hitShape === 'capsule'`, the dreadnought) use a capsule along the body
+ * (`hull.hitShape === 'capsule'`, frigate and dreadnought) use a capsule along the body
  * X axis through the centre of mass: radius `shieldCapsule.radius`, tip-to-centre
  * `shieldCapsule.tipHalfLength`, so the axis segment has half-length
  * `tipHalfLength - radius`. Body frame: +X bow, +Y starboard, +Z dorsal.
@@ -14,7 +14,7 @@ import { checkCircleCollision } from './collisions.js';
 
 const PROJECTILE_SPHERE_FACTOR = 0.45;
 const CONTACT_SPHERE_FACTOR = 0.4;
-const DEFAULT_LENGTH = 60;
+const DEFAULT_LENGTH = 300;
 
 /** True when the body (or ship entity) uses the capsule hit volume. */
 export function isCapsuleHull(body) {

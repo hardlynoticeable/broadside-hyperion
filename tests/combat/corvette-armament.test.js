@@ -4,6 +4,7 @@ import {
   CORVETTE_DIMS,
   CORVETTE_HAS_LASERS,
   CORVETTE_TORPEDO_COOLDOWN_SEC,
+  CORVETTE_TORPEDO_TUBES,
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
   computePdcMountAim,
@@ -25,26 +26,40 @@ const DT = 1 / 60;
 
 describe('Corvette Spec & Armament', () => {
   it('defines pure corvette spec, PDC mounts, and getHullArmament without mutating HULL_CLASSES.corvette', () => {
-    expect(CORVETTE_DIMS).toEqual({ L: 40, W: 20, H: 12 });
+    expect(CORVETTE_DIMS).toEqual({ L: 46, W: 23, H: 13.8 });
     expect(CORVETTE_HAS_LASERS).toBe(false);
     expect(CORVETTE_PDC_MOUNTS).toHaveLength(6);
     expect(HULL_CLASSES.corvette.mainGun).toBeUndefined();
     expect(CORVETTE_ARMAMENT.hasLasers).toBe(false);
     expect(CORVETTE_ARMAMENT.mainGun).toBe(CORVETTE_FIXED_RAILGUN);
+    expect(CORVETTE_ARMAMENT.torpedoTubes).toBe(CORVETTE_TORPEDO_TUBES.tubes);
+    expect(CORVETTE_ARMAMENT.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
     expect(getHullArmament('corvette')).toBe(CORVETTE_ARMAMENT);
     expect(getHullArmament('frigate').hasLasers).toBe(true);
-    expect(getHullArmament('frigate').mainGun).toBeNull();
+    expect(getHullArmament('frigate').turrets).toHaveLength(4);
+    expect(getHullArmament('frigate').mainGun?.id).toBe('frigate_railgun');
+    expect(getHullArmament('frigate').mainGun?.isWaveMotionGun).toBe(false);
     expect(getHullArmament('dreadnought').mainGun?.id).toBe('main_gun');
+    expect(getHullArmament('dreadnought').torpedoTubes).toHaveLength(2);
+    expect(getHullArmament('dreadnought').torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
 
-    // PDC hemisphere clamp keeps normal · dir >= -0.05
+    // PDC hemisphere clamp keeps normal · dir >= 0 (elevMin = 2 deg) and obeys directional elevZones
     const dorsal = CORVETTE_PDC_MOUNTS.find(m => m.id === 'pdc_dorsal_aft');
     const above = computePdcMountAim(dorsal, { x: 1, y: 0, z: 1 });
+    expect(above.inArc).toBe(true);
     expect(above.inHemisphere).toBe(true);
     expect(above.elev).toBeCloseTo(45 * DEG, 6);
 
     const throughHull = computePdcMountAim(dorsal, { x: 0, y: 0, z: -1 });
+    expect(throughHull.inArc).toBe(false);
     expect(throughHull.inHemisphere).toBe(false);
-    expect(Math.sin(throughHull.elev)).toBeCloseTo(-0.05, 6);
+    expect(throughHull.elev).toBeCloseTo(2 * DEG, 6);
+    expect(throughHull.clampedDir.z).toBeCloseTo(Math.sin(2 * DEG), 6);
+
+    const ventral = CORVETTE_PDC_MOUNTS.find(m => m.id === 'pdc_ventral_aft');
+    const ventralFwdLow = computePdcMountAim(ventral, { x: 1, y: 0, z: -0.1 });
+    expect(ventralFwdLow.inArc).toBe(false);
+    expect(ventralFwdLow.elev).toBeCloseTo(57 * DEG, 6);
   });
 
   it('disables lasers completely on Corvette WeaponSystem', () => {
@@ -95,13 +110,30 @@ describe('Corvette Spec & Armament', () => {
     }
     expect(w.chargeProgress).toBe(1);
 
-    // Fixed forward cone (5 deg) clamp, standard radius 6, shotHeat 14, NO slug.mainGun
-    expect(CORVETTE_FIXED_RAILGUN.coneHalfAngle).toBeCloseTo(5 * DEG, 12);
-    const withinCone = w.getMainGunAlignment(body, body.angle + 4 * DEG, body.pitch);
-    expect(withinCone.coneRad).toBeCloseTo(5 * DEG, 12);
+    // Fixed forward cone (10 deg) clamp, standard radius 6, shotHeat 14, NO slug.mainGun
+    expect(CORVETTE_FIXED_RAILGUN.coneHalfAngle).toBeCloseTo(10 * DEG, 12);
+    const withinCone = w.getMainGunAlignment(body, body.angle + 9 * DEG, body.pitch);
+    expect(withinCone.coneRad).toBeCloseTo(10 * DEG, 12);
     expect(withinCone.inCone).toBe(true);
-    const outsideCone = w.getMainGunAlignment(body, body.angle + 6 * DEG, body.pitch);
+    const outsideCone = w.getMainGunAlignment(body, body.angle + 11 * DEG, body.pitch);
     expect(outsideCone.inCone).toBe(false);
+
+    // Firing 9 deg yaw off dead ahead (with pitch 0.1 rad) stays unclamped along the requested aim vector
+    const inConeYaw = body.angle + 9 * DEG;
+    const inConeSlug = w.releaseRailgun(body, inConeYaw, 1.0, body.pitch);
+    expect(inConeSlug).not.toBeNull();
+    const expectedAimDir = {
+      x: Math.cos(body.pitch) * Math.cos(inConeYaw),
+      y: Math.cos(body.pitch) * Math.sin(inConeYaw),
+      z: Math.sin(body.pitch),
+    };
+    const nose = bodyToWorld({ x: 1, y: 0, z: 0 }, body);
+    expect(angleBetween(inConeSlug.vel, expectedAimDir)).toBeCloseTo(0, 6);
+    expect(angleBetween(inConeSlug.vel, nose)).toBeLessThan(10 * DEG);
+
+    // Reset charge and cooldown for off-cone clamp check
+    w.chargeProgress = 1;
+    w.railgunCooldown = 0;
 
     const offNoseAngle = body.angle + 15 * DEG;
     const slug = w.releaseRailgun(body, offNoseAngle, 1.0, body.pitch);
@@ -109,12 +141,15 @@ describe('Corvette Spec & Armament', () => {
     expect(slug.mainGun).toBeUndefined();
     expect(slug.radius).toBe(6);
     expect(slug.damage).toBe(312.5);
-    expect(w.railgunHeat).toBeCloseTo(14, 6);
+    expect(w.railgunHeat).toBeCloseTo(28, 6);
     expect(w.railgunCooldown).toBe(1.875);
 
-    const nose = bodyToWorld({ x: 1, y: 0, z: 0 }, body);
-    expect(angleBetween(slug.vel, nose)).toBeCloseTo(5 * DEG, 5);
-    const muzzle = bodyToWorld({ x: CORVETTE_FIXED_RAILGUN.x, y: CORVETTE_FIXED_RAILGUN.y, z: CORVETTE_FIXED_RAILGUN.z }, body);
+    expect(angleBetween(slug.vel, nose)).toBeCloseTo(10 * DEG, 5);
+    const muzzle = bodyToWorld({
+      x: CORVETTE_FIXED_RAILGUN.muzzleX,
+      y: CORVETTE_FIXED_RAILGUN.muzzleY,
+      z: CORVETTE_FIXED_RAILGUN.muzzleZ,
+    }, body);
     expect(slug.pos.x).toBeCloseTo(10 + muzzle.x, 8);
     expect(slug.pos.y).toBeCloseTo(20 + muzzle.y, 8);
     expect(slug.pos.z).toBeCloseTo(-5 + muzzle.z, 8);
@@ -270,6 +305,7 @@ describe('Corvette Spec & Armament', () => {
     room.sector.asteroids = [];
     room.addPlayer('w', 'Gunner', { team: 'alpha', station: 'weapons' });
     room.ships.alpha.body.pos = { x: 0, y: 0, z: 0 };
+    room.ships.alpha.body.angle = 0;
     room.ships.omega.body.pos = { x: 1000, y: 0, z: 0 };
 
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });

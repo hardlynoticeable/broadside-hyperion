@@ -19,7 +19,8 @@ import { fileURLToPath } from 'url';
 
 import { HelmController } from '../../public/js/controls-helm.js';
 import { WeaponsController, calculateLeadTarget, buildEnemyDamageReport, drawEnemyDiagram } from '../../public/js/controls-weapons.js';
-import { EngineerController, computeDualCarrierOffset, computeDualCarrierSegments, buildReactorCoolantPolyline, normalizeSeg, getPerimeterBoxRect, getCornerDroneBoxRect, resolveDroneTargetSystemKey, getComponentHealthColor, EXTERNAL_SYSTEMS, SUBSYSTEM_LABELS } from '../../public/js/controls-engineer.js';
+import { EngineerController, computeDualCarrierOffset, computeDualCarrierSegments, buildReactorCoolantPolyline, computeSourcePortConnections, normalizeSeg, getPerimeterBoxRect, getCornerDroneBoxRect, resolveDroneTargetSystemKey, getComponentHealthColor, EXTERNAL_SYSTEMS, SUBSYSTEM_LABELS } from '../../public/js/controls-engineer.js';
+import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
 import { SoundSynth, BroadsideClient, MELTDOWN_PULSE_PERIOD_SEC, resolveClaxxonStation, formatStationName } from '../../public/js/main.js';
 import { createAppServer } from '../../src/server/app.js';
 
@@ -6639,6 +6640,108 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(formatStationName('engineer')).toBe('ENGINEERING');
       expect(formatStationName('WEAPONS')).toBe('GUNNERY');
       expect(formatStationName('ENGINEER')).toBe('ENGINEERING');
+    });
+  });
+
+  describe('Reactor & Coolant 4-port connector rendering (controls-engineer.js)', () => {
+    function makeMinimalSpyCtx() {
+      const fillRects = [];
+      const arcs = [];
+      let fillStyle = '';
+      let strokeStyle = '';
+      const ctx = {
+        get fillStyle() { return fillStyle; },
+        set fillStyle(v) { fillStyle = v; },
+        get strokeStyle() { return strokeStyle; },
+        set strokeStyle(v) { strokeStyle = v; },
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        textBaseline: '',
+        beginPath: vi.fn(),
+        arc: vi.fn((...args) => arcs.push(args)),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        fillText: vi.fn(),
+        fillRect: vi.fn((...args) => fillRects.push({ color: fillStyle, args })),
+        strokeRect: vi.fn(),
+      };
+      return { ctx, fillRects, arcs };
+    }
+
+    it('drawTile renders #22c55e and #334155 connector rects from powerMap and positions cooling dot at (x + size - 6, y + 6)', () => {
+      const eng = new EngineerController({ isActive: false });
+      const grid = new ConduitGrid10x10('frigate');
+      const pm = grid.solvePowerFlow();
+      eng.grid = grid.serialize();
+      eng.powerMap = pm;
+
+      const reactorSpy = makeMinimalSpyCtx();
+      const reactorTile = eng.grid.tiles[2][3];
+      eng.drawTile(reactorSpy.ctx, reactorTile, 100, 100, 58);
+
+      const reactorGreens = reactorSpy.fillRects.filter(r => r.color === '#22c55e');
+      const reactorUnlits = reactorSpy.fillRects.filter(r => r.color === '#334155');
+      // Reactor (2,3) on Turn-0 has N, S, W connected and E disconnected
+      expect(reactorGreens).toHaveLength(3);
+      expect(reactorUnlits).toHaveLength(1);
+      expect(reactorSpy.arcs.some(a => a[0] === 100 + 58 - 6 && a[1] === 100 + 6 && a[2] === 3.5)).toBe(true);
+
+      const coolantSpy = makeMinimalSpyCtx();
+      const coolantTile = eng.grid.tiles[2][10];
+      eng.drawTile(coolantSpy.ctx, coolantTile, 200, 100, 58);
+
+      const coolantGreens = coolantSpy.fillRects.filter(r => r.color === '#22c55e');
+      const coolantUnlits = coolantSpy.fillRects.filter(r => r.color === '#334155');
+      // Coolant (2,10) on Turn-0 has E, S connected and N, W disconnected
+      expect(coolantGreens).toHaveLength(2);
+      expect(coolantUnlits).toHaveLength(2);
+
+      eng.destroy();
+    });
+
+    it('falls back to computeSourcePortConnections when powerMap omits reactorPorts/coolantPorts', () => {
+      const eng = new EngineerController({ isActive: false });
+      const grid = new ConduitGrid10x10('frigate');
+      const ser = grid.serialize();
+      delete ser.lastPowerMap;
+      eng.grid = ser;
+      eng.powerMap = { reactorCooled: true };
+
+      const reactorTile = eng.grid.tiles[2][3];
+      const coolantTile = eng.grid.tiles[2][10];
+      expect(computeSourcePortConnections(eng.grid, reactorTile)).toEqual({ N: true, E: false, S: true, W: true });
+      expect(computeSourcePortConnections(eng.grid, coolantTile)).toEqual({ N: false, E: true, S: true, W: false });
+
+      const spy = makeMinimalSpyCtx();
+      eng.drawTile(spy.ctx, reactorTile, 50, 50, 58);
+      expect(spy.fillRects.filter(r => r.color === '#22c55e')).toHaveLength(3);
+      expect(spy.fillRects.filter(r => r.color === '#334155')).toHaveLength(1);
+
+      // Corvette disabled weapons_laser is ignored in pure fallback too
+      const corv = new ConduitGrid10x10('corvette');
+      for (let r = 0; r < corv.rows; r++) {
+        for (let c = 0; c < corv.cols; c++) {
+          const t = corv.tiles[r][c];
+          if (t.type !== 'reactor' && t.type !== 'coolant') {
+            t.type = 'empty';
+            t.orientation = 0;
+          }
+        }
+      }
+      corv.tiles[2][2] = { ...corv.tiles[2][2], type: 'elbow', orientation: 1, status: 'nominal', empTimer: 0 };
+      for (let r = 3; r <= 6; r++) {
+        corv.tiles[r][2] = { ...corv.tiles[r][2], type: 'straight', orientation: 0, status: 'nominal', empTimer: 0 };
+      }
+      corv.tiles[7][2] = { ...corv.tiles[7][2], type: 'elbow', orientation: 3, status: 'nominal', empTimer: 0 };
+      corv.tiles[7][1] = { ...corv.tiles[7][1], type: 'straight', orientation: 1, status: 'nominal', empTimer: 0 };
+      corv.tiles[7][0] = { ...corv.tiles[7][0], type: 'straight', orientation: 1, status: 'nominal', empTimer: 0 };
+
+      expect(computeSourcePortConnections(corv, corv.tiles[2][3], EXTERNAL_SYSTEMS, corv.disabledSystems)).toEqual({
+        N: false, E: false, S: false, W: false,
+      });
+
+      eng.destroy();
     });
   });
 });

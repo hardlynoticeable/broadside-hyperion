@@ -194,8 +194,8 @@ function makeFrigate(overrides = {}) {
   return {
     hullClass: 'frigate',
     team: 'alpha',
-    hullHp: 1000,
-    maxHullHp: 1000,
+    hullHp: 1200,
+    maxHullHp: 1200,
     angle: 0,
     pitch: 0,
     pos: { x: 0, y: 0, z: 0 },
@@ -213,6 +213,23 @@ function makeFrigate(overrides = {}) {
       laserHealth: 100,
       heat: 0,
       maxHeat: 100,
+      torpedoHealth: 100,
+      magazine: 8,
+      maxMagazine: 8,
+      torpedoConeHalfAngle: Math.PI / 4,
+      turrets: [
+        { id: 'laser_fwd_dorsal', yaw: 0, elev: 0.2, inArc: true, onTarget: true, firing: false },
+        { id: 'laser_fwd_ventral', yaw: 0, elev: 0.2, inArc: true, onTarget: false, firing: false },
+        { id: 'laser_broadside_port', yaw: 0, elev: 0.5, inArc: false, onTarget: false, firing: false },
+        { id: 'laser_broadside_stbd', yaw: 0, elev: 0.5, inArc: false, onTarget: false, firing: false },
+      ],
+      mainGun: {
+        fixed: true,
+        coneRad: (9 * Math.PI) / 180,
+        alignErr: 0.01,
+        inCone: true,
+        waveMotion: false,
+      },
       ...(wOver || {}),
     },
     ...rest,
@@ -312,8 +329,8 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       }));
     });
 
-    it('hides #weapon-row-laser, keeps #weapons-turret-pips hidden, shows #btn-request-bow-align, and updates railgun labels for Corvette then resets on Frigate', () => {
-      const { doc, elements } = makeMockDocument();
+    it('hides #weapon-row-laser, keeps #weapons-turret-pips hidden, shows #btn-request-bow-align, and updates railgun labels for Corvette then switches to Nebulon-B Frigate', () => {
+      const { doc, elements, pips } = makeMockDocument();
       globalThis.document = doc;
       const weapons = new WeaponsController({ myTeam: 'alpha' });
       weapons.latestSnapshot = { state: 'playing' };
@@ -341,15 +358,19 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
       expect(elements.get('railgun-reticle-status').className).toContain('nominal');
 
-      // Switch to Frigate -> restores laser row, hides bow align, resets railgun labels
+      // Switch to Nebulon-B Frigate -> restores laser row, shows 4 turret pips, keeps fixed chin bow-align
       weapons.updateHUD(makeFrigate());
       expect(elements.get('weapon-row-laser').classList.contains('hidden')).toBe(false);
-      expect(elements.get('btn-request-bow-align').classList.contains('hidden')).toBe(true);
-      expect(elements.get('railgun-row-name').textContent).toBe('HEAVY HYPERION RAILGUN');
-      expect(elements.get('railgun-row-status').textContent).toBe('900 m/s ARMOR-PIERCING');
-      expect(elements.get('btn-railgun-charge').textContent).toBe('CHARGE & RELEASE RAILGUN');
-      expect(elements.get('railgun-slew-status').textContent).toBe('ALIGNED');
-      expect(elements.get('railgun-reticle-status').textContent).toBe('READY');
+      expect(elements.get('weapons-turret-pips').classList.contains('hidden')).toBe(false);
+      expect(elements.get('turret-bearing-count').textContent).toBe('TURRETS 1/4');
+      expect(pips.slice(0, 4).map((p) => p.textContent)).toEqual(['FD', 'FV', 'LP', 'RS']);
+      expect(pips[4].classList.contains('hidden')).toBe(true);
+      expect(elements.get('btn-request-bow-align').classList.contains('hidden')).toBe(false);
+      expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
+      expect(elements.get('railgun-row-status').textContent).toBe('900 m/s · FIXED BOW ±9° · 360 DMG');
+      expect(elements.get('btn-railgun-charge').textContent).toBe('CHARGE & FIRE RAILGUN');
+      expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
+      expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
     });
 
     it('updates railgun row labels via row.querySelector when ID elements are absent', () => {
@@ -408,7 +429,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(sound.startMainGunCharge).not.toHaveBeenCalled();
     });
 
-    it('rebuilds pinned target box buttons without laser when switching from Frigate to Corvette', () => {
+    it('rebuilds pinned target box buttons without laser when switching from Frigate to Corvette and gates Frigate torpedoes outside ±45°', () => {
       const { doc } = makeMockDocument();
       globalThis.document = doc;
       const weapons = new WeaponsController({ myTeam: 'alpha' });
@@ -428,27 +449,47 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
         buttons: new Map(),
         renderedSig: null,
       };
-      const target = {
+      const targetAhead = {
         key: 'enemy:omega',
         type: 'enemy',
         id: 'omega',
         label: 'ENEMY',
         distance: 1200,
+        pos: { x: 1200, y: 0, z: 0 },
         hp: 500,
-        maxHp: 1000,
+        maxHp: 1200,
         acquired: true,
       };
+      const targetBroadside = {
+        ...targetAhead,
+        pos: { x: 0, y: 1200, z: 0 },
+      };
 
-      weapons._syncBoxView(view, target, makeFrigate());
+      const frigate = makeFrigate();
+      weapons._syncBoxView(view, targetAhead, frigate);
       expect(view.buttons.has('laser')).toBe(true);
-      expect(view.buttons.has('__bow_align')).toBe(false);
+      expect(view.buttons.has('__bow_align')).toBe(true);
+      expect(view.buttons.get('__bow_align').nameSpan.textContent).toBe('ALIGN BOW FOR RAILGUN');
+      expect(view.buttons.get('torpedo').btn.classList.contains('is-out-of-arc')).toBe(false);
+      expect(view.buttons.get('torpedo').btn.disabled).toBe(false);
 
-      weapons._syncBoxView(view, target, makeCorvette());
+      weapons._syncBoxView(view, targetBroadside, frigate);
+      expect(view.buttons.get('torpedo').btn.classList.contains('is-out-of-arc')).toBe(true);
+      expect(view.buttons.get('torpedo').badgeSpan.textContent).toBe('OUT OF ARC');
+      expect(view.buttons.get('torpedo').btn.disabled).toBe(true);
+
+      weapons._syncBoxView(view, targetAhead, makeCorvette({
+        weapons: {
+          mainGun: { fixed: true, coneRad: (10 * Math.PI) / 180, alignErr: (8 * Math.PI) / 180, inCone: true, waveMotion: false },
+        },
+      }));
       expect(view.buttons.has('laser')).toBe(false);
       expect(view.buttons.has('railgun')).toBe(true);
       expect(view.buttons.has('torpedo')).toBe(true);
       expect(view.buttons.has('__bow_align')).toBe(true);
       expect(view.buttons.get('__bow_align').nameSpan.textContent).toBe('ALIGN BOW FOR RAILGUN');
+      expect(view.buttons.get('__bow_align').badgeSpan.textContent).toBe('ALIGNED');
+      expect(view.buttons.get('__bow_align').subSpan.textContent).toBe('BOW WITHIN +/-10 DEG CONE');
     });
 
     it('marks enemy Corvette #enemy-wpn-laser as N/A / .unequipped and omits PULSE LASERS from buildEnemyDamageReport', () => {

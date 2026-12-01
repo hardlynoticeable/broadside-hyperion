@@ -5,7 +5,12 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { SpaceRenderer, MUZZLE_FLASH_POOL } from '../../public/js/renderer.js';
-import { CORVETTE_PDC_MOUNTS, CORVETTE_FIXED_RAILGUN } from '../../public/js/corvette-spec.js';
+import {
+  CORVETTE_SCALE,
+  CORVETTE_PDC_MOUNTS,
+  CORVETTE_FIXED_RAILGUN,
+  CORVETTE_TORPEDO_TUBES,
+} from '../../public/js/corvette-spec.js';
 import {
   ROCI_VERTEX_SHADER,
   ROCI_FRAGMENT_SHADER,
@@ -16,6 +21,7 @@ import {
   buildRocinanteDriveBell,
   buildRocinantePdcs,
   buildRocinanteRailgun,
+  buildRocinanteTorpedoTubes,
   sampleRocinanteSurface,
 } from '../../public/js/rocinante-mesh.js';
 import { WaveMotionFx } from '../../public/js/wave-motion-fx.js';
@@ -240,7 +246,30 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     expect(synced.railgunGroup.rotation.x).toBe(0);
     expect(synced.railgunGroup.rotation.y).toBe(0);
     expect(synced.railgunGroup.rotation.z).toBe(0);
+    expect(synced.railgunGroup.barrelTipLocal).toBeInstanceOf(THREE.Vector3);
+    expect(synced.railgunGroup.barrelTipLocal.x).toBeCloseTo(
+      CORVETTE_FIXED_RAILGUN.muzzleX - CORVETTE_FIXED_RAILGUN.x,
+      6
+    );
+    expect(synced.railgunGroup.barrelTipLocal.x).toBeCloseTo(3.65 * CORVETTE_SCALE, 6);
     expect(renderer.waveMotionFx).toBeFalsy();
+  });
+
+  it('builds bow cheek torpedo tube apertures at CORVETTE_TORPEDO_TUBES with all geometry at x <= muzzleX', () => {
+    const mat = createRocinanteHullMaterial('alpha');
+    const torpGroup = buildRocinanteTorpedoTubes(mat, mat);
+    expect(torpGroup.children).toHaveLength(CORVETTE_TORPEDO_TUBES.tubes.length);
+    torpGroup.updateMatrixWorld(true);
+
+    for (let i = 0; i < CORVETTE_TORPEDO_TUBES.tubes.length; i++) {
+      const spec = CORVETTE_TORPEDO_TUBES.tubes[i];
+      const port = torpGroup.children[i];
+      expect(port.position.x).toBeCloseTo(spec.x, 5);
+      expect(port.position.y).toBeCloseTo(-spec.y, 5);
+      expect(port.position.z).toBeCloseTo(spec.z, 5);
+      const box = new THREE.Box3().setFromObject(port);
+      expect(box.max.x).toBeLessThanOrEqual(spec.x + 1e-6);
+    }
   });
 
   it('seats all 10 Rocinante RCS thruster nozzles < 0.15m from getRocinanteHullGeometry()', () => {

@@ -10,8 +10,8 @@ function makeDerelict(overrides = {}) {
     id: 'derelict_test',
     pos: { x: 0, y: 0, z: 0 },
     vel: { x: 0, y: 0, z: 0 },
-    hp: 300,
-    maxHp: 300,
+    hp: 450,
+    maxHp: 450,
     destroyed: false,
     ...overrides,
   };
@@ -53,8 +53,8 @@ describe('findTacticalDerelictShot (pure)', () => {
     expect(findTacticalDerelictShot(alpha, omega, derelict, [])).toBeNull();
   });
 
-  it('returns null when the enemy is 400 m from the derelict (outside the blast)', () => {
-    omega.body.pos = { x: 400, y: 0, z: 0 };
+  it('returns null when the enemy is 700 m from the derelict (outside the blast)', () => {
+    omega.body.pos = { x: 700, y: 0, z: 0 };
     expect(findTacticalDerelictShot(alpha, omega, derelict, [])).toBeNull();
   });
 
@@ -118,7 +118,7 @@ describe('findTacticalDerelictShot (pure)', () => {
   });
 
   it('exports the safety distances it relies on', () => {
-    expect(DERELICT_EXPLOSION_SPEC.radius).toBe(300);
+    expect(DERELICT_EXPLOSION_SPEC.radius).toBe(600);
   });
 });
 
@@ -140,8 +140,8 @@ describe('AIWeapons derelict shooting (integration)', () => {
     derelict = room.sector.munitionsDerelict;
     derelict.pos = { x: 0, y: 0, z: 0 };
     derelict.vel = { x: 0, y: 0, z: 0 };
-    derelict.hp = 300;
-    derelict.maxHp = 300;
+    derelict.hp = 450;
+    derelict.maxHp = 450;
     derelict.destroyed = false;
     alpha = room.ships.alpha;
     omega = room.ships.omega;
@@ -149,7 +149,11 @@ describe('AIWeapons derelict shooting (integration)', () => {
       s.body.vel = { x: 0, y: 0, z: 0 };
     }
     alpha.body.pos = { x: -900, y: 0, z: 0 };
+    alpha.body.angle = 0;
+    alpha.body.pitch = 0;
+    alpha.body.rollAngle = 0;
     omega.body.pos = { x: 200, y: 0, z: 0 };
+    alpha.weapons.updateTurrets(1.0, alpha.body, 0, 0, 900, alpha.powerMap);
   });
 
   it('aims the turret at the derelict and fires a projectile toward it', () => {

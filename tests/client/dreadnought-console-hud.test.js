@@ -128,9 +128,46 @@ function dreadShip(overrides = {}) {
   };
 }
 
+function frigateTurrets() {
+  return [
+    turret('laser_fwd_dorsal', { inArc: true, onTarget: true }),
+    turret('laser_fwd_ventral', { inArc: true, firing: true }),
+    turret('laser_broadside_port', { inArc: false, elev: 0.5 }),
+    turret('laser_broadside_stbd', { inArc: false, elev: 0.01 }),
+  ];
+}
+
 function frigateShip(overrides = {}) {
+  const { weapons: wOver, ...rest } = overrides;
   return {
     hullClass: 'frigate',
+    team: 'alpha',
+    hullHp: 1200,
+    maxHullHp: 1200,
+    angle: 0,
+    pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
+    powerMap: { weapons_railgun: 1, weapons_laser: 1 },
+    weapons: {
+      chargeProgress: 0,
+      railgunHealth: 100,
+      railgunJammed: false,
+      laserHealth: 100,
+      heat: 0,
+      maxHeat: 100,
+      railgunAngle: 0,
+      torpedoConeHalfAngle: Math.PI / 4,
+      turrets: frigateTurrets(),
+      mainGun: { fixed: true, coneRad: (9 * Math.PI) / 180, alignErr: 0.0558, inCone: false, waveMotion: false },
+      ...(wOver || {}),
+    },
+    ...rest,
+  };
+}
+
+function genericShip(overrides = {}) {
+  return {
+    hullClass: 'custom',
     team: 'alpha',
     hullHp: 1000,
     angle: 0,
@@ -203,7 +240,7 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     expect(elements.get('railgun-reticle-status').className).toContain('nominal');
   });
 
-  it('shows the bow-align button for a dreadnought and hides it for a frigate', () => {
+  it('shows the bow-align button for dreadnought and Nebulon-B frigate, and hides it for a non-fixed-bow hull', () => {
     const { doc, elements } = makeDom();
     globalThis.document = doc;
     const weapons = new WeaponsController({ myTeam: 'alpha' });
@@ -211,9 +248,16 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     const btn = elements.get('btn-request-bow-align');
     expect(btn.classList.contains('hidden')).toBe(false);
     expect(btn.disabled).toBe(false);
+
+    weapons.updateHUD(frigateShip());
+    expect(btn.classList.contains('hidden')).toBe(false);
+    expect(btn.disabled).toBe(false);
+
+    weapons.updateHUD(genericShip());
+    expect(btn.classList.contains('hidden')).toBe(true);
   });
 
-  it('restores the original labels and hides dreadnought-only controls after switching to a frigate', () => {
+  it('switches to Nebulon-B frigate labels/4 pips cleanly and restores generic labels on a non-fixed-bow hull', () => {
     const { doc, elements, pips } = makeDom();
     globalThis.document = doc;
     const weapons = new WeaponsController({ myTeam: 'alpha' });
@@ -221,6 +265,18 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     expect(elements.get('railgun-row-name').textContent).toBe('MAIN GUN');
 
     weapons.updateHUD(frigateShip());
+    expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
+    expect(elements.get('railgun-row-status').textContent).toBe('900 m/s · FIXED BOW ±9° · 360 DMG');
+    expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('ALIGN BOW | ERR 3.2°');
+    expect(elements.get('btn-railgun-charge').textContent).toBe('CHARGE & FIRE RAILGUN');
+    expect(elements.get('weapons-turret-pips').classList.contains('hidden')).toBe(false);
+    expect(elements.get('turret-bearing-count').textContent).toBe('TURRETS 1/4');
+    expect(pips.slice(0, 4).map((p) => p.textContent)).toEqual(['FD', 'FV', 'LP', 'RS']);
+    expect(pips[4].classList.contains('hidden')).toBe(true);
+    expect(elements.get('btn-request-bow-align').classList.contains('hidden')).toBe(false);
+
+    weapons.updateHUD(genericShip());
     expect(elements.get('railgun-row-name').textContent).toBe('HEAVY HYPERION RAILGUN');
     expect(elements.get('railgun-row-status').textContent).toBe('900 m/s ARMOR-PIERCING');
     expect(elements.get('railgun-slew-status').textContent).toBe('ALIGNED');
@@ -233,11 +289,15 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     }
   });
 
-  it('keeps the frigate railgun readout on its slew status when the bow is not involved', () => {
+  it('keeps Nebulon-B frigate on FIXED and a non-fixed-bow generic hull on SLEWING', () => {
     const { doc, elements } = makeDom();
     globalThis.document = doc;
     const weapons = new WeaponsController({ myTeam: 'alpha' });
-    weapons.updateHUD(frigateShip({ weapons: { chargeProgress: 0, railgunHealth: 100, railgunJammed: false, railgunAngle: 1.0 } }));
+    weapons.updateHUD(frigateShip({ weapons: { chargeProgress: 0, railgunHealth: 100, railgunJammed: false, railgunAngle: 1.0, turrets: frigateTurrets(), mainGun: { fixed: true, alignErr: 0.01, inCone: true } } }));
+    expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
+    expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
+
+    weapons.updateHUD(genericShip({ weapons: { chargeProgress: 0, railgunHealth: 100, railgunJammed: false, railgunAngle: 1.0 } }));
     expect(elements.get('railgun-slew-status').textContent).toBe('SLEWING');
     expect(elements.get('railgun-row-name').textContent).toBe('HEAVY HYPERION RAILGUN');
   });
@@ -262,12 +322,17 @@ describe('REQUEST BOW ALIGN command', () => {
     expect(send).toHaveBeenCalledWith({ type: 'weapons_input', requestBowAlign: true, aimAngle: 0.3, aimPitch: 0.1 });
   });
 
-  it('is not sent for a frigate, a destroyed ship, an inactive controller, or after battle end', () => {
+  it('emits weapons_input requestBowAlign for dreadnought and Nebulon-B frigate, but not for non-fixed hulls, destroyed ships, inactive controllers, or after battle end', () => {
     const send = vi.fn();
     const weapons = new WeaponsController({ send, myTeam: 'alpha' });
     weapons.latestSnapshot = { state: 'playing' };
 
     weapons._lastShip = frigateShip();
+    weapons.requestBowAlign();
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+
+    weapons._lastShip = genericShip();
     weapons.requestBowAlign();
     weapons._lastShip = dreadShip({ destroyed: true });
     weapons.requestBowAlign();
@@ -337,8 +402,8 @@ describe('Enemy diagram for a dreadnought enemy', () => {
     expect(labels).not.toContain('MAIN GUN');
   });
 
-  it('draws a long, narrow hull for a dreadnought (about 140 x 20 at scale 1) and a stubbier one for a frigate', () => {
-    const report = buildEnemyDamageReport({ hullHp: 1000, maxHullHp: 1000, hullClass: 'dreadnought' }, { targetAvailable: true });
+  it('draws a long, narrow hull for a dreadnought (about 140 x 20 at scale 1) and a Nebulon-B hammerhead silhouette for a frigate', () => {
+    const report = buildEnemyDamageReport({ hullHp: 1200, maxHullHp: 1200, hullClass: 'dreadnought' }, { targetAvailable: true });
     const extents = (hullClass) => {
       const pts = [];
       const ctx = {
@@ -347,7 +412,7 @@ describe('Enemy diagram for a dreadnought enemy', () => {
         moveTo: vi.fn((x, y) => pts.push([x, y])),
         lineTo: vi.fn((x, y) => pts.push([x, y])),
       };
-      drawEnemyDiagram(ctx, 240, 190, report, { hullClass, hullHp: 1000, maxHullHp: 1000 });
+      drawEnemyDiagram(ctx, 240, 190, report, { hullClass, hullHp: 1200, maxHullHp: 1200 });
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
       return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
@@ -357,7 +422,9 @@ describe('Enemy diagram for a dreadnought enemy', () => {
     expect(dread.w).toBeCloseTo(20, 0);
     const frig = extents('frigate');
     expect(frig.h).toBeLessThan(100);
-    expect(frig.w).toBeGreaterThan(40);
+    expect(frig.h).toBeGreaterThan(70);
+    expect(frig.w).toBeGreaterThan(20);
+    expect(frig.w).toBeLessThan(30);
   });
 });
 
@@ -412,9 +479,13 @@ describe('HelmController main-gun alignment banner', () => {
     expect(banner().classList.contains('hidden')).toBe(true);
   });
 
-  it('never shows for a frigate, a destroyed ship, or after battle end', () => {
-    const { helm, helmShip, banner } = setupHelm();
+  it('shows ALIGN BOW FOR RAILGUN for Nebulon-B frigate, and never shows for a non-fixed-bow hull, destroyed ship, or after battle end', () => {
+    const { helm, helmShip, banner, text } = setupHelm();
     helm.updateHUD({ ...helmShip({ mainGunAlignRequest: 5.0 }), hullClass: 'frigate' });
+    expect(banner().classList.contains('hidden')).toBe(false);
+    expect(text()).toBe('GUNNERY: ALIGN BOW FOR RAILGUN — ERR 3.2°');
+
+    helm.updateHUD({ ...helmShip({ mainGunAlignRequest: 5.0, weapons: { chargeProgress: 0, mainGun: null } }), hullClass: 'custom' });
     expect(banner().classList.contains('hidden')).toBe(true);
 
     helm.updateHUD(helmShip({ mainGunAlignRequest: 5.0, destroyed: true }));

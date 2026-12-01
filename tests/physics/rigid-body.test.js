@@ -2,6 +2,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import {
   HULL_CLASSES,
+  CORVETTE_SCALE,
+  FRIGATE_SCALE,
+  DREADNOUGHT_SCALE,
   getThrusterMounts,
   MAX_PITCH_RAD,
   MAX_GIMBAL_RAD,
@@ -19,13 +22,13 @@ describe('RigidBody Physics & Dynamics', () => {
     it('initializes with default Corvette specs', () => {
       const ship = new RigidBody('corvette');
       expect(ship.mass).toBe(1000);
-      expect(ship.length).toBe(40);
-      expect(ship.width).toBe(20);
-      expect(ship.inertia).toBeCloseTo(166666.67, 1);
+      expect(ship.length).toBe(46);
+      expect(ship.width).toBe(23);
+      expect(ship.inertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)), 1);
       expect(ship.armor).toBe(40);
       expect(ship.maxHullHp).toBe(600);
       expect(ship.hullHp).toBe(600);
-      expect(ship.rollInertia).toBeCloseTo(66666.67, 1);
+      expect(ship.rollInertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)), 1);
       expect(ship.rollAngle).toBe(0);
       expect(ship.rollOmega).toBe(0);
       expect(ship.rollState).toBe(0);
@@ -36,20 +39,28 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('initializes Frigate and Dreadnought specs correctly', () => {
       const frigate = new RigidBody('frigate');
-      expect(frigate.mass).toBe(1800);
-      expect(frigate.length).toBe(60);
-      expect(frigate.width).toBe(28);
-      expect(frigate.inertia).toBeCloseTo(657600, 1);
+      expect(frigate.mass).toBe(2000);
+      expect(frigate.length).toBe(300);
+      expect(frigate.width).toBe(80);
+      expect(frigate.hull.height).toBe(120);
+      expect(frigate.maxHullHp).toBe(1200);
+      expect(frigate.hullHp).toBe(1200);
+      expect(frigate.rcsThrust).toBe(42000);
+      expect(frigate.mainThrust).toBe(210000);
+      expect(frigate.inertia).toBeCloseTo(FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)), 1);
       expect(frigate.armor).toBe(75);
-      expect(frigate.rollInertia).toBeCloseTo(235200, 1);
+      expect(frigate.rollInertia).toBeCloseTo(FRIGATE_SCALE * 240000, 1);
+      expect(frigate.maxManualYawRate).toBe(0.68);
+      expect(frigate.maxManualPitchRate).toBe(0.56);
+      expect(frigate.maxManualRollRate).toBe(1.05);
 
       const dread = new RigidBody('dreadnought');
       expect(dread.mass).toBe(5120);
-      expect(dread.length).toBe(140);
-      expect(dread.width).toBe(20);
-      expect(dread.inertia).toBeCloseTo((1 / 12) * 5120 * (140 * 140 + 20 * 20), 1);
+      expect(dread.length).toBe(333);
+      expect(dread.width).toBeCloseTo(20 * DREADNOUGHT_SCALE, 6);
+      expect(dread.inertia).toBeCloseTo(DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)), 1);
       expect(dread.armor).toBe(120);
-      expect(dread.rollInertia).toBe(860000);
+      expect(dread.rollInertia).toBeCloseTo(DREADNOUGHT_SCALE * 860000, 1);
     });
   });
 
@@ -101,11 +112,11 @@ describe('RigidBody Physics & Dynamics', () => {
       const dt = 1 / 60;
 
       // bowPort is at rx = +0.4 L, ry = -0.5 W, fy = +1
-      // tau = rx * fy - ry * fx = (+0.4 L)(+1) - (-0.5 W)(0) = +0.4 * 40 = +16 m
-      // Force = 30,000 N -> tau = +480,000 N*m
+      // tau = rx * fy - ry * fx = (+0.4 L)(+1) - (-0.5 W)(0) = +0.4 * 46 = +18.4 m
+      // Force = 30,000 N -> tau = +552,000 N*m
       ship.fireThruster('bowPort', 1.0);
       ship.update(dt);
-      const expectedAlpha = 480000 / ship.inertia;
+      const expectedAlpha = (0.4 * ship.length * ship.rcsThrust) / ship.inertia;
       expect(ship.omega).toBeCloseTo(expectedAlpha * dt, 4);
       expect(ship.omega).toBeGreaterThan(0);
 
@@ -577,7 +588,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(ship.vel.z).toBe(-15);
       expect(ship.pitch).toBe(0.2);
       expect(ship.pitchOmega).toBe(0.1);
-      expect(ship.pitchInertia).toBeCloseTo((1 / 12) * 1000 * (40 * 40 + 12 * 12), 1);
+      expect(ship.pitchInertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)), 1);
       expect(ship.thrusters.bowDorsal).toBeDefined();
       expect(ship.thrusters.bowVentral).toBeDefined();
       expect(ship.thrusters.sternDorsal).toBeDefined();
@@ -1095,7 +1106,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const ship = new RigidBody('frigate', { sasActive: false });
       const dt = 1 / 60;
       const maxPitch = ship.maxManualPitchRate;
-      expect(maxPitch).toBe(0.60);
+      expect(maxPitch).toBe(0.56);
 
       ship.commandPilot({ forward: 1.0, pitch: 1.0 });
 
@@ -1206,10 +1217,10 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   describe('Phase 19 Slice 1: Core Physics Pacing Scaling & Universal Spin/Roll Caps', () => {
-    it('exports SHIP_PACING_SCALE (0.60), MAX_SPIN_RATE (PI), DAMPENING_FIELD_WIDTH (750), DAMPENING_FIELD_MAX_RATE (0.10)', () => {
+    it('exports SHIP_PACING_SCALE (0.60), MAX_SPIN_RATE (PI), DAMPENING_FIELD_WIDTH (1125), DAMPENING_FIELD_MAX_RATE (0.10)', () => {
       expect(SHIP_PACING_SCALE).toBe(0.60);
       expect(MAX_SPIN_RATE).toBeCloseTo(Math.PI, 6);
-      expect(DAMPENING_FIELD_WIDTH).toBe(750);
+      expect(DAMPENING_FIELD_WIDTH).toBe(1125);
       expect(DAMPENING_FIELD_MAX_RATE).toBe(0.10);
     });
 
@@ -1277,32 +1288,32 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       }
     });
 
-    it('computeDampeningFieldStrength returns 0 inside <= 4500m, smoothstep in (4500, 5250), and 1 at >= 5250m', () => {
-      // Inside arena inner boundary (<= 4500m)
+    it('computeDampeningFieldStrength returns 0 inside <= 6750m, smoothstep in (6750, 7875), and 1 at >= 7875m', () => {
+      // Inside arena inner boundary (<= 6750m)
       expect(computeDampeningFieldStrength({ x: 0, y: 0, z: 0 })).toBe(0);
       expect(computeDampeningFieldStrength({ x: 2000, y: 2000, z: 0 })).toBe(0); // dist ~2828m
-      expect(computeDampeningFieldStrength({ x: 4500, y: 0, z: 0 })).toBe(0);
+      expect(computeDampeningFieldStrength({ x: 6750, y: 0, z: 0 })).toBe(0);
 
-      // Between 4500m and 5250m: smoothstep Hermite curve
-      const midPos = { x: 4875, y: 0, z: 0 }; // midpoint (t = 0.5)
+      // Between 6750m and 7875m: smoothstep Hermite curve
+      const midPos = { x: 6750 + 1125 * 0.5, y: 0, z: 0 }; // midpoint (t = 0.5 -> 7312.5)
       const midVal = computeDampeningFieldStrength(midPos);
       // smoothstep(0.5) = 0.5^2 * (3 - 2*0.5) = 0.25 * 2 = 0.5
       expect(midVal).toBeCloseTo(0.5, 5);
 
-      const quarterPos = { x: 4500 + 750 * 0.25, y: 0, z: 0 }; // t = 0.25
+      const quarterPos = { x: 6750 + 1125 * 0.25, y: 0, z: 0 }; // t = 0.25 -> 7031.25
       const qVal = computeDampeningFieldStrength(quarterPos);
       // smoothstep(0.25) = 0.25^2 * (3 - 2*0.25) = 0.0625 * 2.5 = 0.15625
       expect(qVal).toBeCloseTo(0.15625, 5);
 
-      // At boundary or outside (>= 5250m)
-      expect(computeDampeningFieldStrength({ x: 5250, y: 0, z: 0 })).toBe(1);
-      expect(computeDampeningFieldStrength({ x: 6000, y: 0, z: 0 })).toBe(1);
-      expect(computeDampeningFieldStrength({ x: 3500, y: 3500, z: 2000 })).toBe(1); // dist > 5250m
+      // At boundary or outside (>= 7875m)
+      expect(computeDampeningFieldStrength({ x: 7875, y: 0, z: 0 })).toBe(1);
+      expect(computeDampeningFieldStrength({ x: 9000, y: 0, z: 0 })).toBe(1);
+      expect(computeDampeningFieldStrength({ x: 5000, y: 5000, z: 4000 })).toBe(1); // dist > 7875m
 
       // Edge cases: null or invalid parameters
       expect(computeDampeningFieldStrength(null)).toBe(0);
-      expect(computeDampeningFieldStrength({ x: 5000, y: 0 }, 5250, 0)).toBe(0);
-      expect(computeDampeningFieldStrength({ x: 5000, y: 0 }, 0, 750)).toBe(0);
+      expect(computeDampeningFieldStrength({ x: 7500, y: 0 }, 7875, 0)).toBe(0);
+      expect(computeDampeningFieldStrength({ x: 7500, y: 0 }, 0, 1125)).toBe(0);
     });
   });
 
@@ -1464,8 +1475,9 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const baseOpts = { sasActive: false, modules: { helm: 'none' } };
 
       // Expected 1st-tick torque: full RCS (0.8 * L * rcsThrust) + full gimbal (0.5 * L * mainThrust * sin(MAX_GIMBAL_RAD))
-      const expectedYawTau = 0.8 * 140 * 72000 + 0.5 * 140 * 288000 * Math.sin(MAX_GIMBAL_RAD);
-      const expectedPitchTau = 0.8 * 140 * 72000 + 0.5 * 140 * 288000 * Math.sin(MAX_GIMBAL_RAD);
+      const L = HULL_CLASSES.dreadnought.length;
+      const expectedYawTau = 0.8 * L * 72000 + 0.5 * L * 288000 * Math.sin(MAX_GIMBAL_RAD);
+      const expectedPitchTau = 0.8 * L * 72000 + 0.5 * L * 288000 * Math.sin(MAX_GIMBAL_RAD);
 
       // Yaw: engine ON vs engine OFF
       const yawOff = new RigidBody('dreadnought', baseOpts);
@@ -1644,6 +1656,324 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(corvetteRcs.omega).toBeGreaterThan(frigateRcs.omega);
       expect(corvetteRcs.pitchOmega).toBeGreaterThan(frigateRcs.pitchOmega);
       expect(corvetteRcs.rollOmega).toBeGreaterThan(frigateRcs.rollOmega);
+    });
+  });
+
+  describe('Ship Rescale Physics Preservation (dv, RCS alpha, gimbal turn, SAS damping)', () => {
+    const dt = 1 / 60;
+    const PRE_RESCALE_BASELINES = {
+      corvette: {
+        mass: 1000,
+        length: 40,
+        width: 20,
+        height: 12,
+        momentOfInertia: (1 / 12) * 1000 * (40 * 40 + 20 * 20),
+        pitchInertia: (1 / 12) * 1000 * (40 * 40 + 12 * 12),
+        rollMomentOfInertia: (1 / 6) * 1000 * (20 * 20),
+        rcsThrust: 30000,
+        mainThrust: 150000,
+        maxManualYawRate: 1.2,
+        maxManualPitchRate: 0.975,
+        maxManualRollRate: 1.65,
+        maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
+        stackGimbalTorque: false,
+      },
+      frigate: {
+        mass: 2000,
+        length: 60,
+        width: 16,
+        height: 24,
+        momentOfInertia: (1 / 12) * 2000 * (60 * 60 + 16 * 16),
+        pitchInertia: (1 / 12) * 2000 * (60 * 60 + 24 * 24),
+        rollMomentOfInertia: 240000,
+        rcsThrust: 42000,
+        mainThrust: 210000,
+        maxManualYawRate: 0.68,
+        maxManualPitchRate: 0.56,
+        maxManualRollRate: 1.05,
+        maxGimbalRad: MAX_GIMBAL_RAD,
+        stackGimbalTorque: false,
+      },
+      dreadnought: {
+        mass: 5120,
+        length: 140,
+        width: 20,
+        height: 22,
+        momentOfInertia: (1 / 12) * 5120 * (140 * 140 + 20 * 20),
+        pitchInertia: (1 / 12) * 5120 * (140 * 140 + 22 * 22),
+        rollMomentOfInertia: 860000,
+        rcsThrust: 72000,
+        mainThrust: 288000,
+        maxManualYawRate: 0.18,
+        maxManualPitchRate: 0.16,
+        maxManualRollRate: 0.295,
+        maxGimbalRad: MAX_GIMBAL_RAD,
+        stackGimbalTorque: true,
+      },
+    };
+
+    for (const [hullClass, base] of Object.entries(PRE_RESCALE_BASELINES)) {
+      it(`${hullClass}: preserves linear dv, RCS yaw/pitch/roll alpha, gimbal-assisted turn rate, and SAS damping within 1e-5`, () => {
+        const makeOpts = (extra = {}) => ({
+          sasActive: false,
+          modules: { helm: 'none' },
+          ...extra,
+        });
+        const baseSpec = { ...base, hullClassKey: hullClass };
+
+        // 1. Linear acceleration dv under full main drive
+        const curLin = new RigidBody(hullClass, makeOpts());
+        const refLin = new RigidBody(baseSpec, makeOpts());
+        curLin.commandPilot({ forward: 1.0 });
+        refLin.commandPilot({ forward: 1.0 });
+        curLin.update(dt, 1, 1, 1);
+        refLin.update(dt, 1, 1, 1);
+        const expectedDv = (base.mainThrust / base.mass) * dt;
+        expect(Math.abs(curLin.vel.x - expectedDv)).toBeLessThanOrEqual(1e-5);
+        expect(Math.abs(curLin.vel.x - refLin.vel.x)).toBeLessThanOrEqual(1e-5);
+
+        // 2. Pure RCS yaw, pitch, and roll angular accelerations
+        const curYaw = new RigidBody(hullClass, makeOpts());
+        const refYaw = new RigidBody(baseSpec, makeOpts());
+        curYaw.commandPilot({ turn: 1.0 });
+        refYaw.commandPilot({ turn: 1.0 });
+        curYaw.update(dt, 1, 0, 0);
+        refYaw.update(dt, 1, 0, 0);
+        const expectedAlphaYaw = (0.8 * base.length * base.rcsThrust) / base.momentOfInertia;
+        expect(Math.abs(curYaw.omega / dt - expectedAlphaYaw)).toBeLessThanOrEqual(1e-5);
+        expect(Math.abs(curYaw.omega - refYaw.omega)).toBeLessThanOrEqual(1e-5);
+
+        const curPitch = new RigidBody(hullClass, makeOpts());
+        const refPitch = new RigidBody(baseSpec, makeOpts());
+        curPitch.commandPilot({ pitch: 1.0 });
+        refPitch.commandPilot({ pitch: 1.0 });
+        curPitch.update(dt, 1, 0, 0);
+        refPitch.update(dt, 1, 0, 0);
+        const expectedAlphaPitch = (0.8 * base.length * base.rcsThrust) / base.pitchInertia;
+        expect(Math.abs(curPitch.pitchOmega / dt - expectedAlphaPitch)).toBeLessThanOrEqual(1e-5);
+        expect(Math.abs(curPitch.pitchOmega - refPitch.pitchOmega)).toBeLessThanOrEqual(1e-5);
+
+        const curRoll = new RigidBody(hullClass, makeOpts());
+        const refRoll = new RigidBody(baseSpec, makeOpts());
+        curRoll.commandPilot({ roll: 1.0 });
+        refRoll.commandPilot({ roll: 1.0 });
+        curRoll.update(dt, 1, 0, 0);
+        refRoll.update(dt, 1, 0, 0);
+        const expectedAlphaRoll = (0.5 * base.width * base.rcsThrust) / base.rollMomentOfInertia;
+        expect(Math.abs(curRoll.rollOmega / dt - expectedAlphaRoll)).toBeLessThanOrEqual(1e-5);
+        expect(Math.abs(curRoll.rollOmega - refRoll.rollOmega)).toBeLessThanOrEqual(1e-5);
+
+        // 3. Gimbal-assisted turn rate (first tick and 1.0 s sustained turn under thrust)
+        const curGimbal = new RigidBody(hullClass, makeOpts());
+        const refGimbal = new RigidBody(baseSpec, makeOpts());
+        for (let i = 0; i < 60; i++) {
+          curGimbal.commandPilot({ forward: 1.0, turn: 1.0 });
+          refGimbal.commandPilot({ forward: 1.0, turn: 1.0 });
+          curGimbal.update(dt, 1, 1, 0);
+          refGimbal.update(dt, 1, 1, 0);
+          expect(Math.abs(curGimbal.omega - refGimbal.omega)).toBeLessThanOrEqual(1e-5);
+        }
+
+        // 4. SAS damping (yaw and pitch over 1.0 s)
+        const curSas = new RigidBody(hullClass, makeOpts({ sasActive: true, omega: 0.15, pitchOmega: 0.12 }));
+        const refSas = new RigidBody(baseSpec, makeOpts({ sasActive: true, omega: 0.15, pitchOmega: 0.12 }));
+        for (let i = 0; i < 60; i++) {
+          curSas.update(dt, 1, 1, 1);
+          refSas.update(dt, 1, 1, 1);
+          expect(Math.abs(curSas.omega - refSas.omega)).toBeLessThanOrEqual(1e-5);
+          expect(Math.abs(curSas.pitchOmega - refSas.pitchOmega)).toBeLessThanOrEqual(1e-5);
+        }
+      });
+    }
+  });
+
+  describe('Tightened Auto-Orientation & 3D LOS Feedforward Controller', () => {
+    const dt = 1 / 60;
+    const DEG = Math.PI / 180;
+    const wrapAngle = (a) => {
+      let x = (a + Math.PI) % (2 * Math.PI);
+      if (x < 0) x += 2 * Math.PI;
+      return x - Math.PI;
+    };
+
+    it('converges within < 0.5 deg across target, face_enemy, anti_target, away_enemy, level, and stabilize', () => {
+      const enemyPos = { x: 400, y: 700, z: -250 };
+      const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
+
+      for (const mode of ['target', 'face_enemy']) {
+        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: -1.1, pitch: 0.4 });
+        ship.setAutoOrientMode(mode);
+        for (let i = 0; i < 240; i++) {
+          ship.update(dt, 1, 1, 1, navContext);
+        }
+        const expectedYaw = Math.atan2(enemyPos.y, enemyPos.x);
+        const expectedPitch = Math.atan2(enemyPos.z, Math.hypot(enemyPos.x, enemyPos.y));
+        expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(0.5 * DEG);
+        expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(0.5 * DEG);
+      }
+
+      for (const mode of ['anti_target', 'away_enemy']) {
+        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.2, pitch: -0.35 });
+        ship.setAutoOrientMode(mode);
+        for (let i = 0; i < 240; i++) {
+          ship.update(dt, 1, 1, 1, navContext);
+        }
+        const expectedYaw = Math.atan2(-enemyPos.y, -enemyPos.x);
+        const expectedPitch = Math.atan2(-enemyPos.z, Math.hypot(enemyPos.x, enemyPos.y));
+        expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(0.5 * DEG);
+        expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(0.5 * DEG);
+      }
+
+      for (const mode of ['level', 'stabilize']) {
+        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.4, pitch: 0.6, omega: 0.4, pitchOmega: 0.3 });
+        ship.setAutoOrientMode(mode);
+        for (let i = 0; i < 240; i++) {
+          ship.update(dt, 1, 1, 1, navContext);
+        }
+        expect(Math.abs(ship.pitch)).toBeLessThan(0.5 * DEG);
+        expect(Math.abs(ship.pitchOmega)).toBeLessThan(0.01);
+        expect(Math.abs(ship.omega)).toBeLessThan(0.01);
+      }
+    });
+
+    it('tracks a moving/crossing 3D enemy within < 2 deg using enemyVel and handles overhead rho -> 0 safely', () => {
+      // 1. Crossing 3D trajectory
+      const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: -0.4, pitch: 0.1 });
+      ship.setAutoOrientMode('target');
+      const enemyPos = { x: 800, y: -300, z: 120 };
+      const enemyVel = { x: -60, y: 180, z: 55 };
+
+      for (let i = 0; i < 180; i++) {
+        enemyPos.x += enemyVel.x * dt;
+        enemyPos.y += enemyVel.y * dt;
+        enemyPos.z += enemyVel.z * dt;
+        ship.update(dt, 1, 1, 1, { enemyPos: { ...enemyPos }, enemyVel, enemyKnown: true });
+      }
+
+      const expectedYaw = Math.atan2(enemyPos.y - ship.pos.y, enemyPos.x - ship.pos.x);
+      const expectedPitch = Math.atan2(
+        enemyPos.z - ship.pos.z,
+        Math.hypot(enemyPos.x - ship.pos.x, enemyPos.y - ship.pos.y)
+      );
+      expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(2.0 * DEG);
+      expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(2.0 * DEG);
+
+      // 2. Overhead rho -> 0 crossing: no NaN and rate caps preserved
+      const overheadShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 1.2 });
+      overheadShip.setAutoOrientMode('target');
+      const overPos = { x: -120, y: 0, z: 500 };
+      const overVel = { x: 160, y: 0, z: 0 };
+      for (let i = 0; i < 180; i++) {
+        overPos.x += overVel.x * dt;
+        overheadShip.update(dt, 1, 1, 1, { enemyPos: { ...overPos }, enemyVel: overVel, enemyKnown: true });
+        expect(Number.isFinite(overheadShip.angle)).toBe(true);
+        expect(Number.isFinite(overheadShip.pitch)).toBe(true);
+        expect(Number.isFinite(overheadShip.omega)).toBe(true);
+        expect(Number.isFinite(overheadShip.pitchOmega)).toBe(true);
+        expect(Math.abs(overheadShip.omega)).toBeLessThanOrEqual(2.1 + 1e-3);
+        expect(Math.abs(overheadShip.pitchOmega)).toBeLessThanOrEqual(1.8 + 1e-3);
+      }
+    });
+
+    it('maintains < 2 deg alignment under simultaneous full strafe + heave via single-bank deficit redistribution', () => {
+      const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      ship.setAutoOrientMode('target');
+      const enemyPos = { x: 600, y: 500, z: 220 };
+      const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
+
+      for (let i = 0; i < 240; i++) {
+        ship.commandPilot({ strafe: 1.0, heave: 1.0 });
+        ship.update(dt, 1, 1, 1, navContext);
+      }
+
+      const dx = enemyPos.x - ship.pos.x;
+      const dy = enemyPos.y - ship.pos.y;
+      const dz = enemyPos.z - ship.pos.z;
+      const expectedYaw = Math.atan2(dy, dx);
+      const expectedPitch = Math.atan2(dz, Math.hypot(dx, dy));
+      expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(2.0 * DEG);
+      expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(2.0 * DEG);
+    });
+
+    it('converges at high pitch (55 deg) with roll (90 deg & 180 deg) and keeps first-tick cosP yaw acceleration invariant', () => {
+      const enemyPos = { x: 500, y: 500, z: 450 };
+      const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
+      const expectedYaw = Math.atan2(enemyPos.y, enemyPos.x);
+      const expectedPitch = Math.atan2(enemyPos.z, Math.hypot(enemyPos.x, enemyPos.y));
+
+      for (const rollDeg of [90, 180]) {
+        const ship = new RigidBody('corvette', {
+          x: 0,
+          y: 0,
+          z: 0,
+          angle: -0.3,
+          pitch: 55 * DEG,
+          rollAngle: rollDeg * DEG,
+        });
+        ship.setAutoOrientMode('target');
+        for (let i = 0; i < 240; i++) {
+          ship.update(dt, 1, 1, 1, navContext);
+        }
+        expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(1.0 * DEG);
+        expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(1.0 * DEG);
+      }
+
+      // First-tick cosP invariance: small unsaturated yaw error produces identical world yaw rate at pitch 0 vs 60 deg
+      const smallTarget = { x: Math.cos(0.05) * 1000, y: Math.sin(0.05) * 1000, z: 0 };
+      const s0 = new RigidBody('corvette', { angle: 0, pitch: 0 });
+      const s60 = new RigidBody('corvette', { angle: 0, pitch: 60 * DEG });
+      s0.setAutoOrientMode('target');
+      s60.setAutoOrientMode('target');
+      s0.update(dt, 1, 1, 1, { enemyPos: smallTarget, enemyKnown: true });
+      // For s60 keep pitch target matched to 60 deg so pitch torque doesn't saturate or cross-couple
+      const targetAt60 = {
+        x: Math.cos(0.05) * 1000 * Math.cos(60 * DEG),
+        y: Math.sin(0.05) * 1000 * Math.cos(60 * DEG),
+        z: 1000 * Math.sin(60 * DEG),
+      };
+      s60.update(dt, 1, 1, 1, { enemyPos: targetAt60, enemyKnown: true });
+      expect(s60.omega).toBeCloseTo(s0.omega, 5);
+    });
+
+    it('achieves < 1.5 deg steady-state with broken bowPort and keeps balanced couple drift < 1e-3 under asymmetric bank damage', () => {
+      // 1. Broken bowPort (health = 0) steady-state accuracy via deficit spill + integral trim
+      const brokenShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0 });
+      brokenShip.thrusters.bowPort.health = 0;
+      brokenShip.setAutoOrientMode('target');
+      const targetPos = { x: 600, y: 250, z: 0 };
+      for (let i = 0; i < 240; i++) {
+        brokenShip.update(dt, 1, 1, 1, { enemyPos: targetPos, enemyKnown: true });
+      }
+      const dx = targetPos.x - brokenShip.pos.x;
+      const dy = targetPos.y - brokenShip.pos.y;
+      expect(Math.abs(wrapAngle(brokenShip.angle - Math.atan2(dy, dx)))).toBeLessThan(1.5 * DEG);
+
+      // 2. Asymmetric damage (bowPort=50%, sternStarboard=100%) stays balanced with < 1e-3 lateral drift on modest turn
+      const asymShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0 });
+      asymShip.thrusters.bowPort.health = 50;
+      asymShip.thrusters.sternStarboard.health = 100;
+      asymShip.setAutoOrientMode('target');
+      const modestTarget = { x: 1000, y: 20, z: 0 }; // 0.02 rad -> both banks stay below 50% capacity
+      for (let i = 0; i < 60; i++) {
+        asymShip.update(dt, 1, 1, 1, { enemyPos: modestTarget, enemyKnown: true });
+      }
+      expect(Math.abs(asymShip.vel.y)).toBeLessThan(1e-3);
+    });
+
+    it('preserves dreadnought rate caps (<= 0.18 rad/s yaw, <= 0.16 rad/s pitch) on every tick with a fast-moving enemy', () => {
+      const ship = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      ship.setAutoOrientMode('target');
+      const enemyPos = { x: 250, y: 180, z: 120 };
+      const enemyVel = { x: -350, y: 450, z: 220 };
+
+      for (let i = 0; i < 240; i++) {
+        enemyPos.x += enemyVel.x * dt;
+        enemyPos.y += enemyVel.y * dt;
+        enemyPos.z += enemyVel.z * dt;
+        ship.update(dt, 1, 1, 1, { enemyPos: { ...enemyPos }, enemyVel, enemyKnown: true });
+        expect(Math.abs(ship.omega)).toBeLessThanOrEqual(0.18 + 1e-4);
+        expect(Math.abs(ship.pitchOmega)).toBeLessThanOrEqual(0.16 + 1e-4);
+      }
     });
   });
 });

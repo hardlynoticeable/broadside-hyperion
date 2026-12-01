@@ -335,31 +335,47 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
     wc.destroy();
   });
 
-  it('displays crisp online charging, ready, cooldown, slewing, and Dreadnought MAIN GUN states without red flash', () => {
+  it('displays crisp online charging, ready, cooldown, slewing (generic hull), Nebulon-B FIXED chin railgun, and Dreadnought MAIN GUN states without red flash', () => {
     const { elements, doc } = createDom();
     globalThis.document = doc;
     const wc = new WeaponsController({ myTeam: 'alpha' });
 
-    // Charging
-    wc.updateHUD(frigateBase({ weapons: { charging: true, chargeProgress: 0.6 } }));
+    // Non-fixed-bow generic hull: Charging
+    wc.updateHUD(frigateBase({ hullClass: 'custom', weapons: { charging: true, chargeProgress: 0.6 } }));
     expect(elements.get('weapon-row-railgun').classList.contains('alert-flash-red')).toBe(false);
     expect(elements.get('railgun-slew-status').textContent).toBe('ALIGNED');
     expect(elements.get('railgun-slew-status').classList.contains('nominal')).toBe(true);
     expect(elements.get('railgun-charge-text').textContent).toBe('CHARGING 60%');
 
     // Fully charged & ready
-    wc.updateHUD(frigateBase({ weapons: { chargeProgress: 1.0 } }));
+    wc.updateHUD(frigateBase({ hullClass: 'custom', weapons: { chargeProgress: 1.0 } }));
     expect(elements.get('weapon-row-railgun').classList.contains('railgun-charged')).toBe(true);
     expect(elements.get('railgun-charge-text').textContent).toBe('100% READY');
 
     // Cooldown
-    wc.updateHUD(frigateBase({ weapons: { chargeProgress: 0, railgunCooldown: 2.5 } }));
+    wc.updateHUD(frigateBase({ hullClass: 'custom', weapons: { chargeProgress: 0, railgunCooldown: 2.5 } }));
     expect(elements.get('railgun-charge-text').textContent).toBe('COOL 2.5s');
 
     // Slewing
-    wc.updateHUD(frigateBase({ weapons: { railgunAngle: 1.0 } }));
+    wc.updateHUD(frigateBase({ hullClass: 'custom', weapons: { railgunAngle: 1.0 } }));
     expect(elements.get('railgun-slew-status').textContent).toBe('SLEWING');
     expect(elements.get('railgun-slew-status').classList.contains('warning')).toBe(true);
+
+    // Nebulon-B Frigate SPINAL CHIN RAILGUN
+    wc.updateHUD(frigateBase({
+      hullClass: 'frigate',
+      hullHp: 1200,
+      weapons: {
+        mainGun: { fixed: true, coneRad: (9 * Math.PI) / 180, alignErr: 0.01, inCone: true, waveMotion: false },
+        chargeProgress: 0.5,
+        charging: true,
+      },
+    }));
+    expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
+    expect(elements.get('railgun-row-status').textContent).toBe('900 m/s · FIXED BOW ±9° · 360 DMG');
+    expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
+    expect(elements.get('weapon-row-railgun').classList.contains('alert-flash-red')).toBe(false);
 
     // Dreadnought MAIN GUN
     wc.updateHUD(frigateBase({

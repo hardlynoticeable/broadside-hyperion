@@ -26,6 +26,9 @@ function placeDuel(room, dist) {
   const omega = room.ships.omega;
   alpha.body.pos = { x: 0, y: 0, z: 0 };
   alpha.body.vel = { x: 0, y: 0, z: 0 };
+  alpha.body.angle = 0;
+  alpha.body.pitch = 0;
+  alpha.body.rollAngle = 0;
   omega.body.pos = { x: dist, y: 0, z: 0 };
   omega.body.vel = { x: 0, y: 0, z: 0 };
   alpha.targetAvailable = true;
@@ -35,6 +38,7 @@ function placeDuel(room, dist) {
   room.sector.asteroids = [];
   room.sector.asteroidFragments = [];
   room.sector.munitionsDerelict = null;
+  alpha.weapons.updateTurrets(DT, alpha.body, 0, 0, dist, alpha.powerMap);
   return { alpha, omega };
 }
 
@@ -64,7 +68,7 @@ describe('T2: AIWeapons decision ticks', () => {
     alpha.weapons.flakCooldown = 0;
     const torp = {
       id: 'enemy_torp', type: 'torpedo', shooterId: 'omega',
-      pos: { x: 120, y: 0, z: 0 }, vel: { x: -200, y: 0, z: 0 }, radius: 8, lifetime: 5,
+      pos: { x: 0, y: 120, z: 0 }, vel: { x: 0, y: -200, z: 0 }, radius: 8, lifetime: 5,
     };
     room.projectiles.push(torp);
     AIWeapons.update(alpha, omega, room, DT);
@@ -107,6 +111,7 @@ describe('T2: AIWeapons decision ticks', () => {
     let t = 0;
     for (let i = 0; i < 60 * 3; i++) {
       alpha.weapons.update(DT, alpha.powerMap);
+      room.updateShipTurrets(alpha, omega, DT);
       const n0 = room.projectiles.filter((p) => p.type === 'laser').length;
       AIWeapons.update(alpha, omega, room, DT);
       t += DT;

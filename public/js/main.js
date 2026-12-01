@@ -3399,12 +3399,6 @@ export class BroadsideClient {
         if (tabBtn && !buttons.includes(tabBtn)) {
           buttons.push(tabBtn);
         }
-        const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
-        for (const pill of lcarsPills) {
-          if (pill && pill.dataset?.lcarsStation === station && !buttons.includes(pill)) {
-            buttons.push(pill);
-          }
-        }
       }
     }
     if (options.sourceBtn && !buttons.includes(options.sourceBtn)) {
@@ -3444,12 +3438,6 @@ export class BroadsideClient {
     if (typeof document !== 'undefined') {
       const slotOrTabs = document.querySelectorAll?.('.btn-station-slot, .station-tab-btn') || [];
       for (const btn of slotOrTabs) {
-        if (btn?.classList?.contains?.('btn-pending') || btn?.classList?.contains?.('is-pending')) {
-          this.clearButtonPending(btn);
-        }
-      }
-      const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
-      for (const btn of lcarsPills) {
         if (btn?.classList?.contains?.('btn-pending') || btn?.classList?.contains?.('is-pending')) {
           this.clearButtonPending(btn);
         }
@@ -4234,7 +4222,7 @@ export class BroadsideClient {
       this.drydockLcars?.syncAll?.();
     }
 
-    // 4. Sync integrated LCARS top-bar ship badge and active station pills
+    // 4. Sync integrated LCARS top-bar ship badge
     const lcarsShipBadge = document.getElementById('lcars-ship-badge');
     if (lcarsShipBadge) {
       const teamKey = this.team === 'omega' ? 'omega' : 'alpha';
@@ -4246,13 +4234,6 @@ export class BroadsideClient {
       ).toUpperCase();
       lcarsShipBadge.textContent = `${teamLabel} (${hullName})`;
       lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${teamKey}`;
-    }
-
-    const lcarsPills = document.querySelectorAll?.('.lcars-station-pill') || [];
-    for (const pill of lcarsPills) {
-      if (pill?.classList) {
-        pill.classList.toggle('active', pill.dataset?.lcarsStation === this.station);
-      }
     }
   }
 
@@ -4617,16 +4598,17 @@ export class BroadsideClient {
    */
   handleResupplyLiveEvent(ev, now = Date.now()) {
     if (ev?.type !== 'resupply_complete' || ev.shipId !== this.team) return;
+    const RESUPPLY_RESTOCK_NOTICE_MS = 500;
     const amount = Number(ev.amount);
-    this._resupplyRestockedUntil = now + 2500;
-    this._resupplyRestockedAmount = Number.isFinite(amount) && amount > 0 ? amount : 3;
+    this._resupplyRestockedUntil = now + RESUPPLY_RESTOCK_NOTICE_MS;
+    this._resupplyRestockedAmount = Number.isFinite(amount) && amount > 0 ? amount : 1;
     this._resupplyRestockedMagazine = Number.isFinite(Number(ev.magazine)) ? Number(ev.magazine) : null;
     this.sound?.playResupplyComplete?.();
   }
 
   /**
    * Updates the weapons depot resupply banner (#resupply-banner).
-   * Shows the depot docking status while the own ship is in range, a 2.5 s
+   * Shows the depot docking status while the own ship is in range, a 0.5 s
    * restocked notice after a live resupply_complete, and is hidden otherwise.
    * DOM writes are skipped when the rendered state is unchanged.
    *
@@ -4656,14 +4638,12 @@ export class BroadsideClient {
       visible = true;
       restocked = true;
       const magazine = this._resupplyRestockedMagazine;
-      text = `TORPEDOES RESTOCKED +${this._resupplyRestockedAmount || 3}`
+      text = `TORPEDOES RESTOCKED +${this._resupplyRestockedAmount || 1}`
         + (magazine !== null && magazine !== undefined ? ` (MAGAZINE ${magazine})` : '');
     } else if (rs && typeof rs === 'object') {
       visible = true;
       if (rs.state === 'docking') {
         text = `WEAPONS DEPOT — LOADING TORPEDOES ${Math.max(0, Number(rs.timeRemaining) || 0).toFixed(1)}s`;
-      } else if (rs.state === 'too_fast') {
-        text = `WEAPONS DEPOT IN RANGE — MATCH SPEED (${(Number(rs.relSpeed) || 0).toFixed(1)} / ${Number(rs.maxRelSpeed) || 0} M/S)`;
       } else if (rs.state === 'unpowered') {
         text = 'WEAPONS DEPOT IN RANGE — REACTOR OFFLINE';
       } else if (rs.state === 'full') {
@@ -5276,23 +5256,6 @@ export class BroadsideClient {
       }
     }
 
-    const lcarsStationPills = document.querySelectorAll?.('.lcars-station-pill') || [];
-    for (const pill of lcarsStationPills) {
-      pill.addEventListener('click', (e) => {
-        e.preventDefault?.();
-        this.sound?.playLcarsChirp?.('select');
-        const st = pill.dataset?.lcarsStation;
-        if (!st) return;
-        if (this.playerId) {
-          this.requestStation(this.team, st, { sourceBtn: pill, includeTab: true });
-          pill.blur?.();
-        } else {
-          this.switchStation(st, true);
-          this.closeLobby();
-        }
-      });
-    }
-
     // 2. Lobby modal overlay toggle
     const btnOpenLobby = document.getElementById('btn-open-lobby');
     const btnCloseLobby = document.getElementById('btn-close-lobby');
@@ -5495,13 +5458,6 @@ export class BroadsideClient {
           else consoleEl.classList.remove('active');
         }
       });
-
-      const lcarsStationPills = document.querySelectorAll?.('.lcars-station-pill') || [];
-      for (const pill of lcarsStationPills) {
-        if (pill?.classList) {
-          pill.classList.toggle('active', pill.dataset?.lcarsStation === newStation);
-        }
-      }
     }
 
     if (newStation !== 'weapons') {
