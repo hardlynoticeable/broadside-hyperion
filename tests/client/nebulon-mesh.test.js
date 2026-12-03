@@ -121,6 +121,64 @@ describe('Nebulon-B model data & decoding', () => {
     expect(getNebulonTurretBarrelGeometry() === getNebulonTurretBarrelGeometry()).toBe(true);
     expect(getNebulonTurretMuzzleGeometry() === getNebulonTurretMuzzleGeometry()).toBe(true);
   });
+
+  it('has outward CCW triangle winding (positive signed volume, no inside-out FrontSide culling)', () => {
+    const computeSignedVolume = (geo) => {
+      const pos = geo.attributes.position.array;
+      const idx = geo.index.array;
+      let vol = 0;
+      for (let t = 0; t < idx.length; t += 3) {
+        const i0 = idx[t];
+        const i1 = idx[t + 1];
+        const i2 = idx[t + 2];
+        const x0 = pos[i0 * 3], y0 = pos[i0 * 3 + 1], z0 = pos[i0 * 3 + 2];
+        const x1 = pos[i1 * 3], y1 = pos[i1 * 3 + 1], z1 = pos[i1 * 3 + 2];
+        const x2 = pos[i2 * 3], y2 = pos[i2 * 3 + 1], z2 = pos[i2 * 3 + 2];
+        vol += x0 * (y1 * z2 - y2 * z1) - y0 * (x1 * z2 - x2 * z1) + z0 * (x1 * y2 - x2 * y1);
+      }
+      return vol / 6;
+    };
+
+    const hullGeo = getNebulonHullGeometry();
+    const houseGeo = getNebulonTurretHouseGeometry();
+    expect(computeSignedVolume(hullGeo)).toBeGreaterThan(200000);
+    expect(computeSignedVolume(houseGeo)).toBeGreaterThan(5);
+
+    const frontMesh = new THREE.Mesh(hullGeo, new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));
+    const doubleMesh = new THREE.Mesh(hullGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    frontMesh.updateMatrixWorld(true);
+    doubleMesh.updateMatrixWorld(true);
+    const rc = new THREE.Raycaster();
+    const dirs = [
+      [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+      [1, 1, 1], [-1, 1, 1], [1, -1, 1], [1, 1, -1],
+    ];
+    let hits = 0;
+    let frontMisses = 0;
+    let seeThroughBackfaces = 0;
+    for (const d of dirs) {
+      const dir = new THREE.Vector3(...d).normalize();
+      const up = Math.abs(dir.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+      const u = new THREE.Vector3().crossVectors(dir, up).normalize();
+      const v = new THREE.Vector3().crossVectors(dir, u).normalize();
+      for (let a = -150; a <= 150; a += 15) {
+        for (let b = -60; b <= 60; b += 15) {
+          const origin = dir.clone().multiplyScalar(-300).addScaledVector(u, a).addScaledVector(v, b);
+          rc.set(origin, dir);
+          const fh = rc.intersectObject(frontMesh, false);
+          const dh = rc.intersectObject(doubleMesh, false);
+          if (dh.length > 0) {
+            hits++;
+            if (fh.length === 0) frontMisses++;
+            else if (fh[0].distance > dh[0].distance + 0.1) seeThroughBackfaces++;
+          }
+        }
+      }
+    }
+    expect(hits).toBeGreaterThan(300);
+    expect(frontMisses).toBe(0);
+    expect(seeThroughBackfaces).toBe(0);
+  });
 });
 
 describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {

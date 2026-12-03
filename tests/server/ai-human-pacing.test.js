@@ -156,7 +156,14 @@ describe('T3: AIEngineer action budget', () => {
     const room = makeRoom(88, 'pace_eng_boost');
     const ship = room.ships.alpha;
     const enemy = room.ships.omega;
-    ship.aiTactical = { stance: 'railgun_sniper', distEnemy: 2000 };
+    room.sector.asteroids = [];
+    ship.body.pos = { x: 0, y: 0, z: 0 };
+    ship.body.angle = 0;
+    enemy.body.pos = { x: 1500, y: 0, z: 0 };
+    ship.hyperspace.state = 'charging';
+    ship.weapons.charging = true;
+    ship.weapons.chargeProgress = 0.2;
+    ship.shields.hp.fore = 30;
     ship.grid.clearBoosts();
     const key = () => [...ship.grid.boostedSystems].sort().join(',');
     const changes = [];
@@ -172,6 +179,7 @@ describe('T3: AIEngineer action budget', () => {
       }
     }
     expect(ship.grid.boostedSystems.size).toBe(3);
+    expect([...ship.grid.boostedSystems].sort()).toEqual(['hyperspace', 'shields_fore', 'weapons_railgun']);
     expect(changes.length).toBe(3);
     expect(changes[2] - changes[0]).toBeGreaterThanOrEqual(2 * AI_ENGINEER_ACTION_INTERVAL_SEC - 3 * DT);
     for (let i = 1; i < changes.length; i++) {
@@ -226,8 +234,8 @@ describe('T3: AIEngineer action budget', () => {
     const room = makeRoom(91, 'pace_eng_idle');
     const ship = room.ships.alpha;
     const enemy = room.ships.omega;
-    ship.aiTactical = { stance: 'railgun_sniper', distEnemy: 2000 };
-    for (const k of ['weapons_railgun', 'main_drive', 'rcs_thrusters']) ship.grid.setSystemBoost(k, true);
+    ship.grid.clearBoosts();
+    ship.powerMap = ship.grid.solvePowerFlow(ship.hull?.maxReactorPower || ship.grid.defaultReactorCap, 0);
     for (let i = 0; i < 30; i++) AIEngineer.update(ship, enemy, room, DT);
     expect(ship.aiEngineerState.actionCooldown).toBe(0);
   });

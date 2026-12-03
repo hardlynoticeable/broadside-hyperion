@@ -14,6 +14,7 @@ import { isCapsuleHull, shipHitNormal, shipPointHit, shipContactWith, shipShipCo
 import { ConduitGrid10x10, REACTOR_MELTDOWN_SEC } from '../systems/grid-10x10.js';
 import { DroneManager } from '../systems/drones.js';
 import {
+  HULL_CLASSES,
   MAX_PITCH_RAD,
   ARENA_RADIUS,
   SHIP_PACING_SCALE,
@@ -81,6 +82,7 @@ import {
   updateHyperspaceState,
   beginIonSurgeReboot,
   getHyperspaceRebootDurations,
+  shipHasHyperspace,
   HYPERSPACE_JUMP_DURATION,
   HYPERSPACE_REBOOT_STAGE1_SEC,
   HYPERSPACE_REBOOT_TOTAL_SEC,
@@ -495,6 +497,7 @@ export class GameRoom {
       team,
       hullClass,
       hull: body.hull,
+      hasHyperspace: body.hull?.hasHyperspace !== false,
       modules,
       hullHp: body.hullHp,
       maxHullHp: body.maxHullHp,
@@ -551,7 +554,7 @@ export class GameRoom {
       ionSurgeWarning: null,
       dampeningFactor: 0,
       inDampeningField: false,
-      hyperspace: createHyperspaceState(),
+      hyperspace: createHyperspaceState(body.hull?.hasHyperspace !== false),
       wormhole: createWormholeState(),
       reactorMeltdown: {
         inDanger: false,
@@ -1445,6 +1448,7 @@ export class GameRoom {
         if (msg.toggleHyperspace === true) {
           if (
             this.state === 'playing' &&
+            shipHasHyperspace(ship) &&
             r.hyperspaceOnline &&
             ship.hyperspace?.state === 'ready' &&
             !ship.destroyed &&
@@ -1586,7 +1590,7 @@ export class GameRoom {
 
         const r = applyWormholeRestrictions(getHyperspaceRestrictions(ship), ship);
 
-        if (msg.requestBowAlign === true && ship.weapons?.mainGun) {
+        if (msg.requestBowAlign === true && ship.weapons?.mainGun && ship.weapons?.hasRailgun !== false) {
           ship.mainGunAlignRequest = 5.0;
         }
         if (msg.aimAngle !== undefined || msg.aimPitch !== undefined) {
@@ -1658,11 +1662,7 @@ export class GameRoom {
                 ship._aimAge = 0;
                 if (this.state === 'playing') {
                   if (ship.weapons.turrets) {
-                    const anyTurretReady = ship.weapons.turrets.some((t) => {
-                      const tPwr = ship.powerMap?.[t.systemKey] ?? ship.powerMap?.weapons_laser ?? 0;
-                      return t.onTarget && !t.disabled && !t.thermal?.failed && (t.hardware?.health ?? 100) > 0 && (t.cooldown || 0) <= 0 && tPwr > 0;
-                    });
-                    if (anyTurretReady) {
+                    if (ship.weapons.hasReadyLaserTurret(ship.powerMap)) {
                       this.fireLaserAndEmit(ship, ship.powerMap);
                     }
                   } else if (ship.weapons.cooldown <= 0 && (ship.powerMap?.weapons_laser || 0) > 0) {
@@ -1675,7 +1675,7 @@ export class GameRoom {
         }
 
         if (msg.railgunOrder !== undefined) {
-          if (msg.railgunOrder === null) {
+          if (!ship.weapons?.hasRailgun || msg.railgunOrder === null) {
             ship.weaponsInput.railgunTarget = null;
             ship.weaponsInput.railgunOrderActive = false;
             ship.weaponsInput.chargingRailgun = false;
@@ -1818,7 +1818,7 @@ export class GameRoom {
               ship.weapons.stopRailgunCharge?.();
             }
           }
-          if (msg.startRailgunCharge) {
+          if (msg.startRailgunCharge && ship.weapons?.hasRailgun) {
             const rgPower = ship.powerMap?.weapons_railgun || 0;
             const rgHealth = ship.weapons.railgunHardware?.health ?? 100;
             if (rgPower > 0 && rgHealth > 0 && (ship.weapons.chargeProgress ?? 0) < 1.0) {
@@ -1826,7 +1826,7 @@ export class GameRoom {
               ship.weapons.startRailgunCharge();
             }
           }
-          if (msg.releaseRailgun) {
+          if (msg.releaseRailgun && ship.weapons?.hasRailgun) {
             if (ship.weaponsInput) ship.weaponsInput.chargingRailgun = false;
             const power = ship.powerMap.weapons_railgun || 0;
             if (ship.weapons.chargeProgress >= 1.0 && ship.weapons.railgunCooldown <= 0) {
@@ -1881,7 +1881,7 @@ export class GameRoom {
                     ship.body.vel,
                     resolved.pos,
                     resolved.vel,
-                    TORPEDO_MUZZLE_SPEED,
+                    ship.weapons.torpedoMuzzleSpeed || TORPEDO_MUZZLE_SPEED,
                     true
                   );
                   const torpAlign = ship.weapons.torpedoConeHalfAngle > 0
@@ -2046,10 +2046,11 @@ export class GameRoom {
    */
   applyHullConduitDamage(ship, hullDmg) {
     if (!ship || ship.destroyed || !hullDmg || hullDmg <= 0) return [];
+    const threshold = ship.conduitDamageThreshold || ship.hull?.conduitDamageThreshold || HULL_CLASSES[ship.hullClass]?.conduitDamageThreshold || 90;
     ship._conduitDamageAccum = (ship._conduitDamageAccum || 0) + hullDmg;
-    const tilesToBreak = Math.min(3, Math.floor(ship._conduitDamageAccum / 90));
+    const tilesToBreak = Math.min(3, Math.floor(ship._conduitDamageAccum / threshold));
     if (tilesToBreak > 0) {
-      ship._conduitDamageAccum -= tilesToBreak * 90;
+      ship._conduitDamageAccum -= tilesToBreak * threshold;
       if (ship.grid && typeof ship.grid.damageRandomTiles === 'function') {
         return ship.grid.damageRandomTiles(tilesToBreak);
       }
@@ -2091,7 +2092,8 @@ export class GameRoom {
     ship.hullHp = Math.max(0, ship.hullHp - hullDmg);
     ship.body.hullHp = ship.hullHp;
     if (hullDmg >= 15 && ship.body?.thrusters) {
-      applyLocalRcsDamage(ship.body, hitVec, Math.min(45, hullDmg * 0.55), { rng: this.rng || Math.random });
+      const hwScale = ship.hardwareDamageScale ?? ship.hull?.hardwareDamageScale ?? HULL_CLASSES[ship.hullClass]?.hardwareDamageScale ?? 1.0;
+      applyLocalRcsDamage(ship.body, hitVec, Math.min(45, hullDmg * 0.55) * hwScale, { rng: this.rng || Math.random });
     }
     this.applyHullConduitDamage(ship, hullDmg);
     return hullDmg;
@@ -2873,19 +2875,78 @@ export class GameRoom {
             }
           },
         },
-        weapons_railgun: ship.weapons.railgunHardware,
+        ...(ship.weapons.hasRailgun !== false ? { weapons_railgun: ship.weapons.railgunHardware } : {}),
         ...(ship.weapons.hasLasers ? { weapons_laser: ship.weapons.laserHardware } : {}),
         weapons_torpedo: ship.weapons.torpedoHardware,
         weapons_flak: ship.weapons.flakHardware,
-        hyperspace: ship.hyperspace,
-        shields_fore: makeShieldEmitterAdapter('fore'),
-        shields_aft: makeShieldEmitterAdapter('aft'),
-        shields_port: makeShieldEmitterAdapter('port'),
-        shields_starboard: makeShieldEmitterAdapter('starboard'),
+        ...(shipHasHyperspace(ship) ? { hyperspace: ship.hyperspace } : {}),
+        ...(ship.shields?.hasShields !== false
+          ? {
+            shields_fore: makeShieldEmitterAdapter('fore'),
+            shields_aft: makeShieldEmitterAdapter('aft'),
+            shields_port: makeShieldEmitterAdapter('port'),
+            shields_starboard: makeShieldEmitterAdapter('starboard'),
+          }
+          : {}),
       };
       if (Array.isArray(ship.weapons.turrets)) {
+        const turretsBySysKey = new Map();
         for (const t of ship.weapons.turrets) {
-          subsystemMap[t.systemKey] = t.hardware;
+          let list = turretsBySysKey.get(t.systemKey);
+          if (!list) {
+            list = [];
+            turretsBySysKey.set(t.systemKey, list);
+          }
+          list.push(t);
+        }
+        for (const [sysKey, group] of turretsBySysKey.entries()) {
+          if (group.length === 1 || group.every(t => t.hardware === group[0].hardware)) {
+            subsystemMap[sysKey] = group[0].hardware;
+          } else {
+            subsystemMap[sysKey] = {
+              get health() {
+                return Math.min(...group.map(t => (typeof t.hardware?.health === 'number' ? t.hardware.health : 100)));
+              },
+              repair(rawAmount) {
+                let rem = Math.max(0, Number(rawAmount) || 0);
+                if (rem <= 0) return;
+                const damaged = group
+                  .map(t => t.hardware)
+                  .filter(h => h && typeof h.health === 'number' && h.health < 100);
+                if (damaged.length === 0) return;
+                damaged.sort((a, b) => a.health - b.health);
+                const n = damaged.length;
+                for (let i = 0; i < n && rem > 1e-12; ) {
+                  const cur = damaged[i].health;
+                  let j = i + 1;
+                  while (j < n && Math.abs(damaged[j].health - cur) <= 1e-9) {
+                    j++;
+                  }
+                  const nextLevel = j < n ? damaged[j].health : 100;
+                  const gap = Math.max(0, nextLevel - cur);
+                  const cost = gap * j;
+                  if (rem >= cost) {
+                    for (let k = 0; k < j; k++) {
+                      damaged[k].health = nextLevel;
+                    }
+                    rem -= cost;
+                    i = j;
+                  } else {
+                    const step = rem / j;
+                    for (let k = 0; k < j; k++) {
+                      damaged[k].health = Math.min(100, damaged[k].health + step);
+                    }
+                    rem = 0;
+                  }
+                }
+              },
+              set health(v) {
+                const curMin = Math.min(...group.map(t => (typeof t.hardware?.health === 'number' ? t.hardware.health : 100)));
+                const delta = v - curMin;
+                if (delta > 0) this.repair(delta);
+              },
+            };
+          }
         }
       }
       if (ship.weapons.dualFlak && ship.weapons.flakSides) {
@@ -3041,7 +3102,7 @@ export class GameRoom {
       let railgunDesiredPitch = ship.weaponsInput.aimPitch != null ? ship.weaponsInput.aimPitch : 0;
       let resolvedRailgun = null;
       let rgLead = null;
-      if (ship.weaponsInput.railgunOrderActive && ship.weaponsInput.railgunTarget) {
+      if (ship.weapons?.hasRailgun && ship.weaponsInput.railgunOrderActive && ship.weaponsInput.railgunTarget) {
         resolvedRailgun = this.resolveTargetRef(ship, enemyShip, ship.weaponsInput.railgunTarget);
         if (resolvedRailgun && this.isOrderTargetLostBehindCover(ship, 'railgun', resolvedRailgun, simDt)) {
           // Target lost behind cover: cancel like a lost target (a full charge is kept).
@@ -3271,6 +3332,7 @@ export class GameRoom {
       if (
         this.state === 'playing' &&
         r.weaponsOnline &&
+        ship.weapons?.hasRailgun &&
         ship.weaponsInput.railgunOrderActive &&
         resolvedRailgun &&
         rgLead &&
@@ -3682,7 +3744,8 @@ export class GameRoom {
               target.hullHp = Math.max(0, target.hullHp - hullDmg);
               target.body.hullHp = target.hullHp;
               if (hullDmg > 0 && target.body?.thrusters && (this.rng || Math.random)() < 0.40) {
-                applyLocalRcsDamage(target.body, hitVec, Math.min(25, Math.max(10, hullDmg * 1.1)), { rng: this.rng || Math.random });
+                const hwScale = target.hardwareDamageScale ?? target.hull?.hardwareDamageScale ?? HULL_CLASSES[target.hullClass]?.hardwareDamageScale ?? 1.0;
+                applyLocalRcsDamage(target.body, hitVec, Math.min(25, Math.max(10, hullDmg * 1.1)) * hwScale, { rng: this.rng || Math.random });
               }
               this.applyHullConduitDamage(target, hullDmg);
             }
@@ -3708,7 +3771,8 @@ export class GameRoom {
           } else if (p.type === 'torpedo') {
             const res = applyTorpedoImpact(p, target.body, target.shields, target.grid, this.rng || Math.random);
             target.hullHp = target.body.hullHp;
-            const uncountedOverflow = Math.max(0, res.overflow - (res.brokenTiles?.length || 0) * 90);
+            const threshold = target.conduitDamageThreshold || target.hull?.conduitDamageThreshold || HULL_CLASSES[target.hullClass]?.conduitDamageThreshold || 90;
+            const uncountedOverflow = Math.max(0, res.overflow - (res.brokenTiles?.length || 0) * threshold);
             if (uncountedOverflow > 0) {
               this.applyHullConduitDamage(target, uncountedOverflow);
             }
@@ -4223,6 +4287,9 @@ export class GameRoom {
       team: ship.team,
       hullClass: ship.hullClass,
       modules: ship.modules,
+      ...(ship.shields?.hasShields === false ? { hasShields: false } : {}),
+      ...(ship.weapons?.hasRailgun === false ? { hasRailgun: false } : {}),
+      ...(ship.hull?.hasHyperspace === false ? { hasHyperspace: false } : {}),
       pos: { x: ship.body.pos.x, y: ship.body.pos.y, z: ship.body.pos.z || 0 },
       vel: { x: ship.body.vel.x, y: ship.body.vel.y, z: ship.body.vel.z || 0 },
       angle: ship.body.angle,
@@ -4258,6 +4325,7 @@ export class GameRoom {
       destroyed: ship.destroyed,
       wormhole: this.serializeWormhole(ship),
       hyperspace: {
+        hasHyperspace: shipHasHyperspace(ship),
         state: hs.state || 'ready',
         charge: hs.charge || 0,
         jumpTimer: hs.jumpTimer || 0,
@@ -4306,6 +4374,7 @@ export class GameRoom {
         },
       },
       shields: {
+        hasShields: Boolean(ship.shields?.hasShields),
         hp: Object.fromEntries(Object.entries(ship.shields.hp || {}).map(([q, v]) => [q, roundOpt(v, 2)])),
         maxHp: { ...ship.shields.maxHp },
         capHp: quadMap((q) => roundOpt(shieldSnap ? shieldSnap.capHp?.[q] : (ship.shields.getQuadrantCapHp?.(q) ?? ship.shields.maxHp?.[q] ?? 100), 2)),
@@ -4337,6 +4406,7 @@ export class GameRoom {
       },
       weapons: {
         hasLasers: Boolean(ship.weapons.hasLasers),
+        ...(ship.weapons?.hasRailgun === false ? { hasRailgun: false } : {}),
         heat: roundOpt(ship.weapons.heat, 3),
         maxHeat: ship.weapons.maxHeat,
         overheated: ship.weapons.overheated,
@@ -4682,12 +4752,16 @@ export class GameRoom {
 
     const mainFiring = Boolean(ship.body.mainDrive?.isFiring);
     const effectiveMainThrottle = mainFiring ? (ship.body.mainDrive?.throttle ?? 0) : 0;
+    const hsDurations = getHyperspaceRebootDurations(ship);
 
     return {
       id: ship.id,
       name: ship.name,
       team: ship.team,
       hullClass: ship.hullClass,
+      hasShields: Boolean(ship.shields?.hasShields),
+      hasRailgun: Boolean(ship.weapons?.hasRailgun),
+      hasHyperspace: shipHasHyperspace(ship),
       destroyed: Boolean(ship.destroyed),
       hullHp: ship.hullHp,
       maxHullHp: ship.maxHullHp,
@@ -4745,11 +4819,14 @@ export class GameRoom {
       inDampeningField: Boolean(ship.inDampeningField),
       wormhole: this.serializeWormhole(ship),
       hyperspace: {
+        hasHyperspace: shipHasHyperspace(ship),
         state: ship.hyperspace?.state || 'ready',
         charge: ship.hyperspace?.charge || 0,
         jumpTimer: ship.hyperspace?.jumpTimer || 0,
         rebootTimer: ship.hyperspace?.rebootTimer || 0,
         rebootCause: ship.hyperspace?.rebootCause || 'hyperspace',
+        rebootDuration: roundN(hsDurations.totalSec, 2),
+        stage1Sec: roundN(hsDurations.stage1Sec, 2),
         originPos: ship.hyperspace?.originPos ? { ...ship.hyperspace.originPos } : null,
         destinationPos: ship.hyperspace?.destinationPos ? { ...ship.hyperspace.destinationPos } : null,
         warpHeadingAngle: ship.hyperspace?.warpHeadingAngle || 0,

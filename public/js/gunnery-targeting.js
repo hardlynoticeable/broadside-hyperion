@@ -22,6 +22,11 @@ import {
   bodyToWorld,
   worldToBody,
 } from './dreadnought-spec.js';
+import {
+  BATTLESTAR_LASER_MAX_RANGE,
+  BATTLESTAR_TORPEDO_TUBES,
+  BATTLESTAR_PDC_MOUNTS,
+} from './galactica-spec.js';
 
 export const MAX_AIM_PITCH_RAD = (80 * Math.PI) / 180;
 
@@ -78,6 +83,24 @@ const WEAPON_COMPATIBILITY_NO_LASER = Object.freeze(
   )
 );
 
+const WEAPON_COMPATIBILITY_NO_RAILGUN = Object.freeze(
+  Object.fromEntries(
+    Object.entries(WEAPON_COMPATIBILITY).map(([k, arr]) => [
+      k,
+      Object.freeze(arr.filter((w) => w !== 'railgun')),
+    ])
+  )
+);
+
+const WEAPON_COMPATIBILITY_NO_LASER_NO_RAILGUN = Object.freeze(
+  Object.fromEntries(
+    Object.entries(WEAPON_COMPATIBILITY).map(([k, arr]) => [
+      k,
+      Object.freeze(arr.filter((w) => w !== 'laser' && w !== 'railgun')),
+    ])
+  )
+);
+
 /**
  * Returns true if the given ship snapshot has pulse lasers equipped.
  * Corvettes carry no pulse lasers (`hullClass === 'corvette'` or `weapons.hasLasers === false`).
@@ -89,6 +112,46 @@ export function hasShipLasers(ship = null) {
   if (!ship) return true;
   if (ship.hullClass === 'corvette' || ship.weapons?.hasLasers === false) return false;
   return true;
+}
+
+/**
+ * Returns true if the given ship snapshot carries a railgun or main gun.
+ * Battlestars carry no railgun (`hullClass === 'battlestar'`, `hasRailgun === false`, or `weapons.hasRailgun === false`).
+ *
+ * @param {object|null} [ship=null]
+ * @returns {boolean}
+ */
+export function hasShipRailgun(ship = null) {
+  if (!ship) return true;
+  if (ship.hasRailgun === false || ship.weapons?.hasRailgun === false || ship.hullClass === 'battlestar') {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Returns true ONLY for the Yamato Dreadnought fixed Wave Motion main gun.
+ *
+ * @param {object|null} [ship=null]
+ * @returns {boolean}
+ */
+export function isMainGunShip(ship = null) {
+  return ship?.hullClass === 'dreadnought';
+}
+
+/**
+ * Returns the visual/targeting bounding radius (meters) for an enemy or target object.
+ *
+ * @param {object|null} [target=null]
+ * @returns {number}
+ */
+export function getTargetBoundingRadius(target = null) {
+  if (!target) return 25;
+  if (Number.isFinite(target.radius) && target.radius > 0) return target.radius;
+  if (target.hullClass === 'battlestar') return 195;
+  if (target.hullClass === 'dreadnought') return 176;
+  if (target.hullClass === 'frigate') return 162;
+  return 25;
 }
 
 /**
@@ -104,14 +167,20 @@ export function makeTargetKey(type, id) {
 
 /**
  * Returns the frozen list of weapon keys compatible with the given target type,
- * omitting `'laser'` when the ship does not carry pulse lasers (e.g. Corvette).
+ * omitting `'laser'` when the ship does not carry pulse lasers (e.g. Corvette)
+ * and omitting `'railgun'` when the ship does not carry a railgun (e.g. Battlestar).
  *
  * @param {string} targetType
  * @param {object|null} [ship=null]
  * @returns {readonly string[]}
  */
 export function getAllowedWeaponsForTarget(targetType, ship = null) {
-  const compat = hasShipLasers(ship) ? WEAPON_COMPATIBILITY : WEAPON_COMPATIBILITY_NO_LASER;
+  const lasers = hasShipLasers(ship);
+  const railgun = hasShipRailgun(ship);
+  let compat = WEAPON_COMPATIBILITY;
+  if (!lasers && !railgun) compat = WEAPON_COMPATIBILITY_NO_LASER_NO_RAILGUN;
+  else if (!lasers) compat = WEAPON_COMPATIBILITY_NO_LASER;
+  else if (!railgun) compat = WEAPON_COMPATIBILITY_NO_RAILGUN;
   return compat[targetType] || EMPTY_WEAPONS;
 }
 
@@ -129,8 +198,8 @@ export function isWeaponAllowedForTarget(weapon, targetType, ship = null) {
 
 /**
  * Returns the maximum engagement range (m) for a weapon, accounting for
- * Corvette (no lasers -> 0, 4500m fixed railgun), Dreadnought 120% laser range (1800m),
- * fixed Main Gun (+50% = 6750m), and custom flak burst radius.
+ * Corvette (no lasers -> 0, 4500m fixed railgun), Battlestar (no railgun -> 0, 1800m lasers),
+ * Dreadnought 120% laser range (1800m), fixed Main Gun (+50% = 6750m), and custom flak burst radius.
  *
  * @param {'laser'|'railgun'|'torpedo'|'flak'} weapon
  * @param {object|null} [ship=null]
@@ -141,6 +210,9 @@ export function getWeaponMaxRange(weapon, ship = null) {
     if (!hasShipLasers(ship)) return 0;
     const explicit = ship?.weapons?.laserMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
+    if (ship?.hullClass === 'battlestar') {
+      return BATTLESTAR_LASER_MAX_RANGE;
+    }
     if (ship?.hullClass === 'dreadnought') {
       return DREADNOUGHT_LASER_MAX_RANGE;
     }
@@ -150,6 +222,7 @@ export function getWeaponMaxRange(weapon, ship = null) {
     return WEAPON_MAX_RANGES.laser;
   }
   if (weapon === 'railgun') {
+    if (!hasShipRailgun(ship)) return 0;
     const explicit = ship?.weapons?.railgunMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
     if (
@@ -175,7 +248,7 @@ export function getWeaponMaxRange(weapon, ship = null) {
 
 /**
  * Returns the forward torpedo launch cone half-angle (radians) for the given ship
- * (45 deg for Corvette, Frigate, and Dreadnought, or explicit snapshot override).
+ * (45 deg for Corvette, Frigate, Dreadnought, and Battlestar, or explicit snapshot override).
  *
  * @param {object|null} ship
  * @returns {number}
@@ -187,6 +260,7 @@ export function getShipTorpedoConeHalfAngle(ship) {
   if (ship?.hullClass === 'corvette') return CORVETTE_TORPEDO_TUBES.coneHalfAngle;
   if (ship?.hullClass === 'frigate') return FRIGATE_TORPEDO_TUBES.coneHalfAngle;
   if (ship?.hullClass === 'dreadnought') return DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'battlestar') return BATTLESTAR_TORPEDO_TUBES.coneHalfAngle;
   return 0;
 }
 
@@ -214,9 +288,24 @@ export function isTargetInForwardTorpedoArc(ship, targetPos, coneHalfAngle = nul
   };
 }
 
+function isFlakSideReady(ship, sideName) {
+  const flakSides = ship?.weapons?.flakSides;
+  if (!flakSides) return true;
+  const s = flakSides[sideName];
+  if (!s || s.failed || s.online === false || (s.health ?? 100) <= 0) return false;
+  const pm = ship?.powerMap;
+  if (pm) {
+    const sysKey = `weapons_flak_${sideName}`;
+    const hasSideKeys = 'weapons_flak_port' in pm || 'weapons_flak_starboard' in pm;
+    const pwr = sysKey in pm ? (pm[sysKey] ?? 0) : (hasSideKeys ? 0 : (pm.weapons_flak ?? 0));
+    if (pwr <= 0) return false;
+  }
+  return true;
+}
+
 /**
  * Checks whether `targetPos` lies within the firing arc of at least one flak mount
- * (Corvette 6x PDCs, Frigate 4x PDCs, or Dreadnought port/starboard casemate arcs).
+ * (Corvette 6x PDCs, Frigate 4x PDCs, Battlestar 4x PDCs w/ dual-side gating, or Dreadnought port/starboard casemate arcs).
  *
  * @param {object|null} ship
  * @param {{ x: number, y: number, z?: number }|null} targetPos
@@ -230,7 +319,9 @@ export function checkFlakBearing(ship, targetPos) {
     ? ship.weapons.pdcMounts
     : (ship.hullClass === 'corvette'
       ? CORVETTE_PDC_MOUNTS
-      : (ship.hullClass === 'frigate' ? FRIGATE_PDC_MOUNTS : null));
+      : (ship.hullClass === 'frigate'
+        ? FRIGATE_PDC_MOUNTS
+        : (ship.hullClass === 'battlestar' ? BATTLESTAR_PDC_MOUNTS : null)));
 
   const pose = {
     angle: ship.angle ?? 0,
@@ -242,7 +333,14 @@ export function checkFlakBearing(ship, targetPos) {
   const sz = ship.pos.z ?? 0;
 
   if (Array.isArray(pdcMounts) && pdcMounts.length > 0) {
+    const flakSides = ship.weapons?.flakSides;
+    const hasDualFlakSides = Boolean(flakSides && (flakSides.port || flakSides.starboard));
+    const sideReady = hasDualFlakSides
+      ? { port: isFlakSideReady(ship, 'port'), starboard: isFlakSideReady(ship, 'starboard') }
+      : null;
+    const anySideReady = !sideReady || sideReady.port || sideReady.starboard;
     const bearingIds = [];
+    let anyGeomBear = false;
     for (let i = 0; i < pdcMounts.length; i++) {
       const m = pdcMounts[i];
       if (!m) continue;
@@ -254,7 +352,16 @@ export function checkFlakBearing(ship, targetPos) {
       };
       const bodyDirFromMount = worldToBody(relWorld, pose);
       const aim = computePdcMountAim(m, bodyDirFromMount);
-      if (aim.inArc) bearingIds.push(m.id || String(i));
+      if (!aim.inArc) continue;
+      anyGeomBear = true;
+      if (sideReady) {
+        if (m.systemKey === 'weapons_flak_port' && !sideReady.port) continue;
+        if (m.systemKey === 'weapons_flak_starboard' && !sideReady.starboard) continue;
+      }
+      bearingIds.push(m.id || String(i));
+    }
+    if (!anySideReady && anyGeomBear) {
+      return { hasArc: true, inArc: true, bearingIds: [] };
     }
     return { hasArc: true, inArc: bearingIds.length > 0, bearingIds };
   }
@@ -269,25 +376,11 @@ export function checkFlakBearing(ship, targetPos) {
     if (Math.abs(bodyRel.z) > Math.max(35, Math.abs(bodyRel.y) * 2.5 + 35)) {
       return { hasArc: true, inArc: false, bearingIds: [] };
     }
-    const flakSides = ship.weapons?.flakSides;
-    const pm = ship.powerMap;
-    const isSideReady = (sideName) => {
-      if (!flakSides) return true;
-      const s = flakSides[sideName];
-      if (!s || s.failed || s.online === false || (s.health ?? 100) <= 0) return false;
-      if (pm) {
-        const sysKey = `weapons_flak_${sideName}`;
-        const hasSideKeys = 'weapons_flak_port' in pm || 'weapons_flak_starboard' in pm;
-        const pwr = sysKey in pm ? (pm[sysKey] ?? 0) : (hasSideKeys ? 0 : (pm.weapons_flak ?? 0));
-        if (pwr <= 0) return false;
-      }
-      return true;
-    };
     const sides = [];
-    if (bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M && isSideReady('port')) sides.push('port');
-    if (bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M && isSideReady('starboard')) sides.push('starboard');
+    if (bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M && isFlakSideReady(ship, 'port')) sides.push('port');
+    if (bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M && isFlakSideReady(ship, 'starboard')) sides.push('starboard');
     const anyGeomSide = bodyRel.y <= FLAK_CENTERLINE_OVERLAP_M || bodyRel.y >= -FLAK_CENTERLINE_OVERLAP_M;
-    const anyReady = isSideReady('port') || isSideReady('starboard');
+    const anyReady = isFlakSideReady(ship, 'port') || isFlakSideReady(ship, 'starboard');
     if (!anyReady && anyGeomSide) {
       return { hasArc: true, inArc: true, bearingIds: [] };
     }
@@ -521,7 +614,7 @@ export function collectTargetCandidates(snapshot, myTeam = 'alpha') {
       enemy.name || 'ENEMY SHIP',
       enemy.pos,
       enemy.vel || { x: 0, y: 0, z: 0 },
-      enemy.radius || (enemy.hullClass === 'dreadnought' ? 176 : (enemy.hullClass === 'frigate' ? 162 : 25)),
+      getTargetBoundingRadius(enemy),
       enemy.hullHp,
       enemy.maxHullHp
     );

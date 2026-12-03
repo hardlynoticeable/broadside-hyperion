@@ -63,6 +63,13 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
   if (enemyShip.weaponsOnline === false) {
     return { active: false };
   }
+  if (
+    enemyShip.hasRailgun === false ||
+    enemyShip.weapons?.hasRailgun === false ||
+    enemyShip.hullClass === 'battlestar'
+  ) {
+    return { active: false };
+  }
 
   const w = enemyShip.weapons || {};
   const railgunHealth = w.railgunHealth ?? w.railgunHardware?.health ?? 100;

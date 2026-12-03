@@ -340,7 +340,7 @@ describe('Helm LCARS HUD Markup & Spatial Grouping (public/index.html)', () => {
     expect(siblings.indexOf(sasBtn)).toBeLessThan(siblings.indexOf(stickLeft));
   });
 
-  it('groups Motion and Enemy split-circle orientation pods with dome buttons and axis labels', () => {
+  it('groups Motion split-circle pod and Enemy 4-wedge circular orientation pod with wedge buttons and axis labels', () => {
     const doc = loadHelmConsoleIntoDom();
     const deck = doc.querySelector('#console-helm .helm-actions-bar.helm-lcars-deck');
 
@@ -356,17 +356,39 @@ describe('Helm LCARS HUD Markup & Spatial Grouping (public/index.html)', () => {
     expect(motionPod.children[1].textContent.trim()).toBe('MOTION');
     expect(motionPod.children[2].classList.contains('lcars-dome-bottom')).toBe(true);
 
-    // Enemy split-circle pod
+    // Enemy 4-wedge circular pod (12/3/6/9 o'clock + ENEMY badge)
     const enemyPod = deck.querySelector('.lcars-orient-pod.lcars-orient-enemy');
     expect(enemyPod).not.toBeNull();
     expect(enemyPod.children.map((c) => c.id || c.className)).toEqual([
       'btn-orient-target',
-      'lcars-orient-axis',
+      'btn-orient-starboard-enemy',
       'btn-orient-anti-target',
+      'btn-orient-port-enemy',
+      'lcars-orient-axis',
     ]);
-    expect(enemyPod.children[0].classList.contains('lcars-dome-top')).toBe(true);
-    expect(enemyPod.children[1].textContent.trim()).toBe('ENEMY');
-    expect(enemyPod.children[2].classList.contains('lcars-dome-bottom')).toBe(true);
+
+    const expectedWedges = [
+      { id: 'btn-orient-target', orient: 'target', posClass: 'lcars-wedge-top', main: 'FACE', sub: '[3]' },
+      { id: 'btn-orient-starboard-enemy', orient: 'starboard_enemy', posClass: 'lcars-wedge-right', main: 'STBD', sub: '[7]' },
+      { id: 'btn-orient-anti-target', orient: 'anti_target', posClass: 'lcars-wedge-bottom', main: 'OPP', sub: '[4]' },
+      { id: 'btn-orient-port-enemy', orient: 'port_enemy', posClass: 'lcars-wedge-left', main: 'PORT', sub: '[6]' },
+    ];
+    for (let i = 0; i < expectedWedges.length; i++) {
+      const btn = enemyPod.children[i];
+      const spec = expectedWedges[i];
+      expect(btn.id).toBe(spec.id);
+      expect(btn.classList.contains('lcars-wedge')).toBe(true);
+      expect(btn.classList.contains(spec.posClass)).toBe(true);
+      expect(btn.getAttribute('data-orient')).toBe(spec.orient);
+      expect(btn.querySelector('.btn-main')?.textContent.trim()).toBe(spec.main);
+      expect(btn.querySelector('.btn-sub')?.textContent.trim()).toBe(spec.sub);
+      const svg = btn.querySelector('svg.lcars-wedge-shape');
+      expect(svg).not.toBeNull();
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      expect(svg.querySelector('path.lcars-wedge-path')).not.toBeNull();
+    }
+
+    expect(enemyPod.children[4].textContent.trim()).toBe('ENEMY');
   });
 
   it('groups the 3-part Roll attitude cluster and the Tactical maneuver stack', () => {
@@ -444,8 +466,21 @@ describe('Helm LCARS 2.0 See-Through CSS (public/css/style.css)', () => {
     expect(deckRule[1]).toMatch(/backdrop-filter:\s*none;/);
   });
 
-  it('sets pointer-events: none on #console-helm .btn-tactical svg', () => {
+  it('sets pointer-events: none on #console-helm .btn-tactical svg and defines 4-wedge clip-paths and red alert animation', () => {
     expect(helmCssBlock).toMatch(/#console-helm\s+\.btn-tactical\s+svg[\s\S]*?\{[\s\S]*?pointer-events:\s*none;/);
+    expect(helmCssBlock).toContain('#console-helm .lcars-wedge-label');
+    for (const pos of ['top', 'right', 'bottom', 'left']) {
+      expect(helmCssBlock).toMatch(
+        new RegExp(`#console-helm\\s+\\.lcars-orient-enemy\\s+\\.lcars-wedge-${pos}\\s*\\{[\\s\\S]*?clip-path:\\s*polygon\\([^)]*(?:-25%|125%)`),
+      );
+    }
+    const enemyBaseRule = helmCssBlock.match(/#console-helm\s+\.lcars-orient-pod\.lcars-orient-enemy\s*\{([\s\S]*?)\}/);
+    expect(enemyBaseRule).not.toBeNull();
+    const baseW = Number(enemyBaseRule[1].match(/width:\s*(\d+)px;/)?.[1]);
+    const baseH = Number(enemyBaseRule[1].match(/height:\s*(\d+)px;/)?.[1]);
+    expect(baseW / baseH).toBeCloseTo(1.3, 1);
+    expect(helmCssBlock).toContain('@keyframes lcarsWedgeAlertFlashRed');
+    expect(helmCssBlock).toContain('#console-helm .lcars-orient-enemy .lcars-wedge.alert-flash-red .lcars-wedge-path');
   });
 
   it('uses explicit per-property transitions (never transition: all) and includes responsive & reduced-motion rules', () => {
@@ -521,15 +556,21 @@ describe('Helm LCARS 2.0 See-Through CSS (public/css/style.css)', () => {
 
     const gap = Number(mq900Block.match(/\.helm-actions-bar\.helm-lcars-deck\s*\{[\s\S]*?gap:\s*(\d+)px;/)?.[1]);
     const podW = Number(mq900Block.match(/\.lcars-dome-bottom\s*\{[\s\S]*?width:\s*(\d+)px;/)?.[1]);
+    const enemyPodW = Number(mq900Block.match(/\.lcars-orient-pod\.lcars-orient-enemy\s*\{[\s\S]*?width:\s*(\d+)px;/)?.[1]);
+    const enemyPodH = Number(mq900Block.match(/\.lcars-orient-pod\.lcars-orient-enemy\s*\{[\s\S]*?height:\s*(\d+)px;/)?.[1]);
     const wingW = Number(mq900Block.match(/\.lcars-roll-wing\s*\{[\s\S]*?width:\s*(\d+)px;/)?.[1]);
     const hubW = Number(mq900Block.match(/\.lcars-roll-hub\s*\{[\s\S]*?width:\s*(\d+)px;/)?.[1]);
     const hubMargin = Number(mq900Block.match(/\.lcars-roll-hub\s*\{[\s\S]*?margin:\s*0\s+(-?\d+)px;/)?.[1]);
     const stackW = Number(mq900Block.match(/\.lcars-tactical-stack\s*\{[\s\S]*?width:\s*(\d+)px;/)?.[1]);
 
+    expect(mq900Block).toContain('#console-helm .lcars-orient-pod svg:not(.lcars-wedge-shape)');
+    expect(mq900Block).not.toMatch(/#console-helm\s+\.lcars-orient-pod\s+svg\s*\{/);
+    expect(enemyPodW).toBe(78);
+    expect(enemyPodW / enemyPodH).toBeCloseTo(1.3, 1);
     expect(stackW).toBeGreaterThanOrEqual(120);
     expect(stackW).toBe(124);
     const rollClusterW = wingW * 2 + hubW + hubMargin * 2;
-    const totalDeckWidth = podW * 2 + rollClusterW + stackW + gap * 3;
+    const totalDeckWidth = podW + enemyPodW + rollClusterW + stackW + gap * 3;
     expect(totalDeckWidth).toBeLessThanOrEqual(380);
 
     const pillRule = mq900Block.match(/#console-helm\s+\.lcars-tactical-pill\s*\{([\s\S]*?)\}/);

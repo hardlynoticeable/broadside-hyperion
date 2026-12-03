@@ -99,12 +99,6 @@ export class DroneManager {
    */
   assignToSubsystem(droneId, subsystemKey, grid = null) {
     if (grid?.disabledSystems?.has(subsystemKey)) return false;
-    const drone = (droneId != null) ? this.findDrone(droneId) : this.findFirstIdleDrone();
-    if (!drone) return false;
-
-    drone.state = 'moving';
-    drone.targetType = 'subsystem';
-    drone.target = subsystemKey;
 
     let targetPos = null;
     let targetKey = subsystemKey;
@@ -123,6 +117,21 @@ export class DroneManager {
         targetKey = 'weapons_flak_port';
       }
     }
+
+    if (
+      grid?.subsystemLocations &&
+      (subsystemKey?.startsWith('shields_') || subsystemKey === 'weapons_railgun') &&
+      !grid.subsystemLocations[targetKey]
+    ) {
+      return false;
+    }
+
+    const drone = (droneId != null) ? this.findDrone(droneId) : this.findFirstIdleDrone();
+    if (!drone) return false;
+
+    drone.state = 'moving';
+    drone.targetType = 'subsystem';
+    drone.target = subsystemKey;
 
     if (grid && grid.subsystemLocations && grid.subsystemLocations[targetKey]) {
       const loc = grid.subsystemLocations[targetKey];
@@ -260,7 +269,20 @@ export class DroneManager {
           if (shipSubsystems && drone.target) {
             const key = drone.target;
             const sub = shipSubsystems[key];
-            if (sub && typeof sub === 'object' && typeof sub.repair === 'function') {
+            if (Array.isArray(sub)) {
+              const items = sub.map(entry => (entry?.hardware && typeof entry.hardware.health === 'number' ? entry.hardware : entry))
+                .filter(entry => entry && typeof entry.health === 'number');
+              const damaged = items.filter(entry => entry.health < 100).sort((a, b) => a.health - b.health);
+              if (damaged.length > 0) {
+                damaged[0].health = Math.min(100, damaged[0].health + drone.repairRate * dt);
+              }
+              if (items.length === 0 || items.every(entry => entry.health >= 100)) {
+                drone.state = 'idle';
+                drone.target = null;
+                drone.targetType = null;
+                drone.targetPos = null;
+              }
+            } else if (sub && typeof sub === 'object' && typeof sub.repair === 'function') {
               sub.repair(drone.repairRate * dt);
               if (sub.health >= 100) {
                 drone.state = 'idle';

@@ -18,19 +18,34 @@ import {
 import { findBestRerouteMove, computeGridSignature, computeDefaultLayoutScore, evaluateGridRouting } from '../systems/grid-routing.js';
 import { getQuadrantForAngle } from '../combat/shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
+import { getHyperspaceRebootDurations, shipHasHyperspace } from '../systems/hyperspace.js';
 import { worldToBody, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/dreadnought-spec.js';
+import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
+
+const DEG = Math.PI / 180;
+const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
 
 function shipHasLasers(ship) {
   return ship?.weapons?.hasLasers !== false && ship?.hullClass !== 'corvette';
 }
 
-function getEffectiveLaserPower(ship, fallback = 0) {
+function shipHasRailgun(ship) {
+  return ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar';
+}
+
+function shipHasShields(ship) {
+  return ship?.shields?.hasShields !== false && ship?.hullClass !== 'battlestar';
+}
+
+export { shipHasHyperspace };
+
+export function getEffectiveLaserPower(ship, fallback = 0) {
   if (!shipHasLasers(ship)) return 0;
   const pm = ship?.powerMap;
   if (!pm || typeof pm !== 'object') return fallback;
   if (Array.isArray(ship?.weapons?.turrets) && ship.weapons.turrets.length > 0) {
-    const hasPerTurret = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in pm);
+    const hasPerTurret = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     if (hasPerTurret) {
       return Math.max(0, ...ship.weapons.turrets.map(t => Number(pm[t.systemKey] ?? 0) || 0));
     }
@@ -42,12 +57,29 @@ function getEffectiveLaserCoolant(ship) {
   const cMap = ship?.powerMap?.coolantMap ?? ship?.powerMap?.coolant;
   if (!cMap || typeof cMap !== 'object') return 1.0;
   if (Array.isArray(ship?.weapons?.turrets) && ship.weapons.turrets.length > 0) {
-    const hasPerTurret = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in cMap);
+    const hasPerTurret = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in cMap);
     if (hasPerTurret) {
       return Math.max(0, ...ship.weapons.turrets.map(t => Number(cMap[t.systemKey] ?? 0) || 0));
     }
   }
   return Math.max(0, Number(cMap.weapons_laser ?? 1.0) || 0);
+}
+
+export function getLaserCooldown(ship) {
+  if (!shipHasLasers(ship)) return Infinity;
+  const turrets = ship?.weapons?.turrets;
+  if (Array.isArray(turrets) && turrets.length > 0) {
+    const pm = ship?.powerMap;
+    const hasPerTurret = Boolean(pm && typeof pm === 'object' && PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm));
+    const eligible = turrets.filter((t) => {
+      if (t.disabled || t.thermal?.failed || (t.hardware?.health ?? 100) <= 0) return false;
+      if (hasPerTurret && (Number(pm[t.systemKey] ?? 0) || 0) <= 0) return false;
+      return true;
+    });
+    if (eligible.length === 0) return Infinity;
+    return Math.min(...eligible.map(t => Math.max(0, t.cooldown ?? 0)));
+  }
+  return Math.max(0, ship?.weapons?.cooldown ?? 0);
 }
 
 function getAiLaserEngageRange(ship) {
@@ -142,6 +174,32 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     lateralHealthyRatio: 0.45,
     preferBowFacing: true,
     useDeckRoll: true,
+  }),
+  battlestar: Object.freeze({
+    calmTurnCap: 0.48,
+    raceTurnCap: 0.85,
+    calmPitchCap: 0.48,
+    racePitchCap: 0.85,
+    calmPGain: 1.4,
+    racePGain: 2.2,
+    dGain: 1.8,
+    overspeedAccel: 0.06,
+    calmSettleErr: 0.03,
+    raceSettleErr: 0.015,
+    calmSlewRate: 0.30,
+    maxPursuitLeadBiasRad: 10 * DEG,
+    driftBiasVtanStart: 35,
+    driftBiasVtanSpan: 85,
+    allowTacticalStrafe: false,
+    kiteStrafe: 0,
+    flankStrafe: 0,
+    mainGunMinRange: 0,
+    mainGunCloseAlignRad: 0,
+    foreCriticalRatio: 0,
+    lateralHealthyRatio: 0,
+    preferBowFacing: false,
+    useDeckRoll: false,
+    broadsideOnly: true,
   }),
 });
 
@@ -388,12 +446,14 @@ export function evaluateTacticalSituation(ship, enemyShip, roomState) {
     ? Math.hypot(ship.body.vel.x, ship.body.vel.y, ship.body.vel.z || 0)
     : 0;
 
+  const hasShields = shipHasShields(ship);
   const hasLasers = shipHasLasers(ship);
+  const hasRailgun = shipHasRailgun(ship);
   const laserPower = hasLasers ? getEffectiveLaserPower(ship, 0.8) : 0;
-  const railgunPower = ship?.powerMap?.weapons_railgun ?? 0.8;
-  const railgunHealth = ship?.weapons?.railgunHardware?.health ?? 100;
-  const railgunJammed = ship?.weapons?.railgunJammed ?? false;
-  const railgunOperational = railgunHealth > 25 && !railgunJammed && railgunPower > 0;
+  const railgunPower = hasRailgun ? (ship?.powerMap?.weapons_railgun ?? 0.8) : 0;
+  const railgunHealth = hasRailgun ? (ship?.weapons?.railgunHardware?.health ?? 100) : 0;
+  const railgunJammed = hasRailgun ? (ship?.weapons?.railgunJammed ?? false) : true;
+  const railgunOperational = hasRailgun && railgunHealth > 25 && !railgunJammed && railgunPower > 0;
 
   const laserHealth = hasLasers ? (ship?.weapons?.laserHardware?.health ?? 100) : 0;
   const laserOverheated = hasLasers ? (ship?.weapons?.overheated ?? false) : false;
@@ -405,24 +465,26 @@ export function evaluateTacticalSituation(ship, enemyShip, roomState) {
   let maxRange = 900;
 
   // Stance determination (priority order)
-  // 1. Evasive Regen
+  // 1. Evasive Regen (never triggered by zero shield ratios on shieldless hulls like battlestar)
   const isEvasiveRegen =
-    maxOwnShieldRatio < 0.20 ||
-    (foreRatio < 0.20 && (hullHp / maxHullHp) < 0.60 && distEnemy < 1100) ||
-    (laserPower <= 0 && railgunPower <= 0);
+    (hasShields && (maxOwnShieldRatio < 0.20 ||
+      (foreRatio < 0.20 && (hullHp / maxHullHp) < 0.60 && distEnemy < 1100))) ||
+    (laserPower <= 0 && (!hasRailgun || railgunPower <= 0));
 
   // 2. Railgun Sniper
   const isSniperBand =
+    hasRailgun &&
     ((ship?.weapons?.charging && (ship?.weapons?.chargeProgress ?? 0) > 0.35) || (ship?.weapons?.chargeProgress ?? 0) >= 1.0) &&
     currentSpeed > 0.5 &&
     foreHp < 130;
 
   const isRailgunSniper =
-    ship?.aiPreferredStance === 'railgun_sniper' ||
-    (railgunOperational &&
-      ((hasLasers && (laserOverheated || laserHealth < 50)) ||
-       (foreHp < 85 && enemyFacingHp > 100 && distEnemy > 1000) ||
-       isSniperBand));
+    hasRailgun &&
+    (ship?.aiPreferredStance === 'railgun_sniper' ||
+      (railgunOperational &&
+        ((hasLasers && (laserOverheated || laserHealth < 50)) ||
+         (foreHp < 85 && enemyFacingHp > 100 && distEnemy > 1000) ||
+         isSniperBand)));
 
   // 3. Flank Weak Quadrant
   const isFlankWeakQuad =
@@ -438,6 +500,10 @@ export function evaluateTacticalSituation(ship, enemyShip, roomState) {
     stance = 'railgun_sniper';
     minRange = 1250;
     maxRange = 1650;
+  } else if (ship?.hullClass === 'battlestar') {
+    stance = isFlankWeakQuad ? 'flank_weak_quad' : 'brawler';
+    minRange = 700;
+    maxRange = 1200;
   } else if (isFlankWeakQuad) {
     stance = 'flank_weak_quad';
     minRange = 550;
@@ -495,8 +561,9 @@ export function findTacticalShatterAsteroid(ship, enemyShip, asteroids = []) {
   const myPos = ship.body.pos;
   const enemyPos = enemyShip.body.pos;
   const hasLasers = shipHasLasers(ship);
-  const railgunPower = ship.powerMap?.weapons_railgun ?? 0.8;
-  const railgunCharged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
+  const hasRailgun = shipHasRailgun(ship);
+  const railgunPower = hasRailgun ? (ship.powerMap?.weapons_railgun ?? 0.8) : 0;
+  const railgunCharged = hasRailgun && (ship.weapons?.chargeProgress ?? 0) >= 1.0;
   const laserPower = hasLasers ? getEffectiveLaserPower(ship, 0.8) : 0;
   const laserRange = hasLasers ? getAiLaserEngageRange(ship) : 0;
 
@@ -531,7 +598,7 @@ export function findTacticalShatterAsteroid(ship, enemyShip, asteroids = []) {
     if (!hasLineOfSight(myPos, astPos, otherAsteroids)) continue;
 
     // 4. Asteroid is within weapon range
-    const canRailgun = distShipToAst <= 2200 && (railgunPower > 0 || railgunCharged);
+    const canRailgun = hasRailgun && distShipToAst <= 2200 && (railgunPower > 0 || railgunCharged);
     const canLaser = hasLasers && distShipToAst <= laserRange && laserPower > 0 && (ast.hp ?? 100) <= 100;
     if (!canRailgun && !canLaser) continue;
 
@@ -560,7 +627,7 @@ const AI_DERELICT_RAILGUN_DAMAGE = 250;
  * @param {object|null} derelict - sector.munitionsDerelict
  * @param {Array<object>} [asteroids=[]]
  * @param {{ laserRange?: number, railgunRange?: number }} [opts={}]
- * @returns {{ target: object, aimPos: { x: number, y: number, z: number }, weapon: 'laser'|'railgun' } | null}
+ * @returns {{ target: object, aimPos: { x: number, y: number, z: number }, weapon: 'laser'|'railgun'|'torpedo' } | null}
  */
 export function findTacticalDerelictShot(ship, enemyShip, derelict, asteroids = [], opts = {}) {
   if (!derelict || derelict.destroyed || !derelict.pos) return null;
@@ -570,6 +637,7 @@ export function findTacticalDerelictShot(ship, enemyShip, derelict, asteroids = 
   if (ship.targetAvailable === false || ship.sensorsOnline === false) return null;
 
   const hasLasers = shipHasLasers(ship);
+  const hasRailgun = shipHasRailgun(ship);
   const laserRange = opts.laserRange ?? (hasLasers ? getAiLaserEngageRange(ship) : 0);
   const railgunRange = opts.railgunRange ?? AI_RAILGUN_ENGAGE_RANGE;
   const spec = DERELICT_EXPLOSION_SPEC;
@@ -584,19 +652,37 @@ export function findTacticalDerelictShot(ship, enemyShip, derelict, asteroids = 
   const distShipToDerelict = dist(myPos, dPos);
   if (distShipToDerelict < spec.radius + 80) return null;
 
-  const railgunPower = ship.powerMap?.weapons_railgun ?? 0.8;
+  const railgunPower = hasRailgun ? (ship.powerMap?.weapons_railgun ?? 0.8) : 0;
   const laserPower = hasLasers ? getEffectiveLaserPower(ship, 0.8) : 0;
-  const railgunCharged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
-  const railgunReady = (railgunPower > 0 || railgunCharged) && !ship.weapons?.railgunJammed;
+  const railgunCharged = hasRailgun && (ship.weapons?.chargeProgress ?? 0) >= 1.0;
+  const railgunReady = hasRailgun && (railgunPower > 0 || railgunCharged) && !ship.weapons?.railgunJammed;
+  const torpedoPower = ship.powerMap?.weapons_torpedo ?? 0;
+  const torpedoReady =
+    !ship.inNebula &&
+    torpedoPower > 0 &&
+    (ship.weapons?.magazine ?? 0) > 0 &&
+    (ship.weapons?.torpedoCooldown ?? 0) <= 0 &&
+    (ship.weapons?.torpedoHardware?.health ?? 100) > 0 &&
+    !ship.weapons?.torpedoThermal?.failed;
   const hp = derelict.hp ?? derelict.maxHp ?? DERELICT_MAX_HP;
+  const lasersFailed = Boolean(ship.weapons?.laserThermal?.failed) || (ship.weapons?.laserHealth ?? 100) <= 0;
 
   let weapon = null;
   if (railgunReady && distShipToDerelict <= railgunRange && hp <= AI_DERELICT_RAILGUN_DAMAGE) {
     weapon = 'railgun';
-  } else if (hasLasers && laserPower > 0 && distShipToDerelict <= laserRange) {
+  } else if (hasLasers && !lasersFailed && laserPower > 0 && distShipToDerelict <= laserRange) {
     weapon = 'laser';
   } else if (railgunReady && distShipToDerelict <= railgunRange) {
     weapon = 'railgun';
+  } else if (!hasRailgun && torpedoReady && distShipToDerelict <= 2200) {
+    const dx = dPos.x - myPos.x;
+    const dy = dPos.y - myPos.y;
+    const dz = dPos.z - (myPos.z ?? 0);
+    const dAngle = Math.atan2(dy, dx);
+    const dPitch = Math.atan2(dz, Math.max(1e-6, Math.hypot(dx, dy)));
+    if (hasTorpedoArc(ship, dAngle, dPitch)) {
+      weapon = 'torpedo';
+    }
   }
   if (!weapon) return null;
 
@@ -605,7 +691,9 @@ export function findTacticalDerelictShot(ship, enemyShip, derelict, asteroids = 
   // Lead the derelict's slow drift for the chosen weapon's muzzle speed
   const muzzleSpeed = weapon === 'laser'
     ? (ship.weapons?.laserMuzzleSpeed || LASER_MUZZLE_SPEED)
-    : (ship.weapons?.railgunMuzzleSpeed || 900);
+    : (weapon === 'torpedo'
+      ? (ship.weapons?.torpedoMuzzleSpeed || TORPEDO_MUZZLE_SPEED)
+      : (ship.weapons?.railgunMuzzleSpeed || 900));
   const lead = calculateLeadTarget(
     myPos,
     ship.body.vel ?? { x: 0, y: 0, z: 0 },
@@ -636,14 +724,19 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     ? Math.hypot(enemyPos.x - myPos.x, enemyPos.y - myPos.y, (enemyPos.z ?? 0) - (myPos.z ?? 0))
     : 1000;
 
-  // 1. 'hyperspace' if enemy hyperspace charging and health > 0
-  if (enemyShip.hyperspace?.state === 'charging' && (enemyShip.hyperspace?.health ?? 100) > 0) {
+  // 1. 'hyperspace' if enemy hyperspace equipped, charging, and health > 0
+  if (
+    shipHasHyperspace(enemyShip) &&
+    enemyShip.hyperspace?.state === 'charging' &&
+    (enemyShip.hyperspace?.health ?? 100) > 0
+  ) {
     return 'hyperspace';
   }
 
-  // 2. 'weapons_railgun' if stance === 'railgun_sniper' or enemy railgun health > 15
-  const enemyRailgunHp = enemyShip.weapons?.railgunHardware?.health ?? 100;
-  if (stance === 'railgun_sniper' || enemyRailgunHp > 15) {
+  // 2. 'weapons_railgun' only if enemy has a railgun and health > 15
+  const enemyHasRailgun = shipHasRailgun(enemyShip);
+  const enemyRailgunHp = enemyHasRailgun ? (enemyShip.weapons?.railgunHardware?.health ?? 100) : 0;
+  if (enemyHasRailgun && (stance === 'railgun_sniper' || enemyRailgunHp > 15)) {
     return 'weapons_railgun';
   }
 
@@ -653,7 +746,7 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     return 'mainDrive';
   }
 
-  // 4. 'weapons_laser' (or healthiest turret systemKey on Dreadnought) if enemy has lasers and health > 20
+  // 4. 'weapons_laser' (or healthiest turret systemKey on Dreadnought/Battlestar) if enemy has lasers and health > 20
   if (shipHasLasers(enemyShip)) {
     if (Array.isArray(enemyShip.weapons?.turrets) && enemyShip.weapons.turrets.length > 0) {
       const intactTurret = enemyShip.weapons.turrets
@@ -668,7 +761,7 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     }
   }
 
-  // 5. 'weapons_flak' (or healthiest Dreadnought flak side) as fallback
+  // 5. 'weapons_flak' (or healthiest dual-flak side) as fallback
   if (enemyShip.weapons?.dualFlak && enemyShip.weapons?.flakSides) {
     const portHp = enemyShip.weapons.flakSides.port?.hardware?.health ?? 100;
     const stbdHp = enemyShip.weapons.flakSides.starboard?.hardware?.health ?? 100;
@@ -731,16 +824,32 @@ export function getWeaponReadiness(s) {
     return { laser: false, railgun: false };
   }
   const hasLasers = shipHasLasers(s);
-  const laserPower = hasLasers ? getEffectiveLaserPower(s, 0.8) : 0;
-  const laserHp = Array.isArray(s.weapons?.turrets) && s.weapons.turrets.length > 0
-    ? Math.max(...s.weapons.turrets.map(t => t.hardware?.health ?? 100))
-    : (s.weapons?.laserHardware?.health ?? 100);
-  const railPower = s.powerMap?.weapons_railgun ?? 0.8;
-  const railHp = s.weapons?.railgunHardware?.health ?? 100;
-  const railCharged = (s.weapons?.chargeProgress ?? 0) >= 1.0;
+  const hasRailgun = shipHasRailgun(s);
+  let laserReady = false;
+  if (hasLasers) {
+    const pm = s.powerMap;
+    const turrets = s.weapons?.turrets;
+    if (Array.isArray(turrets) && turrets.length > 0 && pm && typeof pm === 'object' && PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm)) {
+      laserReady = turrets.some(t =>
+        !t.disabled &&
+        !t.thermal?.failed &&
+        (t.hardware?.health ?? 100) > 20 &&
+        (Number(pm[t.systemKey] ?? 0) || 0) > 0
+      );
+    } else {
+      const laserPower = getEffectiveLaserPower(s, 0.8);
+      const laserHp = Array.isArray(turrets) && turrets.length > 0
+        ? Math.max(...turrets.map(t => t.hardware?.health ?? 100))
+        : (s.weapons?.laserHardware?.health ?? 100);
+      laserReady = laserPower > 0 && laserHp > 20;
+    }
+  }
+  const railPower = hasRailgun ? (s.powerMap?.weapons_railgun ?? 0.8) : 0;
+  const railHp = hasRailgun ? (s.weapons?.railgunHardware?.health ?? 100) : 0;
+  const railCharged = hasRailgun && (s.weapons?.chargeProgress ?? 0) >= 1.0;
   return {
-    laser: hasLasers && laserPower > 0 && laserHp > 20,
-    railgun: (railPower > 0 || railCharged) && railHp > 15 && !s.weapons?.railgunJammed,
+    laser: laserReady,
+    railgun: hasRailgun && (railPower > 0 || railCharged) && railHp > 15 && !s.weapons?.railgunJammed,
   };
 }
 
@@ -761,6 +870,7 @@ function getAIHelmState(ship, dt) {
       blastRetreat: false,
       mainGunRun: false,
       kiteStrafeSign: null,
+      angleDiff: 0,
     };
   }
   ship.aiHelmState.t += dt;
@@ -796,9 +906,9 @@ const AI_HELM_TURN_ACCEL = 0.6;
  * than the braking curve sqrt(2 a |e|) allows, the command brakes it, so it stops on target instead
  * of overshooting and swinging back. Near the target (|e| <= 0.02) the normal P-D damping is kept.
  */
-function applyOverspeedGuard(error, rate, cmd) {
+function applyOverspeedGuard(error, rate, cmd, turnAccel = AI_HELM_TURN_ACCEL) {
   if (Math.abs(error) <= 0.02 || Math.sign(rate) !== Math.sign(error)) return cmd;
-  const brake = Math.sqrt(2 * AI_HELM_TURN_ACCEL * Math.abs(error));
+  const brake = Math.sqrt(2 * turnAccel * Math.abs(error));
   const over = Math.abs(rate) - brake;
   if (over <= 0) return cmd;
   return Math.max(-1, Math.min(1, -Math.sign(error) * over * 2.0));
@@ -889,7 +999,9 @@ function commitStance(state, desired, urgent) {
 function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
   const desired = determineDesiredStance(tactical, ship, enemyShip);
   const committed = commitStance(state, desired, urgent);
-  const band = AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler;
+  const band = (ship?.hullClass === 'battlestar' && committed !== 'evasive_regen')
+    ? [700, 1200]
+    : (AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler);
   tactical.stance = committed;
   tactical.minRange = band[0];
   tactical.maxRange = band[1];
@@ -919,10 +1031,157 @@ function presentationAngle(side, angleToEnemy, rollState) {
 }
 
 /**
- * Chooses which shield quadrant to present to the enemy, with hysteresis.
- * A small HP change never flips the broadside; a shield collapse does, immediately.
+ * Computes normalized battery strength (0..1.2) across a set of Battlestar laser system keys,
+ * weighting turret hardware health and power allocation.
+ */
+function getBattlestarBatteryScore(ship, systemKeys) {
+  const pm = ship?.powerMap;
+  const hasPerTurretKeys = Boolean(
+    pm && typeof pm === 'object' && BATTLESTAR_LASER_SYSTEM_KEYS.some(k => k in pm)
+  );
+  const turrets = Array.isArray(ship?.weapons?.turrets) ? ship.weapons.turrets : null;
+  let total = 0;
+  let count = 0;
+  for (const key of systemKeys) {
+    const pwr = pm && typeof pm === 'object'
+      ? Math.max(0, Number((hasPerTurretKeys ? pm[key] : (pm.weapons_laser ?? 1.0)) ?? 0) || 0)
+      : 1.0;
+    const pwrFactor = pwr > 0 ? Math.min(1.2, pwr) : 0;
+    const matching = turrets ? turrets.filter(t => t.systemKey === key) : [];
+    if (matching.length > 0) {
+      for (const t of matching) {
+        const hp = t.thermal?.failed ? 0 : Math.max(0, Math.min(100, t.hardware?.health ?? 100)) / 100;
+        total += hp * pwrFactor;
+        count += 1;
+      }
+    } else {
+      total += pwrFactor;
+      count += 1;
+    }
+  }
+  return count > 0 ? total / count : 0;
+}
+
+/**
+ * Checks whether a desired aim angle/pitch lies within the ship's forward torpedo launch cone.
+ */
+export function hasTorpedoArc(ship, aimAngle, aimPitch = 0) {
+  const weapons = ship?.weapons;
+  const body = ship?.body;
+  if (!weapons || !body) return false;
+  if (!(weapons.torpedoConeHalfAngle > 0)) return true;
+  if (typeof weapons.getTorpedoAlignment === 'function') {
+    return Boolean(weapons.getTorpedoAlignment(body, aimAngle, aimPitch)?.inCone);
+  }
+  const cp = Math.cos(body.pitch || 0);
+  const sp = Math.sin(body.pitch || 0);
+  const ca = Math.cos(body.angle || 0);
+  const sa = Math.sin(body.angle || 0);
+  const acp = Math.cos(aimPitch || 0);
+  const dot = Math.max(
+    -1,
+    Math.min(1, cp * ca * acp * Math.cos(aimAngle) + cp * sa * acp * Math.sin(aimAngle) + sp * Math.sin(aimPitch || 0))
+  );
+  return Math.acos(dot) <= weapons.torpedoConeHalfAngle;
+}
+
+/**
+ * Determines whether a Battlestar should initiate a Hyperspace Jump to close distance
+ * on an enemy outside its 1800 m laser range.
+ */
+export function shouldJumpToCloseDistance(ship, enemyShip, roomState = null, emergencyNav = false) {
+  if (!ship || ship.hullClass !== 'battlestar' || !ship.body?.pos) return false;
+  if (emergencyNav || ship.destroyed || isShipIntangible(ship)) return false;
+  if (ship.wormhole?.state === 'transit') return false;
+  if (roomState?.state && roomState.state !== 'playing') return false;
+
+  const hs = ship.hyperspace;
+  if (!hs || hs.state !== 'ready' || hs.failed || (hs.health ?? 100) <= 0) return false;
+  if ((ship.powerMap?.hyperspace ?? 0) <= 0) return false;
+
+  if (
+    !enemyShip ||
+    !enemyShip.body?.pos ||
+    enemyShip.destroyed ||
+    (enemyShip.hullHp !== undefined && enemyShip.hullHp <= 0) ||
+    isShipIntangible(enemyShip) ||
+    ship.targetAvailable === false ||
+    ship.sensorsOnline === false
+  ) {
+    return false;
+  }
+
+  const dx = enemyShip.body.pos.x - ship.body.pos.x;
+  const dy = enemyShip.body.pos.y - ship.body.pos.y;
+  const dz = (enemyShip.body.pos.z ?? 0) - (ship.body.pos.z ?? 0);
+  const distEnemy = Math.hypot(dx, dy, dz);
+  const maxLaserRange = ship.weapons?.laserMaxRange || 1800;
+  if (distEnemy <= maxLaserRange) return false;
+
+  const uLosX = dx / Math.max(1, distEnemy);
+  const uLosY = dy / Math.max(1, distEnemy);
+  const uLosZ = dz / Math.max(1, distEnemy);
+  const vRelX = (ship.body.vel?.x ?? 0) - (enemyShip.body.vel?.x ?? 0);
+  const vRelY = (ship.body.vel?.y ?? 0) - (enemyShip.body.vel?.y ?? 0);
+  const vRelZ = (ship.body.vel?.z ?? 0) - (enemyShip.body.vel?.z ?? 0);
+  const vClosing = vRelX * uLosX + vRelY * uLosY + vRelZ * uLosZ;
+
+  // Jump if enemy is far out (> 2400 m) or kiting / not closing fast enough
+  const needed = distEnemy > 2400 || vClosing < 35 * SHIP_PACING_SCALE;
+  if (!needed) return false;
+
+  // Wait until bow is roughly inside the 60-deg forward cone so jump closes toward the target
+  const angleToEnemy = Math.atan2(dy, dx);
+  const yawErr = Math.abs(normalizeAngle(angleToEnemy - (ship.body.angle ?? 0)));
+  if (yawErr > (60 * Math.PI) / 180) return false;
+
+  return true;
+}
+
+/**
+ * Chooses which shield quadrant (or broadside battery on shieldless Battlestar) to present to the enemy,
+ * with hysteresis. A small HP change never flips the broadside; a collapse does, immediately.
  */
 export function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false, preferBowFacing = true) {
+  if (ship?.hullClass === 'battlestar' || !shipHasShields(ship)) {
+    const portScore = getBattlestarBatteryScore(ship, ['weapons_laser_port_fwd', 'weapons_laser_port_aft']);
+    const stbdScore = getBattlestarBatteryScore(ship, ['weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft']);
+    const foreScore = getBattlestarBatteryScore(ship, ['weapons_laser_fore']);
+    const scores = { port: portScore, starboard: stbdScore, fore: foreScore, aft: 0 };
+
+    const broadsidesCrippled = Math.max(portScore, stbdScore) < 0.25;
+    let cand;
+    if (broadsidesCrippled && foreScore >= 0.35) {
+      cand = 'fore';
+    } else if (!broadsideOnly && !foreCritical && preferBowFacing && foreScore >= Math.max(portScore, stbdScore)) {
+      cand = 'fore';
+    } else {
+      cand = stbdScore >= portScore ? 'starboard' : 'port';
+    }
+
+    const cur = state.presentSide;
+    if (cur === null || cur === 'aft' || (cur === 'fore' && cand !== 'fore') || (cand === 'fore' && broadsidesCrippled)) {
+      if (cur !== cand) {
+        state.presentSide = cand;
+        state.presentSince = state.t;
+      }
+      return state.presentSide;
+    }
+    if (cur === cand) return cur;
+
+    const curScore = scores[cur] ?? 0;
+    const candScore = scores[cand] ?? 0;
+    const sinceSwitch = state.t - state.presentSince;
+    const curDead = curScore <= 0.05 && candScore > 0.05;
+    const bigGain = candScore - curScore >= 0.20;
+    const modestGain = sinceSwitch >= AI_HELM_SIDE_HOLD_SEC * 2 && candScore - curScore > 0.05;
+    if (curDead || bigGain || modestGain) {
+      state.presentSide = cand;
+      state.presentSince = state.t;
+    }
+    return state.presentSide;
+  }
+
   const hp = {
     fore: getEffectiveShieldHp(ship.shields, 'fore'),
     aft: getEffectiveShieldHp(ship.shields, 'aft'),
@@ -1096,7 +1355,7 @@ export class AIHelm {
 
     if (
       isShipIntangible(ship) ||
-      (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < 4.0)
+      (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < getHyperspaceRebootDurations(ship).stage1Sec)
     ) {
       ship.body.commandPilot({ forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0 });
       if (ship.helmInput) {
@@ -1117,7 +1376,10 @@ export class AIHelm {
     }
     const doctrine = getHullFlightDoctrine(ship);
     const isDreadnought = ship?.hullClass === 'dreadnought';
-    const hasFixedMainGun = Boolean(ship.weapons?.mainGun);
+    const isBattlestar = ship?.hullClass === 'battlestar';
+    const hasShields = shipHasShields(ship);
+    const hasRailgun = shipHasRailgun(ship);
+    const hasFixedMainGun = Boolean(hasRailgun && ship.weapons?.mainGun);
     let forward = 0;
     let strafe = 0;
     let turn = 0;
@@ -1127,8 +1389,8 @@ export class AIHelm {
 
     const helmState = getAIHelmState(ship, dt);
     helmState.mainGunRun = false;
-    const shieldUrgent = updateShieldUrgency(ship, helmState);
-    const urgent = shieldUrgent || helmState.t < helmState.urgentUntil;
+    const shieldUrgent = hasShields ? updateShieldUrgency(ship, helmState) : false;
+    const urgent = hasShields ? (shieldUrgent || helmState.t < helmState.urgentUntil) : false;
 
     // 1. Boundary & Hazard Avoidance (Highest Priority)
     const arenaRadius = roomState?.sector?.arenaRadius || ARENA_RADIUS;
@@ -1230,9 +1492,9 @@ export class AIHelm {
 
     if (canTargetEnemy) {
       const tactical = evaluateTacticalSituation(ship, enemyShip, roomState);
-      // Dreadnought turns slowly: do not start the drive from rest until the nose is roughly on the
-      // steering target, otherwise it builds speed in the wrong direction and chases it in circles.
-      const dreadAligned = (target) => !isDreadnought || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
+      // Heavy capital hulls turn slowly: do not start the drive from rest until the nose is roughly on the
+      // steering target, otherwise they build speed in the wrong direction and chase it in circles.
+      const dreadAligned = (target) => (!isDreadnought && !isBattlestar) || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
 
       const dx = enemyShip.body.pos.x - body.pos.x;
       const dy = enemyShip.body.pos.y - body.pos.y;
@@ -1266,17 +1528,19 @@ export class AIHelm {
       const aftHp = tactical.aftHp;
       const portHp = tactical.portHp;
       const stbdHp = tactical.stbdHp;
-      const railgunPower = ship.powerMap?.weapons_railgun ?? 0.8;
-      const railgunHp = ship.weapons?.railgunHardware?.health ?? 100;
+      const railgunPower = hasRailgun ? (ship.powerMap?.weapons_railgun ?? 0.8) : 0;
+      const railgunHp = hasRailgun ? (ship.weapons?.railgunHardware?.health ?? 100) : 0;
       const railgunOperational = Boolean(hasFixedMainGun) && railgunHp > 15 && !ship.weapons?.railgunJammed && (railgunPower > 0 || (ship.weapons?.chargeProgress ?? 0) >= 1.0);
-      const foreShieldCritical = doctrine.allowTacticalStrafe
-        ? ((!railgunOperational || tactical.stance === 'evasive_regen' || foreHp < 25) &&
-           (tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio))
-        : ((tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio) ||
-           (foreHp < 35 && (portHp > 60 || stbdHp > 60)));
+      const foreShieldCritical = !hasShields
+        ? false
+        : (doctrine.allowTacticalStrafe
+          ? ((!railgunOperational || tactical.stance === 'evasive_regen' || foreHp < 25) &&
+             (tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio))
+          : ((tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio) ||
+             (foreHp < 35 && (portHp > 60 || stbdHp > 60))));
 
       const dreadWmgActive = isDreadnought && railgunOperational && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && distEnemy >= AI_DREAD_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
-      const broadsideOnly = isDreadnought && (!dreadWmgActive || foreShieldCritical);
+      const broadsideOnly = Boolean(doctrine.broadsideOnly) || (isDreadnought && (!dreadWmgActive || foreShieldCritical));
       const preferBow = doctrine.preferBowFacing && hasFixedMainGun && tactical.stance !== 'evasive_regen';
 
       // Presented broadside, committed with hysteresis (replaces per-tick flipping)
@@ -1435,7 +1699,9 @@ export class AIHelm {
         desiredAngle = presentAngle;
 
         if (currentSpeed <= 0.5) {
-          forward = dreadAligned(desiredAngle) ? (distEnemy > 900 ? 0.85 : 0.35) : 0.0;
+          forward = dreadAligned(desiredAngle)
+            ? (isBattlestar ? (distEnemy > 1050 ? 0.35 : 0.0) : (distEnemy > 900 ? 0.85 : 0.35))
+            : 0.0;
         } else {
           if (vClosing > 25 * SHIP_PACING_SCALE) {
             rcsForward = -Math.min(0.8, (vClosing - 25 * SHIP_PACING_SCALE) / 30);
@@ -1453,8 +1719,14 @@ export class AIHelm {
           }
 
           const aimDiff = normalizeAngle(desiredAngle - body.angle);
-          if (Math.abs(aimDiff) < 0.6 && currentSpeed < 65 * SHIP_PACING_SCALE && vClosing < 20 * SHIP_PACING_SCALE) {
-            forward = 0.35;
+          const holdSpeedCap = isBattlestar ? 35 * SHIP_PACING_SCALE : 65 * SHIP_PACING_SCALE;
+          if (
+            Math.abs(aimDiff) < 0.6 &&
+            currentSpeed < holdSpeedCap &&
+            vClosing < 20 * SHIP_PACING_SCALE &&
+            (!isBattlestar || distEnemy < 1050)
+          ) {
+            forward = isBattlestar ? 0.25 : 0.35;
           } else {
             forward = 0.0;
           }
@@ -1509,35 +1781,73 @@ export class AIHelm {
         }
       }
 
-      // 2c. Forward torpedo-tube alignment (Corvette/Frigate ±45° cone): bring bow within ±40° when torpedoes are ready.
+      // 2bb. Battlestar Hyperspace Jump Closing: when kited outside 1800 m laser range, trigger jump to close distance.
+      let hyperspaceJumpAlign = false;
+      if (isBattlestar && !cover) {
+        if (ship.hyperspace?.state === 'charging') {
+          if (distEnemy <= 1350 && (ship.hyperspace.charge ?? 0) < 0.90) {
+            ship.hyperspace.state = 'ready';
+            ship.hyperspace.charge = 0;
+          } else {
+            desiredAngle = angleToEnemy;
+            desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
+            hyperspaceJumpAlign = true;
+          }
+        } else if (shouldJumpToCloseDistance(ship, enemyShip, roomState, emergencyNav)) {
+          ship.hyperspace.state = 'charging';
+          ship.hyperspace.charge = 0;
+          desiredAngle = angleToEnemy;
+          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
+          hyperspaceJumpAlign = true;
+        }
+      }
+
+      // 2c. Forward torpedo-tube alignment (Corvette/Frigate/Battlestar ±45° cone): bring bow within ±40° when torpedoes are ready.
       // Dreadnought preserves its broadside + deck-roll posture between Wave Motion Gun runs.
-      if (
+      const torpSwingRange = isBattlestar ? 2200 : 1800;
+      const torpInRange = isBattlestar ? (distEnemy < torpSwingRange) : (distEnemy <= torpSwingRange);
+      const torpReadyForSwing =
         !cover &&
         !isDreadnought &&
         !helmState.mainGunRun &&
+        !hyperspaceJumpAlign &&
         (ship.weapons?.torpedoConeHalfAngle || 0) > 0 &&
         ship.weapons.magazine > 0 &&
         (ship.weapons.torpedoCooldown ?? 0) <= 0 &&
         (ship.weapons.torpedoHardware?.health ?? 100) > 0 &&
         !ship.weapons.torpedoThermal?.failed &&
-        distEnemy <= 1800 &&
-        (ship.powerMap?.weapons_torpedo || 0) > 0
-      ) {
+        (!isBattlestar || (!ship.inNebula && !enemyShip.inNebula)) &&
+        torpInRange &&
+        (ship.powerMap?.weapons_torpedo || 0) > 0;
+
+      if (torpReadyForSwing) {
         if (runLosCache === null) {
           const sectorRocks = roomState?.sector?.asteroids || [];
           const liveFrags = (roomState?.sector?.asteroidFragments || []).filter((f) => f && !f.destroyed);
           losRocksCache = liveFrags.length ? [...sectorRocks, ...liveFrags] : sectorRocks;
           runLosCache = hasLineOfSight(body.pos, enemyShip.body.pos, losRocksCache);
         }
-        if (runLosCache && Math.abs(normalizeAngle(angleToEnemy - body.angle)) > (40 * Math.PI) / 180) {
-          desiredAngle = angleToEnemy;
-          desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
+        if (runLosCache) {
+          const absBowErr = Math.abs(normalizeAngle(angleToEnemy - body.angle));
+          if (absBowErr > 40 * DEG) {
+            if (isBattlestar) helmState.torpBowAlign = true;
+            desiredAngle = angleToEnemy;
+            desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
+          } else if (isBattlestar && helmState.torpBowAlign) {
+            desiredAngle = angleToEnemy;
+            desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
+          }
+        } else {
+          helmState.torpBowAlign = false;
         }
+      } else {
+        helmState.torpBowAlign = false;
       }
 
       // 3. Tactical Roll Decision:
       // When the currently facing lateral shield quadrant drops below 25%
       // while the opposite lateral quadrant is > 60%, execute physical roll RCS!
+      // Shieldless hulls (Battlestar) and broadsideOnly hulls never trigger the 180 deg shield roll.
       let relHitAngle = normalizeAngle(angleToEnemy - body.angle);
 
       // Determine facing lateral side: relHitAngle > 0 => Starboard (roll 0) / Port (roll 1)
@@ -1555,7 +1865,13 @@ export class AIHelm {
           const omegaDes = Math.max(-0.3, Math.min(0.3, 1.2 * rollErr));
           roll = Math.max(-1, Math.min(1, (omegaDes - rollRate) * 3));
         }
-      } else if (!helmState.mainGunRun && Math.abs(relHitAngle) > Math.PI / 6 && Math.abs(relHitAngle) < (5 * Math.PI) / 6) {
+      } else if (
+        hasShields &&
+        !doctrine.broadsideOnly &&
+        !helmState.mainGunRun &&
+        Math.abs(relHitAngle) > Math.PI / 6 &&
+        Math.abs(relHitAngle) < (5 * Math.PI) / 6
+      ) {
         if (relHitAngle > 0) {
           facingLateral = body.rollState === 0 ? 'starboard' : 'port';
           oppositeLateral = body.rollState === 0 ? 'port' : 'starboard';
@@ -1591,7 +1907,7 @@ export class AIHelm {
     // 3b. Smooth the tactical aim: the helm slews toward its target at a bounded rate, so a
     // flipping target cannot snap the heading. Hazard escapes, shield-collapse responses,
     // and main-gun runs snap at once (the turn controller still limits the actual rotation rate).
-    const racing = urgent || emergencyNav || helmState.mainGunRun;
+    const racing = urgent || emergencyNav || helmState.mainGunRun || (isBattlestar && ship.hyperspace?.state === 'charging');
     if (racing) {
       helmState.aimYaw = desiredAngle;
       helmState.aimPitch = desiredPitch;
@@ -1602,6 +1918,7 @@ export class AIHelm {
 
     // 4. Calculate Steering PID / Rate towards desiredAngle & desiredPitch
     let angleDiff = normalizeAngle(desiredAngle - body.angle);
+    helmState.angleDiff = angleDiff;
     let pitchDiff = desiredPitch - (body.pitch || 0);
 
     // Transform world angle errors to ship body frame so AI steers correctly when rolled/inverted
@@ -1629,16 +1946,18 @@ export class AIHelm {
     const pitchCap = racing ? doctrine.racePitchCap : doctrine.calmPitchCap;
     const settleErr = racing ? doctrine.raceSettleErr : doctrine.calmSettleErr;
 
+    const overspeedAccel = doctrine.overspeedAccel ?? AI_HELM_TURN_ACCEL;
+
     const rawTurn = eBodyYaw * pGain - omegaYaw * dGain;
     const clampedTurn = Math.max(-turnCap, Math.min(turnCap, softLimitCommand(rawTurn)));
-    turn = applyOverspeedGuard(eBodyYaw, omegaYaw, clampedTurn);
+    turn = applyOverspeedGuard(eBodyYaw, omegaYaw, clampedTurn, overspeedAccel);
     if (Math.abs(eBodyYaw) < settleErr && Math.abs(omegaYaw) < 0.03) {
       turn = 0; // Settled: hand over to SAS PID damping
     }
 
     const rawPitch = eBodyPitch * pGain - pitchRate * dGain;
     const clampedPitch = Math.max(-pitchCap, Math.min(pitchCap, softLimitCommand(rawPitch)));
-    pitch = applyOverspeedGuard(eBodyPitch, pitchRate, clampedPitch);
+    pitch = applyOverspeedGuard(eBodyPitch, pitchRate, clampedPitch, overspeedAccel);
     if (Math.abs(eBodyPitch) < settleErr && Math.abs(pitchRate) < 0.03) {
       pitch = 0;
     }
@@ -1661,9 +1980,16 @@ export class AIHelm {
       const mainHeat = body.mainDrive?.heat ?? 0;
       const mainOverheated = Boolean(body.mainDrive?.overheated);
       const urgentDanger = hullRatio < 0.35 && mainHeat < 65 && !mainOverheated;
+      const boostedHeadroom = mainPower > 1.0001 && mainCoolant >= 0.65 && mainHeat < 75 && !mainOverheated;
       if (!urgentDanger) {
-        const { safeFraction } = getSafeControlFraction(mainPower, mainCoolant);
-        forward = Math.min(forward, safeFraction);
+        if (boostedHeadroom) {
+          // Allow up to 0.20 overdrive above coolant safe limit (1.0 throttle at 1.0 coolant; 0.75 at 0.70 coolant)
+          const maxBoostedThrottle = Math.max(0, Math.min(1, (mainCoolant + 0.20) / mainPower));
+          forward = Math.min(forward, maxBoostedThrottle);
+        } else {
+          const { safeFraction } = getSafeControlFraction(mainPower, mainCoolant);
+          forward = Math.min(forward, safeFraction);
+        }
       }
     }
 
@@ -1712,7 +2038,7 @@ export class AIWeapons {
       (enemyShip && (enemyShip.destroyed || (enemyShip.hullHp !== undefined && enemyShip.hullHp <= 0))) ||
       ship.weaponsOnline === false ||
       isShipIntangible(ship) ||
-      (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < 7.0)
+      (ship.hyperspace?.state === 'rebooting' && (ship.hyperspace.rebootTimer ?? 0) < getHyperspaceRebootDurations(ship).totalSec)
     ) {
       if (ship?.aiWeaponsState) ship.aiWeaponsState.plan = null;
       if (ship?.weapons?.charging) {
@@ -1911,7 +2237,8 @@ export class AIWeapons {
     );
 
     const hasLasers = shipHasLasers(ship);
-    const railgunPower = powerMap.weapons_railgun || 0;
+    const hasRailgun = shipHasRailgun(ship);
+    const railgunPower = hasRailgun ? (powerMap.weapons_railgun || 0) : 0;
     const laserPower = hasLasers ? getEffectiveLaserPower(ship, 0) : 0;
     const laserRange = hasLasers ? getAiLaserEngageRange(ship) : 0;
 
@@ -1940,7 +2267,7 @@ export class AIWeapons {
       ship.aiDerelictTargetId = derelictShot.target.id ?? null;
     } else if (
       shatterAsteroid &&
-      ((railgunPower > 0 || weapons.chargeProgress >= 1.0) ||
+      ((hasRailgun && (railgunPower > 0 || weapons.chargeProgress >= 1.0)) ||
        (hasLasers && laserPower > 0 && Math.hypot(
           (shatterAsteroid.pos?.x ?? shatterAsteroid.x) - body.pos.x,
           (shatterAsteroid.pos?.y ?? shatterAsteroid.y) - body.pos.y,
@@ -1958,7 +2285,7 @@ export class AIWeapons {
     } else if (!hasLOS && blockingAsteroid) {
       const astPos = blockingAsteroid.pos || { x: blockingAsteroid.x, y: blockingAsteroid.y, z: blockingAsteroid.z || 0 };
       const distAst = Math.hypot(astPos.x - body.pos.x, astPos.y - body.pos.y, (astPos.z ?? 0) - (body.pos.z ?? 0));
-      if (distAst <= 900 || (distAst <= 1800 && railgunPower > 0)) {
+      if (distAst <= 900 || (hasRailgun && distAst <= 1800 && railgunPower > 0)) {
         specialAim = true;
         targetAimAngle = Math.atan2(astPos.y - body.pos.y, astPos.x - body.pos.x);
         targetAimPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((astPos.z ?? 0) - (body.pos.z ?? 0), Math.max(1, Math.hypot(astPos.x - body.pos.x, astPos.y - body.pos.y)))));
@@ -1966,7 +2293,7 @@ export class AIWeapons {
         targetDist = distAst;
       }
     } else if (hasLOS) {
-      if (!hasLasers || distEnemy > laserRange || (weapons.chargeProgress >= 1.0 && weapons.railgunCooldown <= 0)) {
+      if (hasRailgun && (!hasLasers || distEnemy > laserRange || (weapons.chargeProgress >= 1.0 && weapons.railgunCooldown <= 0))) {
         targetAimAngle = railgunLead.aimAngle;
         targetAimPitch = railgunLead.aimPitch || 0;
       } else {
@@ -1999,7 +2326,7 @@ export class AIWeapons {
         targetAimPitch = sustainPlan.aimPitch;
         targetDist = sustainPlan.targetDist;
       } else {
-        const useRailLead = !hasLasers || distEnemy > laserRange || (weapons.chargeProgress >= 1.0 && weapons.railgunCooldown <= 0);
+        const useRailLead = hasRailgun && (!hasLasers || distEnemy > laserRange || (weapons.chargeProgress >= 1.0 && weapons.railgunCooldown <= 0));
         targetAimAngle = useRailLead ? railgunLead.aimAngle : lead.aimAngle;
         targetAimPitch = (useRailLead ? railgunLead.aimPitch : lead.aimPitch) || 0;
         targetDist = distEnemy;
@@ -2016,7 +2343,7 @@ export class AIWeapons {
       ship.weaponsState.aimAngle = targetAimAngle;
       ship.weaponsState.aimPitch = targetAimPitch;
     }
-    const isMainGunShip = Boolean(weapons.mainGun);
+    const isMainGunShip = Boolean(hasRailgun && weapons.mainGun);
     if (weapons.turrets && specialAim) {
       // Turrets auto-track the lead target unless the aim is fresh: pin them on the special target
       ship._aimAge = 0;
@@ -2036,8 +2363,10 @@ export class AIWeapons {
       }
     } else {
       const laserCoolant = getEffectiveLaserCoolant(ship);
-      const canFireOverheated = weapons.overheated && (targetDist <= 700 || laserCoolant <= 0);
-      const laserHeatOk = !weapons.overheated ? (weapons.heat < 90 || targetDist <= 700) : canFireOverheated;
+      const hasCoolTurret = Array.isArray(weapons.turrets) && weapons.turrets.length > 0
+        ? weapons.turrets.some(t => !t.disabled && !t.thermal?.failed && (t.hardware?.health ?? 100) > 0 && !t.overheated && (t.heat ?? 0) < 90)
+        : (!weapons.overheated && weapons.heat < 90);
+      const laserHeatOk = hasCoolTurret || targetDist <= 700 || (weapons.overheated && laserCoolant <= 0);
 
       const laserEngaged = decide || sustainPlan.laser;
       const laserReady = weapons.turrets
@@ -2046,7 +2375,7 @@ export class AIWeapons {
 
       if (laserEngaged && allowLaserRailgun && targetDist <= laserRange && laserPower > 0 && laserHeatOk && laserReady && derelictWeaponOk('laser')) {
         if (weapons.turrets) {
-          // Dreadnought turret volley: one laser_fired per volley carrying the turret list
+          // Turret volley: one laser_fired per volley carrying the turret list
           if (typeof roomState.fireLaserAndEmit === 'function' && ship.weaponsInput) {
             roomState.fireLaserAndEmit(ship, powerMap);
           } else {
@@ -2090,66 +2419,76 @@ export class AIWeapons {
       }
     }
 
-    // 5. Heavy Railgun (Long-Range Kinetic Piercing)
-    const canFireRailgun = allowLaserRailgun && targetDist <= 2200 && derelictWeaponOk('railgun');
-
-    if (decide && canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
-      if (!weapons.charging && weapons.railgunCooldown <= 0) {
-        weapons.startRailgunCharge();
+    // 5. Heavy Railgun (Long-Range Kinetic Piercing; never charged/fired on railgunless hulls like Battlestar)
+    if (!hasRailgun) {
+      if (weapons.charging) {
+        weapons.stopRailgunCharge?.();
       }
-    }
+      if (ship.weaponsInput) {
+        ship.weaponsInput.chargingRailgun = false;
+      }
+      ship.aiMainGunReady = false;
+    } else {
+      const canFireRailgun = allowLaserRailgun && targetDist <= 2200 && derelictWeaponOk('railgun');
 
-    if ((decide || isMainGunShip) && weapons.chargeProgress >= 1.0 && !weapons.railgunJammed && canFireRailgun) {
-      let angleDiff = normalizeAngle(weapons.railgunAngle - targetAimAngle);
-      let pitchDiff = (weapons.railgunPitch || 0) - targetAimPitch;
+      if (decide && canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
+        if (!weapons.charging && weapons.railgunCooldown <= 0) {
+          weapons.startRailgunCharge();
+        }
+      }
 
-      if (isMainGunShip) {
-        // Fixed gun: the ship must face the target. Release only when the aim lies inside the cone.
-        const align = weapons.getMainGunAlignment(body, mainAimAngle, mainAimPitch);
-        if (align && align.inCone) {
-          const slug = weapons.releaseRailgun(body, mainAimAngle, railgunPower, mainAimPitch);
+      if ((decide || isMainGunShip) && weapons.chargeProgress >= 1.0 && !weapons.railgunJammed && canFireRailgun) {
+        let angleDiff = normalizeAngle(weapons.railgunAngle - targetAimAngle);
+        let pitchDiff = (weapons.railgunPitch || 0) - targetAimPitch;
+
+        if (isMainGunShip) {
+          // Fixed gun: the ship must face the target. Release only when the aim lies inside the cone.
+          const align = weapons.getMainGunAlignment(body, mainAimAngle, mainAimPitch);
+          if (align && align.inCone) {
+            const slug = weapons.releaseRailgun(body, mainAimAngle, railgunPower, mainAimPitch);
+            if (slug) {
+              if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
+                roomState.projectiles.push(slug);
+              }
+              const firedEv = {
+                type: 'railgun_fired',
+                shipId: ship.id,
+                pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+                ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+                aimAngle: slug.aimAngle,
+                aimPitch: slug.aimPitch ?? 0,
+                railgunAngle: slug.aimAngle,
+                railgunPitch: slug.aimPitch || 0,
+              };
+              if (slug.mainGun) firedEv.mainGun = true;
+              if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
+              else if (roomState.events) roomState.events.push(firedEv);
+              ship.aiMainGunReady = false;
+            }
+          }
+        } else if (Math.abs(angleDiff) <= 0.15 && Math.abs(pitchDiff) <= 0.15) {
+          const slug = weapons.releaseRailgun(body, weapons.railgunAngle, railgunPower, weapons.railgunPitch || 0);
           if (slug) {
             if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
               roomState.projectiles.push(slug);
             }
-            const firedEv = {
-              type: 'railgun_fired',
-              shipId: ship.id,
-              pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
-              ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
-              aimAngle: slug.aimAngle,
-              aimPitch: slug.aimPitch ?? 0,
-              railgunAngle: slug.aimAngle,
-              railgunPitch: slug.aimPitch || 0,
-            };
-            if (slug.mainGun) firedEv.mainGun = true;
-            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
-            else if (roomState.events) roomState.events.push(firedEv);
-            ship.aiMainGunReady = false;
+            if (roomState.events || roomState.emitEvent) {
+              const firedEv = {
+                type: 'railgun_fired',
+                shipId: ship.id,
+                pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+                ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
+                aimAngle: slug.aimAngle,
+                aimPitch: slug.aimPitch ?? 0,
+              };
+              if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
+              else roomState.events.push(firedEv);
+            }
           }
         }
-      } else if (Math.abs(angleDiff) <= 0.15 && Math.abs(pitchDiff) <= 0.15) {
-        const slug = weapons.releaseRailgun(body, weapons.railgunAngle, railgunPower, weapons.railgunPitch || 0);
-        if (slug) {
-          if (roomState.projectiles && !roomState.projectiles.includes(slug)) {
-            roomState.projectiles.push(slug);
-          }
-          if (roomState.events || roomState.emitEvent) {
-            const firedEv = {
-              type: 'railgun_fired',
-              shipId: ship.id,
-              pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
-              ...(slug.muzzlePos ? { muzzlePos: { ...slug.muzzlePos } } : {}),
-              aimAngle: slug.aimAngle,
-              aimPitch: slug.aimPitch ?? 0,
-            };
-            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(firedEv);
-            else roomState.events.push(firedEv);
-          }
-        }
+      } else if (weapons.charging && weapons.chargeProgress < 1.0 && (railgunPower <= 0 || !canFireRailgun)) {
+        weapons.stopRailgunCharge();
       }
-    } else if (weapons.charging && weapons.chargeProgress < 1.0 && (railgunPower <= 0 || !canFireRailgun)) {
-      weapons.stopRailgunCharge();
     }
 
     // 6. Homing Torpedoes
@@ -2163,18 +2502,48 @@ export class AIWeapons {
       body.vel,
       enemyShip.body.pos,
       enemyShip.body.vel,
-      TORPEDO_MUZZLE_SPEED
+      weapons.torpedoMuzzleSpeed || TORPEDO_MUZZLE_SPEED
     );
     const torpAimAngle = Number.isFinite(torpLead?.aimAngle) ? torpLead.aimAngle : lead.aimAngle;
     const torpAimPitch = Number.isFinite(torpLead?.aimPitch) ? torpLead.aimPitch : (lead.aimPitch || 0);
-    const torpConeOk = !(weapons.torpedoConeHalfAngle > 0)
-      || Boolean(weapons.getTorpedoAlignment?.(body, torpAimAngle, torpAimPitch)?.inCone);
+    const torpConeOk = hasTorpedoArc(ship, torpAimAngle, torpAimPitch);
+    const torpLaunchRange = ship.hullClass === 'battlestar' ? 2200 : 1500;
 
     if (
       decide &&
+      derelictShot?.weapon === 'torpedo' &&
+      !ship.inNebula &&
+      torpedoPower > 0 &&
+      weapons.magazine > 0 &&
+      weapons.torpedoCooldown <= 0
+    ) {
+      const dAngle = targetAimAngle;
+      const dPitch = targetAimPitch;
+      if (hasTorpedoArc(ship, dAngle, dPitch)) {
+        const torp = weapons.launchTorpedo(body, dAngle, derelictShot.target.id, torpedoPower, dPitch, 'derelict');
+        if (torp) {
+          if (roomState.projectiles && !roomState.projectiles.includes(torp)) {
+            roomState.projectiles.push(torp);
+          }
+          if (roomState.events || roomState.emitEvent) {
+            const launchEv = {
+              type: 'torpedo_launched',
+              shipId: ship.id,
+              pos: { x: body.pos.x, y: body.pos.y, z: body.pos.z ?? 0 },
+              ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
+              targetId: derelictShot.target.id,
+              aimPitch: dPitch,
+            };
+            if (typeof roomState.emitEvent === 'function') roomState.emitEvent(launchEv);
+            else roomState.events.push(launchEv);
+          }
+        }
+      }
+    } else if (
+      decide &&
       !derelictShot &&
       hasLOS &&
-      distEnemy <= 1500 &&
+      distEnemy <= torpLaunchRange &&
       neitherInNebula &&
       torpConeOk &&
       torpedoPower > 0 &&
@@ -2203,6 +2572,459 @@ export class AIWeapons {
   }
 }
 
+/**
+ * Looks up the thermal state object for a grid system key.
+ *
+ * @param {object} ship
+ * @param {string} key
+ * @returns {{ heat?: number, overheated?: boolean, failed?: boolean }|null}
+ */
+export function getThermalStateForSystem(ship, key) {
+  if (!ship || !key) return null;
+  if (key === 'rcs_thrusters') return ship.body?.rcsThermal || null;
+  if (key === 'main_drive' || key === 'mainDrive') return ship.body?.mainDrive || null;
+  if (key === 'hyperspace') return ship.hyperspace || null;
+  if (PER_TURRET_LASER_SYSTEM_KEYS.includes(key) && Array.isArray(ship.weapons?.turrets)) {
+    const matching = ship.weapons.turrets.filter(tr => tr.systemKey === key);
+    if (matching.length === 0) return null;
+    if (matching.length === 1) {
+      const turret = matching[0];
+      return turret?.thermal || (turret ? { heat: turret.heat, overheated: turret.overheated } : null);
+    }
+    const maxHeat = Math.max(...matching.map(tr => tr.thermal?.heat ?? tr.heat ?? 0));
+    const anyOverheated = matching.some(tr => Boolean(tr.thermal?.overheated ?? tr.overheated));
+    const allFailed = matching.every(tr => Boolean(tr.thermal?.failed));
+    return { heat: maxHeat, overheated: anyOverheated, failed: allFailed };
+  }
+  if (key === 'weapons_laser') {
+    return ship.weapons?.laserThermal || (ship.weapons ? { heat: ship.weapons.heat, overheated: ship.weapons.overheated } : null);
+  }
+  if (key === 'weapons_railgun') {
+    return ship.weapons?.railgunThermal || (ship.weapons ? { heat: ship.weapons.railgunHeat, overheated: ship.weapons.railgunOverheated } : null);
+  }
+  if (key === 'weapons_torpedo') {
+    return ship.weapons?.torpedoThermal || (ship.weapons ? { heat: ship.weapons.torpedoHeat, overheated: ship.weapons.torpedoOverheated } : null);
+  }
+  if ((key === 'weapons_flak_port' || key === 'weapons_flak_starboard') && ship.weapons?.flakSides) {
+    const side = key === 'weapons_flak_port' ? 'port' : 'starboard';
+    const sObj = ship.weapons.flakSides[side];
+    return sObj?.thermal || (sObj ? { heat: sObj.heat, overheated: sObj.overheated } : null);
+  }
+  if (key === 'weapons_flak') {
+    return ship.weapons?.flakThermal || (ship.weapons ? { heat: ship.weapons.flakHeat, overheated: ship.weapons.flakOverheated } : null);
+  }
+  if (key.startsWith('shields_')) {
+    const q = key.slice(8);
+    return ship.shields?.thermal?.[q] || (ship.shields ? { heat: ship.shields.heat?.[q], overheated: ship.shields.overheated?.[q] } : null);
+  }
+  return null;
+}
+
+/**
+ * Checks whether a system's physical hardware is functional (> 0 HP, not jammed).
+ *
+ * @param {object} ship
+ * @param {string} key
+ * @returns {boolean}
+ */
+export function isSystemHardwareHealthy(ship, key) {
+  if (!ship || !key) return false;
+  if (key === 'main_drive' || key === 'mainDrive') {
+    return (ship.body?.mainDrive?.health ?? 100) > 0;
+  }
+  if (key === 'rcs_thrusters') {
+    const thrusters = ship.body?.thrusters;
+    if (!thrusters) return true;
+    const banks = Object.values(thrusters);
+    return banks.length === 0 || banks.some(b => (b?.health ?? 100) > 0);
+  }
+  if (key === 'hyperspace') {
+    if (!shipHasHyperspace(ship)) return false;
+    return ship.hyperspace ? (ship.hyperspace.health ?? 100) > 0 : true;
+  }
+  if (key === 'weapons_railgun') {
+    if (!shipHasRailgun(ship)) return false;
+    return (ship.weapons?.railgunHardware?.health ?? 100) > 0 && !ship.weapons?.railgunJammed;
+  }
+  if (key === 'weapons_laser') {
+    if (Array.isArray(ship.weapons?.turrets)) {
+      const matching = ship.weapons.turrets.filter(t => t.systemKey === 'weapons_laser');
+      if (matching.length > 0) return matching.some(t => (t.hardware?.health ?? 100) > 0);
+    }
+    return (ship.weapons?.laserHardware?.health ?? 100) > 0;
+  }
+  if (PER_TURRET_LASER_SYSTEM_KEYS.includes(key)) {
+    const matching = ship.weapons?.turrets?.filter(t => t.systemKey === key) || [];
+    if (matching.length > 0) return matching.some(t => (t.hardware?.health ?? 100) > 0);
+    return (ship.weapons?.laserHardware?.health ?? 100) > 0;
+  }
+  if (key === 'weapons_torpedo') {
+    return (ship.weapons?.torpedoHardware?.health ?? 100) > 0;
+  }
+  if (key === 'weapons_flak') {
+    return (ship.weapons?.flakHardware?.health ?? 100) > 0;
+  }
+  if (key === 'weapons_flak_port' || key === 'weapons_flak_starboard') {
+    const side = key === 'weapons_flak_port' ? 'port' : 'starboard';
+    const sObj = ship.weapons?.flakSides?.[side];
+    return sObj ? (sObj.hardware?.health ?? 100) > 0 : (ship.weapons?.flakHardware?.health ?? 100) > 0;
+  }
+  if (key.startsWith('shields_')) {
+    if (!shipHasShields(ship)) return false;
+    const quad = key.slice(8);
+    return (ship.shields?.emitterHealth?.[quad] ?? 100) > 0;
+  }
+  return true;
+}
+
+/**
+ * Selects up to 2 (or 3 when an urgent survival tactic is active) tactical power boosts
+ * for AIEngineer based on active combat, thermal hysteresis (55/75), coolant, and hardware state.
+ * Returns [] when cruising/idle with no active tactical trigger.
+ *
+ * @param {object} ship
+ * @param {object} enemyShip
+ * @param {object} roomState
+ * @returns {Array<string>}
+ */
+export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
+  if (!ship || !ship.grid || ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
+    return [];
+  }
+
+  const grid = ship.grid;
+  const body = ship.body;
+  const weapons = ship.weapons;
+  const gridNodes = grid.subsystemNodes || SUBSYSTEM_NODES;
+  const currentBoosts = grid.boostedSystems || new Set();
+  const powerMap = ship.powerMap || grid.lastPowerMap || {};
+  const powerSides = powerMap.powerSides;
+  const coolantMap = powerMap.coolantMap ?? powerMap.coolant;
+  const isDreadnought = ship.hullClass === 'dreadnought' || Boolean(grid.isDualGrid);
+  const isBattlestar = ship.hullClass === 'battlestar' || grid.hullClass === 'battlestar';
+  const hasShields = shipHasShields(ship);
+  const hasRailgun = shipHasRailgun(ship);
+  const helmState = ship.aiHelmState || null;
+  const tactical = ship.aiTactical || evaluateTacticalSituation(ship, enemyShip, roomState);
+
+  const canBoostSystem = (key, { urgent = false } = {}) => {
+    if ((isBattlestar || !hasShields) && key.startsWith('shields_')) return false;
+    if ((isBattlestar || !hasRailgun) && key === 'weapons_railgun') return false;
+    if (!gridNodes.includes(key) || grid.disabledSystems?.has(key)) return false;
+    if (!isSystemHardwareHealthy(ship, key)) return false;
+    if (powerSides && key in powerSides && (powerSides[key] ?? 0) < 1) return false;
+    if (coolantMap && key in coolantMap) {
+      const minCoolant = urgent ? 0.50 : 0.65;
+      if ((coolantMap[key] ?? 0) < minCoolant) return false;
+    }
+    const t = getThermalStateForSystem(ship, key);
+    const heat = t?.heat ?? 0;
+    const overheated = Boolean(t?.overheated);
+    const failed = Boolean(t?.failed);
+    if (failed || overheated) return false;
+    if (currentBoosts.has(key)) {
+      if (heat >= 75) return false;
+    } else if (heat >= 55) {
+      return false;
+    }
+    return true;
+  };
+
+  const enemyKnown = Boolean(
+    enemyShip &&
+    enemyShip.body?.pos &&
+    !enemyShip.destroyed &&
+    (enemyShip.hullHp === undefined || enemyShip.hullHp > 0) &&
+    !isShipIntangible(enemyShip) &&
+    ship.targetAvailable !== false &&
+    ship.sensorsOnline !== false
+  );
+
+  const distEnemy = (enemyKnown && body?.pos)
+    ? Math.hypot(
+        enemyShip.body.pos.x - body.pos.x,
+        enemyShip.body.pos.y - body.pos.y,
+        (enemyShip.body.pos.z ?? 0) - (body.pos.z ?? 0)
+      )
+    : Infinity;
+
+  let hasLOS = false;
+  if (enemyKnown && body?.pos) {
+    const asteroids = roomState?.sector?.asteroids || [];
+    const liveFragments = (roomState?.sector?.asteroidFragments || []).filter(f => f && !f.destroyed);
+    const losBlockers = liveFragments.length > 0 ? [...asteroids, ...liveFragments] : asteroids;
+    hasLOS = hasLineOfSight(body.pos, enemyShip.body.pos, losBlockers);
+  }
+
+  const selected = [];
+  let maxBoosts = 2;
+  const tryAdd = (key, { urgent = false } = {}) => {
+    if (urgent) maxBoosts = 3;
+    if (selected.includes(key)) return true;
+    if (selected.length >= maxBoosts) return false;
+    if (!canBoostSystem(key, { urgent })) return false;
+    selected.push(key);
+    return true;
+  };
+
+  // 1. Hyperspace Jump / Reboot (urgent)
+  if (shipHasHyperspace(ship) && (ship.hyperspace?.state === 'charging' || ship.hyperspace?.state === 'rebooting')) {
+    maxBoosts = 3;
+    tryAdd('hyperspace', { urgent: true });
+  }
+
+  // 2. Inbound Torpedo Defense (urgent)
+  const isTorpedoThreatening = (p, maxRange) => {
+    if (!p || p.destroyed || p.shooterId === ship.id || !p.pos) return false;
+    if (p.type !== 'torpedo' && !p.torpedoType) return false;
+    const rx = p.pos.x - body.pos.x;
+    const ry = p.pos.y - body.pos.y;
+    const rz = (p.pos.z ?? 0) - (body.pos.z ?? 0);
+    const d = Math.hypot(rx, ry, rz);
+    if (d > maxRange) return false;
+    const vx = (p.vel?.x ?? 0) - (body.vel?.x ?? 0);
+    const vy = (p.vel?.y ?? 0) - (body.vel?.y ?? 0);
+    const vz = (p.vel?.z ?? 0) - (body.vel?.z ?? 0);
+    const closing = d > 0 ? (rx * vx + ry * vy + rz * vz) < 0 : true;
+    return closing || d < 500;
+  };
+  if (body?.pos && Array.isArray(roomState?.projectiles) && roomState.projectiles.length > 0) {
+    if (weapons?.dualFlak && typeof weapons.isTargetInFlakSideArc === 'function') {
+      const neededSides = [];
+      for (const side of ['port', 'starboard']) {
+        const key = side === 'port' ? 'weapons_flak_port' : 'weapons_flak_starboard';
+        const sideRange = currentBoosts.has(key) ? 950 : 750;
+        const threatened = roomState.projectiles.some((p) => (
+          isTorpedoThreatening(p, sideRange) && weapons.isTargetInFlakSideArc(body, p.pos, side)
+        ));
+        if (threatened) neededSides.push(key);
+      }
+      if (neededSides.length > 0) {
+        maxBoosts = 3;
+        for (const key of neededSides) {
+          tryAdd(key, { urgent: true });
+        }
+      }
+    } else {
+      const flakRange = currentBoosts.has('weapons_flak') ? 950 : 750;
+      if (roomState.projectiles.some((p) => isTorpedoThreatening(p, flakRange))) {
+        maxBoosts = 3;
+        tryAdd('weapons_flak', { urgent: true });
+      }
+    }
+  }
+
+  // 3. Hazard / Meltdown Escape (urgent)
+  if (helmState?.mode === 'hazard' || helmState?.blastRetreat || ship.inDampeningField) {
+    maxBoosts = 3;
+    tryAdd('main_drive', { urgent: true });
+    if (Math.abs(helmState?.angleDiff ?? 0) > 0.45) {
+      tryAdd('rcs_thrusters', { urgent: true });
+    }
+  }
+
+  // 4. Threatened / Depleted Shield Quadrant (skipped for shieldless hulls)
+  const urgentShieldCollapse = hasShields && Boolean(helmState && helmState.t < helmState.urgentUntil);
+  let shieldBoostAdded = false;
+  if (hasShields && enemyKnown && distEnemy <= 2400 && ship.shields && ship.shields.systemOnline !== false) {
+    let facingKey = tactical?.facingShieldSystemKey || 'shields_fore';
+    if (body?.pos) {
+      const hitAngleOnSelf = Math.atan2(enemyShip.body.pos.y - body.pos.y, enemyShip.body.pos.x - body.pos.x);
+      const facingQuad = getQuadrantForAngle(hitAngleOnSelf, body.angle ?? 0, body.rollState ?? 0);
+      facingKey = 'shields_' + facingQuad;
+    }
+    const facingQuad = facingKey.slice(8);
+    const maxFacing = ship.shields?.maxHp?.[facingQuad] || 100;
+    const facingHp = getEffectiveShieldHp(ship.shields, facingQuad);
+    const facingRatio = maxFacing > 0 ? facingHp / maxFacing : 0;
+    const facingBoosted = currentBoosts.has(facingKey);
+    const enemyChargingRailgun = Boolean(enemyShip.weapons?.charging && (enemyShip.weapons?.chargeProgress ?? 0) > 0.25);
+
+    const needsFacingBoost =
+      (facingRatio < (facingBoosted ? 0.95 : 0.80) && (hasLOS || distEnemy <= 1600)) ||
+      (enemyChargingRailgun && facingRatio < 0.95) ||
+      (urgentShieldCollapse && facingRatio < 0.95);
+    if (needsFacingBoost && tryAdd(facingKey)) {
+      shieldBoostAdded = true;
+    }
+  }
+  if (hasShields && !shieldBoostAdded && tactical?.stance === 'evasive_regen' && ship.shields?.systemOnline !== false) {
+    let lowestKey = null;
+    let lowestRatio = Infinity;
+    for (const q of ['fore', 'starboard', 'port', 'aft']) {
+      const key = 'shields_' + q;
+      if (!canBoostSystem(key)) continue;
+      const maxQ = ship.shields?.maxHp?.[q] || 100;
+      const hpQ = getEffectiveShieldHp(ship.shields, q);
+      const ratio = maxQ > 0 ? hpQ / maxQ : 0;
+      const threshold = currentBoosts.has(key) ? 0.75 : 0.55;
+      if (ratio < threshold && ratio < lowestRatio) {
+        lowestRatio = ratio;
+        lowestKey = key;
+      }
+    }
+    if (lowestKey) {
+      tryAdd(lowestKey);
+    }
+  }
+
+  // 5. Railgun / Wave Motion Gun Charge (skipped when ship has no railgun)
+  if (weapons && hasRailgun) {
+    const rgBoosted = currentBoosts.has('weapons_railgun');
+    const rgCharge = weapons.chargeProgress ?? 0;
+    const rgCd = weapons.railgunCooldown ?? 0;
+    const rgMaxRange = rgBoosted ? 2350 : 2200;
+    const railgunWindow =
+      (Boolean(weapons.charging) && rgCharge < 1.0) ||
+      (rgCd <= 0.6 && rgCharge < 1.0 && enemyKnown && hasLOS && distEnemy <= rgMaxRange);
+    if (railgunWindow) {
+      tryAdd('weapons_railgun');
+    }
+  }
+
+  // 6. Torpedo Salvo Launch Window
+  if (
+    weapons &&
+    (weapons.magazine ?? 0) > 0 &&
+    (weapons.torpedoCooldown ?? 0) <= 0.6 &&
+    !ship.inNebula &&
+    enemyKnown &&
+    !enemyShip.inNebula &&
+    hasLOS
+  ) {
+    const torpBoosted = currentBoosts.has('weapons_torpedo');
+    const torpMaxRange = (isBattlestar ? 2200 : 1500) + (torpBoosted ? 150 : 0);
+    if (distEnemy <= torpMaxRange) {
+      let inCone = true;
+      if ((weapons.torpedoConeHalfAngle ?? 0) > 0 && body?.pos) {
+        const dx = enemyShip.body.pos.x - body.pos.x;
+        const dy = enemyShip.body.pos.y - body.pos.y;
+        const dz = (enemyShip.body.pos.z ?? 0) - (body.pos.z ?? 0);
+        const aimAngle = Math.atan2(dy, dx);
+        const aimPitch = Math.atan2(dz, Math.max(1e-6, Math.hypot(dx, dy)));
+        let alignErr = 0;
+        if (typeof weapons.getTorpedoAlignment === 'function') {
+          const align = weapons.getTorpedoAlignment(body, aimAngle, aimPitch);
+          alignErr = align ? align.alignErr : 0;
+        } else {
+          const cp = Math.cos(body.pitch || 0);
+          const sp = Math.sin(body.pitch || 0);
+          const ca = Math.cos(body.angle || 0);
+          const sa = Math.sin(body.angle || 0);
+          const dot = Math.max(-1, Math.min(1, (cp * ca * dx + cp * sa * dy + sp * dz) / Math.max(1e-6, distEnemy)));
+          alignErr = Math.acos(dot);
+        }
+        const maxDeg = torpBoosted ? 65 : 55;
+        inCone = alignErr <= (maxDeg * Math.PI) / 180;
+      }
+      if (inCone) {
+        tryAdd('weapons_torpedo');
+      }
+    }
+  }
+
+  // 7. Close-Range Laser Brawl
+  if (shipHasLasers(ship) && weapons && enemyKnown && hasLOS) {
+    const isDreadTurrets =
+      Array.isArray(weapons.turrets) &&
+      weapons.turrets.some(t => DREADNOUGHT_LASER_SYSTEM_KEYS.includes(t.systemKey));
+    const isBattlestarTurrets =
+      !isDreadTurrets &&
+      Array.isArray(weapons.turrets) &&
+      weapons.turrets.some(t => BATTLESTAR_LASER_SYSTEM_KEYS.includes(t.systemKey));
+    const isPerTurret = isDreadTurrets || isBattlestarTurrets;
+    const hullTurretKeys = isDreadTurrets ? DREADNOUGHT_LASER_SYSTEM_KEYS : BATTLESTAR_LASER_SYSTEM_KEYS;
+    const anyLaserBoosted = isPerTurret
+      ? hullTurretKeys.some(k => currentBoosts.has(k))
+      : currentBoosts.has('weapons_laser');
+    const laserEngageRange = getAiLaserEngageRange(ship) + (anyLaserBoosted ? 150 : 0);
+    const allLasersOverheated =
+      Boolean(weapons.overheated) &&
+      (!isPerTurret || !weapons.turrets.some(t => t.overheated) || weapons.turrets.every(t => t.overheated));
+
+    if (!allLasersOverheated && distEnemy <= laserEngageRange) {
+      if (isDreadTurrets) {
+        const turretRank = {
+          weapons_laser_f1: 0,
+          weapons_laser_f2: 1,
+          weapons_laser_a2: 2,
+          weapons_laser_f3: 3,
+          weapons_laser_a1: 4,
+        };
+        const candidates = weapons.turrets
+          .filter(t => t.inArc && !t.disabled && !t.overheated && canBoostSystem(t.systemKey))
+          .sort((a, b) => {
+            const aSides = (powerSides?.[a.systemKey] ?? 1) >= 2 ? 0 : 1;
+            const bSides = (powerSides?.[b.systemKey] ?? 1) >= 2 ? 0 : 1;
+            if (aSides !== bSides) return aSides - bSides;
+            const aMain = (a.mount?.kind === 'main' || a.systemKey === 'weapons_laser_f1' || a.systemKey === 'weapons_laser_f2' || a.systemKey === 'weapons_laser_a2') ? 0 : 1;
+            const bMain = (b.mount?.kind === 'main' || b.systemKey === 'weapons_laser_f1' || b.systemKey === 'weapons_laser_f2' || b.systemKey === 'weapons_laser_a2') ? 0 : 1;
+            if (aMain !== bMain) return aMain - bMain;
+            return (turretRank[a.systemKey] ?? 99) - (turretRank[b.systemKey] ?? 99);
+          });
+        let addedTurrets = 0;
+        for (const t of candidates) {
+          if (addedTurrets >= 2) break;
+          if (tryAdd(t.systemKey)) addedTurrets++;
+        }
+      } else if (isBattlestarTurrets) {
+        // Group bearing turrets by systemKey and prioritize 2+ side keys and highest bearing count (broadside 8-gun pods or fore 4-gun battery)
+        const groupStats = new Map();
+        for (const t of weapons.turrets) {
+          if (!t.inArc || t.disabled || t.overheated || (t.hardware?.health ?? 100) <= 0) continue;
+          if (!canBoostSystem(t.systemKey)) continue;
+          const entry = groupStats.get(t.systemKey) || { key: t.systemKey, bearingCount: 0, onTargetCount: 0 };
+          entry.bearingCount += 1;
+          if (t.onTarget) entry.onTargetCount += 1;
+          groupStats.set(t.systemKey, entry);
+        }
+        const candidates = Array.from(groupStats.values()).sort((a, b) => {
+          const aSides = (powerSides?.[a.key] ?? 1) >= 2 ? 0 : 1;
+          const bSides = (powerSides?.[b.key] ?? 1) >= 2 ? 0 : 1;
+          if (aSides !== bSides) return aSides - bSides;
+          if (b.bearingCount !== a.bearingCount) return b.bearingCount - a.bearingCount;
+          return b.onTargetCount - a.onTargetCount;
+        });
+        let addedGroups = 0;
+        for (const g of candidates) {
+          if (addedGroups >= 2) break;
+          if (tryAdd(g.key)) addedGroups++;
+        }
+      } else {
+        tryAdd('weapons_laser');
+      }
+    }
+  }
+
+  // 8. Tactical Maneuver / Dodge / Pursuit
+  const rcsBoosted = currentBoosts.has('rcs_thrusters');
+  const absAngleDiff = Math.abs(helmState?.angleDiff ?? 0);
+  const needRcs =
+    (!isDreadnought && !isBattlestar && enemyKnown && Boolean(enemyShip.weapons?.charging) && (enemyShip.weapons?.chargeProgress ?? 0) > 0.35 && distEnemy < 2400) ||
+    (Boolean(body?.manualRollCommanded) && urgentShieldCollapse) ||
+    absAngleDiff > (rcsBoosted ? 0.25 : 0.65) ||
+    (Boolean(helmState?.mainGunRun) && absAngleDiff > (rcsBoosted ? 0.10 : 0.20));
+  if (needRcs) {
+    tryAdd('rcs_thrusters');
+  }
+
+  const mainBoosted = currentBoosts.has('main_drive');
+  const fwdCmd = ship.helmInput?.forward ?? 0;
+  const needMainDrive =
+    enemyKnown &&
+    fwdCmd > (mainBoosted ? 0.35 : 0.55) &&
+    (
+      (helmState?.rangeMode === 'pursue' && distEnemy > (tactical?.maxRange ?? 900) + 250) ||
+      (tactical?.stance === 'evasive_regen' && distEnemy < (tactical?.minRange ?? 1150) - 100) ||
+      (tactical?.stance === 'close_in' && distEnemy > 800)
+    );
+  if (needMainDrive) {
+    tryAdd('main_drive');
+  }
+
+  return selected;
+}
+
 export class AIEngineer {
   /**
    * Updates 14x10 conduit routing (improve-only, never reverts to the default layout), repair drone dispatching,
@@ -2229,10 +3051,17 @@ export class AIEngineer {
     const drones = ship.drones;
     const body = ship.body;
     const reactorCooled = (grid.lastPowerMap?.reactorCooled ?? ship.powerMap?.reactorCooled) ?? true;
+    const hasShields = shipHasShields(ship);
+    const hasRailgun = shipHasRailgun(ship);
+    const gridNodes = grid.subsystemNodes || SUBSYSTEM_NODES;
+    const hasGridNode = (key) => {
+      const normalized = key === 'mainDrive' ? 'main_drive' : key;
+      return gridNodes.includes(normalized) || gridNodes.includes(key);
+    };
 
     // 1. Scan for damaged ship subsystems (priority sorted: railgun, main drive, laser, torpedo, lowest HP)
     const damagedSubsystems = [];
-    if (body.thrusters) {
+    if (body.thrusters && hasGridNode('rcs_thrusters')) {
       let minThrusterHealth = 100;
       let anyThrusterDamaged = false;
       for (const bank of Object.values(body.thrusters)) {
@@ -2246,48 +3075,54 @@ export class AIEngineer {
         damagedSubsystems.push({ key: 'rcs_thrusters', health: minThrusterHealth });
       }
     }
-    if (body.mainDrive && body.mainDrive.health < 100) {
+    if (body.mainDrive && body.mainDrive.health < 100 && hasGridNode('main_drive')) {
       damagedSubsystems.push({ key: 'mainDrive', health: body.mainDrive.health });
     }
-    if (ship.weapons?.railgunHardware && ship.weapons.railgunHardware.health < 100) {
+    if (hasRailgun && hasGridNode('weapons_railgun') && ship.weapons?.railgunHardware && ship.weapons.railgunHardware.health < 100) {
       damagedSubsystems.push({ key: 'weapons_railgun', health: ship.weapons.railgunHardware.health });
     }
     const hasLasers = shipHasLasers(ship);
     if (Array.isArray(ship.weapons?.turrets) && ship.weapons.turrets.length > 0) {
-      const seenTurretKeys = new Set();
+      const minHealthByKey = new Map();
       for (const t of ship.weapons.turrets) {
-        if (seenTurretKeys.has(t.systemKey)) continue;
-        seenTurretKeys.add(t.systemKey);
+        if (!hasGridNode(t.systemKey)) continue;
         const hp = t.hardware?.health ?? 100;
-        if (hp < 100) {
-          damagedSubsystems.push({ key: t.systemKey, health: hp });
+        const prev = minHealthByKey.get(t.systemKey);
+        if (prev === undefined || hp < prev) {
+          minHealthByKey.set(t.systemKey, hp);
         }
       }
-    } else if (hasLasers && ship.weapons?.laserHardware && ship.weapons.laserHardware.health < 100) {
+      for (const [key, hp] of minHealthByKey.entries()) {
+        if (hp < 100) {
+          damagedSubsystems.push({ key, health: hp });
+        }
+      }
+    } else if (hasLasers && hasGridNode('weapons_laser') && ship.weapons?.laserHardware && ship.weapons.laserHardware.health < 100) {
       damagedSubsystems.push({ key: 'weapons_laser', health: ship.weapons.laserHardware.health });
     }
-    if (ship.weapons?.torpedoHardware && ship.weapons.torpedoHardware.health < 100) {
+    if (ship.weapons?.torpedoHardware && ship.weapons.torpedoHardware.health < 100 && hasGridNode('weapons_torpedo')) {
       damagedSubsystems.push({ key: 'weapons_torpedo', health: ship.weapons.torpedoHardware.health });
     }
     if (ship.weapons?.dualFlak && ship.weapons?.flakSides) {
       for (const side of ['port', 'starboard']) {
         const sObj = ship.weapons.flakSides[side];
         const hp = sObj?.hardware?.health ?? 100;
-        if (hp < 100) {
+        if (hp < 100 && hasGridNode(sObj.systemKey)) {
           damagedSubsystems.push({ key: sObj.systemKey, health: hp });
         }
       }
-    } else if (ship.weapons?.flakHardware && ship.weapons.flakHardware.health < 100) {
+    } else if (ship.weapons?.flakHardware && ship.weapons.flakHardware.health < 100 && hasGridNode('weapons_flak')) {
       damagedSubsystems.push({ key: 'weapons_flak', health: ship.weapons.flakHardware.health });
     }
-    if (ship.hyperspace && ship.hyperspace.health < 100) {
+    if (shipHasHyperspace(ship) && ship.hyperspace && ship.hyperspace.health < 100 && hasGridNode('hyperspace')) {
       damagedSubsystems.push({ key: 'hyperspace', health: ship.hyperspace.health });
     }
-    if (ship.shields?.emitterHealth) {
+    if (hasShields && ship.shields?.emitterHealth) {
       for (const q of ['fore', 'aft', 'port', 'starboard']) {
+        const key = 'shields_' + q;
         const hp = ship.shields.emitterHealth[q];
-        if (typeof hp === 'number' && hp < 100) {
-          damagedSubsystems.push({ key: 'shields_' + q, health: hp });
+        if (typeof hp === 'number' && hp < 100 && hasGridNode(key)) {
+          damagedSubsystems.push({ key, health: hp });
         }
       }
     }
@@ -2302,6 +3137,11 @@ export class AIEngineer {
       weapons_laser_f3: 3,
       weapons_laser_a1: 3,
       weapons_laser_a2: 3,
+      weapons_laser_fore: 3,
+      weapons_laser_port_fwd: 3,
+      weapons_laser_port_aft: 3,
+      weapons_laser_stbd_fwd: 3,
+      weapons_laser_stbd_aft: 3,
       weapons_torpedo: 4,
       weapons_flak: 5,
       weapons_flak_port: 5,
@@ -2380,64 +3220,8 @@ export class AIEngineer {
     }
 
     // 3. One boost change toward the desired set (un-boost an unwanted system first)
-    const tactical = ship.aiTactical || evaluateTacticalSituation(ship, enemyShip, roomState);
     if (typeof grid.setSystemBoost === 'function') {
-      let desiredBoosts = [];
-      if (ship.hyperspace?.state === 'charging') {
-        desiredBoosts = ['hyperspace', 'shields_fore'];
-      } else if (tactical.stance === 'railgun_sniper' || (tactical.distEnemy != null && tactical.distEnemy > 1200)) {
-        desiredBoosts = ['weapons_railgun', 'main_drive', 'rcs_thrusters'];
-      } else if (tactical.stance === 'evasive_regen') {
-        desiredBoosts = [tactical.facingShieldSystemKey || 'shields_fore', 'rcs_thrusters', 'main_drive'];
-      } else {
-        // 'brawler' / 'flank_weak_quad'
-        desiredBoosts = grid.isDualGrid
-          ? [
-              'weapons_laser_f1',
-              'weapons_laser_f2',
-              (ship.weapons?.magazine > 0 && tactical.distEnemy <= 1200) ? 'weapons_torpedo' : (tactical.facingShieldSystemKey || 'shields_fore'),
-            ]
-          : (hasLasers
-              ? [
-                  'weapons_laser',
-                  'weapons_railgun',
-                  (ship.weapons?.magazine > 0 && tactical.distEnemy <= 1200) ? 'weapons_torpedo' : (tactical.facingShieldSystemKey || 'shields_fore'),
-                ]
-              : [
-                  'weapons_railgun',
-                  'rcs_thrusters',
-                  (ship.weapons?.magazine > 0 && tactical.distEnemy <= 1200) ? 'weapons_torpedo' : (tactical.facingShieldSystemKey || 'shields_fore'),
-                ]);
-      }
-
-      const isThermallyHot = (key) => {
-        let t = null;
-        if (key === 'rcs_thrusters') t = body?.rcsThermal;
-        else if (key === 'main_drive' || key === 'mainDrive') t = body?.mainDrive;
-        else if (key === 'hyperspace') t = ship.hyperspace;
-        else if (DREADNOUGHT_LASER_SYSTEM_KEYS.includes(key) && Array.isArray(ship.weapons?.turrets)) {
-          const turret = ship.weapons.turrets.find(tr => tr.systemKey === key);
-          t = turret?.thermal || (turret ? { heat: turret.heat, overheated: turret.overheated } : null);
-        }
-        else if (key === 'weapons_laser') t = ship.weapons?.laserThermal || (ship.weapons ? { heat: ship.weapons.heat, overheated: ship.weapons.overheated } : null);
-        else if (key === 'weapons_railgun') t = ship.weapons?.railgunThermal || (ship.weapons ? { heat: ship.weapons.railgunHeat, overheated: ship.weapons.railgunOverheated } : null);
-        else if (key === 'weapons_torpedo') t = ship.weapons?.torpedoThermal || (ship.weapons ? { heat: ship.weapons.torpedoHeat, overheated: ship.weapons.torpedoOverheated } : null);
-        else if ((key === 'weapons_flak_port' || key === 'weapons_flak_starboard') && ship.weapons?.flakSides) {
-          const side = key === 'weapons_flak_port' ? 'port' : 'starboard';
-          const sObj = ship.weapons.flakSides[side];
-          t = sObj?.thermal || (sObj ? { heat: sObj.heat, overheated: sObj.overheated } : null);
-        }
-        else if (key === 'weapons_flak') t = ship.weapons?.flakThermal || (ship.weapons ? { heat: ship.weapons.flakHeat, overheated: ship.weapons.flakOverheated } : null);
-        else if (key.startsWith('shields_')) {
-          const q = key.slice(8);
-          t = ship.shields?.thermal?.[q] || (ship.shields ? { heat: ship.shields.heat?.[q], overheated: ship.shields.overheated?.[q] } : null);
-        }
-        return Boolean(t && ((t.heat ?? 0) >= 70 || t.overheated || t.failed));
-      };
-      const gridNodes = grid.subsystemNodes || SUBSYSTEM_NODES;
-      const validBoosts = desiredBoosts
-        .filter(k => gridNodes.includes(k) && !grid.disabledSystems?.has(k) && !isThermallyHot(k))
-        .slice(0, 3);
+      const validBoosts = selectStrategicEngineerBoosts(ship, enemyShip, roomState);
       const currentBoosts = grid.boostedSystems || new Set();
       const unwanted = [...currentBoosts].find(k => !validBoosts.includes(k));
       const missing = validBoosts.find(k => !currentBoosts.has(k));
@@ -2463,8 +3247,10 @@ export class AIEngineer {
 
     // 5. Capacitor Batteries Surge (if drydock module equipped and under combat pressure)
     if (grid.drydockModules?.engineer === 'capacitor_batteries') {
-      const shieldFore = getEffectiveShieldHp(ship.shields, 'fore');
-      if (shieldFore < 40) {
+      const shieldFore = hasShields ? getEffectiveShieldHp(ship.shields, 'fore') : Infinity;
+      const hullRatio = (ship.hullHp != null && ship.maxHullHp > 0) ? (ship.hullHp / ship.maxHullHp) : 1.0;
+      const underPressure = hasShields ? (shieldFore < 40) : (hullRatio < 0.75);
+      if (underPressure) {
         const gRows = grid.rows ?? GRID_ROWS;
         const gCols = grid.cols ?? GRID_COLS;
         for (let r = 0; r < gRows; r++) {

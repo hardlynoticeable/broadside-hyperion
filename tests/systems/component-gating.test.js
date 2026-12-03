@@ -189,6 +189,7 @@ describe('Component Power, Health & State Gating Audit', () => {
         'helm-throttle-panel', 'helm-throttle-slider', 'helm-throttle-value', 'helm-throttle',
         'btn-throttle-zero', 'btn-throttle-max', 'btn-toggle-sas', 'btn-turn-and-burn',
         'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+        'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
         'btn-roll-port', 'btn-stop-roll', 'btn-roll-starboard', 'btn-hyperspace',
       ];
       const { elements, document } = createDomHarness(ids);
@@ -402,6 +403,7 @@ describe('Component Power, Health & State Gating Audit', () => {
       const ids = [
         'btn-toggle-sas', 'btn-turn-and-burn',
         'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+        'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
         'btn-roll-port', 'btn-stop-roll', 'btn-roll-starboard',
         'stabilizer-status', 'weapons-look-panel',
       ];
@@ -449,6 +451,10 @@ describe('Component Power, Health & State Gating Audit', () => {
       expect(elements.get('btn-turn-and-burn').disabled).toBe(true);
       expect(elements.get('btn-orient-prograde').disabled).toBe(true);
       expect(elements.get('btn-orient-prograde').classList.contains('alert-flash-red')).toBe(true);
+      expect(elements.get('btn-orient-port-enemy').disabled).toBe(true);
+      expect(elements.get('btn-orient-port-enemy').classList.contains('alert-flash-red')).toBe(true);
+      expect(elements.get('btn-orient-starboard-enemy').disabled).toBe(true);
+      expect(elements.get('btn-orient-starboard-enemy').classList.contains('alert-flash-red')).toBe(true);
 
       helm.toggleSas();
       helm.setAutoOrient('prograde');

@@ -31,6 +31,13 @@ export const DREADNOUGHT_QUADRANT_SUBSYSTEMS = {
   starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_flak_starboard'],
 };
 
+export const BATTLESTAR_QUADRANT_SUBSYSTEMS = {
+  fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_laser_fore', 'weapons_torpedo'],
+  aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral'],
+  port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_flak_port', 'weapons_laser_port_fwd', 'weapons_laser_port_aft'],
+  starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_flak_starboard', 'weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft'],
+};
+
 /**
  * Determines which shield quadrant faces an incoming hit angle.
  * When rollState === 1 (inverted ship), Port and Starboard quadrants swap in world space!
@@ -64,30 +71,43 @@ export class ShieldSystem {
     let baseHp = 100;
     let foreOverride = null;
     this.hullClass = null;
+    this.hullConfig = typeof maxPerQuadrant === 'string' ? (HULL_CLASSES[maxPerQuadrant] || null) : null;
+    this.hasShields =
+      this.hullConfig?.hasShields !== false &&
+      !(typeof maxPerQuadrant === 'object' && maxPerQuadrant?.hasShields === false);
     if (typeof maxPerQuadrant === 'number') {
       baseHp = maxPerQuadrant;
     } else if (typeof maxPerQuadrant === 'string' && HULL_CLASSES[maxPerQuadrant]) {
-      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260
+      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260, Battlestar 0 (no shields)
       this.hullClass = maxPerQuadrant;
-      const hullScale = { corvette: 160, frigate: 200, dreadnought: 260 };
-      baseHp = hullScale[maxPerQuadrant] || 100;
+      const hullScale = { corvette: 160, frigate: 200, dreadnought: 260, battlestar: 0 };
+      baseHp = hullScale[maxPerQuadrant] ?? 100;
       if (maxPerQuadrant === 'frigate') {
         foreOverride = 300;
       }
     }
 
-    this.maxHp = {
-      fore: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.fore != null ? maxPerQuadrant.fore : (foreOverride ?? baseHp),
-      aft: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.aft != null ? maxPerQuadrant.aft : baseHp,
-      port: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.port != null ? maxPerQuadrant.port : baseHp,
-      starboard: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.starboard != null ? maxPerQuadrant.starboard : baseHp,
-    };
+    if (!this.hasShields) {
+      this.maxHp = { fore: 0, aft: 0, port: 0, starboard: 0 };
+      this.hp = { fore: 0, aft: 0, port: 0, starboard: 0 };
+      this.emitterHealth = { fore: 0, aft: 0, port: 0, starboard: 0 };
+      this.systemOnline = false;
+      this.power = { fore: 0, aft: 0, port: 0, starboard: 0 };
+      this.coolant = { fore: 0, aft: 0, port: 0, starboard: 0 };
+    } else {
+      this.maxHp = {
+        fore: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.fore != null ? maxPerQuadrant.fore : (foreOverride ?? baseHp),
+        aft: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.aft != null ? maxPerQuadrant.aft : baseHp,
+        port: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.port != null ? maxPerQuadrant.port : baseHp,
+        starboard: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.starboard != null ? maxPerQuadrant.starboard : baseHp,
+      };
 
-    this.hp = { ...this.maxHp };
-    this.emitterHealth = { fore: 100, aft: 100, port: 100, starboard: 100 };
-    this.systemOnline = true;
-    this.power = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
-    this.coolant = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
+      this.hp = { ...this.maxHp };
+      this.emitterHealth = { fore: 100, aft: 100, port: 100, starboard: 100 };
+      this.systemOnline = true;
+      this.power = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
+      this.coolant = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
+    }
     this.thermal = {
       fore: createThermalState(),
       aft: createThermalState(),
@@ -107,7 +127,7 @@ export class ShieldSystem {
    * @param {boolean} online
    */
   setSystemOnline(online) {
-    this.systemOnline = Boolean(online);
+    this.systemOnline = this.hasShields ? Boolean(online) : false;
   }
 
   /**
@@ -131,6 +151,7 @@ export class ShieldSystem {
       failed[quad] = Boolean(this.thermal?.[quad]?.failed);
     }
     return {
+      hasShields: this.hasShields,
       hp: { ...this.hp },
       maxHp: { ...this.maxHp },
       capHp,
@@ -153,16 +174,16 @@ export class ShieldSystem {
    * Resets shield HP, emitter hardware health, and thermal tracking.
    */
   reset() {
-    this.systemOnline = true;
+    this.systemOnline = this.hasShields;
     this.hp = { ...this.maxHp };
     this._lastThermalFailures = [];
     for (const quad of QUADRANT_KEYS) {
-      this.emitterHealth[quad] = 100;
+      this.emitterHealth[quad] = this.hasShields ? 100 : 0;
       this.thermal[quad] = createThermalState();
       this.heat[quad] = 0;
       this.overheated[quad] = false;
-      this.power[quad] = 1.0;
-      this.coolant[quad] = 1.0;
+      this.power[quad] = this.hasShields ? 1.0 : 0;
+      this.coolant[quad] = this.hasShields ? 1.0 : 0;
     }
   }
 
@@ -172,6 +193,13 @@ export class ShieldSystem {
    * @param {object} powerMap - subsystem power map { shields_fore, shields_aft, ... }
    */
   updatePower(powerMap = {}) {
+    if (!this.hasShields) {
+      for (const quad of QUADRANT_KEYS) {
+        this.power[quad] = 0;
+        this.coolant[quad] = 0;
+      }
+      return;
+    }
     for (const quad of QUADRANT_KEYS) {
       const p = powerMap['shields_' + quad] ?? powerMap.shields ?? 0;
       this.power[quad] = Math.max(0, Number(p) || 0);
@@ -193,6 +221,7 @@ export class ShieldSystem {
    * @returns {number}
    */
   getQuadrantCapHp(quad) {
+    if (!this.hasShields) return 0;
     const baseMax = this.maxHp?.[quad] ?? 100;
     const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
     if (!this.systemOnline || emitterHp <= 0 || this.thermal?.[quad]?.failed) return 0;
@@ -209,6 +238,7 @@ export class ShieldSystem {
    * @returns {number}
    */
   getQuadrantHardness(quad) {
+    if (!this.hasShields) return 1.0;
     const emitterHp = Math.max(0, Math.min(100, this.emitterHealth?.[quad] ?? 100));
     if (!this.systemOnline || emitterHp <= 0 || this.thermal?.[quad]?.failed) return 0.5;
     const p = Math.max(0, Math.min(1.2, Number(this.power?.[quad] ?? 1.0) || 0));
@@ -226,6 +256,7 @@ export class ShieldSystem {
    */
   isQuadrantPowered(quad) {
     return (
+      Boolean(this.hasShields) &&
       Boolean(this.systemOnline) &&
       (this.emitterHealth?.[quad] ?? 100) > 0 &&
       !this.thermal?.[quad]?.failed &&
@@ -242,6 +273,7 @@ export class ShieldSystem {
    */
   isQuadrantCooled(quad) {
     return (
+      Boolean(this.hasShields) &&
       Boolean(this.systemOnline) &&
       (this.emitterHealth?.[quad] ?? 100) > 0 &&
       !this.thermal?.[quad]?.failed &&
@@ -266,7 +298,7 @@ export class ShieldSystem {
    * @returns {boolean}
    */
   isQuadrantDischarging(quad) {
-    return Boolean(this.systemOnline) && !this.isQuadrantSupplied(quad) && (this.hp?.[quad] ?? 0) > 0;
+    return Boolean(this.hasShields) && Boolean(this.systemOnline) && !this.isQuadrantSupplied(quad) && (this.hp?.[quad] ?? 0) > 0;
   }
 
   /**
@@ -276,7 +308,7 @@ export class ShieldSystem {
    * @returns {boolean}
    */
   isQuadrantOnline(quad) {
-    return Boolean(this.systemOnline) && (this.isQuadrantSupplied(quad) || (this.hp?.[quad] ?? 0) > 0);
+    return Boolean(this.hasShields) && Boolean(this.systemOnline) && (this.isQuadrantSupplied(quad) || (this.hp?.[quad] ?? 0) > 0);
   }
 
   /**
@@ -286,7 +318,7 @@ export class ShieldSystem {
    * @returns {number}
    */
   getEffectiveHp(quad) {
-    return this.systemOnline ? Math.max(0, this.hp?.[quad] ?? 0) : 0;
+    return (this.hasShields && this.systemOnline) ? Math.max(0, this.hp?.[quad] ?? 0) : 0;
   }
 
   /**
@@ -301,8 +333,11 @@ export class ShieldSystem {
    * @param {object} [options={}] - { enableThermalFailure, rng }
    */
   recharge(dt, powerMap = {}, options = {}) {
-    const safeDt = Math.max(0, Number(dt) || 0);
     this._lastThermalFailures = [];
+    if (!this.hasShields) {
+      return this.getSnapshot();
+    }
+    const safeDt = Math.max(0, Number(dt) || 0);
     const enableThermalFailure = Boolean(options?.enableThermalFailure);
     const rng = typeof options?.rng === 'function' ? options.rng : Math.random;
 
@@ -432,10 +467,23 @@ export class ShieldSystem {
    */
   absorbDamage(damage, worldHitAngle, shipAngle = 0, rollState = 0, options = {}) {
     const quadrant = options.quadrant || this.getQuadrantForAngle(worldHitAngle, shipAngle, rollState);
+    const rawDamage = Math.max(0, Number(damage) || 0);
+    if (!this.hasShields) {
+      return {
+        quadrant,
+        absorbed: 0,
+        shieldDrain: 0,
+        hardness: 1.0,
+        overflow: rawDamage,
+        shieldDepleted: false,
+        powered: false,
+        active: false,
+        damagedSubsystem: null,
+      };
+    }
     const active = Boolean(this.systemOnline);
     const powered = this.isQuadrantPowered(quadrant);
     const currentShieldHp = active ? Math.max(0, this.hp[quadrant] ?? 0) : 0;
-    const rawDamage = Math.max(0, Number(damage) || 0);
     const hardness = active ? this.getQuadrantHardness(quadrant) : 1.0;
     const maxBlockable = currentShieldHp * hardness;
     const absorbed = Math.min(maxBlockable, rawDamage);
@@ -473,8 +521,13 @@ export class ShieldSystem {
     let damagedSubsystem = null;
     if (overflow > 0 || shieldDepleted) {
       const subsysMap = this.hullClass === 'dreadnought' ? DREADNOUGHT_QUADRANT_SUBSYSTEMS : DEFAULT_QUADRANT_SUBSYSTEMS;
-      const candidates = subsysMap[quadrant];
-      damagedSubsystem = candidates ? candidates[Math.floor(Math.random() * candidates.length)] : null;
+      let candidates = subsysMap[quadrant];
+      if (Array.isArray(candidates) && (this.hullConfig?.hasHyperspace === false || this.hullClass === 'corvette')) {
+        candidates = candidates.filter(c => c !== 'hyperspace');
+      }
+      damagedSubsystem = (candidates && candidates.length > 0)
+        ? candidates[Math.floor(Math.random() * candidates.length)]
+        : null;
     }
 
     return {

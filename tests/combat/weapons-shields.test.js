@@ -2003,4 +2003,58 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetShip.body.vel.y).toBe(0);
     });
   });
+
+  describe('Thermal Safety: Railgun Full-Charge Hold & Torpedo Reload', () => {
+    it('does not accumulate railgunHeat or unsafeTime while holding a full charge (chargeProgress === 1.0) at 1.2 power / 1.0 coolant', () => {
+      const weapons = new WeaponSystem('frigate');
+      weapons.startRailgunCharge();
+      weapons.chargeProgress = 1.0;
+      weapons.railgunCooldown = 0;
+
+      for (let i = 0; i < 50; i++) {
+        weapons.update(0.1, {
+          weapons_railgun: 1.2,
+          coolantMap: { weapons_railgun: 1.0 },
+        });
+      }
+
+      expect(weapons.charging).toBe(true);
+      expect(weapons.chargeProgress).toBe(1.0);
+      expect(weapons.railgunHeat).toBe(0);
+      expect(weapons.railgunThermal.heat).toBe(0);
+      expect(weapons.railgunThermal.unsafeTime).toBe(0);
+    });
+
+    it('does not accumulate torpedoHeat or unsafeTime during torpedoCooldown reload at 1.2 power / 1.0 coolant, while low coolant (0.70) at 1.0 power still heats', () => {
+      const boostedWeapons = new WeaponSystem('frigate');
+      boostedWeapons.torpedoCooldown = 5.0;
+
+      for (let i = 0; i < 30; i++) {
+        boostedWeapons.update(0.1, {
+          weapons_torpedo: 1.2,
+          coolantMap: { weapons_torpedo: 1.0 },
+        });
+      }
+
+      expect(boostedWeapons.torpedoCooldown).toBeGreaterThan(0);
+      expect(boostedWeapons.torpedoHeat).toBe(0);
+      expect(boostedWeapons.torpedoThermal.heat).toBe(0);
+      expect(boostedWeapons.torpedoThermal.unsafeTime).toBe(0);
+
+      const lowCoolantWeapons = new WeaponSystem('frigate');
+      lowCoolantWeapons.torpedoCooldown = 5.0;
+
+      for (let i = 0; i < 30; i++) {
+        lowCoolantWeapons.update(0.1, {
+          weapons_torpedo: 1.0,
+          coolantMap: { weapons_torpedo: 0.70 },
+        });
+      }
+
+      expect(lowCoolantWeapons.torpedoCooldown).toBeGreaterThan(0);
+      expect(lowCoolantWeapons.torpedoHeat).toBeGreaterThan(0);
+      expect(lowCoolantWeapons.torpedoThermal.heat).toBeGreaterThan(0);
+      expect(lowCoolantWeapons.torpedoThermal.unsafeTime).toBeGreaterThan(0);
+    });
+  });
 });

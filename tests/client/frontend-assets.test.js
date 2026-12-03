@@ -166,10 +166,23 @@ describe('Frontend Client Modules & Controllers', () => {
         toggleAutoOrient: 'anti_target',
       }));
 
+      helm.setAutoOrient('port_enemy');
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'helm_input',
+        toggleAutoOrient: 'port_enemy',
+      }));
+
+      helm.setAutoOrient('starboard_enemy');
+      expect(messages[messages.length - 1]).toEqual(expect.objectContaining({
+        type: 'helm_input',
+        toggleAutoOrient: 'starboard_enemy',
+      }));
+
       // Mock DOM elements to verify updateHUD telemetry and button states
       const mockElements = new Map();
       const createMockEl = (id) => {
         const classes = new Set();
+        const listeners = new Map();
         const el = {
           id,
           textContent: '',
@@ -181,6 +194,14 @@ describe('Frontend Client Modules & Controllers', () => {
           disabled: false,
           dataset: {},
           querySelector: vi.fn(() => null),
+          addEventListener: (ev, fn) => {
+            if (!listeners.has(ev)) listeners.set(ev, []);
+            listeners.get(ev).push(fn);
+          },
+          removeEventListener: vi.fn(),
+          click: () => {
+            for (const fn of listeners.get('click') || []) fn({ preventDefault: vi.fn() });
+          },
         };
         mockElements.set(id, el);
         return el;
@@ -191,17 +212,26 @@ describe('Frontend Client Modules & Controllers', () => {
         'helm-roll-telemetry', 'btn-toggle-sas', 'btn-stop-roll',
         'btn-roll-port', 'btn-roll-starboard', 'btn-orient-prograde',
         'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+        'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
         'rcs-bowPort', 'rcs-bowStarboard', 'rcs-sternPort',
         'rcs-sternStarboard', 'rcs-dorsalRoll', 'rcs-ventralRoll'
       ];
       elementIds.forEach(createMockEl);
 
       const origDoc = globalThis.document;
+      const origWin = globalThis.window;
       globalThis.document = {
         getElementById: (id) => mockElements.get(id) || null,
+        querySelectorAll: () => [],
+      };
+      globalThis.window = {
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
       };
 
       try {
+        helm.bind();
+
         // Standard normal roll update
         helm.updateHUD({
           vel: { x: 50, y: 50 },
@@ -228,7 +258,22 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(mockElements.get('btn-orient-prograde').classList.contains('active')).toBe(true);
         expect(mockElements.get('btn-orient-prograde').classList.contains('disabled')).toBe(false);
 
-        // Inverted roll with roll damper active and low speed (disables prograde)
+        // Digit6/Numpad6 -> port_enemy, Digit7/Numpad7 -> starboard_enemy & button clicks
+        helm.handleKeyDown({ code: 'Digit6', preventDefault: vi.fn() });
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('port_enemy');
+        helm.handleKeyDown({ code: 'Numpad6', preventDefault: vi.fn() });
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('port_enemy');
+        helm.handleKeyDown({ code: 'Digit7', preventDefault: vi.fn() });
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('starboard_enemy');
+        helm.handleKeyDown({ code: 'Numpad7', preventDefault: vi.fn() });
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('starboard_enemy');
+
+        mockElements.get('btn-orient-port-enemy').click();
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('port_enemy');
+        mockElements.get('btn-orient-starboard-enemy').click();
+        expect(messages[messages.length - 1].toggleAutoOrient).toBe('starboard_enemy');
+
+        // Inverted roll with roll damper active and low speed (disables prograde); port_enemy active
         helm.updateHUD({
           vel: { x: 0.1, y: 0.1 },
           angle: 0,
@@ -242,7 +287,7 @@ describe('Frontend Client Modules & Controllers', () => {
           },
           sasActive: false,
           stopRollActive: true,
-          autoOrientMode: 'target',
+          autoOrientMode: 'port_enemy',
         });
 
         expect(rollTelemetry.textContent).toContain('180.0° (0.45 rad/s)');
@@ -250,13 +295,45 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(mockElements.get('btn-stop-roll').classList.contains('active')).toBe(true);
         expect(mockElements.get('btn-roll-port').classList.contains('active')).toBe(false);
         expect(mockElements.get('btn-roll-starboard').classList.contains('active')).toBe(true);
-        expect(mockElements.get('btn-orient-target').classList.contains('active')).toBe(true);
+        expect(mockElements.get('btn-orient-port-enemy').classList.contains('active')).toBe(true);
+        expect(mockElements.get('btn-orient-starboard-enemy').classList.contains('active')).toBe(false);
         expect(mockElements.get('btn-orient-prograde').classList.contains('disabled')).toBe(true);
-      } finally {
-        globalThis.document = origDoc;
-      }
 
-      helm.destroy();
+        // Starboard broadside active; nebula / no-target / sensors-offline disable all 4 enemy orient buttons
+        helm.updateHUD({
+          vel: { x: 20, y: 0 },
+          inNebula: true,
+          autoOrientMode: 'starboard_enemy',
+          thrusters: { bowPort: { health: 100, powered: true } },
+        });
+        expect(mockElements.get('btn-orient-starboard-enemy').classList.contains('active')).toBe(true);
+        for (const id of ['btn-orient-target', 'btn-orient-anti-target', 'btn-orient-port-enemy', 'btn-orient-starboard-enemy']) {
+          expect(mockElements.get(id).classList.contains('disabled')).toBe(true);
+          expect(mockElements.get(id).disabled).toBe(true);
+        }
+
+        helm.updateHUD({
+          vel: { x: 20, y: 0 },
+          sensorsOnline: false,
+          thrusters: { bowPort: { health: 100, powered: true } },
+        });
+        for (const id of ['btn-orient-port-enemy', 'btn-orient-starboard-enemy']) {
+          expect(mockElements.get(id).classList.contains('disabled')).toBe(true);
+        }
+
+        helm.updateHUD({
+          vel: { x: 20, y: 0 },
+          targetAvailable: false,
+          thrusters: { bowPort: { health: 100, powered: true } },
+        });
+        for (const id of ['btn-orient-port-enemy', 'btn-orient-starboard-enemy']) {
+          expect(mockElements.get(id).classList.contains('disabled')).toBe(true);
+        }
+      } finally {
+        helm.destroy();
+        globalThis.document = origDoc;
+        globalThis.window = origWin;
+      }
     });
   });
 
@@ -1470,7 +1547,7 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(html).toContain('id="helm-pip-panel"');
       expect(html).toContain('data-pip="dorsal"');
       expect(html).toContain('data-pip="side"');
-      expect(html).toContain('data-pip="stern"');
+      expect(html).not.toContain('data-pip="stern"');
 
       // Enemy edge indicator
       expect(html).toContain('id="enemy-edge-indicator"');
@@ -2104,6 +2181,7 @@ describe('Frontend Client Modules & Controllers', () => {
           'helm-throttle-slider', 'btn-toggle-sas', 'btn-roll-port',
           'btn-stop-roll', 'btn-roll-starboard', 'btn-orient-prograde',
           'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+          'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
         ];
         ids.forEach(makeEl);
 
@@ -2508,6 +2586,7 @@ describe('Frontend Client Modules & Controllers', () => {
           'helm-throttle-panel', 'helm-throttle-slider',
           'stick-left-zone', 'stick-right-zone',
           'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+          'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
           'btn-roll-port', 'btn-stop-roll', 'btn-roll-starboard',
           'rcs-bowPort', 'rcs-bowStarboard', 'rcs-sternPort', 'rcs-sternStarboard',
           'rcs-dorsalRoll', 'rcs-ventralRoll', 'rcs-bow-dorsal', 'rcs-bow-ventral', 'rcs-stern-dorsal', 'rcs-stern-ventral'
@@ -2555,6 +2634,8 @@ describe('Frontend Client Modules & Controllers', () => {
 
           expect(mockElements.get('stick-left-zone').classList.contains('alert-flash-red')).toBe(true);
           expect(mockElements.get('btn-orient-prograde').classList.contains('alert-flash-red')).toBe(true);
+          expect(mockElements.get('btn-orient-port-enemy').classList.contains('alert-flash-red')).toBe(true);
+          expect(mockElements.get('btn-orient-starboard-enemy').classList.contains('alert-flash-red')).toBe(true);
           const stickRight = mockElements.get('stick-right-zone');
           expect(stickRight.classList.contains('alert-flash-yellow')).toBe(true);
           expect(stickRight.classList.contains('alert-flash-red')).toBe(false);

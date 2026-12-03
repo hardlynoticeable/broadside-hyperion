@@ -148,7 +148,10 @@ export function stepThermalSafety(state, opts = {}) {
   if (isUnsafe && isHealthy && (state.unsafeTime >= graceSec || state.heat >= 85)) {
     const overGrace = Math.max(0, state.unsafeTime - graceSec);
     const heatFactor = Math.max(0, (state.heat - 75) / 25);
-    const rawRate = excess * (0.04 + 0.025 * overGrace) + heatFactor * 0.08 * Math.max(0.25, excess);
+    const excessSeverity = excess * Math.pow(excess / 0.20, 0.9);
+    const rawRate =
+      excessSeverity * (0.02 + 0.015 * Math.min(20, overGrace)) +
+      heatFactor * 0.16 * excessSeverity;
     hazardRate = Math.min(THERMAL_MAX_HAZARD_RATE, Math.max(0, rawRate));
   }
   state.failureChance = isUnsafe ? hazardRate : 0;

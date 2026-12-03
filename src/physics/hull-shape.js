@@ -3,7 +3,7 @@
  *
  * Sphere hulls (corvette) keep the legacy volumes: 0.45 L for
  * projectile queries and 0.4 L for contacts and blasts. Capsule hulls
- * (`hull.hitShape === 'capsule'`, frigate and dreadnought) use a capsule along the body
+ * (`hull.hitShape === 'capsule'`, frigate, dreadnought, and battlestar) use a capsule along the body
  * X axis through the centre of mass: radius `shieldCapsule.radius`, tip-to-centre
  * `shieldCapsule.tipHalfLength`, so the axis segment has half-length
  * `tipHalfLength - radius`. Body frame: +X bow, +Y starboard, +Z dorsal.

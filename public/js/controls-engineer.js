@@ -86,6 +86,23 @@ export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
   { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
+/**
+ * Exact 11 perimeter systems for the Battlestar Galactica 14x10 conduit matrix.
+ */
+export const BATTLESTAR_EXTERNAL_SYSTEMS = [
+  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 6], [0, 7]], droneAnchor: { row: 0, col: 6.5 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'N', cells: [[0, 11], [0, 12]], droneAnchor: { row: 0, col: 11.5 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[9, 2], [9, 3]], droneAnchor: { row: 9, col: 2.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[9, 10], [9, 11]], droneAnchor: { row: 9, col: 10.5 } },
+  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'W', cells: [[1, 0], [2, 0]], droneAnchor: { row: 1.5, col: 0 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'W', cells: [[4, 0], [5, 0]], droneAnchor: { row: 4.5, col: 0 } },
+  { key: 'weapons_laser_port_aft', label: 'PORT AFT LAS', short: 'LSR PA', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
+  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', short: 'LSR SF', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
+  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', short: 'LSR SA', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
+];
+
 const DRONE_TARGET_ALIASES = new Map([
   ['mainDrive', 'main_drive'],
   ['flak', 'weapons_flak'],
@@ -118,8 +135,8 @@ export function resolveDroneTargetSystemKey(target) {
  */
 export const SUBSYSTEM_LABELS = {
   weapons_flak: 'FLAK CANNONS',
-  weapons_flak_port: 'PORT FLAK CANNONS',
-  weapons_flak_starboard: 'STARBOARD FLAK CANNONS',
+  weapons_flak_port: 'PORT FLAK',
+  weapons_flak_starboard: 'STBD FLAK',
   shields_fore: 'FORE SHIELDS',
   rcs_thrusters: 'RCS THRUSTERS',
   shields_aft: 'AFT SHIELDS',
@@ -132,8 +149,39 @@ export const SUBSYSTEM_LABELS = {
   weapons_laser_f3: 'FORE LASER 3',
   weapons_laser_a1: 'AFT LASER 1',
   weapons_laser_a2: 'AFT LASER 2',
+  weapons_laser_fore: 'FORE HVY LAS',
+  weapons_laser_port_fwd: 'PORT FWD LAS',
+  weapons_laser_port_aft: 'PORT AFT LAS',
+  weapons_laser_stbd_fwd: 'STBD FWD LAS',
+  weapons_laser_stbd_aft: 'STBD AFT LAS',
   hyperspace: 'HYPERSPACE DRIVE',
   shields_starboard: 'STARBOARD SHIELDS',
+  weapons_railgun: 'RAILGUN',
+};
+
+export const SUBSYSTEM_SHORT_LABELS = {
+  weapons_flak: 'FLAK',
+  weapons_flak_port: 'FLAK PRT',
+  weapons_flak_starboard: 'FLAK STB',
+  shields_fore: 'SHD FORE',
+  rcs_thrusters: 'RCS',
+  shields_aft: 'SHD AFT',
+  main_drive: 'DRIVE',
+  weapons_torpedo: 'TORP',
+  shields_port: 'SHD PORT',
+  weapons_laser: 'LASER',
+  weapons_laser_f1: 'LSR F1',
+  weapons_laser_f2: 'LSR F2',
+  weapons_laser_f3: 'LSR F3',
+  weapons_laser_a1: 'LSR A1',
+  weapons_laser_a2: 'LSR A2',
+  weapons_laser_fore: 'LSR FORE',
+  weapons_laser_port_fwd: 'LSR PF',
+  weapons_laser_port_aft: 'LSR PA',
+  weapons_laser_stbd_fwd: 'LSR SF',
+  weapons_laser_stbd_aft: 'LSR SA',
+  hyperspace: 'HYPER',
+  shields_starboard: 'SHD STBD',
   weapons_railgun: 'RAILGUN',
 };
 
@@ -670,10 +718,14 @@ export function getComponentHealth(ship, subsystemKey) {
   } else if (subsystemKey === 'weapons_torpedo') {
     rawHealth = ship.weapons?.torpedoHealth ?? 100;
   } else if (subsystemKey.startsWith('weapons_laser_')) {
-    const turret = Array.isArray(ship.weapons?.turrets)
-      ? ship.weapons.turrets.find(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
-      : null;
-    rawHealth = turret ? (turret.health ?? turret.hardware?.health ?? 100) : (ship.weapons?.laserHealth ?? 100);
+    const matchingTurrets = Array.isArray(ship.weapons?.turrets)
+      ? ship.weapons.turrets.filter(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
+      : [];
+    if (matchingTurrets.length > 0) {
+      rawHealth = Math.min(...matchingTurrets.map(tr => tr.health ?? tr.hardware?.health ?? 100));
+    } else {
+      rawHealth = ship.weapons?.laserHealth ?? 100;
+    }
   } else if (subsystemKey === 'weapons_laser') {
     rawHealth = ship.weapons?.laserHealth ?? 100;
   } else if (subsystemKey === 'weapons_railgun') {
@@ -716,13 +768,14 @@ function getSubsystemThermalFlags(ship, subsystemKey) {
     };
   }
   if (subsystemKey.startsWith('weapons_laser_')) {
-    const turret = Array.isArray(ship.weapons?.turrets)
-      ? ship.weapons.turrets.find(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
-      : null;
-    if (turret) {
+    const turretThermal = t.turretThermal?.[subsystemKey];
+    const matchingTurrets = Array.isArray(ship.weapons?.turrets)
+      ? ship.weapons.turrets.filter(tr => tr.systemKey === subsystemKey || (`weapons_${tr.id}`) === subsystemKey)
+      : [];
+    if (turretThermal || matchingTurrets.length > 0) {
       return {
-        overheated: Boolean(turret.overheated || turret.thermal?.overheated),
-        failed: Boolean(turret.failed || turret.thermal?.failed),
+        overheated: Boolean(turretThermal?.overheated || matchingTurrets.some(tr => tr.overheated || tr.thermal?.overheated)),
+        failed: Boolean(turretThermal?.failed || matchingTurrets.some(tr => tr.failed || tr.thermal?.failed)),
       };
     }
   }
@@ -878,6 +931,7 @@ export class EngineerController {
     this.boxGap = BOX_GAP;
     this.droneBoxW = 204;
     this.externalSystems = EXTERNAL_SYSTEMS;
+    this._gridSignature = null;
 
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       this.bind();
@@ -902,18 +956,27 @@ export class EngineerController {
 
   /**
    * Switches canvas dimensions, box geometry, and system list dynamically between
-   * standard 14x10 hulls and Dreadnought 21x11 dual joined matrices.
+   * standard 14x10 hulls (including Battlestar Galactica) and Dreadnought 21x11 dual joined matrices.
    */
   _syncGridGeometry(gridData) {
     const isDual = Boolean(
       gridData?.isDualGrid ||
       (gridData?.cols === DREADNOUGHT_GRID_COLS && gridData?.rows === DREADNOUGHT_GRID_ROWS)
     );
-    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : GRID_COLS;
-    if (isDual === this.isDualGrid && this.gridCols === targetCols) {
+    const targetRows = isDual ? DREADNOUGHT_GRID_ROWS : (gridData?.rows || GRID_ROWS);
+    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : (gridData?.cols || GRID_COLS);
+    const hullClass = gridData?.hullClass || this.ship?.hullClass || '';
+    const rawExternal = Array.isArray(gridData?.externalSystems) && gridData.externalSystems.length > 0
+      ? gridData.externalSystems
+      : null;
+    const extKeysSig = rawExternal ? rawExternal.map(s => s?.key || '').join(',') : '';
+    const nextSignature = `${targetRows}x${targetCols}|${isDual ? 1 : 0}|${hullClass}|${extKeysSig}`;
+
+    if (nextSignature === this._gridSignature) {
       return false;
     }
 
+    this._gridSignature = nextSignature;
     this.isDualGrid = isDual;
     if (isDual) {
       this.canvasWidth = DREADNOUGHT_CANVAS_WIDTH;
@@ -932,7 +995,6 @@ export class EngineerController {
       this.weBoxH = DREADNOUGHT_WE_BOX_H;
       this.boxGap = DREADNOUGHT_BOX_GAP;
       this.droneBoxW = DREADNOUGHT_DRONE_BOX_W;
-      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
     } else {
       this.canvasWidth = CANVAS_WIDTH;
       this.canvasHeight = CANVAS_HEIGHT;
@@ -950,6 +1012,19 @@ export class EngineerController {
       this.weBoxH = WE_BOX_H;
       this.boxGap = BOX_GAP;
       this.droneBoxW = 204;
+    }
+
+    if (rawExternal) {
+      this.externalSystems = rawExternal.map((sys) => ({
+        ...sys,
+        label: sys.label || SUBSYSTEM_LABELS[sys.key] || sys.key,
+        short: sys.short || SUBSYSTEM_SHORT_LABELS[sys.key] || sys.label || sys.key,
+      }));
+    } else if (isDual) {
+      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
+    } else if (hullClass === 'battlestar') {
+      this.externalSystems = BATTLESTAR_EXTERNAL_SYSTEMS;
+    } else {
       this.externalSystems = EXTERNAL_SYSTEMS;
     }
 
@@ -1647,7 +1722,7 @@ export class EngineerController {
 
   /**
    * Returns true if a perimeter subsystem is disabled/unequipped on the current hull
-   * (e.g. `weapons_laser` on Corvette, or any key in `grid.disabledSystems`).
+   * (e.g. `weapons_laser` and `hyperspace` on Corvette, or any key in `grid.disabledSystems`).
    *
    * @param {string} subsystemKey
    * @returns {boolean}
@@ -1657,7 +1732,10 @@ export class EngineerController {
     const ds = this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems;
     if (ds instanceof Set && ds.has(subsystemKey)) return true;
     if (Array.isArray(ds) && ds.includes(subsystemKey)) return true;
-    if ((this.ship?.hullClass === 'corvette' || this.grid?.hullClass === 'corvette') && subsystemKey === 'weapons_laser') {
+    if (
+      (this.ship?.hullClass === 'corvette' || this.grid?.hullClass === 'corvette') &&
+      (subsystemKey === 'weapons_laser' || subsystemKey === 'hyperspace')
+    ) {
       return true;
     }
     return false;
@@ -2264,8 +2342,9 @@ export class EngineerController {
     const ds = this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems;
     const disabledStr = ds instanceof Set ? Array.from(ds).join(',') : (Array.isArray(ds) ? ds.join(',') : '');
     const hullStr = this.ship?.hullClass || this.grid?.hullClass || '';
+    const extKeys = Array.isArray(this.externalSystems) ? this.externalSystems.map(s => s.key).join(',') : '';
 
-    let key = `${W},${H},${this.isDualGrid ? 1 : 0},${this.gridOffsetX},${this.gridOffsetY},${this.tileSize},${this.gridRows},${this.gridCols},${this.protrusion},${hullStr},${disabledStr}|`;
+    let key = `${W},${H},${this.isDualGrid ? 1 : 0},${this.gridOffsetX},${this.gridOffsetY},${this.tileSize},${this.gridRows},${this.gridCols},${this.protrusion},${hullStr},${extKeys},${disabledStr}|`;
     key += `${powerMap.reactorOnline !== false ? 1 : 0},${powerMap.poolLimited ? 1 : 0},${boostedStr}|`;
 
     for (let i = 0; i < this.externalSystems.length; i++) {

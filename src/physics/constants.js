@@ -13,6 +13,7 @@ import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
   CORVETTE_HAS_LASERS,
+  CORVETTE_HAS_HYPERSPACE,
   CORVETTE_TORPEDO_TUBES,
 } from '../../public/js/corvette-spec.js';
 import {
@@ -30,6 +31,21 @@ import {
   FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
   FRIGATE_TURRET_LASER_LIFETIME,
 } from '../../public/js/frigate-spec.js';
+import {
+  BATTLESTAR_DIMS,
+  BATTLESTAR_HIT_CAPSULE,
+  BATTLESTAR_HYPERSPACE_REBOOT_SCALE,
+  BATTLESTAR_TURRETS,
+  BATTLESTAR_PDC_MOUNTS,
+  BATTLESTAR_TORPEDO_TUBES,
+  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
+  BATTLESTAR_TORPEDO_MAX,
+  BATTLESTAR_TORPEDO_DAMAGE_MULT,
+  BATTLESTAR_TORPEDO_SPEED_MULT,
+  BATTLESTAR_LASER_MAX_RANGE,
+  BATTLESTAR_TURRET_YAW_SLEW,
+  BATTLESTAR_TURRET_ELEV_SLEW,
+} from '../../public/js/galactica-spec.js';
 
 export const CORVETTE_SCALE = 46 / 40;
 export const FRIGATE_SCALE = 300 / 60;
@@ -62,6 +78,7 @@ export const RCS_TRANSLATION_SCALE = Object.freeze({
   corvette: 1.15,
   frigate: 0.80,
   dreadnought: 0.55,
+  battlestar: 0.50,
 });
 
 /**
@@ -101,6 +118,7 @@ export const HULL_CLASSES = {
     maxManualPitchRate: 0.975,
     maxManualRollRate: 1.65,
     maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
+    hasHyperspace: CORVETTE_HAS_HYPERSPACE,
   },
   frigate: {
     mass: 2000,
@@ -161,6 +179,48 @@ export const HULL_CLASSES = {
     mainGun: DREADNOUGHT_MAIN_GUN,
     dualFlak: true,
   },
+  battlestar: {
+    mass: 11000,
+    length: BATTLESTAR_DIMS.L,
+    width: BATTLESTAR_DIMS.W,
+    height: BATTLESTAR_DIMS.H,
+    momentOfInertia: 360000000,
+    pitchInertia: 340000000,
+    armor: 180,
+    maxHullHp: 4200,
+    rcsThrust: 56000,
+    mainThrust: 330000,
+    maxReactorPower: 8.8,
+    maxTorpedoes: BATTLESTAR_TORPEDO_MAX,
+    torpedoCooldownSec: BATTLESTAR_TORPEDO_COOLDOWN_SEC,
+    torpedoDamageMultiplier: BATTLESTAR_TORPEDO_DAMAGE_MULT,
+    torpedoSpeedMultiplier: BATTLESTAR_TORPEDO_SPEED_MULT,
+    rollMomentOfInertia: 100000000,
+    maxManualYawRate: 0.075,
+    maxManualPitchRate: 0.065,
+    maxManualRollRate: 0.11,
+    maxAutoOrientYawRate: 0.075,
+    maxAutoOrientPitchRate: 0.065,
+    stackGimbalTorque: false,
+    maxGimbalRad: (10 * Math.PI) / 180,
+    hasShields: false,
+    hasRailgun: false,
+    hasLasers: true,
+    dualFlak: true,
+    hyperspaceRebootScale: BATTLESTAR_HYPERSPACE_REBOOT_SCALE,
+    conduitDamageThreshold: 270,
+    hardwareDamageScale: 0.45,
+    hitShape: 'capsule',
+    shieldCapsule: BATTLESTAR_HIT_CAPSULE,
+    turrets: BATTLESTAR_TURRETS,
+    mainGun: null,
+    laserMaxRange: BATTLESTAR_LASER_MAX_RANGE,
+    torpedoConeHalfAngle: BATTLESTAR_TORPEDO_TUBES.coneHalfAngle,
+    torpedoTubes: BATTLESTAR_TORPEDO_TUBES.tubes,
+    pdcMounts: BATTLESTAR_PDC_MOUNTS,
+    turretYawSlew: BATTLESTAR_TURRET_YAW_SLEW,
+    turretElevSlew: BATTLESTAR_TURRET_ELEV_SLEW,
+  },
 };
 
 export const CORVETTE_ARMAMENT = Object.freeze({
@@ -189,6 +249,18 @@ export const DREADNOUGHT_ARMAMENT = Object.freeze({
   torpedoTubes: DREADNOUGHT_TORPEDO_TUBES.tubes,
 });
 
+export const BATTLESTAR_ARMAMENT = Object.freeze({
+  hasLasers: true,
+  hasRailgun: false,
+  mainGun: null,
+  turrets: BATTLESTAR_TURRETS,
+  pdcMounts: BATTLESTAR_PDC_MOUNTS,
+  dualFlak: true,
+  torpedoSpeedMultiplier: BATTLESTAR_TORPEDO_SPEED_MULT,
+  torpedoConeHalfAngle: BATTLESTAR_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: BATTLESTAR_TORPEDO_TUBES.tubes,
+});
+
 const DEFAULT_ARMAMENT = Object.freeze({
   hasLasers: true,
   mainGun: null,
@@ -201,6 +273,7 @@ export function getHullArmament(hullClassKey = 'frigate') {
   if (hullClassKey === 'corvette') return CORVETTE_ARMAMENT;
   if (hullClassKey === 'frigate') return FRIGATE_ARMAMENT;
   if (hullClassKey === 'dreadnought') return DREADNOUGHT_ARMAMENT;
+  if (hullClassKey === 'battlestar') return BATTLESTAR_ARMAMENT;
   return DEFAULT_ARMAMENT;
 }
 
@@ -208,6 +281,7 @@ export const SHIP_EXPLOSION_SPECS = {
   corvette: { radius: 450, maxDamage: 450, impulse: 120000 },
   frigate: { radius: 600, maxDamage: 700, impulse: 200000 },
   dreadnought: { radius: 800, maxDamage: 1100, impulse: 320000 },
+  battlestar: { radius: 1000, maxDamage: 1400, impulse: 420000 },
 };
 
 export const DRYDOCK_MODULES = {

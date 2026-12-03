@@ -13,6 +13,8 @@ import {
   GRID_COLS,
   EXTERNAL_SYSTEMS,
   SUBSYSTEM_NODES,
+  BATTLESTAR_EXTERNAL_SYSTEMS,
+  BATTLESTAR_SUBSYSTEM_NODES,
   DEFAULT_GRID_LAYOUT,
   DREADNOUGHT_GRID_ROWS,
   DREADNOUGHT_GRID_COLS,
@@ -140,15 +142,18 @@ function getTopology(grid) {
   const rows = grid?.rows || GRID_ROWS;
   const cols = grid?.cols || GRID_COLS;
   const isDual = Boolean(grid?.isDualGrid || (rows === DREADNOUGHT_GRID_ROWS && cols === DREADNOUGHT_GRID_COLS));
-  const ext = grid?.externalSystems || (isDual ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const isBattlestar = !isDual && grid?.hullClass === 'battlestar';
+  const ext = grid?.externalSystems || (isDual ? DREADNOUGHT_EXTERNAL_SYSTEMS : (isBattlestar ? BATTLESTAR_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS));
   const disabledSet = grid?.disabledSystems instanceof Set ? grid.disabledSystems : null;
   const disabledKey = disabledSet && disabledSet.size > 0
     ? Array.from(disabledSet).sort().join(',')
     : '';
-  const key = `${rows}x${cols}:${ext.length}:${disabledKey}`;
+  const hullKey = grid?.hullClass || (isDual ? 'dreadnought' : 'default');
+  const extKey = ext.map(s => s.key).join(',');
+  const key = `${hullKey}:${rows}x${cols}:${extKey}:${disabledKey}`;
   let topo = TOPOLOGY_CACHE.get(key);
   if (!topo) {
-    const nodes = grid?.subsystemNodes || (isDual ? DREADNOUGHT_SUBSYSTEM_NODES : ext.map(s => s.key));
+    const nodes = grid?.subsystemNodes || (isDual ? DREADNOUGHT_SUBSYSTEM_NODES : (isBattlestar ? BATTLESTAR_SUBSYSTEM_NODES : ext.map(s => s.key)));
     const layout = grid?.defaultLayout || (isDual ? DREADNOUGHT_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
     topo = buildTopology(rows, cols, ext, nodes, layout, disabledSet);
     TOPOLOGY_CACHE.set(key, topo);

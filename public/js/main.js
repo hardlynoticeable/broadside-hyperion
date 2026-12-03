@@ -12,6 +12,7 @@ import { EngineerController } from './controls-engineer.js';
 import { SpaceRenderer } from './renderer.js';
 import { initPwa } from './pwa.js';
 import { DrydockLcarsController } from './drydock-lcars.js';
+import { DrydockShipInfoController } from './drydock-ship-info.js';
 import { applyReplayFrameToSector, applyAsteroidMotion } from './replay-sector.js';
 import { SnapshotDeltaDecoder } from './snapshot-delta.js';
 import { SnapshotInterpolator } from './snapshot-interpolator.js';
@@ -345,7 +346,7 @@ export class SoundSynth {
    */
   playRailgunCharge() {
     // The dreadnought's fixed Wave Motion Gun has its own charge sound (startMainGunCharge).
-    if (this.mainGunShip) return false;
+    if (this.mainGunShip || this.railgunDisabled) return false;
     const ctx = this.initContext();
     if (!ctx || this.muted) return false;
 
@@ -3065,6 +3066,7 @@ export class BroadsideClient {
     this._listeners = [];
     this.pwa = null;
     this.drydockLcars = null;
+    this.shipInfo = null;
 
     // Replay tracking & camera state
     this._wasReplayActive = false;
@@ -3112,6 +3114,19 @@ export class BroadsideClient {
     }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${protocol}//${window.location.host}/ws`;
+  }
+
+  /**
+   * Handles window resize / orientationchange for main SpaceRenderer and active 3D Ship Inspector.
+   */
+  handleResize() {
+    this.renderer?.resize();
+    if (this.shipInfo?.isOpen?.()) this.shipInfo.viewer?.resize?.();
+    this._minimapDirty = true;
+    setTimeout(() => {
+      this.renderer?.resize();
+      if (this.shipInfo?.isOpen?.()) this.shipInfo.viewer?.resize?.();
+    }, 100);
   }
 
   /**
@@ -3169,11 +3184,7 @@ export class BroadsideClient {
     }
 
     // Window resize & orientationchange listeners with 100ms deferred re-measure for tablets
-    const handleResize = () => {
-      this.renderer?.resize();
-      this._minimapDirty = true;
-      setTimeout(() => this.renderer?.resize(), 100);
-    };
+    const handleResize = () => this.handleResize();
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
     this._listeners.push(() => {
@@ -3799,6 +3810,7 @@ export class BroadsideClient {
       this.updateLobbyUI(this.currentSnapshot);
     }
     this.drydockLcars?.syncAll?.();
+    this.shipInfo?.syncFromDrydock?.();
     this.syncStationControllers();
   }
 
@@ -3809,6 +3821,7 @@ export class BroadsideClient {
     if (typeof document === 'undefined') return;
     if (!options?.force && this.isConfirmedUnseated()) return;
     this.drydockLcars?.closeAll?.({ silent: true });
+    this.shipInfo?.close?.({ silent: true });
     const lobbyOverlay = document.getElementById('lobby-overlay');
     const btnOpenLobby = document.getElementById('btn-open-lobby');
     if (lobbyOverlay) {
@@ -3956,11 +3969,18 @@ export class BroadsideClient {
     if (rf.ships) {
       for (const [id, s] of Object.entries(rf.ships)) {
         if (!s) continue;
+        const isBattlestarJump = s.hullClass === 'battlestar' && s.hyperspace?.rebootCause !== 'ion_surge';
+        const rebootDuration = s.hyperspace?.rebootDuration ?? (isBattlestarJump ? 3.5 : 7.0);
+        const stage1Sec = s.hyperspace?.stage1Sec ?? (isBattlestarJump ? 2.0 : 4.0);
         replayShips[id] = {
           ...s,
-          hyperspace: s.hyperspace || { state: 'ready', charge: 0 },
-          sensorsOnline: s.sensorsOnline ?? (s.hyperspace?.state !== 'jumping' && (s.hyperspace?.state !== 'rebooting' || (s.hyperspace?.rebootTimer ?? 0) >= 7.0)),
-          externalViewsOnline: s.externalViewsOnline ?? (s.hyperspace?.state !== 'jumping' && (s.hyperspace?.state !== 'rebooting' || (s.hyperspace?.rebootTimer ?? 0) >= 4.0)),
+          hyperspace: {
+            ...(s.hyperspace || { state: 'ready', charge: 0 }),
+            rebootDuration,
+            stage1Sec,
+          },
+          sensorsOnline: s.sensorsOnline ?? (s.hyperspace?.state !== 'jumping' && (s.hyperspace?.state !== 'rebooting' || (s.hyperspace?.rebootTimer ?? 0) >= rebootDuration)),
+          externalViewsOnline: s.externalViewsOnline ?? (s.hyperspace?.state !== 'jumping' && (s.hyperspace?.state !== 'rebooting' || (s.hyperspace?.rebootTimer ?? 0) >= stage1Sec)),
           shields: {
             ...(s.shields || {}),
             online: s.shields?.online || { fore: true, aft: true, port: true, starboard: true },
@@ -4220,6 +4240,7 @@ export class BroadsideClient {
         }
       }
       this.drydockLcars?.syncAll?.();
+      this.shipInfo?.syncFromDrydock?.();
     }
 
     // 4. Sync integrated LCARS top-bar ship badge
@@ -4311,9 +4332,13 @@ export class BroadsideClient {
 
     const hs = myShip?.hyperspace;
     const isPlaying = gamePhase === 'playing';
+    const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || myShip?.hullClass === 'corvette');
+    const isBattlestarJump = myShip?.hullClass === 'battlestar' && hs?.rebootCause !== 'ion_surge';
+    const stage1 = hs?.stage1Sec || (isBattlestarJump ? 2.0 : 4.0);
+    const total = hs?.rebootDuration || (isBattlestarJump ? 3.5 : 7.0);
 
     if (bannerEl) {
-      if (!isPlaying || !hs || hs.state === 'ready' || myShip?.destroyed) {
+      if (!isPlaying || !hs || hs.state === 'ready' || myShip?.destroyed || (!hasHyperspace && (hs.state === 'charging' || hs.state === 'jumping'))) {
         bannerEl.classList.add('hidden');
       } else if (hs.state === 'charging') {
         bannerEl.classList.remove('hidden');
@@ -4328,8 +4353,6 @@ export class BroadsideClient {
       } else if (hs.state === 'rebooting') {
         bannerEl.classList.remove('hidden');
         const t = hs.rebootTimer ?? 0;
-        const stage1 = hs.stage1Sec || 4.0;
-        const total = hs.rebootDuration || 7.0;
         if (bannerTextEl) {
           if (hs.rebootCause === 'ion_surge') {
             if (t < stage1) {
@@ -4340,7 +4363,10 @@ export class BroadsideClient {
           } else if (t < stage1) {
             bannerTextEl.textContent = `HYPERSPACE EXIT — SHIP REBOOTING (VIEWS/ENGINES ${(stage1 - t).toFixed(1)}s · ALL ${(total - t).toFixed(1)}s)`;
           } else {
-            bannerTextEl.textContent = `VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (${(total - t).toFixed(1)}s)`;
+            const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar';
+            bannerTextEl.textContent = hasShields
+              ? `VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (${(total - t).toFixed(1)}s)`
+              : `VIEWS & DRIVE ONLINE — REBOOTING WPN / TGT (${(total - t).toFixed(1)}s)`;
           }
         }
       } else {
@@ -4349,7 +4375,7 @@ export class BroadsideClient {
     }
 
     if (blackoutEl) {
-      const showBlackout = isPlaying && !myShip?.destroyed && hs?.state === 'rebooting' && (hs.rebootTimer ?? 0) < 4.0;
+      const showBlackout = isPlaying && !myShip?.destroyed && hs?.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1;
       if (showBlackout) {
         blackoutEl.classList.remove('hidden');
         const t = hs.rebootTimer ?? 0;
@@ -4359,12 +4385,12 @@ export class BroadsideClient {
             ? 'ION SURGE — EXTERNAL OPTICS OFFLINE — SHIP REBOOTING'
             : 'EXTERNAL OPTICS OFFLINE — SHIP REBOOTING';
         }
-        const pct = Math.max(0, Math.min(100, (t / 4.0) * 100));
+        const pct = Math.max(0, Math.min(100, (t / stage1) * 100));
         if (blackoutBar) {
           blackoutBar.style.width = `${pct.toFixed(1)}%`;
         }
         if (blackoutTimers) {
-          blackoutTimers.textContent = `VIEWS / DRIVE / RCS: ${(4.0 - t).toFixed(1)}s · ALL SYSTEMS: ${(7.0 - t).toFixed(1)}s`;
+          blackoutTimers.textContent = `VIEWS / DRIVE / RCS: ${(stage1 - t).toFixed(1)}s · ALL SYSTEMS: ${(total - t).toFixed(1)}s`;
         }
       } else {
         blackoutEl.classList.add('hidden');
@@ -4392,7 +4418,12 @@ export class BroadsideClient {
     if (isPlaying && this._ionSurgeHitUntil && now < this._ionSurgeHitUntil) {
       bannerEl.classList.remove('hidden');
       bannerEl.classList.add('ion-surge-banner-hit');
-      if (textEl) textEl.textContent = 'ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING';
+      const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar';
+      if (textEl) {
+        textEl.textContent = hasShields
+          ? 'ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING'
+          : 'ION SURGE — SYSTEMS REBOOTING';
+      }
     } else if (warning) {
       this._ionSurgeHitUntil = 0;
       bannerEl.classList.remove('hidden');
@@ -5039,7 +5070,13 @@ export class BroadsideClient {
       }
       // Dreadnought: the Wave Motion Gun charge has its own whine; suppress the generic railgun charge hum.
       // Corvette fixed bow railgun uses the standard railgun charge hum (waveMotion is false).
-      const isMainGunShip = Boolean(myShip && (myShip.hullClass === 'dreadnought' || myShip.weapons?.mainGun?.waveMotion === true));
+      // Battlestar carries no railgun at all: suppress both railgun and main-gun charge audio.
+      const hasRailgun = Boolean(myShip && myShip.hasRailgun !== false && myShip.weapons?.hasRailgun !== false && myShip.hullClass !== 'battlestar');
+      this.sound.railgunDisabled = Boolean(myShip && !hasRailgun);
+      if (!hasRailgun) {
+        this.sound.stopRailgunCharge?.(true);
+      }
+      const isMainGunShip = Boolean(myShip && hasRailgun && myShip.hullClass === 'dreadnought');
       this.sound.mainGunShip = isMainGunShip;
       // Stays on through full charge (the ready tone) until the gun fires or charging is cancelled.
       const mainGunCharged = (myShip?.weapons?.chargeProgress ?? 0) >= 1.0;
@@ -5060,12 +5097,13 @@ export class BroadsideClient {
       }
       this._wasMainGunCharging = mainGunCharging;
       const hs = myShip?.hyperspace;
-      const isCharging = Boolean(live && hs?.state === 'charging');
+      const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || myShip?.hullClass === 'corvette');
+      const isCharging = Boolean(live && hasHyperspace && hs?.state === 'charging');
       if (typeof this.sound.updateWarpChargeSound === 'function') {
         this.sound.updateWarpChargeSound(isCharging, isCharging ? (hs?.charge || 0) : 0);
       }
       if (typeof this.sound.startWarpTravelSound === 'function' && typeof this.sound.stopWarpTravelSound === 'function') {
-        if (live && hs?.state === 'jumping') {
+        if (live && hasHyperspace && hs?.state === 'jumping') {
           this.sound.startWarpTravelSound();
         } else {
           this.sound.stopWarpTravelSound();
@@ -5158,11 +5196,41 @@ export class BroadsideClient {
       hullText.textContent = `${Math.round(hullHp)} / ${maxHullHp}`;
     }
 
-    // 4-quadrant shields summary mini grid
+    // 4-quadrant shields summary mini grid (or heavy armor readout for unshielded hulls)
+    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar';
+    const shieldsSummary = document.getElementById('hud-shields-summary');
+    const armorBadge = document.getElementById('hud-armor-badge');
+    if (shieldsSummary) {
+      shieldsSummary.classList?.toggle?.('no-shields', !hasShields);
+    }
+    if (armorBadge) {
+      if (!hasShields) {
+        armorBadge.classList?.remove?.('hidden');
+        armorBadge.textContent = `ARMOR ${Math.round(ship.armor ?? 180)}`;
+      } else {
+        armorBadge.classList?.add?.('hidden');
+      }
+    }
     const shields = ship.shields?.hp || {};
     const quads = ['fore', 'port', 'starboard', 'aft'];
     for (const quad of quads) {
+      const quadEl = document.querySelector(`.shield-quad[data-quad="${quad}"]`);
       const el = document.querySelector(`.shield-quad[data-quad="${quad}"] .q-val`);
+      if (!hasShields) {
+        if (quadEl) {
+          quadEl.classList?.add?.('hidden');
+          if (quadEl.style) quadEl.style.display = 'none';
+        }
+        if (el) {
+          el.textContent = 'N/A';
+          el.classList?.remove?.('offline');
+        }
+        continue;
+      }
+      if (quadEl) {
+        quadEl.classList?.remove?.('hidden');
+        if (quadEl.style) quadEl.style.display = '';
+      }
       if (el) {
         const isOnline = ship.shields?.online ? ship.shields.online[quad] !== false : true;
         if (!isOnline) {
@@ -5351,6 +5419,58 @@ export class BroadsideClient {
       this.drydockLcars.syncAll();
     }
 
+    // Starship Technical Database / MSD Ship Info inspector (headless-safe)
+    if (!this.shipInfo || !this.shipInfo._initialized) {
+      this.shipInfo?.destroy?.();
+      this.shipInfo = new DrydockShipInfoController({
+        onSound: (kind) => this.sound?.playLcarsChirp?.(kind),
+        onOpenChange: (isOpen) => {
+          if (isOpen) {
+            this.drydockLcars?.closeAll?.({ silent: true });
+          }
+        },
+        getTeamLoadout: (team) => {
+          const t = team === 'omega' ? 'omega' : 'alpha';
+          return {
+            hullClass: document.getElementById(`${t}-hull-select`)?.value || 'frigate',
+            modules: {
+              helm: document.getElementById(`${t}-mod-helm`)?.value || 'overdrive_rcs',
+              weapons: document.getElementById(`${t}-mod-weapons`)?.value || 'heavy_torpedoes',
+              engineer: document.getElementById(`${t}-mod-engineer`)?.value || 'standard_drones',
+            },
+          };
+        },
+      });
+      this.shipInfo.init();
+    }
+
+    const btnShipInfo = document.getElementById('btn-ship-info');
+    if (btnShipInfo && !btnShipInfo.dataset?.msdBound) {
+      if (btnShipInfo.dataset) btnShipInfo.dataset.msdBound = '1';
+      btnShipInfo.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (this.shipInfo?.isOpen()) {
+          this.shipInfo.close();
+        } else {
+          const activeTeam = this.team === 'omega' ? 'omega' : 'alpha';
+          this.shipInfo?.open({ team: activeTeam, sourceTeam: activeTeam });
+        }
+        btnShipInfo.blur?.();
+      });
+    }
+
+    for (const inspectTeam of ['alpha', 'omega']) {
+      const inspectBtn = document.getElementById(`btn-inspect-${inspectTeam}`);
+      if (inspectBtn && !inspectBtn.dataset?.msdBound) {
+        if (inspectBtn.dataset) inspectBtn.dataset.msdBound = '1';
+        inspectBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          this.shipInfo?.open({ team: inspectTeam, sourceTeam: inspectTeam });
+          inspectBtn.blur?.();
+        });
+      }
+    }
+
     // 5. Match Launch / Restart / AI Bot controls
     const toggleBots = document.getElementById('toggle-ai-bots');
     if (toggleBots) {
@@ -5415,6 +5535,7 @@ export class BroadsideClient {
           engineer: modEngineer?.value || 'standard_drones',
         },
       });
+      this.shipInfo?.syncFromDrydock?.();
     };
 
     [hullSelect, modHelm, modWeapons, modEngineer].forEach((el) => {
@@ -5693,7 +5814,6 @@ export class BroadsideClient {
               pipSlots = [
                 { el: document.querySelector('.pip-slot[data-pip="dorsal"]'), view: 'dorsal' },
                 { el: document.querySelector('.pip-slot[data-pip="side"]'), view: 'side' },
-                { el: document.querySelector('.pip-slot[data-pip="stern"]'), view: 'stern' },
               ].filter((s) => s.el);
             }
             const gunnerWorldAngle = this.weapons ? this.weapons.getGunnerWorldAngle(myShip) : (myShip?.angle || 0);
@@ -5807,6 +5927,10 @@ export class BroadsideClient {
     if (this.drydockLcars) {
       this.drydockLcars.destroy();
       this.drydockLcars = null;
+    }
+    if (this.shipInfo) {
+      this.shipInfo.destroy();
+      this.shipInfo = null;
     }
   }
 }

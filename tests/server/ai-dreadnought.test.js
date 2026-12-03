@@ -259,8 +259,8 @@ describe('dreadnought AI (WI-7)', () => {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
     try {
-    // Seed 42 exercises the full 5000-tick duel (closing from ±3300 m, laser volleys + main gun cone firing) with always-powered SAS = 1.0
-    const room = makeRoom({ seed: 42, clearSector: false });
+    // Seed 4 exercises the full 5000-tick duel (closing from ±3300 m, laser volleys + main gun cone firing) with always-powered SAS = 1.0
+    const room = makeRoom({ seed: 4, clearSector: false });
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     const events = [];

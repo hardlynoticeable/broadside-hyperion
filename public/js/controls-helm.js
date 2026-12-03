@@ -34,6 +34,25 @@ function _setText(el, text) {
   if (el && el.textContent !== text) el.textContent = text;
 }
 
+/**
+ * Returns true if the ship hull has an equipped hyperspace jump drive.
+ *
+ * @param {object|null} ship
+ * @returns {boolean}
+ */
+export function hasShipHyperspace(ship) {
+  return !(ship?.hasHyperspace === false || ship?.hyperspace?.hasHyperspace === false || ship?.hullClass === 'corvette');
+}
+
+function getHyperspaceRebootTimings(ship) {
+  const hs = ship?.hyperspace || {};
+  const isBattlestarJump = ship?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge';
+  return {
+    stage1Sec: hs.stage1Sec ?? (isBattlestarJump ? 2.0 : 4.0),
+    rebootDuration: hs.rebootDuration ?? (isBattlestarJump ? 3.5 : 7.0),
+  };
+}
+
 /** Minimum time between RCS fault alert sounds. */
 const RCS_FAULT_ALERT_COOLDOWN_MS = 1200;
 
@@ -306,7 +325,7 @@ export function getShieldLineColor(hp, maxHp, online = true, allowOvercharge = f
   return `hsl(${Math.round(120 * frac)}, 85%, 55%)`;
 }
 
-export const PIP_KEYS = ['dorsal', 'side', 'stern'];
+export const PIP_KEYS = ['dorsal', 'side'];
 
 /**
  * Next enlarged PiP after a tap: tapping the enlarged one shrinks it (null),
@@ -348,8 +367,10 @@ export function getManeuverJets(input, ship) {
   if (pitch < -eps) { jets.add('bowDorsal'); jets.add('sternVentral'); }
   if (roll > eps) jets.add('dorsalRoll');
   if (roll < -eps) jets.add('ventralRoll');
-  if (Math.abs(rcsForward) > eps) {
+  if (rcsForward > eps) {
     jets.add('bowPort'); jets.add('bowStarboard'); jets.add('sternPort'); jets.add('sternStarboard');
+  } else if (rcsForward < -eps) {
+    jets.add('bowPort'); jets.add('bowStarboard');
   }
   if (i.stopRoll === true) {
     const ro = Number(ship?.rollOmega) || 0;
@@ -566,7 +587,7 @@ export class HelmController {
   isDriveRestricted(ship = this._lastShip) {
     if (!ship) return false;
     const hs = ship.hyperspace || {};
-    const stage1Sec = hs.stage1Sec || 4.0;
+    const { stage1Sec } = getHyperspaceRebootTimings(ship);
     const isStage0 = hs.state === 'rebooting' && (hs.rebootTimer || 0) < stage1Sec;
     return hs.state === 'jumping' || isStage0 || ship.wormhole?.state === 'transit';
   }
@@ -578,7 +599,7 @@ export class HelmController {
     if (!ship) return false;
     if (this.isDriveRestricted(ship)) return true;
     const hs = ship.hyperspace || {};
-    const rebootDuration = hs.rebootDuration || 7.0;
+    const { rebootDuration } = getHyperspaceRebootTimings(ship);
     return hs.state === 'rebooting' && (hs.rebootTimer || 0) < rebootDuration;
   }
 
@@ -981,9 +1002,9 @@ export class HelmController {
     }
 
     // Action buttons: Automatic Orientation Flight Computer
-    const orientModes = ['prograde', 'retrograde', 'target', 'anti_target'];
+    const orientModes = ['prograde', 'retrograde', 'target', 'anti_target', 'port_enemy', 'starboard_enemy'];
     for (const mode of orientModes) {
-      const btnId = `btn-orient-${mode.replace('_', '-')}`;
+      const btnId = `btn-orient-${mode.replace(/_/g, '-')}`;
       const btn = document.getElementById(btnId);
       if (btn) {
         const onOrientClick = (e) => {
@@ -996,7 +1017,7 @@ export class HelmController {
       }
     }
 
-    // Tap-to-enlarge PiP insets (Dorsal, Port, Stern)
+    // Tap-to-enlarge PiP insets (Dorsal, Port)
     if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
       for (const slot of Array.from(document.querySelectorAll('#helm-pip-panel .pip-slot') || [])) {
         if (!slot || typeof slot.addEventListener !== 'function') continue;
@@ -1044,7 +1065,7 @@ export class HelmController {
   /**
    * Enlarges one Helm PiP inset (or none with null) and updates the DOM.
    *
-   * @param {string|null} key - 'dorsal' | 'side' | 'stern' | null
+   * @param {string|null} key - 'dorsal' | 'side' | null
    * @returns {string|null} the new expanded key
    */
   setExpandedPip(key) {
@@ -1336,6 +1357,18 @@ export class HelmController {
     if (e.code === 'Digit5' || e.code === 'Numpad5') {
       e.preventDefault();
       this.toggleAutoDodge();
+      return;
+    }
+
+    if (e.code === 'Digit6' || e.code === 'Numpad6') {
+      e.preventDefault();
+      this.setAutoOrient('port_enemy');
+      return;
+    }
+
+    if (e.code === 'Digit7' || e.code === 'Numpad7') {
+      e.preventDefault();
+      this.setAutoOrient('starboard_enemy');
       return;
     }
 
@@ -1701,7 +1734,7 @@ export class HelmController {
   /**
    * Commands the SAS flight computer to auto-orient toward a target vector.
    *
-   * @param {'prograde'|'retrograde'|'target'|'anti_target'} mode
+   * @param {'prograde'|'retrograde'|'target'|'anti_target'|'port_enemy'|'starboard_enemy'} mode
    */
   setAutoOrient(mode) {
     if (!this.canHandleInput() || this.isSasOffline()) return;
@@ -1717,6 +1750,7 @@ export class HelmController {
   triggerHyperspace() {
     if (!this.canHandleInput()) return;
     const ship = this._lastShip;
+    if (ship && !hasShipHyperspace(ship)) return;
     if (ship) {
       const hs = ship.hyperspace || {};
       const hsState = hs.state || 'ready';
@@ -1907,8 +1941,7 @@ export class HelmController {
     const hsState = hs.state || 'ready';
     const hsCharge = hs.charge || 0;
     const rebootTimer = hs.rebootTimer || 0;
-    const stage1Sec = hs.stage1Sec || 4.0;
-    const rebootDuration = hs.rebootDuration || 7.0;
+    const { stage1Sec, rebootDuration } = getHyperspaceRebootTimings(ship);
     const hsPower = ship.powerMap?.hyperspace ?? 1;
     const hsHealth = hs.health ?? 100;
     const inWormhole = ship.wormhole?.state === 'transit';
@@ -2089,11 +2122,39 @@ export class HelmController {
       }
     }
 
-    // 3b. Shield outline (cyan when overcharged, green -> yellow -> red per quadrant, dashed red when offline/failed)
+    // 3b. Shield outline (cyan when overcharged, green -> yellow -> red per quadrant, dashed red when offline/failed; hidden when unshielded)
     if (!this._shieldArcSig) this._shieldArcSig = new Map();
+    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar';
+    const rcsPanelEl = typeof document.querySelector === 'function' ? document.querySelector('.rcs-panel') : null;
+    const helmDiagramEl = document.getElementById('rcs-ship-diagram');
+    const helmShieldStatusEl = document.getElementById('helm-shield-status');
+    rcsPanelEl?.classList?.toggle?.('no-shields', !hasShields);
+    helmDiagramEl?.classList?.toggle?.('no-shields', !hasShields);
+    if (helmShieldStatusEl) {
+      if (!hasShields) {
+        helmShieldStatusEl.classList?.remove?.('hidden');
+        const nextShieldText = `NO SHIELDS · ARMOR ${Math.round(ship.armor ?? 180)}`;
+        if (helmShieldStatusEl.textContent !== nextShieldText) helmShieldStatusEl.textContent = nextShieldText;
+      } else {
+        helmShieldStatusEl.classList?.add?.('hidden');
+      }
+    }
     for (const quad of ['fore', 'aft', 'port', 'starboard']) {
       const arc = document.getElementById(`helm-shield-${quad}`);
       if (!arc) continue;
+      if (!hasShields) {
+        const sig = 'unshielded';
+        if (this._shieldArcSig.get(arc) === sig) continue;
+        this._shieldArcSig.set(arc, sig);
+        if (arc.style) {
+          arc.style.stroke = 'none';
+          arc.style.display = 'none';
+        }
+        arc.classList?.remove?.('offline');
+        arc.classList?.add?.('unshielded');
+        arc.setAttribute?.('data-pct', 'N/A');
+        continue;
+      }
       const hp = ship.shields?.hp?.[quad];
       const maxHp = ship.shields?.maxHp?.[quad];
       const online = ship.shields?.online?.[quad];
@@ -2105,9 +2166,14 @@ export class HelmController {
         : 0;
       const isOffline = !effectiveOnline;
       const sig = `${stroke}|${isOffline ? 1 : 0}|${pct}`;
-      if (this._shieldArcSig.get(arc) === sig) continue;
+      const prevSig = this._shieldArcSig.get(arc);
+      if (prevSig === sig) continue;
       this._shieldArcSig.set(arc, sig);
 
+      if (prevSig === 'unshielded') {
+        if (arc.style && arc.style.display === 'none') arc.style.display = '';
+        arc.classList?.remove?.('unshielded');
+      }
       if (arc.style) arc.style.stroke = stroke;
       if (arc.classList) {
         if (isOffline) arc.classList.add('offline');
@@ -2140,7 +2206,8 @@ export class HelmController {
     const gimbalSteeringAvail = !mainOffline && ship.mainDrive?.isFiring !== false && (ship.mainDrive?.throttle || 0) > 0.01;
 
     const orientPresetIds = [
-      'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target'
+      'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target',
+      'btn-orient-anti-target', 'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
     ];
     const rollButtonIds = ['btn-roll-port', 'btn-stop-roll', 'btn-roll-starboard'];
 
@@ -2291,9 +2358,9 @@ export class HelmController {
     }
 
     // 7b. Automatic Orientation Flight Computer Buttons State
-    const orientModes = ['prograde', 'retrograde', 'target', 'anti_target'];
+    const orientModes = ['prograde', 'retrograde', 'target', 'anti_target', 'port_enemy', 'starboard_enemy'];
     for (const mode of orientModes) {
-      const btnId = `btn-orient-${mode.replace('_', '-')}`;
+      const btnId = `btn-orient-${mode.replace(/_/g, '-')}`;
       const btn = document.getElementById(btnId);
       if (!btn) continue;
 
@@ -2309,7 +2376,7 @@ export class HelmController {
         disabled = true;
       } else if (mode === 'prograde' || mode === 'retrograde') {
         if (speed < 2.0) disabled = true;
-      } else if (mode === 'target' || mode === 'anti_target') {
+      } else if (mode === 'target' || mode === 'anti_target' || mode === 'port_enemy' || mode === 'starboard_enemy') {
         if (ship.targetAvailable === false || ship.sensorsOnline === false || ship.inNebula === true || ship.enemyHidden === true || ship.targetHiddenInNebula === true || currentEnemyShip?.hyperspace?.state === 'jumping') {
           disabled = true;
         }
@@ -2351,64 +2418,75 @@ export class HelmController {
     // 7c. Hyperspace Jump Button State
     const btnHyperspace = document.getElementById('btn-hyperspace');
     if (btnHyperspace) {
-      const hsFailed = Boolean(hs.failed || ship.thermal?.hyperspace?.failed);
-      const hsCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.hyperspace ?? 1;
-      const hsUnsafe = !hsFailed && hsPower > 0 && hsHealth > 0 && !ship.destroyed && getSafeControlFraction(hsPower, hsCoolant).unsafe;
-
-      let progressStr = '0%';
-      if (hsState === 'ready' || hsState === 'charging') {
-        progressStr = `${Math.round(hsCharge * 100)}%`;
-      } else if (hsState === 'jumping') {
-        progressStr = '100%';
-      } else if (hsState === 'rebooting') {
-        progressStr = `${((rebootTimer / rebootDuration) * 100).toFixed(1)}%`;
-      }
-      btnHyperspace.style?.setProperty?.('--hyper-progress', progressStr);
-
-      btnHyperspace.classList?.remove(
-        'charging', 'jumping', 'reboot-stage1', 'reboot-stage2', 'disabled',
-        'alert-flash-red', 'throttle-unsafe', 'thermal-unsafe', 'thermal-failed'
-      );
-
-      if (inWormhole) {
-        btnHyperspace.textContent = 'WORMHOLE TRANSIT';
-        btnHyperspace.classList?.add('disabled');
+      if (!hasShipHyperspace(ship)) {
+        btnHyperspace.classList?.add('hidden');
         btnHyperspace.disabled = true;
-      } else if (hsState === 'jumping') {
-        btnHyperspace.textContent = 'WARP TRANSIT';
-        btnHyperspace.classList?.add('jumping');
-        btnHyperspace.classList?.add('disabled');
-        btnHyperspace.disabled = true;
-      } else if (hsState === 'rebooting') {
-        if (rebootTimer < stage1Sec) {
-          btnHyperspace.textContent = `REBOOT ${(stage1Sec - rebootTimer).toFixed(1)}s`;
-          btnHyperspace.classList?.add('reboot-stage1');
-          btnHyperspace.classList?.add('disabled');
-        } else {
-          btnHyperspace.textContent = `SYS BOOT ${(rebootDuration - rebootTimer).toFixed(1)}s`;
-          btnHyperspace.classList?.add('reboot-stage2');
-          btnHyperspace.classList?.add('disabled');
-        }
-        btnHyperspace.disabled = true;
-      } else if (hsFailed) {
-        btnHyperspace.textContent = 'HYPERSPACE FAILED';
-        btnHyperspace.classList?.add('disabled', 'alert-flash-red', 'thermal-failed');
-        btnHyperspace.disabled = true;
-      } else if (hsState === 'charging') {
-        btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
-        btnHyperspace.classList?.add('charging');
-        if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
-        btnHyperspace.disabled = false;
+        btnHyperspace.style?.setProperty?.('--hyper-progress', '0%');
+        btnHyperspace.classList?.remove(
+          'charging', 'jumping', 'reboot-stage1', 'reboot-stage2',
+          'throttle-unsafe', 'thermal-unsafe', 'alert-flash-red', 'thermal-failed'
+        );
       } else {
-        // ready state
-        if (hsPower <= 0 || hsHealth <= 0 || ship.destroyed) {
-          btnHyperspace.textContent = 'HYPERSPACE OFFLINE';
+        btnHyperspace.classList?.remove('hidden');
+        const hsFailed = Boolean(hs.failed || ship.thermal?.hyperspace?.failed);
+        const hsCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.hyperspace ?? 1;
+        const hsUnsafe = !hsFailed && hsPower > 0 && hsHealth > 0 && !ship.destroyed && getSafeControlFraction(hsPower, hsCoolant).unsafe;
+
+        let progressStr = '0%';
+        if (hsState === 'ready' || hsState === 'charging') {
+          progressStr = `${Math.round(hsCharge * 100)}%`;
+        } else if (hsState === 'jumping') {
+          progressStr = '100%';
+        } else if (hsState === 'rebooting') {
+          progressStr = `${((rebootTimer / rebootDuration) * 100).toFixed(1)}%`;
+        }
+        btnHyperspace.style?.setProperty?.('--hyper-progress', progressStr);
+
+        btnHyperspace.classList?.remove(
+          'charging', 'jumping', 'reboot-stage1', 'reboot-stage2', 'disabled',
+          'alert-flash-red', 'throttle-unsafe', 'thermal-unsafe', 'thermal-failed'
+        );
+
+        if (inWormhole) {
+          btnHyperspace.textContent = 'WORMHOLE TRANSIT';
           btnHyperspace.classList?.add('disabled');
           btnHyperspace.disabled = true;
-        } else {
-          btnHyperspace.textContent = 'HYPERSPACE [H]';
+        } else if (hsState === 'jumping') {
+          btnHyperspace.textContent = 'WARP TRANSIT';
+          btnHyperspace.classList?.add('jumping');
+          btnHyperspace.classList?.add('disabled');
+          btnHyperspace.disabled = true;
+        } else if (hsState === 'rebooting') {
+          if (rebootTimer < stage1Sec) {
+            btnHyperspace.textContent = `REBOOT ${(stage1Sec - rebootTimer).toFixed(1)}s`;
+            btnHyperspace.classList?.add('reboot-stage1');
+            btnHyperspace.classList?.add('disabled');
+          } else {
+            btnHyperspace.textContent = `SYS BOOT ${(rebootDuration - rebootTimer).toFixed(1)}s`;
+            btnHyperspace.classList?.add('reboot-stage2');
+            btnHyperspace.classList?.add('disabled');
+          }
+          btnHyperspace.disabled = true;
+        } else if (hsFailed) {
+          btnHyperspace.textContent = 'HYPERSPACE FAILED';
+          btnHyperspace.classList?.add('disabled', 'alert-flash-red', 'thermal-failed');
+          btnHyperspace.disabled = true;
+        } else if (hsState === 'charging') {
+          btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
+          btnHyperspace.classList?.add('charging');
           if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
           btnHyperspace.disabled = false;
+        } else {
+          // ready state
+          if (hsPower <= 0 || hsHealth <= 0 || ship.destroyed) {
+            btnHyperspace.textContent = 'HYPERSPACE OFFLINE';
+            btnHyperspace.classList?.add('disabled');
+            btnHyperspace.disabled = true;
+          } else {
+            btnHyperspace.textContent = 'HYPERSPACE [H]';
+            if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
+            btnHyperspace.disabled = false;
+          }
         }
       }
     }
@@ -2453,7 +2531,8 @@ export class HelmController {
     const isDreadnought = ship?.hullClass === 'dreadnought';
     const isCorvette = ship?.hullClass === 'corvette';
     const isFrigate = ship?.hullClass === 'frigate';
-    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || gun?.fixed);
+    const hasRailgun = ship?.hasRailgun !== false && ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar';
+    const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || gun?.fixed));
     const eligible = isFixedBow && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();
 

@@ -20,6 +20,8 @@ export const CORVETTE_DIMS = Object.freeze({ L: 46, W: 23, H: 13.8 });
 
 export const CORVETTE_HAS_LASERS = false;
 
+export const CORVETTE_HAS_HYPERSPACE = false;
+
 export const CORVETTE_TORPEDO_COOLDOWN_SEC = 0;
 
 export const CORVETTE_TORPEDO_TUBES = Object.freeze({

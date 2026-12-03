@@ -16,6 +16,7 @@ import {
   ASTEROID_DETECT_RANGE,
   MAX_VISIBLE_ASTEROIDS,
   makeTargetKey,
+  hasShipRailgun,
   getAllowedWeaponsForTarget,
   isWeaponAllowedForTarget,
   getWeaponMaxRange,
@@ -32,7 +33,153 @@ import {
 } from './gunnery-targeting.js';
 import { getSafeControlFraction } from './thermal-safety.js';
 import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
+import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
 import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
+
+const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
+
+/**
+ * Resolves laser battery power, integrity, thermal failure, and safety status across
+ * single-system or multi-turret hulls (Frigate, Dreadnought, Battlestar).
+ */
+function resolveLaserStatus(weapons = {}, powerMap = {}, cMap = null, thermal = {}) {
+  const turrets = Array.isArray(weapons.turrets) && weapons.turrets.length > 0 ? weapons.turrets : null;
+  if (!turrets) {
+    const hasPower = (powerMap.weapons_laser ?? 1) > 0;
+    const intact = (weapons.laserHealth ?? 100) > 0 && (weapons.laserHardware?.health ?? 100) > 0;
+    const failed = Boolean(thermal.laser?.failed);
+    const offline = !hasPower || !intact || failed;
+    const unsafe = !offline && getSafeControlFraction(powerMap.weapons_laser ?? 1, cMap ? (cMap.weapons_laser ?? 0) : 1).unsafe;
+    return { hasPower, intact, failed, offline, unsafe };
+  }
+  const hasPerTurretPwr = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in powerMap);
+  const hasPerTurretCool = Boolean(cMap && PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in cMap));
+  let activeCount = 0;
+  let anyPowered = false;
+  let anyIntact = false;
+  let anyUnsafe = false;
+  let allFailed = true;
+  for (const tr of turrets) {
+    const key = tr.systemKey;
+    const tPwr = key && (key in powerMap) ? (powerMap[key] ?? 0) : (hasPerTurretPwr ? 0 : (powerMap.weapons_laser ?? 1));
+    const tCol = cMap ? (key && (key in cMap) ? (cMap[key] ?? 0) : (hasPerTurretCool ? 0 : (cMap.weapons_laser ?? 0))) : 1;
+    const tFailed = Boolean(tr.failed);
+    const tHp = tr.health ?? 100;
+    if (!tFailed) allFailed = false;
+    if (tHp > 0) anyIntact = true;
+    if (tPwr > 0 && tr.powered !== false) anyPowered = true;
+    if (!tFailed && tHp > 0 && tPwr > 0 && tr.powered !== false) {
+      activeCount++;
+      if (getSafeControlFraction(tPwr, tCol).unsafe) anyUnsafe = true;
+    }
+  }
+  const failed = allFailed;
+  const hasPower = anyPowered;
+  const intact = anyIntact;
+  const offline = activeCount === 0;
+  const unsafe = !offline && anyUnsafe;
+  return { hasPower, intact, failed, offline, unsafe };
+}
+
+/**
+ * Resolves Point-Defense Flak power, coolant, integrity, thermal safety, and effectiveness
+ * across single-flak hulls and dual-side Port/Starboard hulls (Dreadnought, Battlestar).
+ */
+function resolveFlakStatus(ship, weapons = {}, powerMap = {}, cMap = null, thermal = {}) {
+  const flakSides = weapons.flakSides;
+  const hasDualFlakSides = Boolean(flakSides && (flakSides.port || flakSides.starboard));
+  if (!hasDualFlakSides) {
+    const cooldown = weapons.flakCooldown || 0;
+    const power = powerMap.weapons_flak ?? 1;
+    const coolant = cMap ? (cMap.weapons_flak ?? 0) : 1;
+    const health = weapons.flakHealth ?? weapons.flakHardware?.health ?? 100;
+    const destroyed = (weapons.flakHardware?.health ?? 100) <= 0 || (weapons.flakHealth ?? 100) <= 0;
+    const intact = !destroyed;
+    const hasPower = power > 0;
+    const failed = Boolean(thermal.flak?.failed);
+    const overheated = Boolean(weapons.flakOverheated || thermal.flak?.overheated);
+    const offline = ship?.weaponsOnline === false || weapons.flakOnline === false || !intact || !hasPower || failed;
+    const unsafe = !offline && getSafeControlFraction(power, coolant).unsafe;
+    const effectiveness = !offline
+      ? (typeof weapons.flakEffectiveness === 'number'
+        ? weapons.flakEffectiveness
+        : (Math.max(0, Math.min(100, health)) / 100) * power)
+      : 0;
+    return {
+      hasDualFlakSides: false,
+      cooldown,
+      power,
+      coolant,
+      health,
+      destroyed,
+      intact,
+      hasPower,
+      unpowered: !hasPower,
+      failed,
+      overheated,
+      offline,
+      unsafe,
+      effectiveness,
+    };
+  }
+
+  const withSideMaps = (raw, key) => {
+    const hasSidePowerKeys = 'weapons_flak_port' in powerMap || 'weapons_flak_starboard' in powerMap;
+    const hasSideCoolKeys = Boolean(cMap && ('weapons_flak_port' in cMap || 'weapons_flak_starboard' in cMap));
+    const pwr = key in powerMap
+      ? (powerMap[key] ?? 0)
+      : (raw.power ?? (hasSidePowerKeys ? 0 : (powerMap.weapons_flak ?? (raw.online !== false ? 1 : 0))));
+    const col = cMap
+      ? (key in cMap ? (cMap[key] ?? 0) : (raw.coolant ?? (hasSideCoolKeys ? 0 : (cMap.weapons_flak ?? 0))))
+      : (raw.coolant ?? (raw.online !== false ? 1 : 0));
+    return {
+      ...raw,
+      power: pwr,
+      coolant: col,
+    };
+  };
+  const pSide = withSideMaps(flakSides.port || {}, 'weapons_flak_port');
+  const sSide = withSideMaps(flakSides.starboard || {}, 'weapons_flak_starboard');
+  const sides = [pSide, sSide];
+  const onlineSides = sides.filter(s => s.online !== false && !s.failed && (s.health ?? 100) > 0 && (s.power ?? 1) > 0);
+  const anyDamaged = sides.some(s => (s.health ?? 100) < 100);
+  const readyCds = onlineSides.map(s => s.cooldown ?? 0);
+  const cooldown = readyCds.length > 0 ? Math.min(...readyCds) : Math.min(pSide.cooldown ?? 0, sSide.cooldown ?? 0);
+  const power = Math.max(pSide.power ?? 0, sSide.power ?? 0);
+  const coolant = Math.max(pSide.coolant ?? 0, sSide.coolant ?? 0);
+  let health = Math.round(((pSide.health ?? 100) + (sSide.health ?? 100)) / 2);
+  const destroyed = (pSide.health ?? 100) <= 0 && (sSide.health ?? 100) <= 0;
+  const intact = !destroyed;
+  const failed = Boolean(pSide.failed && sSide.failed);
+  const hasPower = (pSide.power ?? 0) > 0 || (sSide.power ?? 0) > 0;
+  const unpowered = !destroyed && !failed && !hasPower;
+  const overheated = Boolean(pSide.overheated || sSide.overheated);
+  const offline = ship?.weaponsOnline === false || onlineSides.length === 0;
+  const unsafe = !offline && onlineSides.some(s => getSafeControlFraction(s.power ?? 1, s.coolant ?? 1).unsafe);
+  const sideEff = (s) => (s.online !== false && !s.failed && (s.health ?? 100) > 0 && (s.power ?? 1) > 0)
+    ? (typeof s.effectiveness === 'number'
+      ? s.effectiveness
+      : (Math.max(0, Math.min(100, s.health ?? 100)) / 100) * (s.power ?? 1))
+    : 0;
+  const effectiveness = Math.max(sideEff(pSide), sideEff(sSide));
+  if (anyDamaged && !offline && health >= 100) health = 99;
+  return {
+    hasDualFlakSides: true,
+    cooldown,
+    power,
+    coolant,
+    health,
+    destroyed,
+    intact,
+    hasPower,
+    unpowered,
+    failed,
+    overheated,
+    offline,
+    unsafe,
+    effectiveness,
+  };
+}
 import {
   TARGET_BOX_GAP,
   buildTargetBoxLayoutConfig,
@@ -927,7 +1074,8 @@ export class WeaponsController {
     const hs = ship.hyperspace;
     if (hs) {
       if (hs.state === 'jumping') return false;
-      if (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < 7.0) return false;
+      const totalSec = hs.rebootDuration ?? ((ship.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge') ? 3.5 : 7.0);
+      if (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < totalSec) return false;
     }
     return true;
   }
@@ -951,7 +1099,7 @@ export class WeaponsController {
         if ((t.health ?? 100) <= 0) return false;
         if (t.powered === false) return false;
         if (pm) {
-          const hasPerTurret = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in pm);
+          const hasPerTurret = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
           const pwr = t.systemKey && (t.systemKey in pm)
             ? (pm[t.systemKey] ?? 0)
             : (hasPerTurret ? 0 : (pm.weapons_laser ?? 0));
@@ -969,12 +1117,13 @@ export class WeaponsController {
 
   /**
    * Returns true if heavy railgun can initiate charging.
-   * Requires weapons permitted, railgun powered (> 0), hardware intact (> 0), not thermally failed, and charge progress < 1.0.
+   * Requires weapons permitted, railgun equipped, railgun powered (> 0), hardware intact (> 0), not thermally failed, and charge progress < 1.0.
    *
    * @param {object} [ship=this._lastShip]
    * @returns {boolean}
    */
   canChargeRailgun(ship = this._lastShip) {
+    if (!hasShipRailgun(ship)) return false;
     if (!this.areWeaponsPermitted(ship)) return false;
     if (ship?.thermal?.railgun?.failed) return false;
     if (ship?.powerMap && (ship.powerMap.weapons_railgun ?? 0) <= 0) return false;
@@ -986,13 +1135,14 @@ export class WeaponsController {
 
   /**
    * Returns true if heavy railgun slug can be released.
-   * Requires weapons permitted, chargeProgress >= 1.0, not thermally failed, and railgunCooldown <= 0.
+   * Requires weapons permitted, railgun equipped, chargeProgress >= 1.0, not thermally failed, and railgunCooldown <= 0.
    * Note: Does NOT block release on weapons_railgun === 0 or railgunJammed (Capacitor Charged Bypass).
    *
    * @param {object} [ship=this._lastShip]
    * @returns {boolean}
    */
   canReleaseRailgun(ship = this._lastShip) {
+    if (!hasShipRailgun(ship)) return false;
     if (!this.areWeaponsPermitted(ship)) return false;
     if (ship?.thermal?.railgun?.failed) return false;
     if (ship?.weapons) {
@@ -2099,6 +2249,7 @@ export class WeaponsController {
    * @returns {boolean}
    */
   canRequestBowAlign(ship = this._lastShip) {
+    if (!hasShipRailgun(ship)) return false;
     const isFixedBow = Boolean(
       ship?.weapons?.mainGun?.fixed ||
       ship?.hullClass === 'dreadnought' ||
@@ -2124,23 +2275,25 @@ export class WeaponsController {
   }
 
   /**
-   * Updates the fixed-bow & turret-bearing controls: laser turret pips and count (Dreadnought 5x / Frigate 4x),
+   * Updates the fixed-bow & turret-bearing controls: laser turret pips and count (Dreadnought 5x / Frigate 4x / Battlestar 5x batteries),
    * the bow-align button (Dreadnought, Frigate & Corvette), and the railgun row labels
-   * (MAIN GUN / SPINAL CHIN RAILGUN / FIXED BOW RAILGUN / HEAVY HYPERION RAILGUN).
+   * (MAIN GUN / SPINAL CHIN RAILGUN / FIXED BOW RAILGUN / HEAVY HYPERION RAILGUN / UNEQUIPPED).
    *
    * @param {object} ship - Player's ship snapshot
    * @param {object} weapons - ship.weapons (may be empty)
    */
   updateDreadnoughtPanel(ship, weapons) {
+    const isBattlestar = ship?.hullClass === 'battlestar';
     const isFrigate = ship?.hullClass === 'frigate';
     const isCorvette = ship?.hullClass === 'corvette';
     const hasTurrets = Array.isArray(weapons?.turrets) && weapons.turrets.length > 0;
+    const hasRailgun = hasShipRailgun(ship);
     const isDreadnought = Boolean(
       ship?.hullClass === 'dreadnought' ||
-      (!isFrigate && !isCorvette && Array.isArray(weapons?.turrets))
+      (!isFrigate && !isCorvette && !isBattlestar && Array.isArray(weapons?.turrets))
     );
-    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || weapons?.mainGun?.fixed);
-    const showTurretPips = Boolean(isDreadnought || (isFrigate && hasTurrets));
+    const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || weapons?.mainGun?.fixed));
+    const showTurretPips = Boolean(isDreadnought || ((isFrigate || isBattlestar) && hasTurrets));
 
     const strip = document.getElementById('weapons-turret-pips');
     if (strip) {
@@ -2150,7 +2303,19 @@ export class WeaponsController {
 
     const turrets = showTurretPips && Array.isArray(weapons?.turrets) ? weapons.turrets : [];
     const byId = new Map(turrets.map((t) => [t?.id, t]));
-    const slots = isFrigate ? FRIGATE_PIP_SLOTS : DREADNOUGHT_PIP_SLOTS;
+    const bySystemKey = new Map();
+    if (isBattlestar) {
+      for (const t of turrets) {
+        if (!t?.systemKey) continue;
+        let list = bySystemKey.get(t.systemKey);
+        if (!list) {
+          list = [];
+          bySystemKey.set(t.systemKey, list);
+        }
+        list.push(t);
+      }
+    }
+    const slots = isBattlestar ? BATTLESTAR_PIP_SLOTS : (isFrigate ? FRIGATE_PIP_SLOTS : DREADNOUGHT_PIP_SLOTS);
     const pips = typeof document.querySelectorAll === 'function'
       ? document.querySelectorAll('#weapons-turret-pips .turret-pip')
       : [];
@@ -2170,31 +2335,60 @@ export class WeaponsController {
         if (pip.textContent !== slot[1]) pip.textContent = slot[1];
       }
       const targetId = slot ? slot[0] : pip.dataset?.turretId;
-      // Non-turreted hulls clear every pip state so nothing stale survives a ship switch.
-      const turret = showTurretPips ? byId.get(targetId) : undefined;
-      const state = showTurretPips ? getTurretPipState(turret) : null;
+      let turret;
+      let state = null;
+      let isDisabled = false;
+      let isOverheated = false;
+      let isFiring = false;
+      let nextTitle = '';
+
+      if (showTurretPips && isBattlestar) {
+        const group = bySystemKey.get(targetId) || [];
+        const usable = group.filter(t => t && t.disabled !== true && t.powered !== false && t.failed !== true && (t.health ?? 100) > 0);
+        isDisabled = group.length === 0 || usable.length === 0;
+        if (usable.some(t => t.onTarget)) state = 'on-target';
+        else if (usable.some(t => t.inArc)) state = 'slewing';
+        else if (group.length > 0 && group.every(t => (t.elev ?? 0) <= TURRET_BELOW_DECK_ELEV)) state = 'below-deck';
+        else state = 'out-of-arc';
+        isOverheated = !isDisabled && usable.some(t => Boolean(t.overheated));
+        isFiring = !isDisabled && usable.some(t => Boolean(t.firing));
+        if (group.length > 0) {
+          const hp = Math.min(...group.map(t => Math.round(t.health ?? 100)));
+          const statusLabel = isDisabled
+            ? (group.every(t => t.failed) ? 'FAILED' : (hp <= 0 ? 'DESTROYED' : 'NO PWR'))
+            : (isOverheated ? 'OVERHEATED' : state.toUpperCase());
+          nextTitle = `${slot ? slot[1] : targetId}: ${statusLabel} (${hp}% HP)`;
+        }
+      } else {
+        // Non-turreted hulls clear every pip state so nothing stale survives a ship switch.
+        turret = showTurretPips ? byId.get(targetId) : undefined;
+        state = showTurretPips ? getTurretPipState(turret) : null;
+        isDisabled = Boolean(
+          turret?.disabled === true ||
+          turret?.powered === false ||
+          turret?.failed === true ||
+          (turret && (turret.health ?? 100) <= 0)
+        );
+        isOverheated = Boolean(turret?.overheated && !isDisabled);
+        isFiring = Boolean(turret?.firing && !isDisabled);
+        if (showTurretPips && turret) {
+          const hp = Math.round(turret.health ?? 100);
+          const statusLabel = isDisabled
+            ? (turret.failed ? 'FAILED' : ((turret.health ?? 100) <= 0 ? 'DESTROYED' : 'NO PWR'))
+            : (turret.overheated ? 'OVERHEATED' : state.toUpperCase());
+          nextTitle = `${turret.id.replace('laser_', '').toUpperCase()}: ${statusLabel} (${hp}% HP)`;
+        }
+      }
+
       for (const s of TURRET_PIP_STATES) pip.classList.remove(s);
       if (state) pip.classList.add(state);
-      const isDisabled = Boolean(
-        turret?.disabled === true ||
-        turret?.powered === false ||
-        turret?.failed === true ||
-        (turret && (turret.health ?? 100) <= 0)
-      );
       if (isDisabled) pip.classList.add('turret-disabled');
       else pip.classList.remove('turret-disabled');
-      if (turret?.overheated && !isDisabled) pip.classList.add('turret-overheated');
+      if (isOverheated) pip.classList.add('turret-overheated');
       else pip.classList.remove('turret-overheated');
-      if (turret?.firing && !isDisabled) pip.classList.add('firing');
+      if (isFiring) pip.classList.add('firing');
       else pip.classList.remove('firing');
-      if (showTurretPips && turret) {
-        const hp = Math.round(turret.health ?? 100);
-        const statusLabel = isDisabled
-          ? (turret.failed ? 'FAILED' : ((turret.health ?? 100) <= 0 ? 'DESTROYED' : 'NO PWR'))
-          : (turret.overheated ? 'OVERHEATED' : state.toUpperCase());
-        const nextTitle = `${turret.id.replace('laser_', '').toUpperCase()}: ${statusLabel} (${hp}% HP)`;
-        if (pip.title !== nextTitle) pip.title = nextTitle;
-      }
+      if (nextTitle && pip.title !== nextTitle) pip.title = nextTitle;
     }
     if (showTurretPips) {
       let onTarget = 0;
@@ -2202,7 +2396,7 @@ export class WeaponsController {
         const usable = t && !t.disabled && !t.failed && t.powered !== false && (t.health ?? 100) > 0;
         if (t?.onTarget && usable) onTarget++;
       }
-      const totalTurrets = isFrigate ? FRIGATE_TURRETS.length : 5;
+      const totalTurrets = isBattlestar ? BATTLESTAR_TURRETS.length : (isFrigate ? FRIGATE_TURRETS.length : 5);
       const countEl = document.getElementById('turret-bearing-count');
       if (countEl) countEl.textContent = `TURRETS ${onTarget}/${totalTurrets}`;
     }
@@ -2214,9 +2408,11 @@ export class WeaponsController {
       bowBtn.disabled = !this.canRequestBowAlign(ship);
     }
 
-    const labels = isDreadnought
-      ? RAILGUN_ROW_MAIN_GUN
-      : (isCorvette ? RAILGUN_ROW_CORVETTE : (isFrigate ? RAILGUN_ROW_FRIGATE : RAILGUN_ROW_DEFAULT));
+    const labels = !hasRailgun
+      ? RAILGUN_ROW_UNEQUIPPED
+      : (isDreadnought
+        ? RAILGUN_ROW_MAIN_GUN
+        : (isCorvette ? RAILGUN_ROW_CORVETTE : (isFrigate ? RAILGUN_ROW_FRIGATE : RAILGUN_ROW_DEFAULT)));
     const railgunRow = document.getElementById('weapon-row-railgun');
     // Only write changed labels: this runs on every 60 Hz HUD tick.
     const setLabel = (id, text, fallbackSel) => {
@@ -2344,36 +2540,13 @@ export class WeaponsController {
       heatFill.style.width = `${heatPct}%`;
     }
 
-    const turrets = Array.isArray(weapons.turrets) && weapons.turrets.length > 0 ? weapons.turrets : null;
-    let laserFailed = Boolean(thermal.laser?.failed);
-    let laserNoPower = (powerMap.weapons_laser ?? 1) <= 0;
-    let laserOffline = laserNoPower || (weapons.laserHealth ?? 100) <= 0 || laserFailed;
-    let laserUnsafe = !laserOffline && getSafeControlFraction(powerMap.weapons_laser ?? 1, cMap ? (cMap.weapons_laser ?? 0) : 1).unsafe;
-    if (turrets) {
-      const hasPerTurretPwr = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in powerMap);
-      const hasPerTurretCool = Boolean(cMap && DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in cMap));
-      let activeCount = 0;
-      let anyPowered = false;
-      let anyUnsafe = false;
-      let allFailed = true;
-      for (const tr of turrets) {
-        const key = tr.systemKey;
-        const tPwr = key && (key in powerMap) ? (powerMap[key] ?? 0) : (hasPerTurretPwr ? 0 : (powerMap.weapons_laser ?? 1));
-        const tCol = cMap ? (key && (key in cMap) ? (cMap[key] ?? 0) : (hasPerTurretCool ? 0 : (cMap.weapons_laser ?? 0))) : 1;
-        const tFailed = Boolean(tr.failed);
-        const tHp = tr.health ?? 100;
-        if (!tFailed) allFailed = false;
-        if (tPwr > 0 && tr.powered !== false) anyPowered = true;
-        if (!tFailed && tHp > 0 && tPwr > 0 && tr.powered !== false) {
-          activeCount++;
-          if (getSafeControlFraction(tPwr, tCol).unsafe) anyUnsafe = true;
-        }
-      }
-      laserFailed = allFailed;
-      laserNoPower = !anyPowered;
-      laserOffline = activeCount === 0;
-      laserUnsafe = !laserOffline && anyUnsafe;
-    }
+    const {
+      hasPower: laserHasPower,
+      failed: laserFailed,
+      offline: laserOffline,
+      unsafe: laserUnsafe,
+    } = resolveLaserStatus(weapons, powerMap, cMap, thermal);
+    const laserNoPower = !laserHasPower;
     const btnSelectLaser = document.getElementById('btn-select-laser');
     const rowLaser = document.getElementById('weapon-row-laser');
     const heatText = document.getElementById('laser-heat-text');
@@ -2428,21 +2601,25 @@ export class WeaponsController {
       }
     }
 
-    // 3b. Dreadnought & Frigate turret pips, bow-align button and railgun row labels
+    // 3b. Dreadnought, Frigate & Battlestar turret pips, bow-align button and railgun row labels
     this.updateDreadnoughtPanel(ship, weapons);
+    const hasRailgun = hasShipRailgun(ship);
+    if (!hasRailgun && this.selectedWeapon === 'railgun') {
+      this.selectedWeapon = hasLasers ? 'laser' : 'torpedo';
+    }
     const isDreadnought = ship.hullClass === 'dreadnought';
-    const isFixedBow = Boolean(isDreadnought || ship.hullClass === 'corvette' || ship.hullClass === 'frigate' || weapons.mainGun?.fixed);
+    const isFixedBow = Boolean(hasRailgun && (isDreadnought || ship.hullClass === 'corvette' || ship.hullClass === 'frigate' || weapons.mainGun?.fixed));
 
     // 4. Railgun Charge Bar, Prominent Status, Mechanical Jam & Capacitor Charged Bypass Alerts
     const chargePct = Math.min(100, Math.round((weapons.chargeProgress || 0) * 100));
     const railBar = document.getElementById('railgun-charge-bar');
     if (railBar) {
-      railBar.style.width = `${chargePct}%`;
+      railBar.style.width = `${hasRailgun ? chargePct : 0}%`;
     }
 
     const railFill = document.getElementById('railgun-charge-fill');
     if (railFill) {
-      railFill.style.width = `${chargePct}%`;
+      railFill.style.width = `${hasRailgun ? chargePct : 0}%`;
     }
 
     const railgunHasPower = (powerMap.weapons_railgun ?? 1) > 0;
@@ -2466,7 +2643,7 @@ export class WeaponsController {
     const btnRailgun = document.getElementById('btn-railgun-charge');
 
     if (btnRailgun) {
-      btnRailgun.disabled = !this.canChargeRailgun(ship) && !this.canReleaseRailgun(ship);
+      btnRailgun.disabled = !hasRailgun || (!this.canChargeRailgun(ship) && !this.canReleaseRailgun(ship));
     }
 
     const barrelAngle = weapons.railgunAngle ?? ship.angle ?? 0;
@@ -2474,7 +2651,33 @@ export class WeaponsController {
     const angleDiff = Math.abs(this.normalizeAngle(barrelAngle - targetAngle));
     const isSlewing = angleDiff > 0.05;
 
-    if (railgunOffline) {
+    if (!hasRailgun) {
+      btnSelectRailgun?.classList?.add('hidden', 'railgun-unequipped');
+      btnSelectRailgun?.classList?.remove('alert-flash-red', 'alert-flash-yellow', 'thermal-unsafe');
+      rowRailgun?.classList?.add('railgun-unequipped', 'hidden');
+      rowRailgun?.classList?.remove('alert-flash-red', 'railgun-offline', 'alert-flash-yellow', 'railgun-charged', 'thermal-failed', 'thermal-unsafe');
+      railBar?.classList?.remove('offline');
+      if (railgunSlewEl) {
+        railgunSlewEl.textContent = 'UNEQUIPPED';
+        setBadgeState(railgunSlewEl, ['status-badge', 'railgun-status-pill'], ['unequipped']);
+      }
+      if (railChargeText) {
+        railChargeText.textContent = 'RAILGUN: UNEQUIPPED';
+      }
+      if (reticleStatus) {
+        reticleStatus.textContent = '';
+        reticleStatus.classList?.add('hidden');
+        reticleStatus.classList?.remove('alert', 'alert-flash-red', 'warning', 'nominal');
+      }
+      if (barrelReticle) {
+        barrelReticle.classList?.add('hidden');
+        barrelReticle.classList?.remove('jammed', 'slewing');
+      }
+    } else if (railgunOffline) {
+      btnSelectRailgun?.classList?.remove('hidden', 'railgun-unequipped');
+      rowRailgun?.classList?.remove('railgun-unequipped', 'hidden');
+      reticleStatus?.classList?.remove('hidden');
+      barrelReticle?.classList?.remove('hidden');
       btnSelectRailgun?.classList?.add('alert-flash-red');
       btnSelectRailgun?.classList?.remove('alert-flash-yellow', 'thermal-unsafe');
       rowRailgun?.classList?.add('alert-flash-red', 'railgun-offline');
@@ -2521,6 +2724,10 @@ export class WeaponsController {
       }
     } else if (railgunBypass) {
       // Capacitor Charged Bypass!
+      btnSelectRailgun?.classList?.remove('hidden', 'railgun-unequipped');
+      rowRailgun?.classList?.remove('railgun-unequipped', 'hidden');
+      reticleStatus?.classList?.remove('hidden');
+      barrelReticle?.classList?.remove('hidden');
       btnSelectRailgun?.classList?.add('alert-flash-yellow');
       btnSelectRailgun?.classList?.remove('alert-flash-red', 'thermal-unsafe');
       rowRailgun?.classList?.add('alert-flash-yellow', 'railgun-charged');
@@ -2544,8 +2751,10 @@ export class WeaponsController {
         else barrelReticle.classList?.remove('slewing');
       }
     } else {
-      btnSelectRailgun?.classList?.remove('alert-flash-red', 'alert-flash-yellow');
-      rowRailgun?.classList?.remove('alert-flash-red', 'railgun-offline', 'thermal-failed');
+      btnSelectRailgun?.classList?.remove('hidden', 'railgun-unequipped', 'alert-flash-red', 'alert-flash-yellow');
+      rowRailgun?.classList?.remove('railgun-unequipped', 'hidden', 'alert-flash-red', 'railgun-offline', 'thermal-failed');
+      reticleStatus?.classList?.remove('hidden');
+      barrelReticle?.classList?.remove('hidden');
       railBar?.classList?.remove('offline');
       if (railgunUnsafe) {
         btnSelectRailgun?.classList?.add('thermal-unsafe');
@@ -2718,48 +2927,21 @@ export class WeaponsController {
     const btnFlak = document.getElementById('btn-fire-flak');
     const flakCdEl = document.getElementById('flak-cooldown');
     const flakSides = weapons.flakSides;
-    const hasDualFlakSides = Boolean(flakSides && (flakSides.port || flakSides.starboard));
     const flakCMap = powerMap.coolantMap ?? powerMap.coolant;
-    let flakCd = weapons.flakCooldown || 0;
-    let flakPower = powerMap.weapons_flak ?? 1;
-    let flakCoolant = flakCMap ? (flakCMap.weapons_flak ?? 0) : 1;
-    let flakHealth = weapons.flakHealth ?? weapons.flakHardware?.health ?? 100;
-    let flakDestroyed = flakHealth <= 0;
-    let flakUnpowered = flakPower <= 0;
-    let flakFailed = Boolean(thermal.flak?.failed);
-    let flakOverheated = Boolean(weapons.flakOverheated || thermal.flak?.overheated);
-    let flakOffline = ship.weaponsOnline === false || weapons.flakOnline === false || flakDestroyed || flakUnpowered || flakFailed;
-    let flakUnsafe = !flakOffline && getSafeControlFraction(flakPower, flakCoolant).unsafe;
-    let flakEff = !flakOffline
-      ? (typeof weapons.flakEffectiveness === 'number'
-        ? weapons.flakEffectiveness
-        : (Math.max(0, Math.min(100, flakHealth)) / 100) * flakPower)
-      : 0;
-    if (hasDualFlakSides) {
-      const withSideMaps = (raw, key) => ({
-        ...raw,
-        power: raw.power ?? powerMap[key] ?? (raw.online ? 1 : 0),
-        coolant: raw.coolant ?? (flakCMap ? (flakCMap[key] ?? 0) : (raw.online ? 1 : 0)),
-      });
-      const pSide = withSideMaps(flakSides.port || {}, 'weapons_flak_port');
-      const sSide = withSideMaps(flakSides.starboard || {}, 'weapons_flak_starboard');
-      const sides = [pSide, sSide];
-      const onlineSides = sides.filter(s => s.online && !s.failed && (s.health ?? 100) > 0 && (s.power ?? 1) > 0);
-      const anyDamaged = sides.some(s => (s.health ?? 100) < 100);
-      const readyCds = onlineSides.map(s => s.cooldown ?? 0);
-      flakCd = readyCds.length > 0 ? Math.min(...readyCds) : Math.min(pSide.cooldown ?? 0, sSide.cooldown ?? 0);
-      flakPower = Math.max(pSide.power ?? 0, sSide.power ?? 0);
-      flakCoolant = Math.max(pSide.coolant ?? 0, sSide.coolant ?? 0);
-      flakHealth = Math.round(((pSide.health ?? 100) + (sSide.health ?? 100)) / 2);
-      flakDestroyed = (pSide.health ?? 100) <= 0 && (sSide.health ?? 100) <= 0;
-      flakFailed = Boolean(pSide.failed && sSide.failed);
-      flakUnpowered = !flakDestroyed && !flakFailed && (pSide.power ?? 0) <= 0 && (sSide.power ?? 0) <= 0;
-      flakOverheated = Boolean(pSide.overheated || sSide.overheated);
-      flakOffline = ship.weaponsOnline === false || onlineSides.length === 0;
-      flakUnsafe = onlineSides.some(s => getSafeControlFraction(s.power ?? 1, s.coolant ?? 1).unsafe);
-      flakEff = Math.max(pSide.effectiveness ?? 0, sSide.effectiveness ?? 0);
-      if (anyDamaged && !flakOffline && flakHealth >= 100) flakHealth = 99;
-    }
+    const {
+      hasDualFlakSides,
+      cooldown: flakCd,
+      power: flakPower,
+      coolant: flakCoolant,
+      health: flakHealth,
+      destroyed: flakDestroyed,
+      unpowered: flakUnpowered,
+      failed: flakFailed,
+      overheated: flakOverheated,
+      offline: flakOffline,
+      unsafe: flakUnsafe,
+      effectiveness: flakEff,
+    } = resolveFlakStatus(ship, weapons, powerMap, flakCMap, thermal);
     const flakRadius = Math.round(weapons.flakBurstRadius || (FLAK_BURST_RADIUS * flakEff));
 
     if (flakOffline) {
@@ -3345,7 +3527,8 @@ export class WeaponsController {
 
     if (weapon === 'torpedo') {
       if (!this.canLaunchTorpedo(myShip, target.pos)) return false;
-      const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, 150, true);
+      const torpSpeed = myShip?.hullClass === 'battlestar' ? 150 * BATTLESTAR_TORPEDO_SPEED_MULT : 150;
+      const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, torpSpeed, true);
       this.aimAngle = lead.aimAngle;
       this.aimPitch = lead.aimPitch;
       this.send({
@@ -4150,24 +4333,30 @@ export class WeaponsController {
     }
 
     const allowed = getAllowedWeaponsForTarget(target.type, myShip);
+    const isBattlestar = myShip?.hullClass === 'battlestar';
     const isFrigate = myShip?.hullClass === 'frigate';
     const isCorvette = myShip?.hullClass === 'corvette';
+    const hasRailgun = hasShipRailgun(myShip);
     const isDreadnought = Boolean(
-      myShip?.hullClass === 'dreadnought' ||
-      myShip?.weapons?.mainGun?.waveMotion === true ||
-      myShip?.weapons?.mainGun?.isWaveMotionGun === true ||
-      (myShip?.weapons?.mainGun &&
-        !isCorvette &&
-        !isFrigate &&
-        myShip?.weapons?.mainGun?.waveMotion !== false &&
-        myShip?.weapons?.mainGun?.isWaveMotionGun !== false)
+      !isBattlestar && (
+        myShip?.hullClass === 'dreadnought' ||
+        myShip?.weapons?.mainGun?.waveMotion === true ||
+        myShip?.weapons?.mainGun?.isWaveMotionGun === true ||
+        (myShip?.weapons?.mainGun &&
+          !isCorvette &&
+          !isFrigate &&
+          myShip?.weapons?.mainGun?.waveMotion !== false &&
+          myShip?.weapons?.mainGun?.isWaveMotionGun !== false)
+      )
     );
-    const isFixedBow = Boolean(isDreadnought || isCorvette || isFrigate || myShip?.weapons?.mainGun?.fixed);
+    const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || myShip?.weapons?.mainGun?.fixed));
     const hasLasers = !isCorvette && myShip?.weapons?.hasLasers !== false;
     const torpArc = isTargetInForwardTorpedoArc(myShip, target.pos);
     const showBowAlign = Boolean(
-      (isFixedBow && allowed.includes('railgun')) ||
-      (torpArc.hasCone && !torpArc.inArc && allowed.includes('torpedo'))
+      hasRailgun && (
+        (isFixedBow && allowed.includes('railgun')) ||
+        (torpArc.hasCone && !torpArc.inArc && allowed.includes('torpedo'))
+      )
     );
     const buildSig = `${target.key}|${allowed.join(',')}|${showBowAlign ? 'bow' : 'nobow'}|${hasLasers ? 'L' : 'NL'}|${isDreadnought ? 'D' : 'ND'}`;
 
@@ -4288,15 +4477,16 @@ export class WeaponsController {
 
       if (weapon === 'laser') {
         activeOrder = lKey === target.key;
-        const hasPower = (powerMap.weapons_laser ?? 1) > 0;
-        const intact = (weapons.laserHealth ?? 100) > 0 && (weapons.laserHardware?.health ?? 100) > 0;
-        failed = Boolean(thermal.laser?.failed);
-        offline = !hasPower || !intact || failed;
-        unsafe = !offline && getSafeControlFraction(powerMap.weapons_laser ?? 1, cMap ? (cMap.weapons_laser ?? 0) : 1).unsafe;
+        const laserStatus = resolveLaserStatus(weapons, powerMap, cMap, thermal);
+        const hasPower = laserStatus.hasPower;
+        const intact = laserStatus.intact;
+        failed = laserStatus.failed;
+        offline = laserStatus.offline;
+        unsafe = laserStatus.unsafe;
         const ready = this.canFireLaser(myShip);
         title = activeOrder
           ? `[${keyNum}] STOP LASER`
-          : `[${keyNum}] ${isDreadnought ? 'LASER TURRETS' : 'PULSE LASERS'}`;
+          : `[${keyNum}] ${(isDreadnought || isBattlestar) ? 'LASER TURRETS' : 'PULSE LASERS'}`;
         if (!target.acquired) sub = 'ACQUIRING LOCK...';
         else if (activeOrder) sub = 'AUTO-TRACKING TARGET (TAP TO STOP)';
         else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
@@ -4357,12 +4547,12 @@ export class WeaponsController {
         else sub = `AMMO ${mag}/${maxMag} · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m${unsafe ? ' · UNSAFE' : ''}`;
         disabled = !target.acquired || outOfArc || !rangeState.inRange || !ready;
       } else if (weapon === 'flak') {
-        const hasPower = (powerMap.weapons_flak ?? 1) > 0;
-        const flakCoolant = cMap ? (cMap.weapons_flak ?? 0) : 1;
-        const intact = (weapons.flakHardware?.health ?? 100) > 0 && (weapons.flakHealth ?? 100) > 0;
-        failed = Boolean(thermal.flak?.failed);
-        offline = !intact || !hasPower || failed || weapons.flakOnline === false;
-        unsafe = !offline && getSafeControlFraction(powerMap.weapons_flak ?? 1, flakCoolant).unsafe;
+        const flakStatus = resolveFlakStatus(myShip, weapons, powerMap, cMap, thermal);
+        const hasPower = flakStatus.hasPower;
+        const intact = flakStatus.intact;
+        failed = flakStatus.failed;
+        offline = flakStatus.offline;
+        unsafe = flakStatus.unsafe;
         const ready = this.canFireFlak(myShip);
         const hasFlakCapability = Boolean(
           weapons.pdcMounts ||
@@ -4373,7 +4563,7 @@ export class WeaponsController {
           ? checkFlakBearing(myShip, target.pos)
           : { hasArc: false, inArc: true };
         const outOfArc = flakArc.hasArc && !flakArc.inArc;
-        const effPct = Math.round((weapons.flakEffectiveness ?? (((weapons.flakHealth ?? 100) / 100) * (powerMap.weapons_flak ?? 1))) * 100);
+        const effPct = Math.round(flakStatus.effectiveness * 100);
         title = `[${keyNum}] FIRE FLAK`;
         if (outOfArc) {
           sub = 'OUT OF FLAK ARC';
@@ -4383,9 +4573,9 @@ export class WeaponsController {
         else if (failed) sub = 'FAILED';
         else if (!intact) sub = 'FLAK OFFLINE';
         else if (!hasPower) sub = 'NO POWER';
-        else if (weapons.flakOnline === false) sub = 'OFFLINE';
+        else if (offline) sub = 'OFFLINE';
         else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
-        else if ((weapons.flakCooldown ?? 0) > 0) sub = `RECHARGE ${weapons.flakCooldown.toFixed(1)}s`;
+        else if ((flakStatus.cooldown ?? 0) > 0) sub = `RECHARGE ${flakStatus.cooldown.toFixed(1)}s`;
         else if (!ready) sub = 'WEAPONS OFFLINE';
         else sub = `DETONATE BURST (${effPct}%) · ${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m${unsafe ? ' · UNSAFE' : ''}`;
         disabled = !target.acquired || outOfArc || !rangeState.inRange || !ready;
@@ -4503,9 +4693,12 @@ export class WeaponsController {
     const hullOutlineEl = document.getElementById('enemy-hull-outline');
     const mainDriveEl = document.getElementById('enemy-main-drive');
     const rgLabelEl = document.getElementById('enemy-wpn-railgun-label');
+    const enemyShieldStatusEl = document.getElementById('enemy-shield-status');
 
     if (!report.signal) {
       svg?.classList?.add('signal-lost');
+      svg?.classList?.remove('no-shields');
+      if (enemyShieldStatusEl) enemyShieldStatusEl.classList?.add('hidden');
       const label = getEnemySignalLabel(report, enemy, myShip);
       if (signalMsgEl) {
         signalMsgEl.textContent = label;
@@ -4519,20 +4712,28 @@ export class WeaponsController {
         hullPctEl.classList?.add('unknown');
       }
       if (hullOutlineEl?.style) hullOutlineEl.style.stroke = '#64748b';
-      if (rgLabelEl && rgLabelEl.textContent !== 'RG') rgLabelEl.textContent = 'RG';
+      if (rgLabelEl) {
+        if (rgLabelEl.textContent !== 'RG') rgLabelEl.textContent = 'RG';
+        rgLabelEl.classList?.remove('unequipped');
+      }
 
       for (const quad of ENEMY_SHIELD_KEYS) {
         const arc = document.getElementById(`enemy-shield-${quad}`);
         if (!arc) continue;
-        if (arc.style) arc.style.stroke = '#64748b';
-        arc.classList?.remove('offline');
+        if (arc.style) {
+          arc.style.stroke = '#64748b';
+          if (arc.style.display === 'none') arc.style.display = '';
+        }
+        arc.classList?.remove('offline', 'unshielded');
         arc.setAttribute?.('data-pct', '0');
       }
       for (const nozzleKey of ENEMY_RCS_NOZZLE_KEYS) {
         setSvgLightState(findEnemyRcsLight(nozzleKey), 'unknown', false);
       }
       for (const wKey of ENEMY_WEAPON_KEYS) {
-        setSvgLightState(document.getElementById(`enemy-wpn-${wKey}`), 'unknown', false);
+        const wEl = document.getElementById(`enemy-wpn-${wKey}`);
+        setSvgLightState(wEl, 'unknown', false);
+        wEl?.removeAttribute?.('data-label');
       }
       const laserLabelEl = document.getElementById('enemy-wpn-laser-label');
       if (laserLabelEl) {
@@ -4557,9 +4758,32 @@ export class WeaponsController {
         hullOutlineEl.style.stroke = report.hullPct > 66 ? '' : (report.hullPct > 33 ? '#f59e0b' : '#ef4444');
       }
 
+      const enemyHasShields = enemy?.hasShields !== false && enemy?.shields?.hasShields !== false && enemy?.hullClass !== 'battlestar';
+      svg?.classList?.toggle?.('no-shields', !enemyHasShields);
+      if (enemyShieldStatusEl) {
+        if (!enemyHasShields) {
+          enemyShieldStatusEl.classList?.remove('hidden');
+          const shieldTxt = `NO SHIELDS · ARMOR ${Math.round(enemy?.armor ?? 180)}`;
+          if (enemyShieldStatusEl.textContent !== shieldTxt) enemyShieldStatusEl.textContent = shieldTxt;
+        } else {
+          enemyShieldStatusEl.classList?.add('hidden');
+        }
+      }
       for (const quad of ENEMY_SHIELD_KEYS) {
         const arc = document.getElementById(`enemy-shield-${quad}`);
         if (!arc) continue;
+        if (!enemyHasShields) {
+          if (arc.style) {
+            arc.style.stroke = 'none';
+            arc.style.display = 'none';
+          }
+          arc.classList?.remove('offline');
+          arc.classList?.add('unshielded');
+          arc.setAttribute?.('data-pct', 'N/A');
+          continue;
+        }
+        if (arc.style && arc.style.display === 'none') arc.style.display = '';
+        arc.classList?.remove('unshielded');
         const hp = enemy?.shields?.hp?.[quad];
         const maxHp = enemy?.shields?.maxHp?.[quad];
         const online = enemy?.shields?.online ? enemy.shields.online[quad] !== false : true;
@@ -4578,8 +4802,9 @@ export class WeaponsController {
 
       const reactorDown = enemy?.reactorOnline === false || enemy?.powerMap?.reactorOnline === false;
       const hs = enemy?.hyperspace || {};
+      const stage1Sec = hs.stage1Sec ?? ((enemy?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge') ? 2.0 : 4.0);
       const rcsRestricted = hs.state === 'jumping' ||
-        (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < (hs.stage1Sec ?? 4.0)) ||
+        (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1Sec) ||
         enemy?.wormhole?.state === 'transit';
       const rcsSystemPower = (reactorDown || rcsRestricted) ? 0 : (enemy?.powerMap?.rcs_thrusters ?? 1);
       const hasThrusters = Boolean(enemy?.thrusters);
@@ -4595,10 +4820,14 @@ export class WeaponsController {
       }
 
       const isCorvetteEnemy = enemy?.hullClass === 'corvette' || enemy?.weapons?.hasLasers === false;
+      const enemyHasRailgun = hasShipRailgun(enemy);
       for (const wKey of ENEMY_WEAPON_KEYS) {
         const wEl = document.getElementById(`enemy-wpn-${wKey}`);
         if (!wEl) continue;
         if (wKey === 'laser' && isCorvetteEnemy) {
+          setSvgLightState(wEl, 'unequipped', false);
+          wEl.setAttribute?.('data-label', 'N/A');
+        } else if (wKey === 'railgun' && !enemyHasRailgun) {
           setSvgLightState(wEl, 'unequipped', false);
           wEl.setAttribute?.('data-label', 'N/A');
         } else {
@@ -4616,8 +4845,10 @@ export class WeaponsController {
         else laserLabelEl.classList?.remove('unequipped');
       }
       if (rgLabelEl) {
-        const rgText = enemy?.hullClass === 'dreadnought' ? 'MG' : 'RG';
+        const rgText = !enemyHasRailgun ? 'N/A' : (enemy?.hullClass === 'dreadnought' ? 'MG' : 'RG');
         if (rgLabelEl.textContent !== rgText) rgLabelEl.textContent = rgText;
+        if (!enemyHasRailgun) rgLabelEl.classList?.add('unequipped');
+        else rgLabelEl.classList?.remove('unequipped');
       }
 
       if (mainDriveEl) {
@@ -4754,10 +4985,11 @@ export function getEnemyWeaponStatus(weaponKey, enemy) {
   if (weaponKey === 'laser') {
     if (enemy.hullClass === 'corvette' || w.hasLasers === false) return 'unequipped';
     const turrets = Array.isArray(w.turrets) && w.turrets.length > 0 ? w.turrets : null;
-    const hasPerTurretPwr = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in pm);
+    const hasPerTurretPwr = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     if (turrets || hasPerTurretPwr) {
       if (!weaponsOnline || reactorDown) return 'offline';
-      const items = turrets || DREADNOUGHT_LASER_SYSTEM_KEYS.map((key) => ({ systemKey: key, health: 100 }));
+      const fallbackKeys = enemy.hullClass === 'battlestar' ? BATTLESTAR_LASER_SYSTEM_KEYS : DREADNOUGHT_LASER_SYSTEM_KEYS;
+      const items = turrets || fallbackKeys.map((key) => ({ systemKey: key, health: 100 }));
       let active = 0;
       let anyImpaired = false;
       for (const tr of items) {
@@ -4786,6 +5018,7 @@ export function getEnemyWeaponStatus(weaponKey, enemy) {
   }
 
   if (weaponKey === 'railgun') {
+    if (!hasShipRailgun(enemy)) return 'unequipped';
     const health = w.railgunHealth ?? w.railgunHardware?.health ?? 100;
     const jammed = Boolean(w.railgunJammed);
     const power = reactorDown ? 0 : (pm.weapons_railgun ?? 1);
@@ -4857,6 +5090,7 @@ export function isEnemyWeaponActive(weaponKey, enemy) {
     return (w.cooldown ?? 0) > 0 || (Array.isArray(w.turrets) && w.turrets.some((t) => Boolean(t?.firing)));
   }
   if (weaponKey === 'railgun') {
+    if (!hasShipRailgun(enemy)) return false;
     return Boolean(w.charging) || (w.chargeProgress ?? 0) >= 0.1;
   }
   return false;
@@ -4876,8 +5110,9 @@ export function getEnemyMainDriveStatus(enemy) {
   const power = reactorDown ? 0 : (enemy.powerMap?.main_drive ?? 1);
   const overheated = Boolean(enemy.mainDrive?.overheated || enemy.thermal?.mainDrive?.overheated);
   const hs = enemy.hyperspace || {};
+  const stage1Sec = hs.stage1Sec ?? ((enemy?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge') ? 2.0 : 4.0);
   const restricted = hs.state === 'jumping' ||
-    (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < (hs.stage1Sec ?? 4.0)) ||
+    (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1Sec) ||
     enemy.wormhole?.state === 'transit';
   if (restricted || !powered || power <= 0 || !(health > 0)) return 'offline';
   if (health < ENEMY_SYSTEM_HEALTHY_THRESHOLD || overheated) return 'damaged';
@@ -4915,10 +5150,18 @@ const FRIGATE_PIP_SLOTS = [
   ['laser_broadside_port', 'LP'],
   ['laser_broadside_stbd', 'RS'],
 ];
+const BATTLESTAR_PIP_SLOTS = [
+  ['weapons_laser_fore', 'FORE'],
+  ['weapons_laser_port_fwd', 'PF'],
+  ['weapons_laser_port_aft', 'PA'],
+  ['weapons_laser_stbd_fwd', 'SF'],
+  ['weapons_laser_stbd_aft', 'SA'],
+];
 const RAILGUN_ROW_DEFAULT = { name: 'HEAVY HYPERION RAILGUN', status: '900 m/s ARMOR-PIERCING', button: 'CHARGE & RELEASE RAILGUN' };
 const RAILGUN_ROW_FRIGATE = { name: 'SPINAL CHIN RAILGUN', status: '900 m/s · FIXED BOW ±9° · 360 DMG', button: 'CHARGE & FIRE RAILGUN' };
 const RAILGUN_ROW_CORVETTE = { name: 'FIXED BOW RAILGUN', status: '900 m/s · +25% DMG & ROF · FIXED BOW', button: 'CHARGE & FIRE RAILGUN' };
 const RAILGUN_ROW_MAIN_GUN = { name: 'MAIN GUN', status: 'FIXED BOW MOUNT', button: 'CHARGE & FIRE MAIN GUN' };
+const RAILGUN_ROW_UNEQUIPPED = { name: 'RAILGUN', status: 'RAILGUN: UNEQUIPPED', button: 'UNEQUIPPED' };
 
 /**
  * Returns the turret pip state for one dreadnought laser turret snapshot entry.
@@ -5001,8 +5244,14 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   if (!enemy) return empty;
 
   const pct = (v, max) => (max > 0 ? Math.max(0, Math.min(100, Math.round((v / max) * 100))) : 0);
+  const enemyHasShields = enemy.hasShields !== false && enemy.shields?.hasShields !== false && enemy.hullClass !== 'battlestar';
+  const enemyHasRailgun = hasShipRailgun(enemy);
   const shields = {};
   for (const key of ENEMY_SHIELD_KEYS) {
+    if (!enemyHasShields) {
+      shields[key] = { pct: 0, online: false, unshielded: true };
+      continue;
+    }
     const hp = enemy.shields?.hp?.[key] ?? 0;
     const max = enemy.shields?.maxHp?.[key] ?? 100;
     const online = enemy.shields?.online ? enemy.shields.online[key] !== false : true;
@@ -5063,7 +5312,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   const enemyTurrets = Array.isArray(enemy.weapons?.turrets) && enemy.weapons.turrets.length > 0 ? enemy.weapons.turrets : null;
   if (!isCorvetteEnemy && enemyTurrets) {
     const pm = enemy.powerMap || {};
-    const hasPerTurret = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in pm);
+    const hasPerTurret = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     let offlineCount = 0;
     let damagedCount = 0;
     let overheatedCount = 0;
@@ -5098,12 +5347,14 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     });
   }
 
-  reportSystem(isDreadnoughtEnemy ? 'MAIN GUN' : 'RAILGUN', {
-    health: enemy.weapons?.railgunHealth,
-    jammed: Boolean(enemy.weapons?.railgunJammed),
-    overheated: Boolean(enemy.weapons?.railgunOverheated || enemy.thermal?.railgun?.overheated),
-    unpowered: enemy.powerMap?.weapons_railgun !== undefined && enemy.powerMap.weapons_railgun <= 0,
-  });
+  if (enemyHasRailgun) {
+    reportSystem(isDreadnoughtEnemy ? 'MAIN GUN' : 'RAILGUN', {
+      health: enemy.weapons?.railgunHealth,
+      jammed: Boolean(enemy.weapons?.railgunJammed),
+      overheated: Boolean(enemy.weapons?.railgunOverheated || enemy.thermal?.railgun?.overheated),
+      unpowered: enemy.powerMap?.weapons_railgun !== undefined && enemy.powerMap.weapons_railgun <= 0,
+    });
+  }
 
   reportSystem('TORPEDO TUBE', {
     health: enemy.weapons?.torpedoHealth,
@@ -5111,7 +5362,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     unpowered: enemy.powerMap?.weapons_torpedo !== undefined && enemy.powerMap.weapons_torpedo <= 0,
   });
 
-  if (isDreadnoughtEnemy && enemy.weapons?.flakSides) {
+  if (enemy.weapons?.flakSides) {
     const pSide = enemy.weapons.flakSides.port || {};
     const sSide = enemy.weapons.flakSides.starboard || {};
     const pOff = Boolean(pSide.failed || (pSide.health ?? 100) <= 0 || (pSide.power ?? 1) <= 0 || pSide.online === false);
@@ -5135,19 +5386,21 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     });
   }
 
-  for (const key of ENEMY_SHIELD_KEYS) {
-    if (!shields[key].online) {
-      systems.push({ label: `${key.toUpperCase()} SHIELD`, status: 'offline', text: 'UNPOWERED' });
-    } else if (shields[key].pct <= 0) {
-      systems.push({ label: `${key.toUpperCase()} SHIELD`, status: 'offline', text: 'COLLAPSED' });
+  if (enemyHasShields) {
+    for (const key of ENEMY_SHIELD_KEYS) {
+      if (!shields[key].online) {
+        systems.push({ label: `${key.toUpperCase()} SHIELD`, status: 'offline', text: 'UNPOWERED' });
+      } else if (shields[key].pct <= 0) {
+        systems.push({ label: `${key.toUpperCase()} SHIELD`, status: 'offline', text: 'COLLAPSED' });
+      }
     }
-  }
-  const shieldOverheatedRaw = enemy.thermal?.shields?.overheated;
-  const anyShieldOverheated = typeof shieldOverheatedRaw === 'boolean'
-    ? shieldOverheatedRaw
-    : Boolean(shieldOverheatedRaw && typeof shieldOverheatedRaw === 'object' && Object.values(shieldOverheatedRaw).some(Boolean));
-  if (anyShieldOverheated) {
-    systems.push({ label: 'SHIELD EMITTERS', status: 'warning', text: 'OVERHEATED' });
+    const shieldOverheatedRaw = enemy.thermal?.shields?.overheated;
+    const anyShieldOverheated = typeof shieldOverheatedRaw === 'boolean'
+      ? shieldOverheatedRaw
+      : Boolean(shieldOverheatedRaw && typeof shieldOverheatedRaw === 'object' && Object.values(shieldOverheatedRaw).some(Boolean));
+    if (anyShieldOverheated) {
+      systems.push({ label: 'SHIELD EMITTERS', status: 'warning', text: 'OVERHEATED' });
+    }
   }
 
   let broken = 0;
@@ -5161,12 +5414,20 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   if (systems.length === 0) systems.push({ label: 'ALL SYSTEMS', status: 'nominal', text: 'NOMINAL' });
 
   const hullPct = pct(enemy.hullHp ?? 0, enemy.maxHullHp ?? 1000);
-  return { signal: true, obscured: false, hullPct, shields, systems };
+  return {
+    signal: true,
+    obscured: false,
+    hasShields: enemyHasShields,
+    hasRailgun: enemyHasRailgun,
+    hullPct,
+    shields,
+    systems,
+  };
 }
 
 /**
  * Draws the top-down enemy diagram (nose up): hull silhouette tinted by hull integrity,
- * four shield arcs colored by strength, and engine glow state.
+ * four shield arcs colored by strength (skipped for unshielded hulls), and engine glow state.
  */
 export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   ctx.clearRect(0, 0, width, height);
@@ -5183,9 +5444,14 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const cx = width / 2;
   const cy = height / 2;
   const baseScale = Math.min(width / 240, height / 190);
-  const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 1.0 };
+  const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 1.0, battlestar: 1.0 };
   const isDreadnought = enemy?.hullClass === 'dreadnought';
+  const isBattlestar = enemy?.hullClass === 'battlestar';
   const isFrigate = enemy?.hullClass === 'frigate';
+  const hasShields = report.hasShields !== false &&
+    enemy?.hasShields !== false &&
+    enemy?.shields?.hasShields !== false &&
+    !isBattlestar;
   const s = (scaleByClass[enemy?.hullClass] || 0.86) * baseScale;
   // Dreadnought: elongated 333 m hull (7:1), so the shield ellipse is long and narrow too.
   const rx = (isDreadnought ? 24 : 58) * s;
@@ -5198,29 +5464,32 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
     return '#ef4444';
   };
 
-  // Shield arcs: nose up, so fore = top, aft = bottom, port = left, starboard = right.
-  const arcs = [
-    { key: 'fore', a0: -Math.PI * 0.75, a1: -Math.PI * 0.25, lx: cx, ly: Math.max(10, cy - ry - 13) },
-    { key: 'starboard', a0: -Math.PI * 0.25, a1: Math.PI * 0.25, lx: Math.min(width - 20, cx + rx + 18), ly: cy },
-    { key: 'aft', a0: Math.PI * 0.25, a1: Math.PI * 0.75, lx: cx, ly: Math.min(height - 10, cy + ry + 13) },
-    { key: 'port', a0: Math.PI * 0.75, a1: Math.PI * 1.25, lx: Math.max(20, cx - rx - 18), ly: cy },
-  ];
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-  ctx.font = 'bold 10px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (const arc of arcs) {
-    const sh = report.shields[arc.key];
-    const color = strengthColor(sh.pct, sh.online);
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = sh.online && sh.pct > 0 ? 0.35 + 0.65 * (sh.pct / 100) : 0.4;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, arc.a0 + 0.08, arc.a1 - 0.08);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = color;
-    ctx.fillText(sh.online ? `${sh.pct}%` : 'OFF', arc.lx, arc.ly);
+  if (hasShields) {
+    // Shield arcs: nose up, so fore = top, aft = bottom, port = left, starboard = right.
+    const arcs = [
+      { key: 'fore', a0: -Math.PI * 0.75, a1: -Math.PI * 0.25, lx: cx, ly: Math.max(10, cy - ry - 13) },
+      { key: 'starboard', a0: -Math.PI * 0.25, a1: Math.PI * 0.25, lx: Math.min(width - 20, cx + rx + 18), ly: cy },
+      { key: 'aft', a0: Math.PI * 0.25, a1: Math.PI * 0.75, lx: cx, ly: Math.min(height - 10, cy + ry + 13) },
+      { key: 'port', a0: Math.PI * 0.75, a1: Math.PI * 1.25, lx: Math.max(20, cx - rx - 18), ly: cy },
+    ];
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const arc of arcs) {
+      const sh = report.shields[arc.key];
+      if (!sh) continue;
+      const color = strengthColor(sh.pct, sh.online);
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = sh.online && sh.pct > 0 ? 0.35 + 0.65 * (sh.pct / 100) : 0.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, arc.a0 + 0.08, arc.a1 - 0.08);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = color;
+      ctx.fillText(sh.online ? `${sh.pct}%` : 'OFF', arc.lx, arc.ly);
+    }
   }
 
   // Hull silhouette (nose up), tinted by hull integrity
@@ -5229,7 +5498,24 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  if (isDreadnought) {
+  if (isBattlestar) {
+    // Galactica Battlestar: alligator head, twin outrigger flight pods, aft engine hull
+    const half = 68 * s;
+    ctx.moveTo(cx - 10 * s, cy - half);
+    ctx.lineTo(cx + 10 * s, cy - half);
+    ctx.lineTo(cx + 15 * s, cy - half * 0.55);
+    ctx.lineTo(cx + 10 * s, cy - half * 0.40);
+    ctx.lineTo(cx + 28 * s, cy - half * 0.35);
+    ctx.lineTo(cx + 28 * s, cy + half * 0.50);
+    ctx.lineTo(cx + 16 * s, cy + half * 0.55);
+    ctx.lineTo(cx + 18 * s, cy + half);
+    ctx.lineTo(cx - 18 * s, cy + half);
+    ctx.lineTo(cx - 16 * s, cy + half * 0.55);
+    ctx.lineTo(cx - 28 * s, cy + half * 0.50);
+    ctx.lineTo(cx - 28 * s, cy - half * 0.35);
+    ctx.lineTo(cx - 10 * s, cy - half * 0.40);
+    ctx.lineTo(cx - 15 * s, cy - half * 0.55);
+  } else if (isDreadnought) {
     // Long, narrow capital hull: 140 x 20 at scale 1, pointed bow, blunt stern.
     const half = 70 * s;
     const hw = 10 * s;
@@ -5279,8 +5565,8 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const driveHealth = enemy?.mainDrive?.health ?? 100;
   const driveUnpowered = enemy?.mainDrive?.powered === false ||
     (enemy?.powerMap?.main_drive !== undefined && enemy.powerMap.main_drive <= 0);
-  const glowY = isDreadnought ? cy + 70 * s : (isFrigate ? cy + 44 * s : cy + 38 * s);
-  const glowHalfW = isDreadnought ? 7 * s : (isFrigate ? 8 * s : 10 * s);
+  const glowY = isBattlestar ? cy + 68 * s : (isDreadnought ? cy + 70 * s : (isFrigate ? cy + 44 * s : cy + 38 * s));
+  const glowHalfW = isBattlestar ? 14 * s : (isDreadnought ? 7 * s : (isFrigate ? 8 * s : 10 * s));
   ctx.fillStyle = (driveHealth <= 0 || driveUnpowered) ? '#ef4444' : (driveHealth < 100 ? '#f59e0b' : '#38bdf8');
   ctx.fillRect(cx - glowHalfW, glowY, glowHalfW * 2, 5 * s);
 

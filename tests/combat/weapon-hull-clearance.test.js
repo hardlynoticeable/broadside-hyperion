@@ -17,6 +17,7 @@ import {
   DREADNOUGHT_TORPEDO_TUBES,
   clampToArc,
   turretBodyDir,
+  turretDesired,
 } from '../../public/js/dreadnought-spec.js';
 import {
   FRIGATE_TURRETS,
@@ -52,6 +53,19 @@ import {
   buildYamatoFlak,
   buildYamatoTorpedoTubes,
 } from '../../public/js/yamato-mesh.js';
+import {
+  BATTLESTAR_TURRETS,
+  BATTLESTAR_TURRET_BARRELS,
+  BATTLESTAR_TORPEDO_TUBES,
+  BATTLESTAR_PDC_MOUNTS,
+} from '../../public/js/galactica-spec.js';
+import {
+  getGalacticaHullGeometry,
+  buildGalacticaTurrets,
+  applyGalacticaTurretPoses,
+  buildGalacticaPdcs,
+  buildGalacticaTorpedoTubes,
+} from '../../public/js/galactica-mesh.js';
 
 const MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
@@ -199,6 +213,19 @@ function buildRocinanteAssembly() {
   for (const p of pdcTurrets) root.add(p.group);
   root.updateMatrixWorld(true);
   return { root, hull, drive, railgun, torpedoTubes, pdcTurrets };
+}
+
+function buildGalacticaAssembly() {
+  const root = new THREE.Group();
+  const hull = buildBucketedHullGroup(getGalacticaHullGeometry(), 'galacticaHull', 24);
+  const torpedoTubes = buildGalacticaTorpedoTubes(MAT, MAT);
+  const turrets = buildGalacticaTurrets(MAT, MAT, MAT);
+  const pdcTurrets = buildGalacticaPdcs(MAT, MAT, MAT, MAT);
+  root.add(hull, torpedoTubes);
+  for (const t of Object.values(turrets)) root.add(t.group);
+  for (const p of pdcTurrets) root.add(p.group);
+  root.updateMatrixWorld(true);
+  return { root, hull, torpedoTubes, turrets, pdcTurrets };
 }
 
 describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
@@ -482,5 +509,151 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
 
     const frigFlakVentral = FRIGATE_PDC_MOUNTS.find((m) => m.id === 'flak_ventral');
     expect(clampToArc(frigFlakVentral, frigFlakVentral.restYaw, 20 * DEG).inArc).toBe(false);
+  });
+
+  it('g) Battlestar 36 laser turrets (4 forward + 32 broadside) clear hull, torpedo tubes, PDCs, and neighbor turrets', () => {
+    const { root, hull, torpedoTubes, turrets, pdcTurrets } = buildGalacticaAssembly();
+    const rc = createRaycaster();
+    rc.far = 700;
+    const hits = [];
+
+    for (const mount of BATTLESTAR_TURRETS) {
+      const t = turrets[mount.id];
+      const barrelLen = BATTLESTAR_TURRET_BARRELS[mount.kind].length;
+      const others = [
+        hull,
+        torpedoTubes,
+        ...pdcTurrets.map((p) => p.group),
+        ...Object.values(turrets).filter((x) => x !== t).map((x) => x.group),
+      ];
+
+      if (mount.kind === 'fore_heavy') {
+        for (let relDeg = -10; relDeg <= 10; relDeg += 2) {
+          for (let elevDeg = -10; elevDeg <= 10; elevDeg += 2) {
+            const yaw = mount.restYaw + relDeg * DEG;
+            const elev = elevDeg * DEG;
+            const res = clampToArc(mount, yaw, elev);
+            if (!res.inArc) continue;
+
+            applyGalacticaTurretPoses(turrets, [{ id: mount.id, yaw: res.yaw, elev: res.elev }]);
+            root.updateMatrixWorld(true);
+
+            const muzzle = new THREE.Vector3(barrelLen, 0, 0).applyMatrix4(t.elevGroup.matrixWorld);
+            const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
+            const h = raycastTargets(rc, muzzle, dir, others);
+            if (h) hits.push({ id: mount.id, relDeg, elevDeg, ...h });
+          }
+        }
+      } else {
+        for (let relDeg = -180; relDeg < 180; relDeg += 10) {
+          for (let elevDeg = 18; elevDeg <= 88; elevDeg += 6) {
+            const yaw = mount.restYaw + relDeg * DEG;
+            const elev = elevDeg * DEG;
+            const res = clampToArc(mount, yaw, elev);
+            if (!res.inArc) continue;
+
+            applyGalacticaTurretPoses(turrets, [{ id: mount.id, yaw: res.yaw, elev: res.elev }]);
+            root.updateMatrixWorld(true);
+
+            const muzzle = new THREE.Vector3(barrelLen, 0, 0).applyMatrix4(t.elevGroup.matrixWorld);
+            const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
+            const h = raycastTargets(rc, muzzle, dir, others);
+            if (h) hits.push({ id: mount.id, relDeg, elevDeg, ...h });
+          }
+        }
+      }
+
+      applyGalacticaTurretPoses(turrets, [{ id: mount.id, yaw: mount.restYaw, elev: mount.restElev }]);
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it('h) Battlestar 4 Flak PDCs clear hull, torpedo tubes, and turrets', () => {
+    const { root, hull, torpedoTubes, turrets, pdcTurrets } = buildGalacticaAssembly();
+    const rc = createRaycaster();
+    rc.far = 700;
+    const hits = [];
+
+    for (const mount of BATTLESTAR_PDC_MOUNTS) {
+      const pdc = pdcTurrets.find((p) => p.id === mount.id);
+      const others = [
+        hull,
+        torpedoTubes,
+        ...Object.values(turrets).map((t) => t.group),
+        ...pdcTurrets.filter((p) => p !== pdc).map((p) => p.group),
+      ];
+
+      for (let relDeg = -180; relDeg < 180; relDeg += 5) {
+        for (let elevDeg = 0; elevDeg <= 90; elevDeg += 2) {
+          const yaw = mount.restYaw + relDeg * DEG;
+          const elev = elevDeg * DEG;
+          const res = clampToArc(mount, yaw, elev);
+          if (!res.inArc) continue;
+
+          pdc.azimuthGroup.rotation.z = -res.yaw;
+          pdc.elevGroup.rotation.y = -res.elev;
+          root.updateMatrixWorld(true);
+
+          const muzzle = pdc.barrelTipLocal.clone().applyMatrix4(pdc.elevGroup.matrixWorld);
+          const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
+          const h = raycastTargets(rc, muzzle, dir, others);
+          if (h) hits.push({ id: mount.id, relDeg, elevDeg, ...h });
+        }
+      }
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it('i) Battlestar Bow Torpedo Tubes clear hull and appendages across ±45° cones + r = 5m perimeter rays', () => {
+    const { hull, torpedoTubes, turrets, pdcTurrets } = buildGalacticaAssembly();
+    const rc = createRaycaster();
+    rc.far = 700;
+    const targets = [
+      hull,
+      torpedoTubes,
+      ...Object.values(turrets).map((t) => t.group),
+      ...pdcTurrets.map((p) => p.group),
+    ];
+
+    for (const tube of BATTLESTAR_TORPEDO_TUBES.tubes) {
+      const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
+      expect(sweepForwardCone(rc, origin, 45, 5, targets, `battlestar_${tube.id}`)).toEqual([]);
+    }
+  });
+
+  it('j) Battlestar forward cannons reject > 10° off bow and broadsides reject ±18° bow/stern cones', () => {
+    const foreCannons = BATTLESTAR_TURRETS.filter((t) => t.kind === 'fore_heavy');
+    expect(foreCannons).toHaveLength(4);
+    for (const mount of foreCannons) {
+      // 11° off bow in yaw should be rejected
+      const offYaw = { x: Math.cos(11 * DEG), y: Math.sin(11 * DEG), z: 0 };
+      expect(clampToArc(mount, turretDesired(mount, offYaw)).inArc).toBe(false);
+      // 11° off bow in pitch (dorsal or ventral) should be rejected
+      const offPitchUp = { x: Math.cos(11 * DEG), y: 0, z: Math.sin(11 * DEG) };
+      const offPitchDn = { x: Math.cos(11 * DEG), y: 0, z: -Math.sin(11 * DEG) };
+      expect(clampToArc(mount, turretDesired(mount, offPitchUp)).inArc).toBe(false);
+      expect(clampToArc(mount, turretDesired(mount, offPitchDn)).inArc).toBe(false);
+      // Straight ahead (0°) is accepted
+      expect(clampToArc(mount, turretDesired(mount, { x: 1, y: 0, z: 0 })).inArc).toBe(true);
+    }
+
+    const broadsides = BATTLESTAR_TURRETS.filter((t) => t.kind === 'broadside_pd');
+    expect(broadsides).toHaveLength(32);
+    for (const mount of broadsides) {
+      const sideSign = mount.normal[1]; // -1 port, +1 stbd
+      // Straight ahead and straight astern must be rejected
+      expect(clampToArc(mount, turretDesired(mount, { x: 1, y: 0, z: 0 })).inArc).toBe(false);
+      expect(clampToArc(mount, turretDesired(mount, { x: -1, y: 0, z: 0 })).inArc).toBe(false);
+      // 17° off bow/stern toward the broadside must still be rejected (< 18° exclusion cone)
+      const bowEdge = { x: Math.cos(17 * DEG), y: sideSign * Math.sin(17 * DEG), z: 0 };
+      const sternEdge = { x: -Math.cos(17 * DEG), y: sideSign * Math.sin(17 * DEG), z: 0 };
+      expect(clampToArc(mount, turretDesired(mount, bowEdge)).inArc).toBe(false);
+      expect(clampToArc(mount, turretDesired(mount, sternEdge)).inArc).toBe(false);
+      // 19° off bow toward the broadside (inside 72° broadside cone) is accepted
+      const inBroadside = { x: Math.cos(19 * DEG), y: sideSign * Math.sin(19 * DEG), z: 0 };
+      expect(clampToArc(mount, turretDesired(mount, inBroadside)).inArc).toBe(true);
+    }
   });
 });

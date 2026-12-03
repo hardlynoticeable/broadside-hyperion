@@ -4,3 +4,9 @@ node_modules/
 .DS_Store
 .certs/
 
+
+# Local agent config (contains API credentials)
+.agents/
+
+# Source model over GitHub 100 MB limit (input to scripts/build-galactica-model.mjs only)
+battlesta_galactica_1987__alpha_bay_flight_ops.glb

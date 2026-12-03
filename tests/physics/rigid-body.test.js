@@ -1002,7 +1002,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     expect(ship.mainDrive.isFiring).toBe(false);
   });
 
-  it('moves the ship backward (vel.x < 0) via RCS only when rcsForward = -1.0', () => {
+  it('moves the ship backward (vel.x < 0) via front RCS jets only when rcsForward = -1.0', () => {
     const ship = new RigidBody('corvette', { angle: 0 });
     ship.commandPilot({ rcsForward: -1.0 });
 
@@ -1014,6 +1014,41 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     expect(ship.vel.x).toBeLessThan(0);
     expect(ship.mainDrive.throttle).toBe(0);
     expect(ship.mainDrive.isFiring).toBe(false);
+    expect(ship.thrusters.bowPort.isFiring).toBe(true);
+    expect(ship.thrusters.bowStarboard.isFiring).toBe(true);
+    expect(ship.thrusters.bowPort.throttle).toBeCloseTo(1.0, 4);
+    expect(ship.thrusters.bowStarboard.throttle).toBeCloseTo(1.0, 4);
+    expect(ship.thrusters.sternPort.isFiring).toBe(false);
+    expect(ship.thrusters.sternStarboard.isFiring).toBe(false);
+  });
+
+  it('produces zero backward thrust when front RCS jets are destroyed even if stern jets are intact, and keeps turn+reverse clean across ticks', () => {
+    const brokenFront = new RigidBody('corvette', { angle: 0, sasActive: false });
+    brokenFront.thrusters.bowPort.health = 0;
+    brokenFront.thrusters.bowStarboard.health = 0;
+    brokenFront.commandPilot({ rcsForward: -1.0 });
+    brokenFront.update(dt, 1.0, 1.0, 1.0);
+    expect(brokenFront.vel.x).toBe(0);
+    expect(brokenFront.thrusters.bowPort.isFiring).toBe(false);
+    expect(brokenFront.thrusters.bowStarboard.isFiring).toBe(false);
+
+    const brokenStern = new RigidBody('corvette', { angle: 0, sasActive: false });
+    brokenStern.thrusters.sternPort.health = 0;
+    brokenStern.thrusters.sternStarboard.health = 0;
+    brokenStern.commandPilot({ rcsForward: -1.0 });
+    brokenStern.update(dt, 1.0, 1.0, 1.0);
+    expect(brokenStern.vel.x).toBeLessThan(0);
+    expect(brokenStern.thrusters.bowPort.isFiring).toBe(true);
+    expect(brokenStern.thrusters.bowStarboard.isFiring).toBe(true);
+
+    // Combining turn + reverse across multiple update() ticks must not leak bowStarboard firing into unwanted positive yaw
+    const combo = new RigidBody('corvette', { angle: 0, sasActive: false });
+    combo.commandPilot({ turn: 1.0, rcsForward: -1.0 });
+    combo.update(dt, 1.0, 1.0, 1.0);
+    const omegaAfterTick1 = combo.omega;
+    expect(omegaAfterTick1).toBeGreaterThan(0);
+    combo.update(dt, 1.0, 1.0, 1.0);
+    expect(combo.omega - omegaAfterTick1).toBeCloseTo(omegaAfterTick1, 4);
   });
 
   it('works when mainDrivePowered = 0 and rcsPowered = 1', () => {
@@ -1973,6 +2008,337 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
         ship.update(dt, 1, 1, 1, { enemyPos: { ...enemyPos }, enemyVel, enemyKnown: true });
         expect(Math.abs(ship.omega)).toBeLessThanOrEqual(0.18 + 1e-4);
         expect(Math.abs(ship.pitchOmega)).toBeLessThanOrEqual(0.16 + 1e-4);
+      }
+    });
+
+    it('converges port_enemy and starboard_enemy within < 0.5 deg yaw and level pitch for rollState 0 and 1', () => {
+      const enemyPos = { x: 400, y: 700, z: -250 };
+      const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
+      const angleToEnemy = Math.atan2(enemyPos.y, enemyPos.x);
+
+      for (const rollState of [0, 1]) {
+        const rollAngle = rollState === 0 ? 0 : Math.PI;
+        for (const mode of ['port_enemy', 'starboard_enemy']) {
+          const ship = new RigidBody('corvette', {
+            x: 0,
+            y: 0,
+            z: 0,
+            angle: -1.1,
+            pitch: 0.4,
+            rollAngle,
+            sasActive: false,
+          });
+          ship.autoDodge = true;
+          ship.turnAndBurn = true;
+          ship.setAutoOrientMode(mode);
+
+          expect(ship.autoOrientMode).toBe(mode);
+          expect(ship.sasActive).toBe(true);
+          expect(ship.autoDodge).toBe(false);
+          expect(ship.turnAndBurn).toBe(false);
+
+          for (let i = 0; i < 240; i++) {
+            ship.update(dt, 1, 1, 1, navContext);
+          }
+
+          const sideSign = mode === 'starboard_enemy' ? 1 : -1;
+          const expectedYaw = rollState === 0
+            ? angleToEnemy - sideSign * (Math.PI / 2)
+            : angleToEnemy + sideSign * (Math.PI / 2);
+
+          expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(0.5 * DEG);
+          expect(Math.abs(ship.pitch)).toBeLessThan(0.5 * DEG);
+
+          const toEnemy = {
+            x: enemyPos.x - ship.pos.x,
+            y: enemyPos.y - ship.pos.y,
+            z: enemyPos.z - ship.pos.z,
+          };
+          expect(ship.getEffectiveQuadrant(toEnemy)).toBe(mode === 'port_enemy' ? 'port' : 'starboard');
+        }
+      }
+    });
+
+    it('tracks a moving/crossing 3D enemy in broadside modes within < 2 deg via yawLos while holding pitch near 0', () => {
+      for (const mode of ['port_enemy', 'starboard_enemy']) {
+        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.3, pitch: 0.25 });
+        ship.setAutoOrientMode(mode);
+        const enemyPos = { x: 800, y: -300, z: 120 };
+        const enemyVel = { x: -60, y: 180, z: 55 };
+
+        const initialLos = ship.resolveAutoOrientLosRates({ enemyPos, enemyVel, enemyKnown: true });
+        expect(initialLos.yawLos).not.toBe(0);
+        expect(initialLos.pitchLos).toBe(0);
+
+        for (let i = 0; i < 180; i++) {
+          enemyPos.x += enemyVel.x * dt;
+          enemyPos.y += enemyVel.y * dt;
+          enemyPos.z += enemyVel.z * dt;
+          const nav = { enemyPos: { ...enemyPos }, enemyVel, enemyKnown: true };
+          const los = ship.resolveAutoOrientLosRates(nav);
+          expect(los.pitchLos).toBe(0);
+          ship.update(dt, 1, 1, 1, nav);
+        }
+
+        const angleToEnemy = Math.atan2(enemyPos.y - ship.pos.y, enemyPos.x - ship.pos.x);
+        const sideSign = mode === 'starboard_enemy' ? 1 : -1;
+        const expectedYaw = angleToEnemy - sideSign * (Math.PI / 2);
+        expect(Math.abs(wrapAngle(ship.angle - expectedYaw))).toBeLessThan(2.0 * DEG);
+        expect(Math.abs(ship.pitch)).toBeLessThan(0.5 * DEG);
+      }
+    });
+
+    it('returns null for resolveAutoOrientAngle and resolveAutoOrientPitch in broadside modes when enemyKnown is false', () => {
+      const ship = new RigidBody('corvette');
+      const hiddenContext = { enemyPos: { x: 500, y: 300, z: 100 }, enemyKnown: false };
+
+      for (const mode of ['port_enemy', 'starboard_enemy']) {
+        ship.setAutoOrientMode(mode);
+        expect(ship.resolveAutoOrientAngle(hiddenContext)).toBeNull();
+        expect(ship.resolveAutoOrientPitch(hiddenContext)).toBeNull();
+        expect(ship.resolveAutoOrientAngle(null)).toBeNull();
+        expect(ship.resolveAutoOrientPitch(null)).toBeNull();
+      }
+    });
+  });
+
+  describe('Battlestar (Galactica) vs Dreadnought (Yamato) Maneuverability & Linear Acceleration', () => {
+    const dt = 1 / 60;
+
+    it('gives Galactica strictly lower main-drive linear acceleration (30.0 vs 56.25 m/s^2) and longer time to 200 m/s', () => {
+      const yamato = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+      const galactica = new RigidBody('battlestar', { sasActive: false, modules: { helm: 'none' } });
+
+      yamato.commandPilot({ forward: 1.0 });
+      galactica.commandPilot({ forward: 1.0 });
+      yamato.update(dt, 1, 1, 1);
+      galactica.update(dt, 1, 1, 1);
+
+      expect(galactica.vel.x / dt).toBeCloseTo(30.0, 4);
+      expect(yamato.vel.x / dt).toBeCloseTo(56.25, 4);
+      expect(galactica.vel.x).toBeLessThan(yamato.vel.x);
+
+      // Simulate from rest until each reaches 200 m/s
+      const yRace = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+      const gRace = new RigidBody('battlestar', { sasActive: false, modules: { helm: 'none' } });
+      let yTicks = 0;
+      while (yRace.vel.x < 200 && yTicks < 1000) {
+        yRace.commandPilot({ forward: 1.0 });
+        yRace.update(dt, 1, 1, 1);
+        yTicks++;
+      }
+      let gTicks = 0;
+      while (gRace.vel.x < 200 && gTicks < 1000) {
+        gRace.commandPilot({ forward: 1.0 });
+        gRace.update(dt, 1, 1, 1);
+        gTicks++;
+      }
+      expect(yRace.vel.x).toBeGreaterThanOrEqual(200);
+      expect(gRace.vel.x).toBeGreaterThanOrEqual(200);
+      expect(gTicks).toBeGreaterThan(yTicks);
+    });
+
+    it('gives Galactica strictly slower RCS translational acceleration (forward, reverse, strafe, heave) with and without overdrive_rcs', () => {
+      for (const helmMod of ['none', 'overdrive_rcs']) {
+        // Forward & reverse rcsForward
+        for (const rcsDir of [1.0, -1.0]) {
+          const y = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
+          const g = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+          y.commandPilot({ rcsForward: rcsDir });
+          g.commandPilot({ rcsForward: rcsDir });
+          y.update(dt, 1, 1, 1);
+          g.update(dt, 1, 1, 1);
+          expect(Math.abs(g.vel.x)).toBeGreaterThan(0);
+          expect(Math.abs(g.vel.x)).toBeLessThan(Math.abs(y.vel.x));
+        }
+
+        // Lateral strafe (+Y)
+        const yStrafe = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
+        const gStrafe = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+        yStrafe.commandPilot({ strafe: 1.0 });
+        gStrafe.commandPilot({ strafe: 1.0 });
+        yStrafe.update(dt, 1, 1, 1);
+        gStrafe.update(dt, 1, 1, 1);
+        expect(gStrafe.vel.y).toBeGreaterThan(0);
+        expect(gStrafe.vel.y).toBeLessThan(yStrafe.vel.y);
+
+        // Vertical heave (+Z)
+        const yHeave = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
+        const gHeave = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+        yHeave.commandPilot({ heave: 1.0 });
+        gHeave.commandPilot({ heave: 1.0 });
+        yHeave.update(dt, 1, 1, 1);
+        gHeave.update(dt, 1, 1, 1);
+        expect(gHeave.vel.z).toBeGreaterThan(0);
+        expect(gHeave.vel.z).toBeLessThan(yHeave.vel.z);
+      }
+    });
+
+    it('gives Galactica strictly lower rotational angular acceleration on yaw, pitch, and roll axes', () => {
+      // RCS-only yaw
+      const yYaw = new RigidBody('dreadnought', { sasActive: false });
+      const gYaw = new RigidBody('battlestar', { sasActive: false });
+      yYaw.commandPilot({ turn: 1.0 });
+      gYaw.commandPilot({ turn: 1.0 });
+      yYaw.update(dt, 1, 1, 1);
+      gYaw.update(dt, 1, 1, 1);
+      expect(gYaw.omega).toBeGreaterThan(0);
+      expect(gYaw.omega).toBeLessThan(yYaw.omega);
+
+      // RCS + gimbal yaw
+      const yYawG = new RigidBody('dreadnought', { sasActive: false });
+      const gYawG = new RigidBody('battlestar', { sasActive: false });
+      yYawG.commandPilot({ forward: 1.0, turn: 1.0 });
+      gYawG.commandPilot({ forward: 1.0, turn: 1.0 });
+      yYawG.update(dt, 1, 1, 1);
+      gYawG.update(dt, 1, 1, 1);
+      expect(gYawG.omega).toBeGreaterThan(0);
+      expect(gYawG.omega).toBeLessThan(yYawG.omega);
+
+      // RCS-only pitch
+      const yPitch = new RigidBody('dreadnought', { sasActive: false });
+      const gPitch = new RigidBody('battlestar', { sasActive: false });
+      yPitch.commandPilot({ pitch: 1.0 });
+      gPitch.commandPilot({ pitch: 1.0 });
+      yPitch.update(dt, 1, 1, 1);
+      gPitch.update(dt, 1, 1, 1);
+      expect(gPitch.pitchOmega).toBeGreaterThan(0);
+      expect(gPitch.pitchOmega).toBeLessThan(yPitch.pitchOmega);
+
+      // RCS + gimbal pitch
+      const yPitchG = new RigidBody('dreadnought', { sasActive: false });
+      const gPitchG = new RigidBody('battlestar', { sasActive: false });
+      yPitchG.commandPilot({ forward: 1.0, pitch: 1.0 });
+      gPitchG.commandPilot({ forward: 1.0, pitch: 1.0 });
+      yPitchG.update(dt, 1, 1, 1);
+      gPitchG.update(dt, 1, 1, 1);
+      expect(gPitchG.pitchOmega).toBeGreaterThan(0);
+      expect(gPitchG.pitchOmega).toBeLessThan(yPitchG.pitchOmega);
+
+      // RCS roll
+      const yRoll = new RigidBody('dreadnought', { sasActive: false });
+      const gRoll = new RigidBody('battlestar', { sasActive: false });
+      yRoll.commandPilot({ roll: 1.0 });
+      gRoll.commandPilot({ roll: 1.0 });
+      yRoll.update(dt, 1, 1, 1);
+      gRoll.update(dt, 1, 1, 1);
+      expect(gRoll.rollOmega).toBeGreaterThan(0);
+      expect(gRoll.rollOmega).toBeLessThan(yRoll.rollOmega);
+    });
+
+    it('enforces Galactica manual rate caps (0.075 yaw, 0.065 pitch, 0.11 roll), auto-orient cap (0.075), and slower 90-deg turn', () => {
+      // Manual yaw cap (0.075 vs Yamato 0.18)
+      const gYaw = new RigidBody('battlestar', { sasActive: false });
+      const yYaw = new RigidBody('dreadnought', { sasActive: false });
+      for (let i = 0; i < 600; i++) {
+        gYaw.commandPilot({ turn: 1.0 });
+        yYaw.commandPilot({ turn: 1.0 });
+        gYaw.update(dt, 1, 1, 1);
+        yYaw.update(dt, 1, 1, 1);
+      }
+      expect(gYaw.omega).toBeLessThanOrEqual(0.075 + 1e-4);
+      expect(gYaw.omega).toBeGreaterThan(0.068);
+      expect(gYaw.omega).toBeLessThan(yYaw.omega);
+
+      // Manual pitch cap (0.065 vs Yamato 0.16)
+      const gPitch = new RigidBody('battlestar', { sasActive: false, pitch: -0.7 });
+      const yPitch = new RigidBody('dreadnought', { sasActive: false, pitch: -0.7 });
+      for (let i = 0; i < 600; i++) {
+        gPitch.commandPilot({ pitch: 1.0 });
+        yPitch.commandPilot({ pitch: 1.0 });
+        gPitch.update(dt, 1, 1, 1);
+        yPitch.update(dt, 1, 1, 1);
+      }
+      expect(gPitch.pitchOmega).toBeLessThanOrEqual(0.065 + 1e-4);
+      expect(gPitch.pitchOmega).toBeGreaterThan(0.058);
+      expect(gPitch.pitchOmega).toBeLessThan(yPitch.pitchOmega);
+
+      // Manual roll cap (0.11 vs Yamato 0.295)
+      const gRoll = new RigidBody('battlestar', { sasActive: false });
+      const yRoll = new RigidBody('dreadnought', { sasActive: false });
+      for (let i = 0; i < 600; i++) {
+        gRoll.commandPilot({ roll: 1.0 });
+        yRoll.commandPilot({ roll: 1.0 });
+        gRoll.update(dt, 1, 1, 1);
+        yRoll.update(dt, 1, 1, 1);
+      }
+      expect(gRoll.rollOmega).toBeLessThanOrEqual(0.11 + 1e-4);
+      expect(gRoll.rollOmega).toBeGreaterThan(0.098);
+      expect(gRoll.rollOmega).toBeLessThan(yRoll.rollOmega);
+
+      // Auto-orient 'target' yaw cap (0.075 vs Yamato 0.18) and 90-deg turn time
+      const targetPos = { x: 0, y: 10000, z: 0 }; // +90 deg from angle = 0
+      const gAuto = new RigidBody('battlestar', { angle: 0, pitch: 0 });
+      const yAuto = new RigidBody('dreadnought', { angle: 0, pitch: 0 });
+      gAuto.setAutoOrientMode('target');
+      yAuto.setAutoOrientMode('target');
+
+      let gPeakOmega = 0;
+      let yPeakOmega = 0;
+      let g90Tick = null;
+      let y90Tick = null;
+      const goal = (85 * Math.PI) / 180;
+
+      for (let i = 1; i <= 2400; i++) {
+        gAuto.update(dt, 1, 1, 1, { enemyPos: targetPos, enemyKnown: true });
+        yAuto.update(dt, 1, 1, 1, { enemyPos: targetPos, enemyKnown: true });
+        expect(Math.abs(gAuto.omega)).toBeLessThanOrEqual(0.075 + 1e-4);
+        if (Math.abs(gAuto.omega) > gPeakOmega) gPeakOmega = Math.abs(gAuto.omega);
+        if (Math.abs(yAuto.omega) > yPeakOmega) yPeakOmega = Math.abs(yAuto.omega);
+        if (g90Tick === null && gAuto.angle >= goal) g90Tick = i;
+        if (y90Tick === null && yAuto.angle >= goal) y90Tick = i;
+      }
+
+      expect(gPeakOmega).toBeLessThanOrEqual(0.075 + 1e-4);
+      expect(gPeakOmega).toBeLessThan(yPeakOmega);
+      expect(y90Tick).not.toBeNull();
+      expect(g90Tick).not.toBeNull();
+      expect(g90Tick).toBeGreaterThan(y90Tick);
+    });
+
+    it('gives Galactica strictly longer yaw spin-up (0 -> 90% maxManualYawRate) and SAS stop-turn times than Yamato with overdrive_rcs and none', () => {
+      for (const helmMod of ['overdrive_rcs', 'none']) {
+        const gShip = new RigidBody('battlestar', { sasActive: true, modules: { helm: helmMod } });
+        const yShip = new RigidBody('dreadnought', { sasActive: true, modules: { helm: helmMod } });
+        const gTarget = gShip.maxManualYawRate * 0.90;
+        const yTarget = yShip.maxManualYawRate * 0.90;
+
+        let gSpinUpTicks = null;
+        let ySpinUpTicks = null;
+        for (let i = 1; i <= 1200; i++) {
+          gShip.commandPilot({ turn: 1.0 });
+          yShip.commandPilot({ turn: 1.0 });
+          gShip.update(dt, 1, 1, 1);
+          yShip.update(dt, 1, 1, 1);
+          if (gSpinUpTicks === null && gShip.omega >= gTarget) gSpinUpTicks = i;
+          if (ySpinUpTicks === null && yShip.omega >= yTarget) ySpinUpTicks = i;
+        }
+        expect(gSpinUpTicks).not.toBeNull();
+        expect(ySpinUpTicks).not.toBeNull();
+        expect(gSpinUpTicks).toBeGreaterThan(ySpinUpTicks);
+
+        // Settle cleanly at max manual yaw rate before releasing turn input for SAS stop-turn test
+        for (let i = 0; i < 600; i++) {
+          gShip.commandPilot({ turn: 1.0 });
+          yShip.commandPilot({ turn: 1.0 });
+          gShip.update(dt, 1, 1, 1);
+          yShip.update(dt, 1, 1, 1);
+        }
+
+        let gStopTicks = null;
+        let yStopTicks = null;
+        for (let i = 1; i <= 1200; i++) {
+          gShip.commandPilot({ turn: 0 });
+          yShip.commandPilot({ turn: 0 });
+          gShip.update(dt, 1, 1, 1);
+          yShip.update(dt, 1, 1, 1);
+          if (gStopTicks === null && Math.abs(gShip.omega) < 0.005) gStopTicks = i;
+          if (yStopTicks === null && Math.abs(yShip.omega) < 0.005) yStopTicks = i;
+          if (gStopTicks !== null && yStopTicks !== null) break;
+        }
+        expect(gStopTicks).not.toBeNull();
+        expect(yStopTicks).not.toBeNull();
+        expect(gStopTicks).toBeGreaterThan(yStopTicks);
       }
     });
   });

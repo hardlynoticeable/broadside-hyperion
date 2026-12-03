@@ -204,6 +204,7 @@ export class RigidBody {
     this.commandedHeave = 0;
     this.rcsForward = 0;
     this.manualRcsForwardCommanded = false;
+    this._pilotLateralThrottles = null;
 
     clampAngularVelocity(this);
   }
@@ -230,6 +231,7 @@ export class RigidBody {
     if (this.thrusters[bankKey]) {
       this.thrusters[bankKey].throttle = Math.max(0, Math.min(1, Number(throttle) || 0));
       if (['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard'].includes(bankKey)) {
+        this._pilotLateralThrottles = null;
         if (this.thrusters[bankKey].throttle > 0) {
           this.manualTurnCommanded = true;
           this.autoOrientMode = null;
@@ -375,6 +377,12 @@ export class RigidBody {
     this.thrusters.bowStarboard.throttle = Math.min(1, Math.max(0, bs));
     this.thrusters.sternPort.throttle = Math.min(1, Math.max(0, sp));
     this.thrusters.sternStarboard.throttle = Math.min(1, Math.max(0, ss));
+    this._pilotLateralThrottles = {
+      bowPort: this.thrusters.bowPort.throttle,
+      bowStarboard: this.thrusters.bowStarboard.throttle,
+      sternPort: this.thrusters.sternPort.throttle,
+      sternStarboard: this.thrusters.sternStarboard.throttle,
+    };
 
     this.thrusters.dorsalRoll.throttle = roll > 0 ? Math.min(1, roll) : 0;
     this.thrusters.ventralRoll.throttle = roll < 0 ? Math.min(1, -roll) : 0;
@@ -455,11 +463,11 @@ export class RigidBody {
   }
 
   /**
-   * Sets auto-orientation mode: 'prograde' | 'retrograde' | 'target' | 'anti_target' | null
+   * Sets auto-orientation mode: 'prograde' | 'retrograde' | 'target' | 'anti_target' | 'face_enemy' | 'away_enemy' | 'port_enemy' | 'starboard_enemy' | 'level' | 'stabilize' | null
    */
   setAutoOrientMode(mode) {
     this.turnAndBurn = false;
-    const validModes = ['prograde', 'retrograde', 'target', 'anti_target', 'face_enemy', 'away_enemy', 'level', 'stabilize'];
+    const validModes = ['prograde', 'retrograde', 'target', 'anti_target', 'face_enemy', 'away_enemy', 'port_enemy', 'starboard_enemy', 'level', 'stabilize'];
     const nextMode = validModes.includes(mode) ? mode : null;
     if (nextMode !== this.autoOrientMode) {
       this.sasPid.integralError = 0;
@@ -579,6 +587,15 @@ export class RigidBody {
         : null;
     }
 
+    if (this.autoOrientMode === 'port_enemy' || this.autoOrientMode === 'starboard_enemy') {
+      if (!(navContext?.enemyKnown && navContext?.enemyPos)) return null;
+      const angleToEnemy = Math.atan2(navContext.enemyPos.y - this.pos.y, navContext.enemyPos.x - this.pos.x);
+      const sideSign = this.autoOrientMode === 'starboard_enemy' ? 1 : -1;
+      return this.rollState === 0
+        ? angleToEnemy - sideSign * (Math.PI / 2)
+        : angleToEnemy + sideSign * (Math.PI / 2);
+    }
+
     return null;
   }
 
@@ -624,6 +641,10 @@ export class RigidBody {
       return null;
     }
 
+    if (this.autoOrientMode === 'port_enemy' || this.autoOrientMode === 'starboard_enemy') {
+      return (navContext?.enemyKnown && navContext?.enemyPos) ? 0 : null;
+    }
+
     if (this.autoOrientMode === 'level' || this.autoOrientMode === 'stabilize') {
       return 0;
     }
@@ -636,7 +657,7 @@ export class RigidBody {
    */
   resolveAutoOrientLosRates(navContext = null) {
     if (
-      !['target', 'face_enemy', 'anti_target', 'away_enemy'].includes(this.autoOrientMode) ||
+      !['target', 'face_enemy', 'anti_target', 'away_enemy', 'port_enemy', 'starboard_enemy'].includes(this.autoOrientMode) ||
       !navContext?.enemyKnown ||
       !navContext?.enemyPos
     ) {
@@ -662,8 +683,9 @@ export class RigidBody {
     const yawLos = rhoSq > 1e-4 ? ((dx * vyRel - dy * vxRel) / rhoSq) * fade : 0;
     const rhoDot = rho > 1e-4 ? (dx * vxRel + dy * vyRel) / rho : 0;
     const pitchLosRaw = distSq > 1e-4 ? ((rho * vzRel - dz * rhoDot) / distSq) * fade : 0;
+    const isBroadside = this.autoOrientMode === 'port_enemy' || this.autoOrientMode === 'starboard_enemy';
     const isAnti = this.autoOrientMode === 'anti_target' || this.autoOrientMode === 'away_enemy';
-    const pitchLos = isAnti ? -pitchLosRaw : pitchLosRaw;
+    const pitchLos = isBroadside ? 0 : (isAnti ? -pitchLosRaw : pitchLosRaw);
     return { yawLos, pitchLos };
   }
 
@@ -877,6 +899,10 @@ export class RigidBody {
       for (const bankKey of rcsBanks) {
         this.thrusters[bankKey].throttle = 0;
         this.thrusters[bankKey].isFiring = false;
+      }
+    } else if (this._pilotLateralThrottles) {
+      for (const bankKey of rcsBanks) {
+        this.thrusters[bankKey].throttle = this._pilotLateralThrottles[bankKey];
       }
     }
 
@@ -1167,11 +1193,15 @@ export class RigidBody {
     }
 
     // 2a. Longitudinal RCS Translation (KeyW / KeyS)
+    // Pressing S (effRcsForward < 0) retro-thrusts using only the front RCS jets (bowPort & bowStarboard).
+    const isReverseRcs = effRcsForward < -1e-4;
+    const axialBanks = isReverseRcs ? ['bowPort', 'bowStarboard'] : rcsBanks;
+    const axialBankWeight = isReverseRcs ? 0.5 : 0.25;
     rcsAxialHealthFactor = 0;
-    for (const bankKey of rcsBanks) {
+    for (const bankKey of axialBanks) {
       const b = this.thrusters[bankKey];
       if (b && b.powered && b.health > 0) {
-        rcsAxialHealthFactor += Math.max(0, Math.min(1, b.health / 100)) * 0.25;
+        rcsAxialHealthFactor += Math.max(0, Math.min(1, b.health / 100)) * axialBankWeight;
       }
     }
     if (rcsIsPowered && Math.abs(effRcsForward) > 1e-4 && rcsAxialHealthFactor > 0) {
@@ -1327,6 +1357,18 @@ export class RigidBody {
             const tauRwMax = 0.25 * (0.8 * this.length * effectiveRcsThrust);
             netTorque += Math.max(-tauRwMax, tauRemaining);
           }
+        }
+      }
+    }
+
+    // Mark front RCS jets as firing when retro-thrusting (KeyS / rcsForward < 0)
+    if (rcsIsPowered && isReverseRcs) {
+      const reverseDuty = Math.min(1, Math.abs(effRcsForward));
+      for (const bankKey of ['bowPort', 'bowStarboard']) {
+        const b = this.thrusters[bankKey];
+        if (b && b.powered && b.health > 0) {
+          b.isFiring = true;
+          b.throttle = Math.min(1, Math.max(b.throttle || 0, reverseDuty));
         }
       }
     }

@@ -52,6 +52,7 @@
         <div class="shield-quad" data-quad="port"><span class="q-label">P</span><span class="q-val">100</span></div>
         <div class="shield-quad" data-quad="starboard"><span class="q-label">S</span><span class="q-val">100</span></div>
         <div class="shield-quad" data-quad="aft"><span class="q-label">A</span><span class="q-val">100</span></div>
+        <div id="hud-armor-badge" class="hud-armor-badge hidden">NO SHIELDS</div>
       </div>
     </div>
 
@@ -170,7 +171,7 @@
         <!-- Helm Arena Mini-Map Radar Card -->
         <div id="helm-minimap-card" class="helm-minimap-card">
           <div class="minimap-body">
-            <canvas id="helm-minimap-canvas" width="240" height="240" aria-label="Sector radar"></canvas>
+            <canvas id="helm-minimap-canvas" width="360" height="360" aria-label="Sector radar"></canvas>
           </div>
         </div>
 
@@ -190,7 +191,6 @@
         <div id="helm-pip-panel" class="helm-pip-panel">
           <div class="pip-slot" data-pip="dorsal" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge dorsal view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">DORSAL</span></div>
           <div class="pip-slot" data-pip="side" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge port view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">PORT</span></div>
-          <div class="pip-slot" data-pip="stern" role="button" tabindex="0" aria-pressed="false" aria-label="Enlarge stern view"><canvas class="pip-mirror" aria-hidden="true"></canvas><span class="pip-label">STERN</span></div>
         </div>
 
         <!-- Helm Enemy Vector HUD Overlay -->
@@ -271,6 +271,7 @@
             <text class="rcs-label" x="126" y="146" text-anchor="middle">R-</text>
           </g>
           </svg>
+          <div id="helm-shield-status" class="helm-shield-status hidden">NO SHIELDS</div>
           <div class="rcs-legend">
             <span class="rcs-legend-item"><i class="rcs-dot nominal"></i>OK</span>
             <span class="rcs-legend-item"><i class="rcs-dot damaged"></i>DMG</span>
@@ -336,25 +337,45 @@
             <button id="btn-hyperspace" class="btn-tactical btn-hyperspace" type="button" title="Engage Hyperspace Jump [H]">HYPERSPACE [H]</button>
           </div>
 
-          <!-- Cluster 4: Enemy Orientation Split-Circle Pod -->
+          <!-- Cluster 4: Enemy Orientation 4-Wedge Oval Pod (12/3/6/9 o'clock) -->
           <div class="lcars-orient-pod lcars-orient-enemy">
-            <button id="btn-orient-target" class="btn-tactical orient-btn lcars-dome-top" data-orient="target" type="button" title="Face Enemy Vessel [3]">
-              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="7" r="4"/>
-                <polyline points="5,11 12,4 19,11"/>
+            <button id="btn-orient-target" class="btn-tactical orient-btn lcars-wedge lcars-wedge-top" data-orient="target" type="button" title="Face Enemy Vessel [3]">
+              <svg class="lcars-wedge-shape" viewBox="0 0 156 120" aria-hidden="true">
+                <path class="lcars-wedge-path" d="M 59.93 44.39 L 28.48 17.64 A 74 57 0 0 1 127.52 17.64 L 96.07 44.39 A 27 21 0 0 0 59.93 44.39 Z" />
               </svg>
-              <span class="btn-main">FACE</span>
-              <span class="btn-sub">[3]</span>
+              <span class="lcars-wedge-label">
+                <span class="btn-main">FACE</span>
+                <span class="btn-sub">[3]</span>
+              </span>
+            </button>
+            <button id="btn-orient-starboard-enemy" class="btn-tactical orient-btn lcars-wedge lcars-wedge-right" data-orient="starboard_enemy" type="button" title="Present Starboard Broadside to Enemy [7]">
+              <svg class="lcars-wedge-shape" viewBox="0 0 156 120" aria-hidden="true">
+                <path class="lcars-wedge-path" d="M 98.06 45.95 L 132.99 21.86 A 74 57 0 0 1 132.99 98.14 L 98.06 74.05 A 27 21 0 0 0 98.06 45.95 Z" />
+              </svg>
+              <span class="lcars-wedge-label">
+                <span class="btn-main">STBD</span>
+                <span class="btn-sub">[7]</span>
+              </span>
+            </button>
+            <button id="btn-orient-anti-target" class="btn-tactical orient-btn lcars-wedge lcars-wedge-bottom" data-orient="anti_target" type="button" title="Oppose Enemy Vessel [4]">
+              <svg class="lcars-wedge-shape" viewBox="0 0 156 120" aria-hidden="true">
+                <path class="lcars-wedge-path" d="M 96.07 75.61 L 127.52 102.36 A 74 57 0 0 1 28.48 102.36 L 59.93 75.61 A 27 21 0 0 0 96.07 75.61 Z" />
+              </svg>
+              <span class="lcars-wedge-label">
+                <span class="btn-main">OPP</span>
+                <span class="btn-sub">[4]</span>
+              </span>
+            </button>
+            <button id="btn-orient-port-enemy" class="btn-tactical orient-btn lcars-wedge lcars-wedge-left" data-orient="port_enemy" type="button" title="Present Port Broadside to Enemy [6]">
+              <svg class="lcars-wedge-shape" viewBox="0 0 156 120" aria-hidden="true">
+                <path class="lcars-wedge-path" d="M 57.94 74.05 L 23.01 98.14 A 74 57 0 0 1 23.01 21.86 L 57.94 45.95 A 27 21 0 0 0 57.94 74.05 Z" />
+              </svg>
+              <span class="lcars-wedge-label">
+                <span class="btn-main">PORT</span>
+                <span class="btn-sub">[6]</span>
+              </span>
             </button>
             <span class="lcars-orient-axis" aria-hidden="true">ENEMY</span>
-            <button id="btn-orient-anti-target" class="btn-tactical orient-btn lcars-dome-bottom" data-orient="anti_target" type="button" title="Oppose Enemy Vessel [4]">
-              <span class="btn-main">OPP</span>
-              <span class="btn-sub">[4]</span>
-              <svg viewBox="0 0 24 14" width="22" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M 8 5 A 4 4 0 0 1 16 5"/>
-                <polyline points="5,3 12,10 19,3"/>
-              </svg>
-            </button>
           </div>
         </div>
 
@@ -574,6 +595,7 @@
               </g>
               <text id="enemy-diagram-signal-msg" class="enemy-diagram-signal-msg hidden" x="120" y="148" text-anchor="middle">NO SIGNAL</text>
             </svg>
+            <div id="enemy-shield-status" class="enemy-shield-status hidden">NO SHIELDS</div>
             <div class="rcs-legend">
               <span class="rcs-legend-item"><i class="rcs-dot nominal"></i>OK</span>
               <span class="rcs-legend-item"><i class="rcs-dot damaged"></i>DMG</span>
@@ -627,7 +649,7 @@
 
   <!-- LOBBY & DRYDOCK MODAL OVERLAY (STAR TREK LCARS CONSOLE) -->
   <div id="lobby-overlay" class="modal-overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
-    <div class="modal-window glass-card lcars-window">
+    <div class="modal-window glass-card lcars-window" data-lcars-view="outfitting">
       <div class="modal-header lcars-header">
         <div class="lcars-elbow-top" aria-hidden="true">
           <span class="lcars-elbow-code">LCARS 47-810</span>
@@ -636,12 +658,13 @@
           <div class="lcars-header-title-wrap">
             <h2 id="lobby-title" class="modal-title">BROADSIDE HYPERION</h2>
             <div class="lcars-header-subrow">
-              <span class="panel-tag">DRYDOCK COMMAND</span>
+              <span id="lcars-panel-tag" class="panel-tag">DRYDOCK COMMAND</span>
               <span id="lcars-ship-badge" class="lcars-ship-badge lcars-ship-alpha">UNS HYPERION (FRIGATE)</span>
             </div>
           </div>
           <div class="lcars-header-controls">
             <div class="modal-header-actions">
+              <button id="btn-ship-info" class="lcars-nav-pill lcars-pill-specs" type="button">SHIP SPECS</button>
               <a id="lcars-link-spectate" href="/spectate" target="_blank" rel="noopener" class="lcars-nav-pill lcars-pill-spectate">SPECTATE</a>
               <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">INSTALL APP</button>
               <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Close Lobby">GO TO STATION</button>
@@ -705,7 +728,10 @@
             <div class="team-card alpha-team-card">
               <div class="team-card-header">
                 <h3 class="team-title text-team-alpha">UNS HYPERION (ALPHA)</h3>
-                <span class="team-badge badge-alpha">TERRAN SECTOR COMMAND</span>
+                <div class="team-header-actions">
+                  <button id="btn-inspect-alpha" class="lcars-btn-inspect" data-inspect-team="alpha" type="button">SHIP INFO</button>
+                  <span class="team-badge badge-alpha">TERRAN SECTOR COMMAND</span>
+                </div>
               </div>
 
               <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
@@ -736,6 +762,7 @@
                     <option value="corvette">ROCINANTE (CORVETTE / 600 HP)</option>
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
+                    <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="02" data-lcars-tone="sky">
@@ -769,7 +796,10 @@
             <div class="team-card omega-team-card">
               <div class="team-card-header">
                 <h3 class="team-title text-team-omega">KRS VANGUARD (OMEGA)</h3>
-                <span class="team-badge badge-omega">KORATH COMBAT FLOTILLA</span>
+                <div class="team-header-actions">
+                  <button id="btn-inspect-omega" class="lcars-btn-inspect" data-inspect-team="omega" type="button">SHIP INFO</button>
+                  <span class="team-badge badge-omega">KORATH COMBAT FLOTILLA</span>
+                </div>
               </div>
 
               <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
@@ -800,6 +830,7 @@
                     <option value="corvette">ROCINANTE (CORVETTE / 600 HP)</option>
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
+                    <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="omega" data-lcars-code="02" data-lcars-tone="apricot">
@@ -829,6 +860,60 @@
               </div>
             </div>
           </div>
+
+          <!-- Star Trek TNG MSD Starship Technical Database Panel -->
+          <section id="lcars-ship-info-panel" class="lcars-ship-info-panel hidden" aria-label="Starship Technical Database">
+            <div class="lcars-msd-toolbar">
+              <div class="lcars-msd-pill-group" role="group" aria-label="Hull Class Selection">
+                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="corvette" type="button">ROCINANTE (CORVETTE)</button>
+                <button class="lcars-msd-pill lcars-msd-hull-pill active" data-msd-hull="frigate" type="button">NEBULON-B (FRIGATE)</button>
+                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="dreadnought" type="button">YAMATO (DREADNOUGHT)</button>
+              </div>
+              <div class="lcars-msd-pill-group" role="group" aria-label="Team Livery Selection">
+                <button class="lcars-msd-pill lcars-msd-team-pill active" data-msd-team="alpha" type="button">ALPHA LIVERY</button>
+                <button class="lcars-msd-pill lcars-msd-team-pill" data-msd-team="omega" type="button">OMEGA LIVERY</button>
+              </div>
+              <span id="msd-loadout-context" class="lcars-msd-context-badge">BASELINE HULL</span>
+              <button id="btn-close-ship-info" class="lcars-msd-pill lcars-msd-return" type="button">RETURN TO DRYDOCK</button>
+            </div>
+
+            <div class="lcars-msd-grid">
+              <div class="lcars-msd-left">
+                <div id="ship-info-viewport" class="lcars-msd-viewport">
+                  <canvas id="ship-info-canvas" tabindex="0" aria-label="Interactive 3D ship model"></canvas>
+                  <span id="msd-viewport-class-tag" class="msd-viewport-class-tag">EF-76 // NEBULON-B (FRIGATE)</span>
+                  <span id="msd-viewport-hint" class="msd-viewport-hint">DRAG: ORBIT 360 // WHEEL OR PINCH: ZOOM // DBL-CLICK: RESET</span>
+                  <div id="msd-viewport-fallback" class="msd-viewport-fallback hidden" role="status">3D OPTICS OFFLINE — WEBGL CONTEXT UNAVAILABLE</div>
+                </div>
+
+                <div class="lcars-msd-cam-bar" role="group" aria-label="3D Camera Controls">
+                  <button class="lcars-msd-pill lcars-msd-view-pill active" data-msd-view="iso" type="button">ISO</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="bow" type="button">BOW</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="port" type="button">PORT</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="starboard" type="button">STBD</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="dorsal" type="button">DORSAL</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="ventral" type="button">VENTRAL</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="stern" type="button">STERN</button>
+                  <button id="btn-msd-autorotate" class="lcars-msd-pill lcars-msd-toggle-pill active" type="button" aria-pressed="true">SPIN</button>
+                  <button id="btn-msd-shields" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">SHIELDS</button>
+                  <button id="btn-msd-drives" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">DRIVES</button>
+                </div>
+
+                <div id="msd-stat-bars" class="lcars-msd-bars" aria-label="Tactical Performance Ratings"></div>
+              </div>
+
+              <div class="lcars-msd-right">
+                <div class="lcars-msd-cat-bar" role="tablist" aria-label="Technical Dossier Categories">
+                  <button class="lcars-msd-pill lcars-msd-cat-pill active" data-msd-cat="all" type="button">ALL SPECS</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="hull" type="button">HULL &amp; SHIELDS</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="propulsion" type="button">PROPULSION</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="armament" type="button">ARMAMENT</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="engineering" type="button">ENGINEERING</button>
+                </div>
+                <div id="msd-dossier-body" class="lcars-msd-dossier"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
 

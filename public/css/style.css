@@ -684,7 +684,7 @@ html, body {
   position: absolute;
   bottom: 196px;
   right: 16px;
-  width: 240px;
+  width: 360px;
   z-index: 100;
   pointer-events: none;
   background: none;
@@ -702,8 +702,8 @@ html, body {
 }
 
 #helm-minimap-canvas {
-  width: 240px;
-  height: 240px;
+  width: 360px;
+  height: 360px;
   border-radius: 50%;
   display: block;
 }
@@ -4032,7 +4032,7 @@ body.replay-mode #pregame-station-banner {
   }
 
   .helm-minimap-card {
-    width: 180px;
+    width: 270px;
     bottom: 196px;
     right: 8px;
   }
@@ -4056,8 +4056,8 @@ body.replay-mode #pregame-station-banner {
   }
 
   #helm-minimap-canvas {
-    width: 180px;
-    height: 180px;
+    width: 270px;
+    height: 270px;
   }
 
   .weapons-look-panel {
@@ -4161,13 +4161,13 @@ body.replay-mode #pregame-station-banner {
   }
 
   .helm-minimap-card {
-    width: 160px;
+    width: 240px;
     bottom: 196px;
   }
 
   #helm-minimap-canvas {
-    width: 160px;
-    height: 160px;
+    width: 240px;
+    height: 240px;
   }
 
   .rcs-panel {
@@ -5924,10 +5924,557 @@ body.drydock-open #top-hud-bar {
   .lcars-option-pill,
   .lcars-strip-row,
   .lcars-chevron,
-  .lcars-flash {
+  .lcars-flash,
+  .lcars-msd-pill,
+  .lcars-btn-inspect,
+  .lcars-msd-bar-fill {
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   STAR TREK TNG / LCARS MSD STARSHIP TECHNICAL DATABASE
+   ========================================================================== */
+
+.lcars-pill-specs {
+  background: var(--lcars-sky);
+}
+
+.lcars-pill-specs:hover {
+  filter: brightness(1.12);
+}
+
+.lcars-pill-specs.active {
+  background: var(--lcars-amber);
+  box-shadow: 0 0 0 2px var(--lcars-ice);
+}
+
+.lcars-window .team-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lcars-btn-inspect {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--lcars-butterscotch);
+  color: var(--lcars-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background-color 160ms ease, filter 140ms ease, box-shadow 160ms ease;
+}
+
+.lcars-window .omega-team-card .lcars-btn-inspect {
+  background: var(--lcars-apricot);
+}
+
+.lcars-btn-inspect:hover {
+  filter: brightness(1.14);
+}
+
+.lcars-btn-inspect:focus-visible,
+.lcars-msd-pill:focus-visible {
+  outline: 2px solid var(--lcars-ice);
+  outline-offset: 2px;
+}
+
+.lcars-window[data-lcars-view="ship-info"] .callsign-bar,
+.lcars-window[data-lcars-view="ship-info"] .ios-install-hint,
+.lcars-window[data-lcars-view="ship-info"] .teams-container {
+  display: none;
+}
+
+.lcars-ship-info-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 6px 0 4px;
+}
+
+.lcars-ship-info-panel.hidden {
+  display: none;
+}
+
+.lcars-msd-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--lcars-surface);
+  border-left: 6px solid var(--lcars-amber);
+  border-radius: 0 12px 12px 0;
+  flex-shrink: 0;
+}
+
+.lcars-msd-pill-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lcars-msd-pill {
+  border: none;
+  border-radius: 999px;
+  min-height: 28px;
+  padding: 5px 12px;
+  background: #232a3b;
+  color: var(--lcars-ice);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, filter 140ms ease, box-shadow 160ms ease;
+}
+
+.lcars-msd-pill:hover {
+  filter: brightness(1.16);
+}
+
+.lcars-msd-hull-pill.active {
+  background: var(--lcars-amber);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-team-pill[data-msd-team="alpha"].active {
+  background: var(--lcars-sky);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-team-pill[data-msd-team="omega"].active {
+  background: var(--lcars-coral);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-view-pill.active,
+.lcars-msd-toggle-pill.active {
+  background: var(--lcars-apricot);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-cat-pill.active {
+  background: var(--lcars-lilac);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-context-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--lcars-butterscotch);
+  color: var(--lcars-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.lcars-msd-context-badge[data-context="alpha"] {
+  background: var(--lcars-sky);
+}
+
+.lcars-msd-context-badge[data-context="omega"] {
+  background: var(--lcars-coral);
+}
+
+.lcars-msd-return {
+  margin-left: auto;
+  background: var(--lcars-coral);
+  color: var(--lcars-ink);
+}
+
+.lcars-msd-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 0.92fr) 1.08fr;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lcars-msd-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lcars-amber) var(--lcars-black);
+}
+
+.lcars-msd-viewport {
+  position: relative;
+  width: 100%;
+  flex: 1 1 210px;
+  max-height: 360px;
+  min-height: 165px;
+  background: #03060c;
+  border: 1px solid rgba(102, 204, 255, 0.25);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.lcars-msd-viewport::before,
+.lcars-msd-viewport::after {
+  content: '';
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.lcars-msd-viewport::before {
+  top: 8px;
+  left: 8px;
+  border-top: 2px solid var(--lcars-amber);
+  border-left: 2px solid var(--lcars-amber);
+}
+
+.lcars-msd-viewport::after {
+  right: 8px;
+  bottom: 8px;
+  border-right: 2px solid var(--lcars-sky);
+  border-bottom: 2px solid var(--lcars-sky);
+}
+
+#ship-info-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+#ship-info-canvas:active {
+  cursor: grabbing;
+}
+
+.msd-viewport-class-tag {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(7, 9, 15, 0.85);
+  border: 1px solid rgba(255, 153, 0, 0.5);
+  color: var(--lcars-butterscotch);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+.msd-viewport-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  z-index: 2;
+  color: rgba(230, 244, 255, 0.72);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+.msd-viewport-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  background: rgba(3, 6, 12, 0.92);
+  color: var(--lcars-apricot);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.msd-viewport-fallback.hidden {
+  display: none;
+}
+
+.lcars-msd-cam-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lcars-msd-cam-bar .lcars-msd-pill {
+  min-height: 26px;
+  padding: 4px 9px;
+  font-size: 9px;
+}
+
+.lcars-msd-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--lcars-surface);
+  border-left: 6px solid var(--lcars-sky);
+  border-radius: 0 10px 10px 0;
+  flex-shrink: 0;
+}
+
+.lcars-msd-bar-row {
+  display: grid;
+  grid-template-columns: 98px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+}
+
+.lcars-msd-bar-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--lcars-butterscotch);
+}
+
+.lcars-msd-bar-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.lcars-msd-bar-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent 18%,
+    rgba(0, 0, 0, 0.65) 18%,
+    rgba(0, 0, 0, 0.65) 20%
+  );
+  pointer-events: none;
+}
+
+.lcars-msd-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lcars-sky);
+  box-shadow: 0 0 10px rgba(102, 204, 255, 0.45);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lcars-msd-bar-fill.lcars-msd-tone-amber {
+  background: var(--lcars-amber);
+  box-shadow: 0 0 10px rgba(255, 153, 0, 0.45);
+}
+
+.lcars-msd-bar-fill.lcars-msd-tone-mint {
+  background: var(--lcars-mint);
+  box-shadow: 0 0 10px rgba(85, 214, 166, 0.45);
+}
+
+.lcars-msd-bar-fill.lcars-msd-tone-periwinkle {
+  background: var(--lcars-periwinkle);
+  box-shadow: 0 0 10px rgba(153, 153, 255, 0.45);
+}
+
+.lcars-msd-bar-fill.lcars-msd-tone-coral {
+  background: var(--lcars-coral);
+  box-shadow: 0 0 10px rgba(240, 112, 112, 0.45);
+}
+
+.lcars-msd-bar-fill.lcars-msd-tone-lilac {
+  background: var(--lcars-lilac);
+  box-shadow: 0 0 10px rgba(204, 153, 204, 0.45);
+}
+
+.lcars-msd-bar-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--lcars-ice);
+  text-align: right;
+}
+
+.lcars-msd-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.lcars-msd-cat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lcars-msd-dossier {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lcars-amber) var(--lcars-black);
+}
+
+.lcars-msd-block {
+  background: var(--lcars-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 6px solid var(--lcars-amber);
+  border-radius: 0 10px 10px 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lcars-msd-block.hidden {
+  display: none;
+}
+
+.lcars-msd-block-sky { border-left-color: var(--lcars-sky); }
+.lcars-msd-block-apricot { border-left-color: var(--lcars-apricot); }
+.lcars-msd-block-coral { border-left-color: var(--lcars-coral); }
+.lcars-msd-block-lilac { border-left-color: var(--lcars-lilac); }
+.lcars-msd-block-periwinkle { border-left-color: var(--lcars-periwinkle); }
+
+.lcars-msd-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lcars-msd-block-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--lcars-amber);
+  color: var(--lcars-ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.lcars-msd-block-sky .lcars-msd-block-code { background: var(--lcars-sky); }
+.lcars-msd-block-apricot .lcars-msd-block-code { background: var(--lcars-apricot); }
+.lcars-msd-block-coral .lcars-msd-block-code { background: var(--lcars-coral); }
+.lcars-msd-block-lilac .lcars-msd-block-code { background: var(--lcars-lilac); }
+.lcars-msd-block-periwinkle .lcars-msd-block-code { background: var(--lcars-periwinkle); }
+
+.lcars-msd-block-title {
+  margin: 0;
+  font-family: var(--lcars-font);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--lcars-butterscotch);
+}
+
+.lcars-msd-block-sky .lcars-msd-block-title { color: var(--lcars-sky); }
+.lcars-msd-block-apricot .lcars-msd-block-title { color: var(--lcars-apricot); }
+.lcars-msd-block-coral .lcars-msd-block-title { color: var(--lcars-coral); }
+.lcars-msd-block-lilac .lcars-msd-block-title { color: var(--lcars-lilac); }
+.lcars-msd-block-periwinkle .lcars-msd-block-title { color: var(--lcars-periwinkle); }
+
+.lcars-msd-block-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: rgba(230, 244, 255, 0.88);
+}
+
+.lcars-msd-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lcars-msd-kv-row {
+  display: grid;
+  grid-template-columns: minmax(145px, 0.42fr) 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.lcars-msd-kv-key {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--lcars-apricot);
+}
+
+.lcars-msd-kv-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--lcars-ice);
+}
+
+@media (max-width: 960px) {
+  .lcars-ship-info-panel {
+    overflow-y: auto;
+  }
+
+  .lcars-msd-grid {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+
+  .lcars-msd-viewport {
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 10;
+    max-height: 280px;
+    min-height: 200px;
+  }
+
+  .lcars-msd-dossier {
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 640px) {
+  .lcars-msd-kv-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+
+  .lcars-msd-return {
+    margin-left: 0;
   }
 }
 
@@ -5955,7 +6502,8 @@ body.drydock-open #top-hud-bar {
 #console-helm button svg,
 #console-helm .btn-tactical svg,
 #console-helm .btn-tactical .btn-main,
-#console-helm .btn-tactical .btn-sub {
+#console-helm .btn-tactical .btn-sub,
+#console-helm .lcars-wedge-label {
   pointer-events: none;
 }
 
@@ -6059,30 +6607,200 @@ body.drydock-open #top-hud-bar {
   box-shadow: 0 0 14px rgba(255, 170, 102, 0.55);
 }
 
-#console-helm .lcars-orient-enemy .lcars-dome-top {
-  border: 1.5px solid rgba(153, 153, 255, 0.58);
+#console-helm .lcars-orient-pod.lcars-orient-enemy {
+  display: block;
+  position: relative;
+  width: 146px;
+  height: 112px;
+  flex-shrink: 0;
+}
+
+#console-helm .lcars-orient-enemy .lcars-orient-axis {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  padding: 2px 6px;
+  font-size: 7px;
+  letter-spacing: 0.1em;
+  pointer-events: auto;
+  cursor: default;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge:hover:not(.disabled):not(:disabled),
+#console-helm .lcars-orient-enemy .lcars-wedge.active {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-top {
+  clip-path: polygon(50% 50%, -25% -25%, 125% -25%);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right {
+  clip-path: polygon(50% 50%, 125% -25%, 125% 125%);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom {
+  clip-path: polygon(50% 50%, 125% 125%, -25% 125%);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left {
+  clip-path: polygon(50% 50%, -25% 125%, -25% -25%);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-path {
+  fill: rgba(7, 9, 15, 0.36);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  transition: fill 160ms ease, stroke 160ms ease, filter 180ms ease, opacity 160ms ease;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-label {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transform: translate(-50%, -50%);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-top .lcars-wedge-label {
+  top: 17.5%;
+  left: 50%;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right .lcars-wedge-label {
+  top: 50%;
+  left: 82.4%;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom .lcars-wedge-label {
+  top: 82.5%;
+  left: 50%;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left .lcars-wedge-label {
+  top: 50%;
+  left: 17.6%;
+}
+
+#console-helm .lcars-orient-enemy .btn-main {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+#console-helm .lcars-orient-enemy .btn-sub {
+  font-size: 7.5px;
+  line-height: 1;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-top {
   color: var(--lcars-periwinkle);
 }
 
-#console-helm .lcars-orient-enemy .lcars-dome-top:hover:not(.disabled):not(:disabled),
-#console-helm .lcars-orient-enemy .lcars-dome-top.active {
-  background: var(--lcars-periwinkle);
-  border-color: var(--lcars-periwinkle);
-  color: var(--lcars-ink);
-  box-shadow: 0 0 14px rgba(153, 153, 255, 0.55);
+#console-helm .lcars-orient-enemy .lcars-wedge-top .lcars-wedge-path {
+  stroke: rgba(153, 153, 255, 0.58);
 }
 
-#console-helm .lcars-orient-enemy .lcars-dome-bottom {
-  border: 1.5px solid rgba(240, 112, 112, 0.58);
+#console-helm .lcars-orient-enemy .lcars-wedge-top:hover:not(.disabled):not(:disabled),
+#console-helm .lcars-orient-enemy .lcars-wedge-top.active {
+  color: var(--lcars-ink);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-top:hover:not(.disabled):not(:disabled) .lcars-wedge-path,
+#console-helm .lcars-orient-enemy .lcars-wedge-top.active .lcars-wedge-path {
+  fill: var(--lcars-periwinkle);
+  stroke: var(--lcars-periwinkle);
+  filter: drop-shadow(0 0 8px rgba(153, 153, 255, 0.55));
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right {
+  color: var(--lcars-mint);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right .lcars-wedge-path {
+  stroke: rgba(85, 214, 166, 0.58);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right:hover:not(.disabled):not(:disabled),
+#console-helm .lcars-orient-enemy .lcars-wedge-right.active {
+  color: var(--lcars-ink);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-right:hover:not(.disabled):not(:disabled) .lcars-wedge-path,
+#console-helm .lcars-orient-enemy .lcars-wedge-right.active .lcars-wedge-path {
+  fill: var(--lcars-mint);
+  stroke: var(--lcars-mint);
+  filter: drop-shadow(0 0 8px rgba(85, 214, 166, 0.55));
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom {
   color: var(--lcars-coral);
 }
 
-#console-helm .lcars-orient-enemy .lcars-dome-bottom:hover:not(.disabled):not(:disabled),
-#console-helm .lcars-orient-enemy .lcars-dome-bottom.active {
-  background: var(--lcars-coral);
-  border-color: var(--lcars-coral);
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom .lcars-wedge-path {
+  stroke: rgba(240, 112, 112, 0.58);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom:hover:not(.disabled):not(:disabled),
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom.active {
   color: var(--lcars-ink);
-  box-shadow: 0 0 14px rgba(240, 112, 112, 0.55);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom:hover:not(.disabled):not(:disabled) .lcars-wedge-path,
+#console-helm .lcars-orient-enemy .lcars-wedge-bottom.active .lcars-wedge-path {
+  fill: var(--lcars-coral);
+  stroke: var(--lcars-coral);
+  filter: drop-shadow(0 0 8px rgba(240, 112, 112, 0.55));
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left {
+  color: var(--lcars-apricot);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left .lcars-wedge-path {
+  stroke: rgba(255, 170, 102, 0.58);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left:hover:not(.disabled):not(:disabled),
+#console-helm .lcars-orient-enemy .lcars-wedge-left.active {
+  color: var(--lcars-ink);
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge-left:hover:not(.disabled):not(:disabled) .lcars-wedge-path,
+#console-helm .lcars-orient-enemy .lcars-wedge-left.active .lcars-wedge-path {
+  fill: var(--lcars-apricot);
+  stroke: var(--lcars-apricot);
+  filter: drop-shadow(0 0 8px rgba(255, 170, 102, 0.55));
 }
 
 #console-helm .lcars-orient-axis {
@@ -6345,6 +7063,46 @@ body.drydock-open #top-hud-bar {
   box-shadow: none;
 }
 
+#console-helm .helm-lcars-deck .lcars-wedge.disabled,
+#console-helm .helm-lcars-deck .lcars-wedge:disabled {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0.34;
+  color: rgba(230, 244, 255, 0.48);
+}
+
+#console-helm .helm-lcars-deck .lcars-wedge.disabled .lcars-wedge-path,
+#console-helm .helm-lcars-deck .lcars-wedge:disabled .lcars-wedge-path {
+  fill: rgba(7, 9, 15, 0.28);
+  stroke: rgba(102, 119, 153, 0.35);
+  filter: none;
+}
+
+@keyframes lcarsWedgeAlertFlashRed {
+  0%, 100% {
+    stroke: rgba(239, 68, 68, 0.4);
+    fill: rgba(239, 68, 68, 0.04);
+    filter: drop-shadow(0 0 3px rgba(239, 68, 68, 0.3));
+  }
+  50% {
+    stroke: #ef4444;
+    fill: rgba(239, 68, 68, 0.16);
+    filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.7));
+  }
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge.alert-flash-red {
+  animation: none;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none;
+}
+
+#console-helm .lcars-orient-enemy .lcars-wedge.alert-flash-red .lcars-wedge-path {
+  animation: lcarsWedgeAlertFlashRed 1.2s ease-in-out infinite;
+}
+
 /* 5. Out-of-the-Way SAS Micro-Pill */
 #console-helm .lcars-sas-micropill {
   position: absolute;
@@ -6514,6 +7272,24 @@ body.drydock-open #top-hud-bar {
     width: 84px;
   }
 
+  #console-helm .lcars-orient-pod.lcars-orient-enemy {
+    width: 130px;
+    height: 100px;
+  }
+
+  #console-helm .lcars-orient-enemy .btn-main {
+    font-size: 8.5px;
+  }
+
+  #console-helm .lcars-orient-enemy .btn-sub {
+    font-size: 7px;
+  }
+
+  #console-helm .lcars-orient-enemy .lcars-orient-axis {
+    font-size: 6.5px;
+    padding: 1px 5px;
+  }
+
   #console-helm .lcars-roll-wing {
     width: 58px;
   }
@@ -6531,17 +7307,22 @@ body.drydock-open #top-hud-bar {
 @media (max-width: 900px) {
   #console-helm .helm-actions-bar.helm-lcars-deck {
     max-width: min(380px, calc(100vw - 380px));
-    gap: 5px;
+    gap: 3px;
     padding: 4px 2px;
   }
 
   #console-helm .lcars-orient-pod,
   #console-helm .lcars-dome-top,
   #console-helm .lcars-dome-bottom {
-    width: 58px;
+    width: 56px;
   }
 
-  #console-helm .lcars-orient-pod svg {
+  #console-helm .lcars-orient-pod.lcars-orient-enemy {
+    width: 78px;
+    height: 60px;
+  }
+
+  #console-helm .lcars-orient-pod svg:not(.lcars-wedge-shape) {
     display: none;
   }
 
@@ -6557,6 +7338,20 @@ body.drydock-open #top-hud-bar {
     padding: 1px 6px;
     font-size: 6.5px;
     letter-spacing: 0.08em;
+  }
+
+  #console-helm .lcars-orient-enemy .btn-sub {
+    display: none;
+  }
+
+  #console-helm .lcars-orient-enemy .btn-main {
+    font-size: 7.5px;
+    letter-spacing: 0.01em;
+  }
+
+  #console-helm .lcars-orient-enemy .lcars-orient-axis {
+    font-size: 6px;
+    padding: 1px 4px;
   }
 
   #console-helm .lcars-roll-wing {
@@ -6628,6 +7423,11 @@ body.drydock-open #top-hud-bar {
     height: 34px;
   }
 
+  #console-helm .lcars-orient-pod.lcars-orient-enemy {
+    width: 122px;
+    height: 94px;
+  }
+
   #console-helm .lcars-roll-wing {
     height: 68px;
   }
@@ -6654,7 +7454,9 @@ body.drydock-open #top-hud-bar {
 @media (prefers-reduced-motion: reduce) {
   #console-helm .helm-lcars-deck .btn-tactical,
   #console-helm .helm-lcars-deck .btn-hyperspace,
-  #console-helm .lcars-sas-micropill {
+  #console-helm .lcars-sas-micropill,
+  #console-helm .lcars-orient-enemy .lcars-wedge-path,
+  #console-helm .lcars-orient-enemy .lcars-wedge.alert-flash-red .lcars-wedge-path {
     transition: none !important;
     animation: none !important;
   }
@@ -6677,4 +7479,59 @@ body.drydock-open #top-hud-bar {
 #enemy-ship-diagram .enemy-weapon-label.unequipped {
   fill: #64748b;
   opacity: 0.65;
+}
+
+/* Battlestar Galactica: Unshielded Armor & Railgun-Unequipped Styling */
+.shields-mini-grid.no-shields {
+  display: flex;
+  align-items: center;
+}
+
+.shields-mini-grid.no-shields .shield-quad {
+  display: none;
+}
+
+.hud-armor-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(15, 23, 42, 0.75);
+  color: #fbbf24;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.hud-armor-badge.hidden,
+.helm-shield-status.hidden,
+.enemy-shield-status.hidden {
+  display: none !important;
+}
+
+.helm-shield-arc.unshielded {
+  display: none;
+  stroke: none;
+  animation: none;
+}
+
+.helm-shield-status,
+.enemy-shield-status {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #fbbf24;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+.railgun-status-hud.railgun-unequipped,
+.railgun-unequipped {
+  display: none !important;
 }

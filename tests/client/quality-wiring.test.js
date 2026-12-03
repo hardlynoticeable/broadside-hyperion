@@ -124,7 +124,7 @@ describe('quality wiring: PiPs', () => {
     const { client, loop } = setup({ prefs: { graphics: 'high', frameRate: 'auto', pips: 'on' } });
     document.querySelector = () => ({});
     loop(1000);
-    expect(client.renderer.render.mock.calls[0][1].pipSlots).toHaveLength(3);
+    expect(client.renderer.render.mock.calls[0][1].pipSlots).toHaveLength(2);
     expect(docState.classes.has('quality-pips-off')).toBe(false);
     client.running = false;
   });

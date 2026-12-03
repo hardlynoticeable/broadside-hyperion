@@ -4849,5 +4849,77 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
       expect(Math.abs(postNebulaErr)).toBeGreaterThan(5.0 * DEG);
       expect(Math.abs(alpha.body.angle - angleAtNebulaEntry)).toBeLessThan(10.0 * DEG);
     });
+
+    it('toggles port_enemy and starboard_enemy via helm_input, tracks moving enemy, and stops tracking when alpha.inNebula = true', () => {
+      const room = new GameRoom({ id: 'broadside_auto_orient', seed: 42, aiEnabled: false });
+      room.addPlayer('pilot', 'Pilot', { team: 'alpha', station: 'helm' });
+      room.startMatch();
+
+      const { alpha, omega } = room.ships;
+      alpha.body.pos = { x: 0, y: 0, z: 0 };
+      alpha.body.vel = { x: 0, y: 0, z: 0 };
+      alpha.body.angle = 0;
+      alpha.body.pitch = 0.2;
+
+      // 1. Toggle port_enemy on, off on repeat, and switch to starboard_enemy
+      expect(room.handleClientMessage('pilot', { type: 'helm_input', toggleAutoOrient: 'port_enemy' })).toBe(true);
+      expect(alpha.body.autoOrientMode).toBe('port_enemy');
+      expect(alpha.body.sasActive).toBe(true);
+
+      expect(room.handleClientMessage('pilot', { type: 'helm_input', toggleAutoOrient: 'port_enemy' })).toBe(true);
+      expect(alpha.body.autoOrientMode).toBeNull();
+
+      expect(room.handleClientMessage('pilot', { type: 'helm_input', toggleAutoOrient: 'port_enemy' })).toBe(true);
+      expect(alpha.body.autoOrientMode).toBe('port_enemy');
+
+      expect(room.handleClientMessage('pilot', { type: 'helm_input', toggleAutoOrient: 'starboard_enemy' })).toBe(true);
+      expect(alpha.body.autoOrientMode).toBe('starboard_enemy');
+
+      // 2. Track moving enemy in starboard_enemy broadside
+      omega.body.pos = { x: 900, y: -250, z: 120 };
+      omega.body.vel = { x: -50, y: 170, z: 45 };
+
+      const dt = 1 / 60;
+      for (let i = 0; i < 180; i++) {
+        room.step(dt);
+      }
+
+      const angleToEnemy = Math.atan2(omega.body.pos.y - alpha.body.pos.y, omega.body.pos.x - alpha.body.pos.x);
+      const expectedYaw = angleToEnemy - Math.PI / 2;
+      let yawErr = (alpha.body.angle - expectedYaw + Math.PI) % (2 * Math.PI);
+      if (yawErr < 0) yawErr += 2 * Math.PI;
+      yawErr -= Math.PI;
+
+      const DEG = Math.PI / 180;
+      expect(Math.abs(yawErr)).toBeLessThan(2.0 * DEG);
+      expect(Math.abs(alpha.body.pitch)).toBeLessThan(0.5 * DEG);
+
+      // 3. Entering an ion nebula sets alpha.inNebula = true, stops tracking, and SAS damps spin
+      const angleAtNebulaEntry = alpha.body.angle;
+      room.sector.ionNebulae = [
+        {
+          id: 'test_neb_broadside',
+          pos: { x: alpha.body.pos.x, y: alpha.body.pos.y, z: alpha.body.pos.z || 0 },
+          radius: 1000,
+          surgeTimer: 0,
+          surgeInterval: 999,
+          surgeWarningSec: 3,
+        },
+      ];
+      for (let i = 0; i < 60; i++) {
+        room.step(dt);
+      }
+      expect(alpha.inNebula).toBe(true);
+      expect(Math.abs(alpha.body.omega)).toBeLessThan(0.05);
+      expect(Math.abs(alpha.body.pitchOmega)).toBeLessThan(0.05);
+
+      const newAngleToEnemy = Math.atan2(omega.body.pos.y - alpha.body.pos.y, omega.body.pos.x - alpha.body.pos.x);
+      const newExpectedYaw = newAngleToEnemy - Math.PI / 2;
+      let postNebulaErr = (alpha.body.angle - newExpectedYaw + Math.PI) % (2 * Math.PI);
+      if (postNebulaErr < 0) postNebulaErr += 2 * Math.PI;
+      postNebulaErr -= Math.PI;
+      expect(Math.abs(postNebulaErr)).toBeGreaterThan(5.0 * DEG);
+      expect(Math.abs(alpha.body.angle - angleAtNebulaEntry)).toBeLessThan(10.0 * DEG);
+    });
   });
 });

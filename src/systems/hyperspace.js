@@ -11,7 +11,7 @@
  * across celestial bodies, debris, asteroid fragments, singularities, and enemy ships.
  */
 
-import { SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
+import { HULL_CLASSES, SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const HYPERSPACE_CHARGE_DURATION_100 = 10.0;
@@ -32,19 +32,51 @@ export const HYPERSPACE_ARENA_EDGE_MARGIN = 330;
 export const HYPERSPACE_Z_EDGE_MARGIN = 300;
 
 /**
+ * Returns true if the ship/hull has an equipped Hyperspace Jump Drive.
+ *
+ * @param {object} ship
+ * @returns {boolean}
+ */
+export function shipHasHyperspace(ship) {
+  return !(
+    ship?.hasHyperspace === false ||
+    ship?.hull?.hasHyperspace === false ||
+    ship?.hyperspace?.hasHyperspace === false ||
+    ship?.hullClass === 'corvette'
+  );
+}
+
+/**
+ * Returns the hull-specific hyperspace reboot duration scale factor.
+ * Ion Nebula surge reboots always use 1.0x scale regardless of hull class.
+ *
+ * @param {object} ship
+ * @returns {number}
+ */
+export function getHyperspaceRebootScale(ship) {
+  if (!shipHasHyperspace(ship) || ship?.hyperspace?.rebootCause === 'ion_surge') {
+    return 1.0;
+  }
+  return ship?.hull?.hyperspaceRebootScale ?? HULL_CLASSES[ship?.hullClass]?.hyperspaceRebootScale ?? 1.0;
+}
+
+/**
  * Creates initial Hyperspace subsystem state.
  *
+ * @param {boolean} [hasHyperspace=true]
  * @returns {object}
  */
-export function createHyperspaceState() {
+export function createHyperspaceState(hasHyperspace = true) {
+  const equipped = Boolean(hasHyperspace);
   return {
+    hasHyperspace: equipped,
     state: 'ready',
     charge: 0,
     jumpTimer: 0,
     rebootTimer: 0,
     rebootCause: 'hyperspace',
     pendingIonScrambleTiles: [],
-    health: 100,
+    health: equipped ? 100 : 0,
     maxHealth: 100,
     heat: 0,
     maxHeat: 100,
@@ -61,13 +93,20 @@ export function createHyperspaceState() {
 }
 
 /**
- * Computes Stage 1 and Stage 2 reboot durations based on Hyperspace drive health
- * and grid power (boosted overdrive trims reboot; damaged <50% health lengthens it).
+ * Computes Stage 1 and Stage 2 reboot durations based on Hyperspace drive health,
+ * grid power (boosted overdrive trims reboot; damaged <50% health lengthens it),
+ * and hull-specific reboot scale.
  *
  * @param {object} ship
  * @returns {{ stage1Sec: number, totalSec: number }}
  */
 export function getHyperspaceRebootDurations(ship) {
+  if (!shipHasHyperspace(ship)) {
+    return {
+      stage1Sec: HYPERSPACE_REBOOT_STAGE1_SEC,
+      totalSec: HYPERSPACE_REBOOT_TOTAL_SEC,
+    };
+  }
   const hs = ship?.hyperspace || ship || {};
   const health = Math.max(0, Number(hs.health ?? 100));
   const power = Math.max(0, Number(ship?.powerMap?.hyperspace ?? 1.0));
@@ -75,9 +114,12 @@ export function getHyperspaceRebootDurations(ship) {
   const boostTrim2 = power > 1.0001 ? 1.5 : 0;
   const dmgPen1 = health < 50 ? 1.0 : 0;
   const dmgPen2 = health < 50 ? 1.5 : 0;
+  const scale = getHyperspaceRebootScale(ship);
+  const rawStage1 = HYPERSPACE_REBOOT_STAGE1_SEC - boostTrim1 + dmgPen1;
+  const rawTotal = HYPERSPACE_REBOOT_TOTAL_SEC - boostTrim2 + dmgPen2;
   return {
-    stage1Sec: HYPERSPACE_REBOOT_STAGE1_SEC - boostTrim1 + dmgPen1,
-    totalSec: HYPERSPACE_REBOOT_TOTAL_SEC - boostTrim2 + dmgPen2,
+    stage1Sec: Math.round(rawStage1 * scale * 1e6) / 1e6,
+    totalSec: Math.round(rawTotal * scale * 1e6) / 1e6,
   };
 }
 
@@ -181,7 +223,7 @@ export function getHyperspaceRestrictions(ship) {
     targetingOnline: true,
     sensorsOnline: true,
     dronesOnline: true,
-    hyperspaceOnline: !hs.failed && (hs.health ?? 100) > 0,
+    hyperspaceOnline: shipHasHyperspace(ship) && !hs.failed && (hs.health ?? 100) > 0,
     stage1RemainingSec: 0,
     stage2RemainingSec: 0,
   };
@@ -593,6 +635,20 @@ export function findHyperspaceDestination(ship, sector = null, otherShips = [], 
   return bestCandidate || { x: 0, y: 0, z: 0 };
 }
 
+function stepHyperspaceReboot(ship, hs, dt, events) {
+  const { stage1Sec, totalSec } = getHyperspaceRebootDurations(ship);
+  const prevTimer = hs.rebootTimer;
+  hs.rebootTimer += dt;
+  if (prevTimer < (stage1Sec - 1e-6) && hs.rebootTimer >= (stage1Sec - 1e-6)) {
+    events.push('reboot_stage1');
+  }
+  if (hs.rebootTimer >= (totalSec - 1e-6)) {
+    hs.state = 'ready';
+    hs.rebootTimer = 0;
+    events.push('reboot_complete');
+  }
+}
+
 /**
  * Updates hyperspace charge, warp transit, or reboot progression for a ship.
  *
@@ -609,6 +665,17 @@ export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.
   if (!hs) return [];
 
   const events = [];
+
+  if (!shipHasHyperspace(ship)) {
+    if (hs.state === 'rebooting') {
+      stepHyperspaceReboot(ship, hs, dt, events);
+      return events;
+    }
+    hs.state = 'ready';
+    hs.charge = 0;
+    hs.jumpTimer = 0;
+    return events;
+  }
 
   const power = Math.max(0, Number(ship.powerMap?.hyperspace ?? 0));
   const coolant = Math.max(0, Number(ship.powerMap?.coolantMap?.hyperspace ?? 1.0));
@@ -678,17 +745,7 @@ export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.
       events.push('exit_hyperspace');
     }
   } else if (hs.state === 'rebooting') {
-    const { stage1Sec, totalSec } = getHyperspaceRebootDurations(ship);
-    const prevTimer = hs.rebootTimer;
-    hs.rebootTimer += dt;
-    if (prevTimer < (stage1Sec - 1e-6) && hs.rebootTimer >= (stage1Sec - 1e-6)) {
-      events.push('reboot_stage1');
-    }
-    if (hs.rebootTimer >= (totalSec - 1e-6)) {
-      hs.state = 'ready';
-      hs.rebootTimer = 0;
-      events.push('reboot_complete');
-    }
+    stepHyperspaceReboot(ship, hs, dt, events);
   }
 
   return events;

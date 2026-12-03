@@ -11,6 +11,7 @@ import {
   CORVETTE_ARMAMENT,
   FRIGATE_ARMAMENT,
   DREADNOUGHT_ARMAMENT,
+  BATTLESTAR_ARMAMENT,
   getHullArmament,
   MAX_PITCH_RAD,
   ARENA_RADIUS,
@@ -30,7 +31,13 @@ import {
   STAGE1_BIT_SPEED,
   STAGE2_BITS,
 } from '../world/sector-generator.js';
-import { getQuadrantForAngle, DEFAULT_QUADRANT_SUBSYSTEMS, DREADNOUGHT_QUADRANT_SUBSYSTEMS, ShieldSystem } from './shields.js';
+import {
+  getQuadrantForAngle,
+  DEFAULT_QUADRANT_SUBSYSTEMS,
+  DREADNOUGHT_QUADRANT_SUBSYSTEMS,
+  BATTLESTAR_QUADRANT_SUBSYSTEMS,
+  ShieldSystem,
+} from './shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { applyImpulseToAsteroid } from '../physics/rock-collisions.js';
 import {
@@ -66,8 +73,20 @@ import {
   FRIGATE_TORPEDO_TUBES,
   getTorpedoConeAlignment,
 } from '../../public/js/frigate-spec.js';
+import {
+  BATTLESTAR_TURRET_TRUNNION,
+  BATTLESTAR_TURRET_BARRELS,
+  BATTLESTAR_LASER_SYSTEM_KEYS,
+  BATTLESTAR_FLAK_SYSTEM_KEYS,
+  BATTLESTAR_TURRET_LASER_LIFETIME,
+  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
+  BATTLESTAR_TORPEDO_SPEED_MULT,
+} from '../../public/js/galactica-spec.js';
 import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/corvette-spec.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
+
+const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
+const SIDE_FLAK_SYSTEM_KEYS = [...DREADNOUGHT_FLAK_SYSTEM_KEYS, ...BATTLESTAR_FLAK_SYSTEM_KEYS];
 
 export { SHIP_EXPLOSION_SPECS, DERELICT_MAX_HP };
 
@@ -261,21 +280,31 @@ export class WeaponSystem {
     const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
       ? hullClassKey
       : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.frigate);
-    const isDreadnoughtHull = hullClassKey === 'dreadnought'
+    const isBattlestarHull = hullClassKey === 'battlestar'
+      || hull === HULL_CLASSES.battlestar
+      || hull === BATTLESTAR_ARMAMENT
+      || (hull?.hasRailgun === false && hull?.dualFlak === true);
+    const isDreadnoughtHull = !isBattlestarHull && (
+      hullClassKey === 'dreadnought'
       || hull === HULL_CLASSES.dreadnought
       || hull === DREADNOUGHT_ARMAMENT
-      || hull?.dualFlak === true;
+      || hull?.dualFlak === true
+    );
     this.hullClass = typeof hullClassKey === 'string'
       ? hullClassKey
-      : (hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT || hull?.hasLasers === false
-        ? 'corvette'
-        : (isDreadnoughtHull ? 'dreadnought' : 'frigate'));
+      : (isBattlestarHull
+        ? 'battlestar'
+        : (hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT || hull?.hasLasers === false
+          ? 'corvette'
+          : (isDreadnoughtHull ? 'dreadnought' : 'frigate')));
     const isCanonicalHull = typeof hullClassKey === 'string'
       || hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT
       || hull === HULL_CLASSES.frigate || hull === FRIGATE_ARMAMENT
-      || hull === HULL_CLASSES.dreadnought || hull === DREADNOUGHT_ARMAMENT;
+      || hull === HULL_CLASSES.dreadnought || hull === DREADNOUGHT_ARMAMENT
+      || hull === HULL_CLASSES.battlestar || hull === BATTLESTAR_ARMAMENT;
     const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
-    this.hasLasers = this.hullClass !== 'corvette';
+    this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : (this.hullClass !== 'corvette');
+    this.hasRailgun = hull.hasRailgun !== false && hull.mainGun !== null && armament?.hasRailgun !== false;
 
     // Twin Pulse Lasers
     this.laserThermal = createThermalState();
@@ -297,7 +326,16 @@ export class WeaponSystem {
     this.turretLaserHeat = hull.turretLaserHeat ?? TURRET_LASER_HEAT;
     this.turretLaserCooldown = hull.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
     this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
-    this.turretLaserLifetime = hull.turretLaserLifetime ?? TURRET_LASER_LIFETIME;
+    this.turretLaserLifetime = hull.turretLaserLifetime
+      ?? (this.hullClass === 'battlestar' ? BATTLESTAR_TURRET_LASER_LIFETIME : TURRET_LASER_LIFETIME);
+    this.staggeredVolleys = Boolean(this.hullClass === 'battlestar' || hull.staggeredVolleys);
+    this._salvoStep = 0;
+    this._salvoGateTimer = 0;
+    this.torpedoDamageMultiplier = hull.torpedoDamageMultiplier
+      ?? (this.hullClass === 'battlestar' ? HULL_CLASSES.battlestar.torpedoDamageMultiplier : 1.0);
+    this.torpedoSpeedMultiplier = hull.torpedoSpeedMultiplier
+      ?? (this.hullClass === 'battlestar' ? BATTLESTAR_TORPEDO_SPEED_MULT : 1.0);
+    this.torpedoMuzzleSpeed = TORPEDO_MUZZLE_SPEED * this.torpedoSpeedMultiplier;
     this.torpedoConeHalfAngle = hull.torpedoConeHalfAngle ?? armament?.torpedoConeHalfAngle ?? 0;
     this.torpedoTubes = Array.isArray(hull.torpedoTubes)
       ? hull.torpedoTubes
@@ -313,22 +351,24 @@ export class WeaponSystem {
     this.chargeTime = 1.2;
     this.railgunCooldown = 0;
     this.railgunCooldownSec = RAILGUN_COOLDOWN_SEC;
-    this.mainGun = hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? CORVETTE_FIXED_RAILGUN : null);
+    this.mainGun = this.hasRailgun
+      ? (hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? CORVETTE_FIXED_RAILGUN : null))
+      : null;
     if (this.mainGun) {
       this.chargeTime = this.mainGun.chargeTime;
       this.railgunCooldownSec = this.mainGun.cooldown;
     }
     this.railgunMuzzleSpeed = 900;
     this.railgunLifetime = this.mainGun?.lifetime ?? 5.0;
-    this.railgunMaxRange = this.railgunMuzzleSpeed * this.railgunLifetime;
-    this.railgunBaseDamage = this.mainGun ? this.mainGun.baseDamage : 250;
+    this.railgunMaxRange = this.hasRailgun ? (this.railgunMuzzleSpeed * this.railgunLifetime) : 0;
+    this.railgunBaseDamage = this.hasRailgun ? (this.mainGun ? this.mainGun.baseDamage : 250) : 0;
     this.railgunLocalAngle = 0;
     this.railgunAngle = 0;
     this.railgunTargetAngle = 0;
     this.railgunLocalPitch = 0;
     this.railgunPitch = 0;
     this.railgunTargetPitch = 0;
-    this.railgunSlewRate = RAILGUN_MAX_SLEW_RATE;
+    this.railgunSlewRate = this.hasRailgun ? RAILGUN_MAX_SLEW_RATE : 0;
     this.railgunJammed = false;
     this.railgunThermal = createThermalState();
     this.railgunHeat = 0;
@@ -337,7 +377,7 @@ export class WeaponSystem {
     this.turretPitch = 0;
 
     // Subsystem Hardware Health Trackers (100 = nominal, <= 15 = jammed/failing)
-    this.railgunHardware = { health: 100 };
+    this.railgunHardware = { health: this.hasRailgun ? 100 : 0 };
     this.laserHardware = { health: 100 };
     this.stabilizerHardware = { health: 100 };
     this.torpedoHardware = { health: 100 };
@@ -355,9 +395,11 @@ export class WeaponSystem {
     this.torpedoCooldownSec = hull.torpedoCooldownSec ?? (
       this.hullClass === 'corvette'
         ? CORVETTE_TORPEDO_COOLDOWN_SEC
-        : (this.hullClass === 'dreadnought'
-          ? DREADNOUGHT_TORPEDO_COOLDOWN_SEC
-          : (this.hullClass === 'frigate' ? FRIGATE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC))
+        : (this.hullClass === 'battlestar'
+          ? BATTLESTAR_TORPEDO_COOLDOWN_SEC
+          : (this.hullClass === 'dreadnought'
+            ? DREADNOUGHT_TORPEDO_COOLDOWN_SEC
+            : (this.hullClass === 'frigate' ? FRIGATE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC)))
     );
     this.lockProgress = 0;
     this.lockedTargetId = null;
@@ -425,6 +467,13 @@ export class WeaponSystem {
           overheated: false,
           overheatTimer: 0,
           cooldown: 0,
+          damage: mount.damage ?? null,
+          baseCooldown: mount.cooldown ?? null,
+          overheatCooldown: mount.overheatCooldown ?? null,
+          heatPerShot: mount.heatPerShot ?? null,
+          maxRange: mount.maxRange ?? null,
+          salvoGroup: mount.salvoGroup ?? 0,
+          salvoModulo: mount.salvoModulo ?? 1,
         };
       });
     }
@@ -447,13 +496,17 @@ export class WeaponSystem {
     }
   }
 
+  getRailgunMaxRange() {
+    return this.hasRailgun ? this.railgunMaxRange : 0;
+  }
+
   /**
    * Resolves individual turret power and coolant from a powerMap (with fallback to `weapons_laser`).
    */
   getTurretPowerAndCoolant(turret, powerMap = null, coolantFlow = undefined) {
     const hasMap = Boolean(powerMap && typeof powerMap === 'object' && Object.keys(powerMap).length > 0);
     const hasPerTurretKeys = Boolean(
-      hasMap && DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in powerMap)
+      hasMap && PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in powerMap)
     );
     const onlyCoolantTestMap = Boolean(
       hasMap && 'coolantMap' in powerMap && !hasPerTurretKeys && !('weapons_laser' in powerMap) && !('weapons_railgun' in powerMap)
@@ -480,7 +533,7 @@ export class WeaponSystem {
     } else {
       const cMap = powerMap?.coolantMap ?? powerMap?.coolant;
       if (cMap && typeof cMap === 'object') {
-        const hasPerTurretCool = DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in cMap);
+        const hasPerTurretCool = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in cMap);
         if (turret.systemKey in cMap) {
           coolant = Math.max(0, Number(cMap[turret.systemKey] ?? 0) || 0);
         } else if (hasPerTurretCool) {
@@ -517,7 +570,9 @@ export class WeaponSystem {
     }
     this.heat = maxHeat;
     this.overheated = anyOverheated;
-    if (Number.isFinite(minReadyCd) && minReadyCd > (this.cooldown || 0)) {
+    if (this.staggeredVolleys) {
+      this.cooldown = Number.isFinite(minReadyCd) ? minReadyCd : 0;
+    } else if (Number.isFinite(minReadyCd) && minReadyCd > (this.cooldown || 0)) {
       this.cooldown = minReadyCd;
     }
     if (this.laserHardware) {
@@ -545,11 +600,12 @@ export class WeaponSystem {
       const pwr = powerMap ? Math.max(0, Number(powerMap.weapons_laser ?? 0) || 0) : 1.0;
       return this.cooldown <= 0 && pwr > 0 && !this.laserThermal?.failed && health > 0;
     }
-    if ((this.cooldown || 0) > 0) return false;
+    if (!this.staggeredVolleys && (this.cooldown || 0) > 0) return false;
     const hasMap = Boolean(powerMap && typeof powerMap === 'object' && Object.keys(powerMap).length > 0);
     return this.turrets.some((t) => {
       const health = Math.max(0, Math.min(100, t.hardware?.health ?? 100));
       if (health <= 0 || t.thermal?.failed || (t.cooldown || 0) > 0) return false;
+      if (this.staggeredVolleys && (t.salvoModulo ?? 1) > 1 && (this._salvoGateTimer || 0) > 0) return false;
       if (!hasMap) return !t.disabled;
       const { power } = this.getTurretPowerAndCoolant(t, powerMap);
       return power > 0;
@@ -668,25 +724,39 @@ export class WeaponSystem {
       return;
     }
 
-    const thermalEff = this.flakOverheated
-      ? 0.65
-      : (flakStatus.coolant >= 0.7 ? 1.0 : (0.4 + 0.6 * (flakStatus.coolant / 0.7)));
-    const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, flakStatus.power));
-    const healthSlewFactor = Math.max(0.15, flakStatus.health / 100);
-    const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
-    const yawRate = ((240 * Math.PI) / 180) * rateMult;
-    const elevRate = Math.PI * rateMult;
-
     const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
     const bx = body.pos.x ?? 0;
     const by = body.pos.y ?? 0;
     const bz = body.pos.z ?? 0;
-    const maxYaw = yawRate * dt;
-    const maxElev = elevRate * dt;
 
     for (let i = 0; i < this.pdcs.length; i++) {
       const pdc = this.pdcs[i];
       const m = pdc.mount;
+      let sideStatus = flakStatus;
+      if (this.dualFlak && flakStatus.sides && m?.systemKey) {
+        if (m.systemKey === 'weapons_flak_port') sideStatus = flakStatus.sides.port;
+        else if (m.systemKey === 'weapons_flak_starboard') sideStatus = flakStatus.sides.starboard;
+      }
+      if (sideStatus.health <= 0 || sideStatus.failed) {
+        pdc.inArc = false;
+        pdc.onTarget = false;
+        continue;
+      }
+      if (sideStatus.power <= 0) {
+        pdc.onTarget = false;
+        continue;
+      }
+
+      const thermalEff = (sideStatus.overheated ?? this.flakOverheated)
+        ? 0.65
+        : (sideStatus.coolant >= 0.7 ? 1.0 : (0.4 + 0.6 * (sideStatus.coolant / 0.7)));
+      const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, sideStatus.power));
+      const healthSlewFactor = Math.max(0.15, sideStatus.health / 100);
+      const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
+      const yawRate = ((240 * Math.PI) / 180) * rateMult;
+      const elevRate = Math.PI * rateMult;
+      const maxYaw = yawRate * dt;
+      const maxElev = elevRate * dt;
       const restYaw = m.restYaw ?? 0;
       const restElev = m.restElev ?? ((20 * Math.PI) / 180);
 
@@ -800,7 +870,7 @@ export class WeaponSystem {
       return { projectiles: p ? [p] : [], turretIds: [] };
     }
 
-    if ((this.cooldown || 0) > 0) return { projectiles: [], turretIds: [] };
+    if (!this.staggeredVolleys && (this.cooldown || 0) > 0) return { projectiles: [], turretIds: [] };
 
     const isMap = typeof powerOrMap === 'object' && powerOrMap !== null;
     if (!isMap && (Number(powerOrMap) || 0) <= 0) {
@@ -832,6 +902,27 @@ export class WeaponSystem {
     });
     if (ready.length === 0) return { projectiles: [], turretIds: [] };
 
+    let toFire = ready;
+    if (this.staggeredVolleys) {
+      const immediate = ready.filter(t => (t.salvoModulo ?? 1) <= 1);
+      const staggered = ready.filter(t => (t.salvoModulo ?? 1) > 1);
+      toFire = [...immediate];
+      if (staggered.length > 0 && (this._salvoGateTimer || 0) <= 0) {
+        const mod = staggered[0].salvoModulo || 4;
+        for (let offset = 0; offset < mod; offset++) {
+          const group = ((this._salvoStep || 0) + offset) % mod;
+          const groupReady = staggered.filter(t => (t.salvoGroup ?? 0) === group);
+          if (groupReady.length > 0) {
+            toFire.push(...groupReady);
+            this._salvoStep = (group + 1) % mod;
+            this._salvoGateTimer = 0.045;
+            break;
+          }
+        }
+      }
+      if (toFire.length === 0) return { projectiles: [], turretIds: [] };
+    }
+
     const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
     this.turretAngle = aimAngle;
     this.turretPitch = aimPitch || 0;
@@ -842,7 +933,7 @@ export class WeaponSystem {
       t.firing = false;
     }
 
-    for (const t of ready) {
+    for (const t of toFire) {
       const tPower = getPowerFor(t);
       const tHealth = Math.max(0, Math.min(100, t.hardware?.health ?? 100));
       const healthNorm = tHealth / 100;
@@ -850,10 +941,10 @@ export class WeaponSystem {
       const powerHeatMult = pwrClamped > 1.0 ? (1 + (pwrClamped - 1.0) * 1.8) : (0.5 + 0.5 * pwrClamped);
       const damageHeatMult = 1 + 0.5 * (1 - healthNorm);
       const wasOverheated = Boolean(t.overheated);
-      const dmgPerShot = this.turretLaserDamage ?? TURRET_LASER_DAMAGE;
-      const heatPerShot = this.turretLaserHeat ?? TURRET_LASER_HEAT;
-      const cdBase = this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
-      const cdOverheat = this.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
+      const dmgPerShot = t.damage ?? this.turretLaserDamage ?? TURRET_LASER_DAMAGE;
+      const heatPerShot = t.heatPerShot ?? this.turretLaserHeat ?? TURRET_LASER_HEAT;
+      const cdBase = t.baseCooldown ?? this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
+      const cdOverheat = t.overheatCooldown ?? this.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
       const projLifetime = this.turretLaserLifetime ?? TURRET_LASER_LIFETIME;
       const perBolt = dmgPerShot * tPower * (wasOverheated ? 0.5 : 1);
       const shotHeat = heatPerShot * powerHeatMult * damageHeatMult;
@@ -877,8 +968,8 @@ export class WeaponSystem {
       }
 
       const m = t.mount;
-      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
-      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
+      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || BATTLESTAR_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
+      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || BATTLESTAR_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
       const barrelLen = barrelSpec.length;
       const { u, v, n } = getMountFrame(m);
       const bodyDir = turretBodyDir(t.yaw, t.elev, m);
@@ -913,9 +1004,11 @@ export class WeaponSystem {
     }
 
     this.projectiles.push(...projectiles);
-    this.cooldown = ready.every(t => t.overheated)
-      ? Math.min(...ready.map(t => t.cooldown))
-      : (this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN);
+    if (!this.staggeredVolleys) {
+      this.cooldown = toFire.every(t => t.overheated)
+        ? Math.min(...toFire.map(t => t.cooldown))
+        : (this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN);
+    }
     this.syncTurretAggregates();
     return { projectiles, turretIds };
   }
@@ -1016,6 +1109,24 @@ export class WeaponSystem {
    * @returns {{ railgunAngle: number, railgunLocalAngle: number, railgunPitch: number, railgunLocalPitch: number, railgunSlewRate: number, railgunJammed: boolean }}
    */
   updateRailgunTraverse(dt, shipAngle = 0, desiredWorldAngle = null, powerMap = {}, shipPitch = 0, desiredWorldPitch = null) {
+    if (!this.hasRailgun) {
+      this.railgunSlewRate = 0;
+      this.railgunJammed = false;
+      this.railgunLocalAngle = 0;
+      this.railgunLocalPitch = 0;
+      this.railgunAngle = normalizeAngle(shipAngle ?? 0);
+      this.railgunTargetAngle = this.railgunAngle;
+      this.railgunPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, shipPitch ?? 0));
+      this.railgunTargetPitch = this.railgunPitch;
+      return {
+        railgunAngle: this.railgunAngle,
+        railgunLocalAngle: 0,
+        railgunPitch: this.railgunPitch,
+        railgunLocalPitch: 0,
+        railgunSlewRate: 0,
+        railgunJammed: false,
+      };
+    }
     const health = Math.max(0, Math.min(100, this.railgunHardware?.health ?? 100));
 
     if (health <= RAILGUN_JAM_THRESHOLD || this.railgunThermal?.failed) {
@@ -1105,6 +1216,7 @@ export class WeaponSystem {
    * Begins charging the Heavy Railgun.
    */
   startRailgunCharge() {
+    if (!this.hasRailgun) return;
     if (this.railgunThermal?.failed || (this.railgunHardware?.health ?? 100) <= 0) return;
     this.charging = true;
   }
@@ -1140,6 +1252,7 @@ export class WeaponSystem {
    * @returns {object|null} fired railgun slug or null
    */
   releaseRailgun(ship, aimAngle, power = 1.0, aimPitch = 0, rng = Math.random) {
+    if (!this.hasRailgun) return null;
     const health = Math.max(0, Math.min(100, this.railgunHardware?.health ?? 100));
     if (this.chargeProgress < 1.0 || this.railgunCooldown > 0 || this.railgunThermal?.failed || health <= 0) {
       return null;
@@ -1310,6 +1423,7 @@ export class WeaponSystem {
       damage = 70;
       turnRate = 4.375;
     }
+    damage *= this.torpedoDamageMultiplier;
 
     const pwr = Math.max(0.05, Math.min(1.4, Number(power) || 0));
     const healthNorm = health / 100;
@@ -1325,7 +1439,7 @@ export class WeaponSystem {
     }
 
     const speedPowerMult = 0.70 + 0.30 * pwr;
-    const muzzleSpeed = TORPEDO_MUZZLE_SPEED * speedPowerMult;
+    const muzzleSpeed = this.torpedoMuzzleSpeed * speedPowerMult;
 
     const shotHeat = 8
       * (pwr > 1.0 ? (1 + (pwr - 1.0) * 1.5) : (0.5 + 0.5 * pwr))
@@ -1503,10 +1617,22 @@ export class WeaponSystem {
 
   /**
    * Checks whether `targetPos` lies inside the specified Dreadnought flak hemisphere
-   * (`port` covers body -Y with +15m overlap; `starboard` covers body +Y with -15m overlap).
+   * (`port` covers body -Y with +15m overlap; `starboard` covers body +Y with -15m overlap),
+   * or whether at least one articulated PDC mount on `weapons_flak_${side}` bears on `targetPos`
+   * when `this.pdcs` exists (Battlestar).
    */
   isTargetInFlakSideArc(ship, targetPos, side) {
     if (!targetPos) return true;
+    if (this.pdcs) {
+      const body = ship?.body || ship;
+      if (!body?.pos) return true;
+      const bearing = this.getPdcBearingMounts(body, targetPos);
+      if (side === 'port' || side === 'starboard') {
+        const expectedKey = `weapons_flak_${side}`;
+        return bearing.some(b => b.mount?.systemKey === expectedKey);
+      }
+      return bearing.length > 0;
+    }
     const shipPos = ship?.pos || ship?.body?.pos;
     if (!shipPos) return true;
     const pose = {
@@ -1636,7 +1762,10 @@ export class WeaponSystem {
 
       let candidateSides = [];
       if (options?.side === 'port' || options?.side === 'starboard') {
-        if (sideStatuses[options.side].ready) {
+        if (
+          sideStatuses[options.side].ready &&
+          (!this.pdcs || !options?.targetPos || this.isTargetInFlakSideArc(ship, options.targetPos, options.side))
+        ) {
           candidateSides = [options.side];
         }
       } else if (options?.targetPos) {
@@ -1677,7 +1806,7 @@ export class WeaponSystem {
       }
 
       if (candidateSides.length === 0) {
-        return {
+        const failResult = {
           fired: false,
           sides: [],
           destroyedProjectiles: [],
@@ -1688,6 +1817,47 @@ export class WeaponSystem {
           collateralChance: 0,
           effectiveness: 0,
         };
+        if (this.pdcs) {
+          const anyReady = sideStatuses.port.ready || sideStatuses.starboard.ready;
+          if (options?.targetPos && anyReady) {
+            failResult.outOfArc = true;
+          }
+          failResult.pdcIds = [];
+          failResult.pdcMuzzles = [];
+        }
+        return failResult;
+      }
+
+      const body = ship?.body || ship;
+      const bearingMap = this.pdcs ? new Map() : null;
+      const allowedPdcKeys = this.pdcs
+        ? new Set(candidateSides.map(s => `weapons_flak_${s}`))
+        : null;
+      const recordBearing = (entries, sideFilterKey = null) => {
+        if (!bearingMap) return;
+        for (let i = 0; i < entries.length; i++) {
+          const b = entries[i];
+          const key = b.mount?.systemKey;
+          if (sideFilterKey) {
+            if (key !== sideFilterKey) continue;
+          } else if (allowedPdcKeys && !allowedPdcKeys.has(key)) {
+            continue;
+          }
+          if (!bearingMap.has(b.id)) {
+            b.pdc.yaw = b.yaw;
+            b.pdc.elev = b.elev;
+            b.pdc.inArc = true;
+            b.pdc.onTarget = true;
+            bearingMap.set(b.id, {
+              id: b.id,
+              pos: { ...b.muzzlePos },
+              aimDir: { ...b.aimDir },
+            });
+          }
+        }
+      };
+      if (this.pdcs && options?.targetPos) {
+        recordBearing(this.getPdcBearingMounts(body, options.targetPos));
       }
 
       const destroyedProjectiles = [];
@@ -1721,14 +1891,27 @@ export class WeaponSystem {
 
         for (const p of list) {
           if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType)) {
-            if (!this.isTargetInFlakSideArc(ship, p.pos, side)) continue;
             const dist = Math.hypot(p.pos.x - shipPos.x, p.pos.y - shipPos.y, (p.pos.z ?? 0) - (shipPos.z ?? 0));
-            if (dist <= st.effectiveRadius) {
+            const inPrimary = dist <= st.effectiveRadius;
+            const inCollateral = !inPrimary && dist <= st.collateralRadius && st.collateralChance > 0;
+            if (!inPrimary && !inCollateral) continue;
+
+            if (this.pdcs) {
+              const pBearing = this.getPdcBearingMounts(body, p.pos).filter(
+                b => b.mount?.systemKey === sObj.systemKey
+              );
+              if (pBearing.length === 0) continue;
+              recordBearing(pBearing, sObj.systemKey);
+            } else if (!this.isTargetInFlakSideArc(ship, p.pos, side)) {
+              continue;
+            }
+
+            if (inPrimary) {
               if (st.interceptChance >= 1.0 || rng() < st.interceptChance) {
                 p.destroyed = true;
                 destroyedProjectiles.push(p);
               }
-            } else if (dist <= st.collateralRadius && st.collateralChance > 0) {
+            } else if (inCollateral) {
               if (st.collateralChance >= 1.0 || rng() < st.collateralChance) {
                 p.destroyed = true;
                 destroyedProjectiles.push(p);
@@ -1738,13 +1921,25 @@ export class WeaponSystem {
         }
 
         if (!derelictDamage && derelict && !derelict.destroyed && derelict.pos && st.derelictDamage > 0) {
-          if (this.isTargetInFlakSideArc(ship, derelict.pos, side)) {
-            const dd = Math.hypot(
-              (derelict.pos.x ?? 0) - shipPos.x,
-              (derelict.pos.y ?? 0) - shipPos.y,
-              (derelict.pos.z ?? 0) - (shipPos.z ?? 0)
-            );
-            if (dd <= st.effectiveRadius + DERELICT_HIT_RADIUS) {
+          const dd = Math.hypot(
+            (derelict.pos.x ?? 0) - shipPos.x,
+            (derelict.pos.y ?? 0) - shipPos.y,
+            (derelict.pos.z ?? 0) - (shipPos.z ?? 0)
+          );
+          if (dd <= st.effectiveRadius + DERELICT_HIT_RADIUS) {
+            let canHitDerelict = false;
+            if (this.pdcs) {
+              const dBearing = this.getPdcBearingMounts(body, derelict.pos).filter(
+                b => b.mount?.systemKey === sObj.systemKey
+              );
+              if (dBearing.length > 0) {
+                recordBearing(dBearing, sObj.systemKey);
+                canHitDerelict = true;
+              }
+            } else {
+              canHitDerelict = this.isTargetInFlakSideArc(ship, derelict.pos, side);
+            }
+            if (canHitDerelict) {
               derelictDamage = damageDerelict(derelict, st.derelictDamage, {
                 cause: 'flak',
                 sourceId: ship.id ?? ship.body?.id ?? null,
@@ -1755,8 +1950,31 @@ export class WeaponSystem {
         }
       }
 
+      if (this.pdcs && bearingMap.size === 0 && !options?.targetPos) {
+        let nearestBearing = null;
+        let bestDistSq = Infinity;
+        for (const p of list) {
+          if (!p || p.destroyed || p.shooterId === ship.id || (p.type !== 'torpedo' && !p.torpedoType) || !p.pos) continue;
+          const dx = p.pos.x - shipPos.x;
+          const dy = p.pos.y - shipPos.y;
+          const dz = (p.pos.z ?? 0) - (shipPos.z ?? 0);
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq >= bestDistSq) continue;
+          const pb = this.getPdcBearingMounts(body, p.pos).filter(
+            b => allowedPdcKeys.has(b.mount?.systemKey)
+          );
+          if (pb.length > 0) {
+            bestDistSq = dSq;
+            nearestBearing = pb;
+          }
+        }
+        if (nearestBearing) {
+          recordBearing(nearestBearing);
+        }
+      }
+
       this.syncFlakAggregates();
-      return {
+      const dualResult = {
         fired: true,
         sides: candidateSides,
         destroyedProjectiles,
@@ -1767,6 +1985,11 @@ export class WeaponSystem {
         collateralChance: maxColChance,
         effectiveness: maxEff,
       };
+      if (this.pdcs) {
+        dualResult.pdcIds = Array.from(bearingMap.keys());
+        dualResult.pdcMuzzles = Array.from(bearingMap.values());
+      }
+      return dualResult;
     }
 
     const status = this.getFlakStatus(effectivePowerMap);
@@ -1943,6 +2166,7 @@ export class WeaponSystem {
    */
   update(dt, powerMap = {}, coolantFlow = undefined, options = {}) {
     this._lastThermalFailures = [];
+    this._salvoGateTimer = Math.max(0, (this._salvoGateTimer || 0) - dt);
     const enableThermalFailure = Boolean(options?.enableThermalFailure);
     const rng = typeof options?.rng === 'function' ? options.rng : Math.random;
 
@@ -1973,10 +2197,10 @@ export class WeaponSystem {
 
     const hasExplicitMap = powerMap && typeof powerMap === 'object' && Object.keys(powerMap).length > 0;
     const hasPerTurretKeys = Boolean(
-      hasExplicitMap && DREADNOUGHT_LASER_SYSTEM_KEYS.some(k => k in powerMap)
+      hasExplicitMap && PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in powerMap)
     );
     const hasSideFlakKeys = Boolean(
-      hasExplicitMap && DREADNOUGHT_FLAK_SYSTEM_KEYS.some(k => k in powerMap)
+      hasExplicitMap && SIDE_FLAK_SYSTEM_KEYS.some(k => k in powerMap)
     );
     const onlyCoolantTestMap = hasExplicitMap &&
       'coolantMap' in powerMap &&
@@ -2152,52 +2376,65 @@ export class WeaponSystem {
     }
 
     // Heavy Railgun Thermal Management
-    const railgunIntact = railgunHealth > 0;
-    const isRailgunActive = !this.railgunThermal?.failed && railgunIntact && ((this.charging && railgunPower > 0) || this.railgunCooldown > 0);
-    if (this.railgunThermal) {
-      const rgRes = stepThermalSafety(this.railgunThermal, {
-        dt,
-        active: isRailgunActive,
-        effectivePower: isRailgunActive ? railgunPower : 0,
-        coolant: railgunCoolant,
-        health: railgunHealth,
-        heatLoadMult: railgunHealth < 100 ? (1 + 0.5 * (1 - railgunHealth / 100)) : 1.0,
-        heatGainScale: 30,
-        coolRateBase: 12,
-        idleCoolBonus: 2.0,
-        enableThermalFailure,
-        rng,
-      });
-      if (rgRes.failedNow) {
-        if (this.railgunHardware) this.railgunHardware.health = 0;
-        this.charging = false;
-        this.chargeProgress = 0;
-        this.railgunChargedPower = null;
-        this._lastThermalFailures.push({ system: 'weapons_railgun', heat: this.railgunThermal.heat });
+    if (!this.hasRailgun) {
+      this.charging = false;
+      this.chargeProgress = 0;
+      this.railgunChargedPower = null;
+      this.railgunCooldown = 0;
+      this.railgunHeat = 0;
+      this.railgunOverheated = false;
+      if (this.railgunThermal) {
+        this.railgunThermal.heat = 0;
+        this.railgunThermal.overheated = false;
       }
-      this.railgunHeat = this.railgunThermal.heat;
-      this.railgunOverheated = this.railgunThermal.overheated;
-    }
-
-    // Heavy Railgun charging (scaled continuously with power and hardware health; tracks accumulated power)
-    const railgunIntactPost = (this.railgunHardware?.health ?? 100) > 0 && !this.railgunThermal?.failed;
-    if (this.charging) {
-      if (!railgunIntactPost) {
-        this.charging = false;
-        if (this.chargeProgress < 1.0) {
+    } else {
+      const railgunIntact = railgunHealth > 0;
+      const isRailgunActive = !this.railgunThermal?.failed && railgunIntact && ((this.charging && this.chargeProgress < 1.0 && railgunPower > 0) || this.railgunCooldown > 0);
+      if (this.railgunThermal) {
+        const rgRes = stepThermalSafety(this.railgunThermal, {
+          dt,
+          active: isRailgunActive,
+          effectivePower: isRailgunActive ? railgunPower : 0,
+          coolant: railgunCoolant,
+          health: railgunHealth,
+          heatLoadMult: railgunHealth < 100 ? (1 + 0.5 * (1 - railgunHealth / 100)) : 1.0,
+          heatGainScale: 30,
+          coolRateBase: 12,
+          idleCoolBonus: 2.0,
+          enableThermalFailure,
+          rng,
+        });
+        if (rgRes.failedNow) {
+          if (this.railgunHardware) this.railgunHardware.health = 0;
+          this.charging = false;
           this.chargeProgress = 0;
           this.railgunChargedPower = null;
+          this._lastThermalFailures.push({ system: 'weapons_railgun', heat: this.railgunThermal.heat });
         }
-      } else if (railgunPower > 0 && this.chargeProgress < 1.0) {
-        const overheatMult = this.railgunOverheated ? 0.30 : 1.0;
-        const chargePowerMult = 0.5 + 0.5 * Math.min(1.4, railgunPower);
-        const chargeHealthMult = 0.5 + 0.5 * (Math.max(0, Math.min(100, this.railgunHardware?.health ?? 100)) / 100);
-        const deltaProg = (dt / this.chargeTime) * chargePowerMult * chargeHealthMult * railgunThermalEff * overheatMult;
-        const prevProg = this.chargeProgress;
-        const nextProg = Math.min(1.0, prevProg + deltaProg);
-        this.chargeProgress = nextProg;
-        if (nextProg > 0) {
-          this.railgunChargedPower = ((this.railgunChargedPower ?? 0) * prevProg + railgunPower * (nextProg - prevProg)) / nextProg;
+        this.railgunHeat = this.railgunThermal.heat;
+        this.railgunOverheated = this.railgunThermal.overheated;
+      }
+
+      // Heavy Railgun charging (scaled continuously with power and hardware health; tracks accumulated power)
+      const railgunIntactPost = (this.railgunHardware?.health ?? 100) > 0 && !this.railgunThermal?.failed;
+      if (this.charging) {
+        if (!railgunIntactPost) {
+          this.charging = false;
+          if (this.chargeProgress < 1.0) {
+            this.chargeProgress = 0;
+            this.railgunChargedPower = null;
+          }
+        } else if (railgunPower > 0 && this.chargeProgress < 1.0) {
+          const overheatMult = this.railgunOverheated ? 0.30 : 1.0;
+          const chargePowerMult = 0.5 + 0.5 * Math.min(1.4, railgunPower);
+          const chargeHealthMult = 0.5 + 0.5 * (Math.max(0, Math.min(100, this.railgunHardware?.health ?? 100)) / 100);
+          const deltaProg = (dt / this.chargeTime) * chargePowerMult * chargeHealthMult * railgunThermalEff * overheatMult;
+          const prevProg = this.chargeProgress;
+          const nextProg = Math.min(1.0, prevProg + deltaProg);
+          this.chargeProgress = nextProg;
+          if (nextProg > 0) {
+            this.railgunChargedPower = ((this.railgunChargedPower ?? 0) * prevProg + railgunPower * (nextProg - prevProg)) / nextProg;
+          }
         }
       }
     }
@@ -2208,7 +2445,7 @@ export class WeaponSystem {
       const torpRes = stepThermalSafety(this.torpedoThermal, {
         dt,
         active: isTorpActive,
-        effectivePower: isTorpActive ? torpPower : 0,
+        effectivePower: isTorpActive ? Math.min(1.0, torpPower) : 0,
         coolant: torpCoolant,
         health: torpHealth,
         heatLoadMult: torpHealth < 100 ? (1 + 0.5 * (1 - torpHealth / 100)) : 1.0,
@@ -2226,10 +2463,10 @@ export class WeaponSystem {
       this.torpedoOverheated = this.torpedoThermal.overheated;
     }
 
-    // Point-Defense Flak Thermal Management
+      // Point-Defense Flak Thermal Management
     if (this.dualFlak && this.flakSides) {
       const cMap = powerMap?.coolantMap ?? powerMap?.coolant;
-      const hasSideFlakCoolKeys = Boolean(cMap && typeof cMap === 'object' && DREADNOUGHT_FLAK_SYSTEM_KEYS.some(k => k in cMap));
+      const hasSideFlakCoolKeys = Boolean(cMap && typeof cMap === 'object' && SIDE_FLAK_SYSTEM_KEYS.some(k => k in cMap));
       for (const side of ['port', 'starboard']) {
         const s = this.flakSides[side];
         const sHealth = Math.max(0, Math.min(100, s.hardware?.health ?? 100));
@@ -2506,6 +2743,16 @@ export function wanderTorpedo(p, dt, rng = Math.random) {
 export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, rng = Math.random, targetWeapons = null, targetHyperspace = null) {
   const shipPos = targetShip.pos || targetShip.body?.pos || { x: 0, y: 0, z: 0 };
   const hullBody = targetShip.body || targetShip;
+  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[targetShip?.hullClass || targetShip?.body?.hullClassKey] || null;
+  const conduitStep = targetHull?.conduitDamageThreshold || targetShip?.conduitDamageThreshold || 90;
+  const hwScale = targetHull?.hardwareDamageScale ?? targetShip?.hardwareDamageScale ?? 1.0;
+  const weapons = targetWeapons || targetShip?.weaponsRef || targetShip?.weapons || null;
+  const hyperspaceState = targetHyperspace || targetShip?.hyperspace || null;
+  const noHyperspace =
+    targetHull?.hasHyperspace === false ||
+    targetShip?.hasHyperspace === false ||
+    targetShip?.hullClass === 'corvette' ||
+    hyperspaceState?.hasHyperspace === false;
   const hitVec = isCapsuleHull(hullBody)
     ? shipHitNormal(hullBody, slug.pos)
     : {
@@ -2549,12 +2796,34 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
       targetShields.hp[quad] = 0;
     }
     const overflow = Math.max(0, slug.damage - maxBlockable);
-    const shieldDepleted = (isOnline ? (targetShields.hp?.[quad] ?? 0) : 0) <= 0;
-    const subsysMap = (targetShields?.hullClass === 'dreadnought' || targetShip?.hullClass === 'dreadnought')
-      ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
-      : DEFAULT_QUADRANT_SUBSYSTEMS;
-    const candidates = subsysMap[quad];
-    const damagedSubsystem = candidates ? candidates[Math.floor(rng() * candidates.length)] : null;
+    const shieldDepleted = targetShields.hasShields === false
+      ? false
+      : ((isOnline ? (targetShields.hp?.[quad] ?? 0) : 0) <= 0);
+    const isBattlestar = targetShields?.hullClass === 'battlestar'
+      || targetShip?.hullClass === 'battlestar'
+      || targetShip?.hullClassKey === 'battlestar'
+      || targetHull === HULL_CLASSES.battlestar;
+    const subsysMap = isBattlestar
+      ? BATTLESTAR_QUADRANT_SUBSYSTEMS
+      : ((targetShields?.hullClass === 'dreadnought' || targetShip?.hullClass === 'dreadnought' || targetShip?.hullClassKey === 'dreadnought')
+        ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
+        : DEFAULT_QUADRANT_SUBSYSTEMS);
+    let candidates = subsysMap[quad];
+    if (Array.isArray(candidates)) {
+      const noShields = targetShields?.hasShields === false || targetHull?.hasShields === false;
+      const noRailgun = weapons?.hasRailgun === false || targetHull?.hasRailgun === false;
+      if (noShields || noRailgun || noHyperspace) {
+        candidates = candidates.filter(
+          c =>
+            !(noShields && c.startsWith('shields_')) &&
+            !(noRailgun && c === 'weapons_railgun') &&
+            !(noHyperspace && c === 'hyperspace')
+        );
+      }
+    }
+    const damagedSubsystem = (candidates && candidates.length > 0)
+      ? candidates[Math.floor(rng() * candidates.length)]
+      : null;
 
     shieldRes = {
       quadrant: quad,
@@ -2574,9 +2843,6 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
   let damagedSubsystem = null;
   let brokenTiles = [];
 
-  const weapons = targetWeapons || targetShip?.weaponsRef || targetShip?.weapons || null;
-  const hyperspaceState = targetHyperspace || targetShip?.hyperspace || null;
-
   if (penetrated) {
     // Deal hull damage
     if (typeof targetShip.hullHp === 'number') {
@@ -2585,14 +2851,24 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
 
     // Damage targeted subsystem or default from shield quadrant
     damagedSubsystem = slug.targetedSubsystem || shieldRes?.damagedSubsystem || 'bowPort';
-    if (targetShip.thrusters && targetShip.thrusters[damagedSubsystem]) {
-      targetShip.thrusters[damagedSubsystem].health = Math.max(0, targetShip.thrusters[damagedSubsystem].health - 60);
-    } else if (targetShip.mainDrive && damagedSubsystem === 'mainDrive') {
-      targetShip.mainDrive.health = Math.max(0, targetShip.mainDrive.health - 60);
+    if (damagedSubsystem === 'weapons_railgun' && (weapons?.hasRailgun === false || targetHull?.hasRailgun === false)) {
+      damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
+    }
+    if (damagedSubsystem?.startsWith('shields_') && (targetShields?.hasShields === false || targetHull?.hasShields === false)) {
+      damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
+    }
+    if (damagedSubsystem === 'hyperspace' && noHyperspace) {
+      damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
     }
 
-    if (damagedSubsystem === 'weapons_railgun' && weapons?.railgunHardware) {
-      weapons.railgunHardware.health = Math.max(0, weapons.railgunHardware.health - 55);
+    if (targetShip.thrusters && targetShip.thrusters[damagedSubsystem]) {
+      targetShip.thrusters[damagedSubsystem].health = Math.max(0, targetShip.thrusters[damagedSubsystem].health - 60 * hwScale);
+    } else if (targetShip.mainDrive && damagedSubsystem === 'mainDrive') {
+      targetShip.mainDrive.health = Math.max(0, targetShip.mainDrive.health - 60 * hwScale);
+    }
+
+    if (damagedSubsystem === 'weapons_railgun' && weapons?.railgunHardware && weapons?.hasRailgun !== false) {
+      weapons.railgunHardware.health = Math.max(0, weapons.railgunHardware.health - 55 * hwScale);
     } else if (
       (damagedSubsystem === 'weapons_flak_port' || damagedSubsystem === 'weapons_flak_starboard') &&
       weapons?.flakSides
@@ -2600,7 +2876,7 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
       const side = damagedSubsystem === 'weapons_flak_port' ? 'port' : 'starboard';
       const sideObj = weapons.flakSides[side];
       if (sideObj?.hardware) {
-        sideObj.hardware.health = Math.max(0, sideObj.hardware.health - 55);
+        sideObj.hardware.health = Math.max(0, sideObj.hardware.health - 55 * hwScale);
         weapons.syncFlakAggregates?.();
       }
     } else if (damagedSubsystem === 'weapons_flak') {
@@ -2608,46 +2884,53 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
         const quadSide = shieldRes?.quadrant === 'starboard' ? 'starboard' : 'port';
         const sideObj = weapons.flakSides[quadSide] || weapons.flakSides.port;
         if (sideObj?.hardware) {
-          sideObj.hardware.health = Math.max(0, sideObj.hardware.health - 55);
+          sideObj.hardware.health = Math.max(0, sideObj.hardware.health - 55 * hwScale);
           weapons.syncFlakAggregates?.();
         }
       } else if (weapons?.flakHardware) {
-        weapons.flakHardware.health = Math.max(0, weapons.flakHardware.health - 55);
+        weapons.flakHardware.health = Math.max(0, weapons.flakHardware.health - 55 * hwScale);
       }
-    } else if (DREADNOUGHT_LASER_SYSTEM_KEYS.includes(damagedSubsystem) && Array.isArray(weapons?.turrets)) {
-      const targetTurret = weapons.turrets.find(t => t.systemKey === damagedSubsystem);
+    } else if (PER_TURRET_LASER_SYSTEM_KEYS.includes(damagedSubsystem) && Array.isArray(weapons?.turrets)) {
+      const matching = weapons.turrets.filter(t => t.systemKey === damagedSubsystem);
+      const targetTurret = matching.find(t => (t.hardware?.health ?? 100) > 0) || matching[0];
       if (targetTurret?.hardware) {
-        targetTurret.hardware.health = Math.max(0, targetTurret.hardware.health - 55);
+        targetTurret.hardware.health = Math.max(0, targetTurret.hardware.health - 55 * hwScale);
         weapons.syncTurretAggregates?.();
       }
     } else if (damagedSubsystem === 'weapons_laser') {
       if (Array.isArray(weapons?.turrets) && weapons.turrets.length > 0) {
         const intact = weapons.turrets.find(t => (t.hardware?.health ?? 100) > 0) || weapons.turrets[0];
         if (intact?.hardware) {
-          intact.hardware.health = Math.max(0, intact.hardware.health - 55);
+          intact.hardware.health = Math.max(0, intact.hardware.health - 55 * hwScale);
           weapons.syncTurretAggregates?.();
         }
       } else if (weapons?.hasLasers !== false && weapons?.laserHardware) {
-        weapons.laserHardware.health = Math.max(0, weapons.laserHardware.health - 55);
+        weapons.laserHardware.health = Math.max(0, weapons.laserHardware.health - 55 * hwScale);
       }
     } else if (damagedSubsystem === 'weapons_torpedo' && weapons?.torpedoHardware) {
-      weapons.torpedoHardware.health = Math.max(0, weapons.torpedoHardware.health - 55);
+      weapons.torpedoHardware.health = Math.max(0, weapons.torpedoHardware.health - 55 * hwScale);
     } else if (damagedSubsystem === 'sas_computer' && weapons?.stabilizerHardware) {
-      weapons.stabilizerHardware.health = Math.max(0, weapons.stabilizerHardware.health - 55);
-    } else if (damagedSubsystem === 'hyperspace' && hyperspaceState) {
+      weapons.stabilizerHardware.health = Math.max(0, weapons.stabilizerHardware.health - 55 * hwScale);
+    } else if (damagedSubsystem === 'hyperspace' && hyperspaceState && !noHyperspace) {
       const roll = typeof rng === 'function' ? rng() : Math.random();
-      const dmg = 25 + Math.floor(roll * 16);
+      const dmg = (25 + Math.floor(roll * 16)) * hwScale;
       const currHealth = typeof hyperspaceState.health === 'number' ? hyperspaceState.health : 100;
       hyperspaceState.health = Math.max(0, currHealth - dmg);
-    } else if (damagedSubsystem && damagedSubsystem.startsWith('shields_') && targetShields?.emitterHealth) {
+    } else if (
+      damagedSubsystem &&
+      damagedSubsystem.startsWith('shields_') &&
+      targetShields?.hasShields !== false &&
+      targetShields?.emitterHealth
+    ) {
       const q = damagedSubsystem.replace('shields_', '');
       if (q in targetShields.emitterHealth) {
-        targetShields.emitterHealth[q] = Math.max(0, targetShields.emitterHealth[q] - 55);
+        targetShields.emitterHealth[q] = Math.max(0, targetShields.emitterHealth[q] - 55 * hwScale);
       }
     }
 
     if (
       overflow > 0 &&
+      targetShields?.hasShields !== false &&
       targetShields?.emitterHealth &&
       shieldRes?.quadrant &&
       shieldRes.quadrant in targetShields.emitterHealth &&
@@ -2655,13 +2938,15 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
     ) {
       targetShields.emitterHealth[shieldRes.quadrant] = Math.max(
         0,
-        targetShields.emitterHealth[shieldRes.quadrant] - Math.min(25, overflow * 0.15)
+        targetShields.emitterHealth[shieldRes.quadrant] - Math.min(25, overflow * 0.15) * hwScale
       );
     }
 
-    // Breaks 1–3 tiles on the enemy's 10x10 Engineer grid scaled by overflow (overflow / 90)
+    // Breaks 1–3 tiles on the enemy's Engineer grid scaled by overflow (overflow / conduitStep)
     if (targetGrid && typeof targetGrid.damageRandomTiles === 'function') {
-      const tileCount = Math.min(3, Math.max(1, Math.floor(overflow / 90)));
+      const tileCount = conduitStep > 90
+        ? Math.min(3, Math.floor(overflow / conduitStep))
+        : Math.min(3, Math.max(1, Math.floor(overflow / conduitStep)));
       if (tileCount > 0) {
         brokenTiles = targetGrid.damageRandomTiles(tileCount, rng);
       }
@@ -2691,6 +2976,9 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
 export function applyTorpedoImpact(torpedo, targetShip, targetShields, targetGrid, rng = Math.random) {
   const shipPos = targetShip.pos || targetShip.body?.pos || { x: 0, y: 0, z: 0 };
   const hullBody = targetShip.body || targetShip;
+  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[targetShip?.hullClass || targetShip?.body?.hullClassKey] || null;
+  const conduitStep = targetHull?.conduitDamageThreshold || targetShip?.conduitDamageThreshold || 90;
+  const hwScale = targetHull?.hardwareDamageScale ?? targetShip?.hardwareDamageScale ?? 1.0;
   const hitVec = isCapsuleHull(hullBody)
     ? shipHitNormal(hullBody, torpedo.pos)
     : {
@@ -2752,18 +3040,18 @@ export function applyTorpedoImpact(torpedo, targetShip, targetShields, targetGri
     targetShip.hullHp = Math.max(0, targetShip.hullHp - overflow);
   }
 
-  if (overflow > 0 && targetShields?.emitterHealth && shieldRes?.quadrant && shieldRes.quadrant in targetShields.emitterHealth) {
+  if (overflow > 0 && targetShields?.hasShields !== false && targetShields?.emitterHealth && shieldRes?.quadrant && shieldRes.quadrant in targetShields.emitterHealth) {
     targetShields.emitterHealth[shieldRes.quadrant] = Math.max(
       0,
-      targetShields.emitterHealth[shieldRes.quadrant] - Math.min(30, overflow * 0.18)
+      targetShields.emitterHealth[shieldRes.quadrant] - Math.min(30, overflow * 0.18) * hwScale
     );
   }
 
   let brokenTiles = [];
-  if (targetGrid && typeof targetGrid.damageRandomTiles === 'function' && overflow >= 90) {
-    const tileCount = Math.min(3, Math.floor(overflow / 90));
+  if (targetGrid && typeof targetGrid.damageRandomTiles === 'function' && overflow >= conduitStep) {
+    const tileCount = Math.min(3, Math.floor(overflow / conduitStep));
     if (tileCount > 0) {
-      brokenTiles = targetGrid.damageRandomTiles(tileCount);
+      brokenTiles = targetGrid.damageRandomTiles(tileCount, rng);
     }
   }
 
@@ -2772,7 +3060,7 @@ export function applyTorpedoImpact(torpedo, targetShip, targetShields, targetGri
     const rcsRes = applyLocalRcsDamage(
       hullBody,
       hitVec,
-      Math.min(60, Math.max(18, overflow * 0.30)),
+      Math.min(60, Math.max(18, overflow * 0.30)) * hwScale,
       { rng, maxJets: overflow >= 250 ? 2 : 1 }
     );
     damagedRcsJets = rcsRes.damagedJets;
@@ -3051,7 +3339,8 @@ export function applyBlastToShip(ship, blastPos, spec, rng = Math.random) {
   }
 
   if (hullDamage >= 20 && hullBody?.thrusters) {
-    applyLocalRcsDamage(hullBody, hitVec, Math.min(50, hullDamage * 0.55), { rng });
+    const hwScale = hullBody?.hull?.hardwareDamageScale ?? otherShip?.hull?.hardwareDamageScale ?? otherShip?.hardwareDamageScale ?? 1.0;
+    applyLocalRcsDamage(hullBody, hitVec, Math.min(50, hullDamage * 0.55) * hwScale, { rng });
   }
 
   // Shockwave impulse: push outward along unit vector away from blastPos

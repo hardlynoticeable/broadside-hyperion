@@ -134,7 +134,8 @@ describe('nextExpandedPip', () => {
   it('enlarges, switches, shrinks and ignores invalid keys', () => {
     expect(nextExpandedPip(null, 'dorsal')).toBe('dorsal');
     expect(nextExpandedPip('dorsal', 'dorsal')).toBeNull();
-    expect(nextExpandedPip('dorsal', 'stern')).toBe('stern');
+    expect(nextExpandedPip('dorsal', 'side')).toBe('side');
+    expect(nextExpandedPip('side', 'stern')).toBe('side');
     expect(nextExpandedPip('side', 'bogus')).toBe('side');
     expect(nextExpandedPip(null, undefined)).toBeNull();
   });
@@ -145,7 +146,7 @@ describe('HelmController PiP expansion', () => {
   afterEach(() => { globalThis.document = origDoc; });
 
   function setup() {
-    const slots = ['dorsal', 'side', 'stern'].map((k) => {
+    const slots = ['dorsal', 'side'].map((k) => {
       const el = makeEl(`pip-${k}`);
       el.dataset.pip = k;
       return el;
@@ -165,15 +166,15 @@ describe('HelmController PiP expansion', () => {
     expect(helm.expandedPip).toBeNull();
 
     expect(helm.togglePip('dorsal')).toBe('dorsal');
-    expect(slots.map((s) => s.classList.contains('pip-expanded'))).toEqual([true, false, false]);
-    expect(slots.map((s) => s.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+    expect(slots.map((s) => s.classList.contains('pip-expanded'))).toEqual([true, false]);
+    expect(slots.map((s) => s.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
     expect(panel.classList.contains('has-expanded')).toBe(true);
 
-    expect(helm.togglePip('stern')).toBe('stern');
-    expect(slots.map((s) => s.classList.contains('pip-expanded'))).toEqual([false, false, true]);
-    expect(slots.map((s) => s.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'true']);
+    expect(helm.togglePip('side')).toBe('side');
+    expect(slots.map((s) => s.classList.contains('pip-expanded'))).toEqual([false, true]);
+    expect(slots.map((s) => s.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
 
-    expect(helm.togglePip('stern')).toBeNull();
+    expect(helm.togglePip('side')).toBeNull();
     expect(slots.some((s) => s.classList.contains('pip-expanded'))).toBe(false);
     expect(panel.classList.contains('has-expanded')).toBe(false);
   });
@@ -204,11 +205,11 @@ describe('HelmController PiP expansion', () => {
         expect(slot.addEventListener).toHaveBeenCalledWith('click', expect.any(Function));
         expect(slot.addEventListener).toHaveBeenCalledWith('keydown', expect.any(Function));
       }
-      const click = slots[2].addEventListener.mock.calls.find((c) => c[0] === 'click')[1];
+      const click = slots[1].addEventListener.mock.calls.find((c) => c[0] === 'click')[1];
       const stop = vi.fn();
       click({ stopPropagation: stop });
       expect(stop).toHaveBeenCalled();
-      expect(helm.expandedPip).toBe('stern');
+      expect(helm.expandedPip).toBe('side');
 
       const key = slots[0].addEventListener.mock.calls.find((c) => c[0] === 'keydown')[1];
       key({ code: 'Enter', preventDefault: () => {}, stopPropagation: () => {} });
@@ -290,14 +291,18 @@ describe('SpaceRenderer.copyPipToMirror', () => {
         updateProjectionMatrix() {}, lookAt() {}, updateMatrixWorld() {},
       },
     };
+    const ignoredStern = makeSlot(false);
+    ignoredStern.el.getBoundingClientRect = () => ({ left: 100, right: 240, top: 20, bottom: 110, width: 140, height: 90 });
     SpaceRenderer.prototype.renderMultiAnglePips3D.call(fake, [
       { el: expanded.el, view: 'dorsal' },
       { el: plain.el, view: 'side' },
+      { el: ignoredStern.el, view: 'stern' },
     ], { team: 'alpha', pos: { x: 0, y: 0, z: 0 } });
     expect(gl.render).toHaveBeenCalledTimes(2);
     expect(expanded.mctx.drawImage).toHaveBeenCalledTimes(1);
     expect(expanded.mctx.drawImage.mock.calls[0][2]).toBe(720 - 610 - 90);
     expect(plain.mctx.drawImage).not.toHaveBeenCalled();
+    expect(ignoredStern.mctx.drawImage).not.toHaveBeenCalled();
   });
 });
 
@@ -315,7 +320,7 @@ describe('SpaceRenderer.renderArenaMiniMap background', () => {
         return true;
       },
     });
-    const canvas = { width: 240, height: 240, getContext: () => ctx };
+    const canvas = { width: 360, height: 360, getContext: () => ctx };
     SpaceRenderer.renderArenaMiniMap(canvas, {
       sector: { arenaRadius: 5250 },
       ships: { alpha: { pos: { x: -300, y: 0, z: 0 }, angle: 0, destroyed: false } },
@@ -355,21 +360,22 @@ describe('Helm panel-less HUD markup and CSS', () => {
     expect(css).toMatch(/\.enemy-vector-card\s*\{[^}]*background:\s*rgba\(11, 15, 25, 0\.85\)/);
   });
 
-  it('radar is a panel-less 240x240 HUD with responsive sizes', () => {
+  it('radar is a panel-less 360x360 HUD with responsive sizes', () => {
     expect(html).not.toContain('RAD-01');
     expect(html).toMatch(/id="helm-minimap-card" class="helm-minimap-card"/);
-    expect(html).toMatch(/id="helm-minimap-canvas" width="240" height="240"/);
-    expect(css).toMatch(/#helm-minimap-canvas\s*\{[^}]*width:\s*240px;[^}]*height:\s*240px/);
-    expect(css).toMatch(/\.helm-minimap-card\s*\{[^}]*width:\s*240px[^}]*background:\s*none/);
-    expect(css).toMatch(/@media \(max-width: 1100px\)[\s\S]*?#helm-minimap-canvas\s*\{\s*width:\s*180px/);
-    expect(css).toMatch(/@media \(max-height: 650px\)[\s\S]*?#helm-minimap-canvas\s*\{\s*width:\s*160px/);
+    expect(html).toMatch(/id="helm-minimap-canvas" width="360" height="360"/);
+    expect(css).toMatch(/#helm-minimap-canvas\s*\{[^}]*width:\s*360px;[^}]*height:\s*360px/);
+    expect(css).toMatch(/\.helm-minimap-card\s*\{[^}]*width:\s*360px[^}]*background:\s*none/);
+    expect(css).toMatch(/@media \(max-width: 1100px\)[\s\S]*?#helm-minimap-canvas\s*\{\s*width:\s*270px/);
+    expect(css).toMatch(/@media \(max-height: 650px\)[\s\S]*?#helm-minimap-canvas\s*\{\s*width:\s*240px/);
   });
 
   it('PiP slots are tappable buttons with a mirror canvas; base rule keeps Gotcha #18', () => {
     const panel = block('<div id="helm-pip-panel"', '<!-- Helm Enemy Vector');
-    for (const k of ['dorsal', 'side', 'stern']) {
+    for (const k of ['dorsal', 'side']) {
       expect(panel).toMatch(new RegExp(`class="pip-slot" data-pip="${k}" role="button" tabindex="0" aria-pressed="false"[^>]*><canvas class="pip-mirror"`));
     }
+    expect(panel).not.toContain('data-pip="stern"');
     expect(css).toMatch(/#helm-pip-panel \.pip-slot\s*\{[^}]*pointer-events:\s*auto/);
     expect(css).toMatch(/#helm-pip-panel \.pip-slot\.pip-expanded\s*\{[^}]*width:\s*408px;[^}]*height:\s*262px/);
     expect(css).toMatch(/#helm-pip-panel\.has-expanded\s*\{[^}]*z-index:\s*160/);

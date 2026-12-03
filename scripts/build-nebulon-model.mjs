@@ -324,7 +324,12 @@ function transformAndWeld(rawPos, triIdx) {
 
   const nt = triIdx.length / 3;
   const wTris = new Int32Array(nt * 3);
-  for (let i = 0; i < nt * 3; i++) wTris[i] = vertRemap[triIdx[i]];
+  // Reverse triangle winding because shipPos (-by, -bx, bz) has determinant -1 (reflection).
+  for (let t = 0; t < nt; t++) {
+    wTris[t * 3] = vertRemap[triIdx[t * 3]];
+    wTris[t * 3 + 1] = vertRemap[triIdx[t * 3 + 2]];
+    wTris[t * 3 + 2] = vertRemap[triIdx[t * 3 + 1]];
+  }
 
   return {
     pos: new Float64Array(welded),

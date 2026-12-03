@@ -292,6 +292,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
         'helm-enemy-vector', 'helm-enemy-status', 'helm-enemy-arrow', 'helm-enemy-bearing', 'helm-enemy-velocity',
         'btn-toggle-sas', 'btn-turn-and-burn', 'btn-hyperspace',
         'btn-orient-prograde', 'btn-orient-retrograde', 'btn-orient-target', 'btn-orient-anti-target',
+        'btn-orient-port-enemy', 'btn-orient-starboard-enemy',
       ]) {
         elements.set(id, createMockElement('div', id));
       }
@@ -342,6 +343,21 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       helm.handleKeyDown({ code: 'Digit5', preventDefault: vi.fn(), target: null });
       expect(sent.filter((m) => m.toggleAutoDodge)).toHaveLength(2);
 
+      // Click & hotkeys for broadside enemy auto-orient wedges (Digit6/Numpad6, Digit7/Numpad7)
+      elements.get('btn-orient-port-enemy').dispatch('click');
+      expect(sent.at(-1).toggleAutoOrient).toBe('port_enemy');
+      elements.get('btn-orient-starboard-enemy').dispatch('click');
+      expect(sent.at(-1).toggleAutoOrient).toBe('starboard_enemy');
+
+      helm.handleKeyDown({ code: 'Digit6', preventDefault: vi.fn(), target: null });
+      expect(sent.at(-1).toggleAutoOrient).toBe('port_enemy');
+      helm.handleKeyDown({ code: 'Numpad6', preventDefault: vi.fn(), target: null });
+      expect(sent.at(-1).toggleAutoOrient).toBe('port_enemy');
+      helm.handleKeyDown({ code: 'Digit7', preventDefault: vi.fn(), target: null });
+      expect(sent.at(-1).toggleAutoOrient).toBe('starboard_enemy');
+      helm.handleKeyDown({ code: 'Numpad7', preventDefault: vi.fn(), target: null });
+      expect(sent.at(-1).toggleAutoOrient).toBe('starboard_enemy');
+
       // updateHUD syncs #btn-auto-dodge and #helm-railgun-threat banner
       helm.latestSnapshot = { state: 'playing', replayActive: false };
       helm.updateHUD(
@@ -384,6 +400,39 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       expect(adBtn.disabled).toBe(true);
       expect(adBtn.classList.contains('disabled')).toBe(true);
       expect(threatEl.classList.contains('hidden')).toBe(true);
+      expect(elements.get('btn-orient-port-enemy').classList.contains('alert-flash-red')).toBe(true);
+      expect(elements.get('btn-orient-starboard-enemy').classList.contains('alert-flash-red')).toBe(true);
+
+      // Broadside enemy wedges sync .active and disable under nebula / no-target / sensors-offline / systemsRestricted
+      helm.updateHUD({
+        pos: { x: 1800, y: 0, z: 0 },
+        autoOrientMode: 'port_enemy',
+        powerMap: { rcs_thrusters: 1 },
+        thrusters: { bowPort: { health: 100 } },
+      }, null);
+      expect(elements.get('btn-orient-port-enemy').classList.contains('active')).toBe(true);
+      expect(elements.get('btn-orient-port-enemy').disabled).toBe(false);
+      expect(elements.get('btn-orient-port-enemy').classList.contains('alert-flash-red')).toBe(false);
+
+      for (const flagPatch of [
+        { inNebula: true },
+        { targetAvailable: false },
+        { sensorsOnline: false },
+        { wormhole: { state: 'transit' } },
+      ]) {
+        helm.updateHUD({
+          pos: { x: 1800, y: 0, z: 0 },
+          autoOrientMode: 'starboard_enemy',
+          powerMap: { rcs_thrusters: 1 },
+          thrusters: { bowPort: { health: 100 } },
+          ...flagPatch,
+        }, null);
+        expect(elements.get('btn-orient-starboard-enemy').classList.contains('active')).toBe(true);
+        expect(elements.get('btn-orient-port-enemy').disabled).toBe(true);
+        expect(elements.get('btn-orient-port-enemy').classList.contains('disabled')).toBe(true);
+        expect(elements.get('btn-orient-starboard-enemy').disabled).toBe(true);
+        expect(elements.get('btn-orient-starboard-enemy').classList.contains('disabled')).toBe(true);
+      }
     });
 
     it('keeps all modified client/CSS/HTML/SW files free of emojis and caches threat-warning.js in sw.js', () => {

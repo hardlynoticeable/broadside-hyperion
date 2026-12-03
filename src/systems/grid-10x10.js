@@ -39,6 +39,26 @@ export const EXTERNAL_SYSTEMS = [
 
 export const SUBSYSTEM_NODES = EXTERNAL_SYSTEMS.map(s => s.key);
 
+/**
+ * Exact 11 perimeter systems for the Battlestar Galactica 14x10 conduit matrix.
+ * Cell coordinates match EXTERNAL_SYSTEMS so DEFAULT_GRID_LAYOUT connects all 11 systems on Turn 0.
+ */
+export const BATTLESTAR_EXTERNAL_SYSTEMS = [
+  { key: 'weapons_flak_port', label: 'PORT FLAK', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', side: 'N', cells: [[0, 6], [0, 7]], droneAnchor: { row: 0, col: 6.5 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', side: 'N', cells: [[0, 11], [0, 12]], droneAnchor: { row: 0, col: 11.5 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', side: 'S', cells: [[9, 2], [9, 3]], droneAnchor: { row: 9, col: 2.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', side: 'S', cells: [[9, 10], [9, 11]], droneAnchor: { row: 9, col: 10.5 } },
+  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', side: 'W', cells: [[1, 0], [2, 0]], droneAnchor: { row: 1.5, col: 0 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', side: 'W', cells: [[4, 0], [5, 0]], droneAnchor: { row: 4.5, col: 0 } },
+  { key: 'weapons_laser_port_aft', label: 'PORT AFT LAS', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
+  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
+  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
+];
+
+export const BATTLESTAR_SUBSYSTEM_NODES = BATTLESTAR_EXTERNAL_SYSTEMS.map(s => s.key);
+
 export const CONDUIT_TYPES = [
   'straight',
   'elbow',
@@ -50,6 +70,7 @@ export const HULL_REACTOR_CAPS = {
   corvette: BASE_RESOURCE_POOL,
   frigate: BASE_RESOURCE_POOL,
   dreadnought: 12.8,
+  battlestar: BASE_RESOURCE_POOL,
 };
 
 export const DREADNOUGHT_GRID_ROWS = 11;
@@ -192,6 +213,22 @@ export function getGridConfigForHull(hullClass = 'frigate') {
       coolantPositions: DREADNOUGHT_COOLANT_POSITIONS,
       capacitorPositions: DREADNOUGHT_CAPACITOR_POSITIONS,
       baseResourcePool: DREADNOUGHT_BASE_RESOURCE_POOL,
+    };
+  }
+  if (hullClass === 'battlestar') {
+    return {
+      isDualGrid: false,
+      rows: GRID_ROWS,
+      cols: GRID_COLS,
+      bridgeCol: null,
+      bridgeRows: null,
+      layout: DEFAULT_GRID_LAYOUT,
+      externalSystems: BATTLESTAR_EXTERNAL_SYSTEMS,
+      subsystemNodes: BATTLESTAR_SUBSYSTEM_NODES,
+      reactorPositions: [{ row: 2, col: 3 }],
+      coolantPositions: [{ row: 2, col: 10 }],
+      capacitorPositions: [{ row: 3, col: 4 }, { row: 4, col: 4 }],
+      baseResourcePool: BASE_RESOURCE_POOL,
     };
   }
   return {
@@ -601,7 +638,7 @@ export class ConduitGrid10x10 {
     }
 
     this.boostedSystems = new Set();
-    this.disabledSystems = new Set(hullClass === 'corvette' ? ['weapons_laser'] : []);
+    this.disabledSystems = new Set(hullClass === 'corvette' ? ['weapons_laser', 'hyperspace'] : []);
     this.lastPowerMap = null;
     this.initGrid();
   }

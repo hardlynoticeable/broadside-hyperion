@@ -6,6 +6,7 @@ import {
   getHullFlightDoctrine,
   computeDeckRollTarget,
   choosePresentedSide,
+  normalizeAngle,
   AI_DREAD_DECK_ROLL_MAX,
   AI_HELM_AIM_SLEW_RATE,
   AI_RAILGUN_ENGAGE_RANGE,
@@ -54,6 +55,25 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
       expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.corvette)).toBe(true);
       expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.frigate)).toBe(true);
       expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.dreadnought)).toBe(true);
+      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.battlestar)).toBe(true);
+
+      const bs = HULL_FLIGHT_DOCTRINES.battlestar;
+      expect(bs.calmTurnCap).toBe(0.48);
+      expect(bs.raceTurnCap).toBe(0.85);
+      expect(bs.calmPitchCap).toBe(0.48);
+      expect(bs.racePitchCap).toBe(0.85);
+      expect(bs.calmPGain).toBe(1.4);
+      expect(bs.racePGain).toBe(2.2);
+      expect(bs.dGain).toBe(1.8);
+      expect(bs.overspeedAccel).toBe(0.06);
+      expect(bs.calmSettleErr).toBe(0.03);
+      expect(bs.raceSettleErr).toBe(0.015);
+      expect(bs.calmSlewRate).toBe(0.30);
+      expect(bs.maxPursuitLeadBiasRad).toBeCloseTo(10 * DEG, 8);
+      expect(bs.allowTacticalStrafe).toBe(false);
+      expect(bs.preferBowFacing).toBe(false);
+      expect(bs.useDeckRoll).toBe(false);
+      expect(bs.broadsideOnly).toBe(true);
 
       expect(AI_HELM_AIM_SLEW_RATE).toBe(0.6);
       expect(AI_RAILGUN_ENGAGE_RANGE).toBe(2200);
@@ -71,6 +91,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
       expect(getHullFlightDoctrine({ hullClass: 'toString' })).toBe(HULL_FLIGHT_DOCTRINES.frigate);
       expect(getHullFlightDoctrine({ hullClass: 'corvette' })).toBe(HULL_FLIGHT_DOCTRINES.corvette);
       expect(getHullFlightDoctrine({ hullClass: 'dreadnought' })).toBe(HULL_FLIGHT_DOCTRINES.dreadnought);
+      expect(getHullFlightDoctrine({ hullClass: 'battlestar' })).toBe(HULL_FLIGHT_DOCTRINES.battlestar);
     });
   });
 
@@ -367,6 +388,30 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
 
       AIHelm.update(alpha, omega, room, DT);
       expect(alpha.body.autoDodge).toBe(false);
+    });
+  });
+
+  describe('battlestar flight doctrine', () => {
+    it('caps calm turn/pitch at 0.48, slews at 0.30 rad/s, and keeps strafe === 0 and roll === 0', () => {
+      const room = makeRoom({ hullA: 'battlestar', hullB: 'frigate' });
+      const alpha = room.ships.alpha;
+      const omega = room.ships.omega;
+      const doctrine = getHullFlightDoctrine(alpha);
+
+      place(alpha, { x: 0, y: 0, z: 0 }, 0);
+      place(omega, { x: 0, y: 900, z: 200 }, Math.PI);
+      alpha.weapons.torpedoCooldown = 10; // disable bow torpedo swing
+
+      AIHelm.update(alpha, omega, room, DT);
+      const yawBefore = alpha.aiHelmState.aimYaw;
+      omega.body.pos = { x: -900, y: 0, z: -200 };
+      const cmd = AIHelm.update(alpha, omega, room, DT);
+
+      expect(Math.abs(cmd.turn)).toBeLessThanOrEqual(doctrine.calmTurnCap + 1e-9);
+      expect(Math.abs(cmd.pitch)).toBeLessThanOrEqual(doctrine.calmPitchCap + 1e-9);
+      expect(cmd.strafe).toBe(0);
+      expect(cmd.roll).toBe(0);
+      expect(Math.abs(normalizeAngle(alpha.aiHelmState.aimYaw - yawBefore))).toBeLessThanOrEqual(doctrine.calmSlewRate * DT + 1e-9);
     });
   });
 });

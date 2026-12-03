@@ -95,7 +95,7 @@ describe('getManeuverJets', () => {
     expect(sorted(getManeuverJets({ rcsForward: 1 })))
       .toEqual(['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard']);
     expect(sorted(getManeuverJets({ rcsForward: -1 })))
-      .toEqual(['bowPort', 'bowStarboard', 'sternPort', 'sternStarboard']);
+      .toEqual(['bowPort', 'bowStarboard']);
   });
 
   it('deduplicates combined turn and strafe', () => {

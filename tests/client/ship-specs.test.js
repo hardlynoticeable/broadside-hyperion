@@ -1,0 +1,631 @@
+/**
+ * BROADSIDE HYPERION — Authoritative Ship Specs & Shared 3D Mesh Builder Tests
+ *
+ * Verifies 100% numeric parity between public/js/ship-specs.js and the
+ * authoritative simulation sources (constants, shields, weapons, grid, hyperspace,
+ * drones, model data), pure-module constraints (no DOM/Three/src/emojis),
+ * all 9 Drydock module effects via getShipSpec(), and buildShipMesh3D() export.
+ */
+
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  SHIP_SPECS,
+  DRYDOCK_MODULE_SPECS,
+  TEAM_REGISTRIES,
+  getShipSpec,
+} from '../../public/js/ship-specs.js';
+import {
+  buildShipMesh3D,
+  SpaceRenderer,
+  getPovEyeOffsets,
+  BSG_HULL_RADII,
+  RCS_JET_SPECS,
+} from '../../public/js/renderer.js';
+import { getGalacticaHullGeometry } from '../../public/js/galactica-mesh.js';
+import {
+  HULL_CLASSES,
+  RCS_TRANSLATION_SCALE,
+  DRYDOCK_MODULES,
+  SHIP_EXPLOSION_SPECS,
+  MAX_GIMBAL_RAD,
+  RCS_THRUSTER_KEYS,
+  SHIP_PACING_SCALE,
+  getHullArmament,
+} from '../../src/physics/constants.js';
+import {
+  ShieldSystem,
+  SHIELD_RECHARGE_PERCENT_PER_SEC,
+  SHIELD_DISCHARGE_PERCENT_PER_SEC,
+  SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC,
+  SHIELD_BOOST_REGEN_MULT,
+} from '../../src/combat/shields.js';
+import {
+  WeaponSystem,
+  LASER_MUZZLE_SPEED,
+  TORPEDO_MUZZLE_SPEED,
+  TORPEDO_LIFETIME_SEC,
+  FLAK_BASE_BURST_RADIUS,
+  FLAK_DERELICT_DAMAGE,
+} from '../../src/combat/weapons.js';
+import {
+  ConduitGrid10x10,
+  BASE_RESOURCE_POOL,
+  DREADNOUGHT_BASE_RESOURCE_POOL,
+  SIDE_SUPPLY_RATIO,
+  BOOST_TARGET_RATIO,
+  CAPACITOR_SURGE_POOL,
+  getGridConfigForHull,
+} from '../../src/systems/grid-10x10.js';
+import {
+  HYPERSPACE_CHARGE_DURATION_100,
+  HYPERSPACE_JUMP_DURATION,
+  HYPERSPACE_REBOOT_STAGE1_SEC,
+  HYPERSPACE_REBOOT_TOTAL_SEC,
+  HYPERSPACE_BOOST_STAGE1_SEC,
+  HYPERSPACE_BOOST_TOTAL_SEC,
+  HYPERSPACE_DAMAGED_STAGE1_SEC,
+  HYPERSPACE_DAMAGED_TOTAL_SEC,
+  HYPERSPACE_MIN_JUMP_DIST,
+  HYPERSPACE_MAX_JUMP_DIST,
+  HYPERSPACE_FORWARD_HALF_ANGLE,
+} from '../../src/systems/hyperspace.js';
+import { DRONE_CONFIGS, SUBSYSTEM_REPAIR_RATE } from '../../src/systems/drones.js';
+import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
+import { NEBULON_MODEL } from '../../public/js/nebulon-model-data.js';
+import { GALACTICA_MODEL } from '../../public/js/galactica-model-data.js';
+import {
+  BATTLESTAR_DIMS,
+  BATTLESTAR_TURRETS,
+  BATTLESTAR_PDC_MOUNTS,
+  BATTLESTAR_TORPEDO_TUBES,
+  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
+  BATTLESTAR_TORPEDO_MAX,
+  BATTLESTAR_TORPEDO_DAMAGE_MULT,
+  BATTLESTAR_TORPEDO_SPEED_MULT,
+  BATTLESTAR_LASER_MAX_RANGE,
+  BATTLESTAR_TURRET_YAW_SLEW,
+  BATTLESTAR_TURRET_ELEV_SLEW,
+} from '../../public/js/galactica-spec.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const shipSpecsPath = path.resolve(__dirname, '../../public/js/ship-specs.js');
+
+const RAD_TO_DEG = 180 / Math.PI;
+const HULL_KEYS = ['corvette', 'frigate', 'dreadnought'];
+
+describe('public/js/ship-specs.js purity and immutability', () => {
+  it('contains zero DOM references, zero Three.js imports, zero src/ imports, and zero emojis', () => {
+    const src = fs.readFileSync(shipSpecsPath, 'utf8');
+    expect(src).not.toMatch(/\b(document|window)\b/);
+    expect(src).not.toMatch(/from\s+['"]three['"]/);
+    expect(src).not.toMatch(/from\s+['"](\.\.\/)+src\//);
+    expect(/\p{Extended_Pictographic}/u.test(src)).toBe(false);
+  });
+
+  it('freezes SHIP_SPECS, DRYDOCK_MODULE_SPECS, and TEAM_REGISTRIES', () => {
+    expect(Object.isFrozen(SHIP_SPECS)).toBe(true);
+    expect(Object.isFrozen(DRYDOCK_MODULE_SPECS)).toBe(true);
+    expect(Object.isFrozen(TEAM_REGISTRIES)).toBe(true);
+    for (const hull of HULL_KEYS) {
+      expect(Object.isFrozen(SHIP_SPECS[hull])).toBe(true);
+      expect(Object.isFrozen(SHIP_SPECS[hull].dimensions)).toBe(true);
+      expect(Object.isFrozen(SHIP_SPECS[hull].armament.lasers)).toBe(true);
+      expect(Object.isFrozen(SHIP_SPECS[hull].ratings)).toBe(true);
+    }
+  });
+});
+
+describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
+  for (const hullKey of HULL_KEYS) {
+    it(`matches authoritative physics, shields, weapons, grid, and hyperspace stats for ${hullKey}`, () => {
+      const spec = SHIP_SPECS[hullKey];
+      const serverHull = HULL_CLASSES[hullKey];
+      const serverArmament = getHullArmament(hullKey);
+      const serverExplosion = SHIP_EXPLOSION_SPECS[hullKey];
+      const shieldSys = new ShieldSystem(hullKey);
+      const weaponSys = new WeaponSystem(hullKey, 'heavy_torpedoes');
+      const grid = new ConduitGrid10x10(hullKey);
+      const gridCfg = getGridConfigForHull(hullKey);
+
+      expect(spec.id).toBe(hullKey);
+
+      // Dimensions, mass, armor, hull HP, explosion
+      expect(spec.dimensions.length).toBe(serverHull.length);
+      expect(spec.dimensions.width).toBeCloseTo(serverHull.width, 9);
+      expect(spec.dimensions.height).toBeCloseTo(serverHull.height, 9);
+      expect(spec.mass).toBe(serverHull.mass);
+      expect(spec.armor).toBe(serverHull.armor);
+      expect(spec.maxHullHp).toBe(serverHull.maxHullHp);
+      expect(spec.explosion).toEqual(serverExplosion);
+
+      // Shields
+      expect(spec.shields.shape).toBe(serverHull.hitShape === 'capsule' ? 'capsule' : 'sphere');
+      if (serverHull.hitShape === 'capsule') {
+        expect(spec.shields.radius).toBe(serverHull.shieldCapsule.radius);
+        expect(spec.shields.tipHalfLength).toBe(serverHull.shieldCapsule.tipHalfLength);
+      } else {
+        expect(spec.shields.tipHalfLength).toBeNull();
+      }
+      expect(spec.shields.quadrants).toEqual(shieldSys.maxHp);
+      const expectedTotalShields = shieldSys.maxHp.fore + shieldSys.maxHp.port + shieldSys.maxHp.starboard + shieldSys.maxHp.aft;
+      expect(spec.shields.totalHp).toBe(expectedTotalShields);
+      expect(spec.shields.regenPctPerSec).toBe(SHIELD_RECHARGE_PERCENT_PER_SEC);
+      expect(spec.shields.boostRegenMult).toBe(SHIELD_BOOST_REGEN_MULT);
+      expect(spec.shields.dischargePctPerSec).toBe(SHIELD_DISCHARGE_PERCENT_PER_SEC);
+      expect(spec.shields.overcapDecayPctPerSec).toBe(SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC);
+
+      // Propulsion & kinematics
+      expect(spec.propulsion.mainThrust).toBe(serverHull.mainThrust);
+      const expectedGimbalDeg = Math.round(((serverHull.maxGimbalRad ?? MAX_GIMBAL_RAD) * RAD_TO_DEG) * 1e6) / 1e6;
+      expect(spec.propulsion.maxGimbalDeg).toBeCloseTo(expectedGimbalDeg, 6);
+      expect(spec.propulsion.rcsThrust).toBe(serverHull.rcsThrust);
+      expect(spec.propulsion.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE[hullKey]);
+      expect(spec.propulsion.manualYawRate).toBe(serverHull.maxManualYawRate);
+      expect(spec.propulsion.manualPitchRate).toBe(serverHull.maxManualPitchRate);
+      expect(spec.propulsion.manualRollRate).toBe(serverHull.maxManualRollRate);
+      expect(spec.propulsion.autoOrientYawRate).toBeCloseTo(serverHull.maxAutoOrientYawRate ?? (3.5 * SHIP_PACING_SCALE), 9);
+      expect(spec.propulsion.autoOrientPitchRate).toBeCloseTo(serverHull.maxAutoOrientPitchRate ?? (3.0 * SHIP_PACING_SCALE), 9);
+      expect(spec.propulsion.rcsJetCount).toBe(RCS_THRUSTER_KEYS.length);
+      expect(spec.propulsion.stackGimbalTorque).toBe(Boolean(serverHull.stackGimbalTorque));
+      const expectedNozzleCount = hullKey === 'frigate' ? NEBULON_MODEL.engineNozzles.length : 1;
+      expect(spec.propulsion.engineNozzleCount).toBe(expectedNozzleCount);
+
+      // Hyperspace
+      expect(spec.hyperspace.chargeSec).toBe(HYPERSPACE_CHARGE_DURATION_100);
+      expect(spec.hyperspace.warpSec).toBe(HYPERSPACE_JUMP_DURATION);
+      expect(spec.hyperspace.rebootStage1Sec).toBe(HYPERSPACE_REBOOT_STAGE1_SEC);
+      expect(spec.hyperspace.rebootTotalSec).toBe(HYPERSPACE_REBOOT_TOTAL_SEC);
+      expect(spec.hyperspace.boostStage1Sec).toBe(HYPERSPACE_BOOST_STAGE1_SEC);
+      expect(spec.hyperspace.boostTotalSec).toBe(HYPERSPACE_BOOST_TOTAL_SEC);
+      expect(spec.hyperspace.damagedStage1Sec).toBe(HYPERSPACE_DAMAGED_STAGE1_SEC);
+      expect(spec.hyperspace.damagedTotalSec).toBe(HYPERSPACE_DAMAGED_TOTAL_SEC);
+      expect(spec.hyperspace.minJumpDist).toBe(HYPERSPACE_MIN_JUMP_DIST);
+      expect(spec.hyperspace.maxJumpDist).toBe(HYPERSPACE_MAX_JUMP_DIST);
+      expect(spec.hyperspace.coneHalfDeg).toBeCloseTo(HYPERSPACE_FORWARD_HALF_ANGLE * RAD_TO_DEG, 6);
+
+      // Armament: Lasers
+      expect(spec.armament.lasers.equipped).toBe(weaponSys.hasLasers);
+      expect(spec.armament.lasers.equipped).toBe(serverArmament.hasLasers);
+      expect(spec.armament.lasers.shieldMultiplier).toBe(weaponSys.laserShieldMultiplier);
+      if (weaponSys.hasLasers) {
+        expect(spec.armament.lasers.count).toBe(weaponSys.turrets.length);
+        expect(spec.armament.lasers.damagePerBolt).toBe(weaponSys.turretLaserDamage);
+        expect(spec.armament.lasers.heatPerBolt).toBe(weaponSys.turretLaserHeat);
+        expect(spec.armament.lasers.cooldownSec).toBe(weaponSys.turretLaserCooldown);
+        expect(spec.armament.lasers.overheatCooldownSec).toBe(weaponSys.turretLaserOverheatCooldown);
+        expect(spec.armament.lasers.maxRange).toBe(weaponSys.laserMaxRange);
+        expect(spec.armament.lasers.yawSlewDegPerSec).toBeCloseTo(weaponSys.turretYawSlew * RAD_TO_DEG, 6);
+        expect(spec.armament.lasers.elevSlewDegPerSec).toBeCloseTo(weaponSys.turretElevSlew * RAD_TO_DEG, 6);
+        expect(LASER_MUZZLE_SPEED).toBe(weaponSys.laserMuzzleSpeed);
+      } else {
+        expect(spec.armament.lasers.count).toBe(0);
+        expect(spec.armament.lasers.maxRange).toBe(0);
+      }
+
+      // Armament: Railgun
+      expect(spec.armament.railgun.baseDamage).toBe(weaponSys.railgunBaseDamage);
+      expect(spec.armament.railgun.chargeTimeSec).toBe(weaponSys.chargeTime);
+      expect(spec.armament.railgun.cooldownSec).toBe(weaponSys.railgunCooldownSec);
+      expect(spec.armament.railgun.coneHalfDeg).toBeCloseTo(weaponSys.mainGun.coneHalfAngle * RAD_TO_DEG, 6);
+      expect(spec.armament.railgun.slugSpeed).toBe(weaponSys.railgunMuzzleSpeed);
+      expect(spec.armament.railgun.slugRadius).toBe(weaponSys.mainGun.slugRadius);
+      expect(spec.armament.railgun.maxRange).toBe(weaponSys.railgunMaxRange);
+      expect(spec.armament.railgun.isWaveMotionGun).toBe(Boolean(weaponSys.mainGun.isWaveMotionGun !== false));
+
+      // Armament: Flak / PDC
+      const expectedFlakMounts = hullKey === 'dreadnought'
+        ? YAMATO_MODEL.flakMounts.length
+        : weaponSys.pdcs.length;
+      expect(spec.armament.flak.mountCount).toBe(expectedFlakMounts);
+      expect(spec.armament.flak.burstRadius).toBe(FLAK_BASE_BURST_RADIUS);
+      expect(spec.armament.flak.cooldownSec).toBe(weaponSys.flakCooldownSec);
+      expect(spec.armament.flak.derelictDamage).toBe(FLAK_DERELICT_DAMAGE);
+      expect(spec.armament.flak.dualBatteries).toBe(weaponSys.dualFlak);
+
+      // Armament: Torpedoes
+      expect(spec.armament.torpedoes.tubeCount).toBe(weaponSys.torpedoTubes.length);
+      expect(spec.armament.torpedoes.maxCapacity).toBe(serverHull.maxTorpedoes);
+      expect(spec.armament.torpedoes.cooldownSec).toBe(weaponSys.torpedoCooldownSec);
+      expect(spec.armament.torpedoes.speed).toBe(TORPEDO_MUZZLE_SPEED);
+      expect(spec.armament.torpedoes.lifetimeSec).toBe(TORPEDO_LIFETIME_SEC);
+      expect(spec.armament.torpedoes.coneHalfDeg).toBeCloseTo(weaponSys.torpedoConeHalfAngle * RAD_TO_DEG, 6);
+
+      // Engineering grid
+      let activeTiles = 0;
+      for (let r = 0; r < grid.rows; r++) {
+        for (let c = 0; c < grid.cols; c++) {
+          if (grid.tiles[r][c].type !== 'void') activeTiles++;
+        }
+      }
+      expect(spec.engineering.gridRows).toBe(grid.rows);
+      expect(spec.engineering.gridCols).toBe(grid.cols);
+      expect(spec.engineering.isDualGrid).toBe(grid.isDualGrid);
+      expect(spec.engineering.activeTiles).toBe(activeTiles);
+      expect(spec.engineering.bridgeCount).toBe(grid.bridgeRows ? grid.bridgeRows.length : 0);
+      expect(spec.engineering.reactors).toBe(gridCfg.reactorPositions.length);
+      expect(spec.engineering.coolants).toBe(gridCfg.coolantPositions.length);
+      expect(spec.engineering.capacitors).toBe(gridCfg.capacitorPositions.length);
+      const expectedPool = hullKey === 'dreadnought' ? DREADNOUGHT_BASE_RESOURCE_POOL : BASE_RESOURCE_POOL;
+      expect(spec.engineering.basePowerPool).toBe(expectedPool);
+      expect(spec.engineering.totalSystems).toBe(grid.subsystemNodes.length);
+      expect(spec.engineering.disabledSystems).toEqual(Array.from(grid.disabledSystems));
+      expect(spec.engineering.activeSystems).toBe(grid.subsystemNodes.length - grid.disabledSystems.size);
+      expect(spec.engineering.sideSupplyRatio).toBe(SIDE_SUPPLY_RATIO);
+      expect(spec.engineering.boostTargetRatio).toBe(BOOST_TARGET_RATIO);
+
+      // Normalized ratings in [0, 100]
+      for (const val of Object.values(spec.ratings)) {
+        expect(val).toBeGreaterThanOrEqual(0);
+        expect(val).toBeLessThanOrEqual(100);
+      }
+    });
+  }
+});
+
+describe('DRYDOCK_MODULE_SPECS & getShipSpec()', () => {
+  it('matches all 9 DRYDOCK_MODULES from src/physics/constants.js', () => {
+    for (const category of ['helm', 'weapons', 'engineer']) {
+      const serverCategory = DRYDOCK_MODULES[category];
+      const clientCategory = DRYDOCK_MODULE_SPECS[category];
+      expect(Object.keys(clientCategory)).toEqual(Object.keys(serverCategory));
+
+      for (const [modId, serverMod] of Object.entries(serverCategory)) {
+        const clientMod = clientCategory[modId];
+        expect(clientMod.id).toBe(modId);
+        expect(clientMod.name).toBe(serverMod.name);
+        expect(clientMod.description).toBe(serverMod.description);
+        expect(typeof clientMod.shortTag).toBe('string');
+
+        for (const [k, v] of Object.entries(clientMod.effects)) {
+          expect(serverMod[k]).toBe(v);
+        }
+      }
+    }
+
+    // Cross-check drone configs against src/systems/drones.js
+    expect(DRYDOCK_MODULE_SPECS.engineer.standard_drones.effects.droneCount).toBe(DRONE_CONFIGS.standard_drones.count);
+    expect(DRYDOCK_MODULE_SPECS.engineer.standard_drones.effects.speed).toBe(DRONE_CONFIGS.standard_drones.speed);
+    expect(DRYDOCK_MODULE_SPECS.engineer.standard_drones.effects.repairRate).toBe(SUBSYSTEM_REPAIR_RATE);
+    expect(DRYDOCK_MODULE_SPECS.engineer.turbo_drones.effects.droneCount).toBe(DRONE_CONFIGS.turbo_drones.count);
+    expect(DRYDOCK_MODULE_SPECS.engineer.turbo_drones.effects.speed).toBe(DRONE_CONFIGS.turbo_drones.speed);
+    expect(DRYDOCK_MODULE_SPECS.engineer.turbo_drones.effects.repairRate).toBe(SUBSYSTEM_REPAIR_RATE);
+    expect(DRYDOCK_MODULE_SPECS.engineer.capacitor_batteries.effects.surgePower).toBe(CAPACITOR_SURGE_POOL);
+  });
+
+  it('computes effective stats across all 9 Drydock modules and teams', () => {
+    const alphaOverdrive = getShipSpec('corvette', {
+      helm: 'overdrive_rcs',
+      weapons: 'heavy_torpedoes',
+      engineer: 'standard_drones',
+    }, 'alpha');
+    expect(alphaOverdrive.team).toBe('alpha');
+    expect(alphaOverdrive.registry).toEqual(TEAM_REGISTRIES.alpha);
+    expect(alphaOverdrive.effective.rcsThrust).toBeCloseTo(30000 * 1.35, 6);
+    expect(alphaOverdrive.effective.torpedoDamage).toBe(400);
+    expect(alphaOverdrive.effective.torpedoMaxCapacity).toBe(6);
+    expect(alphaOverdrive.effective.droneCount).toBe(3);
+    expect(alphaOverdrive.effective.droneSpeed).toBe(2.0);
+    expect(alphaOverdrive.effective.maxPowerPool).toBe(8.8);
+
+    const omegaProwEmpTurbo = getShipSpec('frigate', {
+      helm: 'reinforced_prow',
+      weapons: 'emp_torpedoes',
+      engineer: 'turbo_drones',
+    }, 'omega');
+    expect(omegaProwEmpTurbo.team).toBe('omega');
+    expect(omegaProwEmpTurbo.registry).toEqual(TEAM_REGISTRIES.omega);
+    expect(omegaProwEmpTurbo.effective.rcsThrust).toBe(42000);
+    expect(omegaProwEmpTurbo.effective.rammingSelfDamageMultiplier).toBe(0.4);
+    expect(omegaProwEmpTurbo.effective.rammingTargetDamageMultiplier).toBe(2.5);
+    expect(omegaProwEmpTurbo.effective.torpedoType).toBe('emp');
+    expect(omegaProwEmpTurbo.effective.torpedoDamage).toBe(150);
+    expect(omegaProwEmpTurbo.effective.torpedoEmpDurationSec).toBe(8.0);
+    expect(omegaProwEmpTurbo.effective.torpedoMaxCapacity).toBe(8);
+    expect(omegaProwEmpTurbo.effective.droneCount).toBe(2);
+    expect(omegaProwEmpTurbo.effective.droneSpeed).toBe(3.6);
+
+    const dreadReactionSwarmCaps = getShipSpec('dreadnought', {
+      helm: 'reaction_wheel',
+      weapons: 'swarm_missiles',
+      engineer: 'capacitor_batteries',
+    }, 'alpha');
+    expect(dreadReactionSwarmCaps.effective.emergencyTorqueFactor).toBe(0.25);
+    expect(dreadReactionSwarmCaps.effective.torpedoType).toBe('swarm');
+    expect(dreadReactionSwarmCaps.effective.torpedoDamage).toBe(70);
+    expect(dreadReactionSwarmCaps.effective.torpedoMaxCapacity).toBe(16);
+    expect(dreadReactionSwarmCaps.effective.droneCount).toBe(3);
+    expect(dreadReactionSwarmCaps.effective.droneSpeed).toBe(2.0);
+    expect(dreadReactionSwarmCaps.effective.capacitorCount).toBe(2);
+    expect(dreadReactionSwarmCaps.effective.maxPowerPool).toBe(16.8);
+  });
+
+  it('falls back gracefully on invalid hull, module, or team inputs', () => {
+    const fallback = getShipSpec('unknown_hull', { helm: 'bad', weapons: 'bad', engineer: 'bad' }, 'bad_team');
+    expect(fallback.id).toBe('frigate');
+    expect(fallback.team).toBe('alpha');
+    expect(fallback.equippedModules.helm.id).toBe('overdrive_rcs');
+    expect(fallback.equippedModules.weapons.id).toBe('heavy_torpedoes');
+    expect(fallback.equippedModules.engineer.id).toBe('standard_drones');
+  });
+});
+
+describe('buildShipMesh3D export in public/js/renderer.js', () => {
+  it('builds valid THREE.Group starship meshes for every hull class and team without a SpaceRenderer instance', () => {
+    for (const hullClass of HULL_KEYS) {
+      for (const team of ['alpha', 'omega']) {
+        const mesh = buildShipMesh3D(hullClass, team);
+        expect(mesh).toBeInstanceOf(THREE.Group);
+        expect(mesh.name).toBe(`ship_${hullClass}_${team}`);
+        expect(mesh.hullRollGroup).toBeInstanceOf(THREE.Group);
+        expect(mesh.shieldGroup).toBeInstanceOf(THREE.Group);
+        expect(mesh.drivePlumeGroup).toBeInstanceOf(THREE.Group);
+        expect(mesh.railgunGroup).toBeInstanceOf(THREE.Group);
+        expect(mesh.rcsPods.size).toBe(10);
+        expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
+
+        if (hullClass === 'corvette') {
+          expect(mesh.rocinantePdcs.length).toBe(6);
+        } else if (hullClass === 'frigate') {
+          expect(Object.keys(mesh.nebulonTurrets).length).toBe(4);
+          expect(mesh.nebulonPdcs.length).toBe(4);
+        } else if (hullClass === 'dreadnought') {
+          expect(Object.keys(mesh.yamatoTurrets).length).toBe(5);
+          expect(mesh.userData.flakMounts.length).toBe(30);
+        }
+      }
+    }
+  });
+
+  it('builds valid battlestar (Galactica) 3D meshes with 36 turrets, 4 PDCs, 4 drives, 2 torpedo tubes, and zero railgun or shields', () => {
+    for (const team of ['alpha', 'omega']) {
+      const mesh = buildShipMesh3D('battlestar', team);
+      expect(mesh).toBeInstanceOf(THREE.Group);
+      expect(mesh.name).toBe(`ship_battlestar_${team}`);
+      expect(mesh.hullRollGroup).toBeInstanceOf(THREE.Group);
+      expect(mesh.shieldGroup).toBeInstanceOf(THREE.Group);
+      expect(mesh.shieldGroup.children.length).toBe(0);
+      expect(mesh.shieldGroup.visible).toBe(false);
+      expect(mesh.shieldQuads).toBeNull();
+      expect(mesh.hasShields).toBe(false);
+      expect(mesh.railgunGroup).toBeNull();
+      expect(mesh.drivePlumeGroup).toBeInstanceOf(THREE.Group);
+      expect(mesh.mainDrivePlumes.length).toBe(4);
+      expect(mesh.engineGlowMat).toBeDefined();
+      expect(mesh.rcsPods.size).toBe(10);
+      expect(Object.keys(mesh.galacticaTurrets).length).toBe(36);
+      expect(mesh.pdcTurrets.length).toBe(4);
+      expect(mesh.torpedoTubesGroup).toBeInstanceOf(THREE.Group);
+      expect(mesh.torpedoTubesGroup.userData.tubes.length).toBe(2);
+    }
+  });
+});
+
+describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module resolution', () => {
+  it('freezes SHIP_SPECS.battlestar and matches src/physics/constants.js + galactica-spec.js', () => {
+    const spec = SHIP_SPECS.battlestar;
+    const serverHull = HULL_CLASSES.battlestar;
+    const serverArmament = getHullArmament('battlestar');
+    const serverExplosion = SHIP_EXPLOSION_SPECS.battlestar;
+
+    expect(Object.isFrozen(spec)).toBe(true);
+    expect(Object.isFrozen(spec.dimensions)).toBe(true);
+    expect(Object.isFrozen(spec.armament.lasers)).toBe(true);
+    expect(Object.isFrozen(spec.armament.summary)).toBe(true);
+
+    expect(spec.id).toBe('battlestar');
+    expect(spec.name).toBe('GALACTICA');
+    expect(spec.className).toBe('BATTLESTAR');
+    expect(spec.displayName).toBe('GALACTICA (BATTLESTAR)');
+
+    expect(spec.dimensions).toEqual({
+      length: BATTLESTAR_DIMS.L,
+      width: BATTLESTAR_DIMS.W,
+      height: BATTLESTAR_DIMS.H,
+    });
+    expect(spec.mass).toBe(serverHull.mass);
+    expect(spec.armor).toBe(serverHull.armor);
+    expect(spec.maxHullHp).toBe(serverHull.maxHullHp);
+    expect(spec.hasShields).toBe(false);
+    expect(spec.hasRailgun).toBe(false);
+    expect(spec.conduitDamageThreshold).toBe(serverHull.conduitDamageThreshold);
+    expect(spec.hardwareDamageScale).toBe(serverHull.hardwareDamageScale);
+    expect(spec.explosion).toEqual(serverExplosion);
+
+    expect(spec.shields.enabled).toBe(false);
+    expect(spec.shields.totalHp).toBe(0);
+    expect(spec.shields.quadrants).toEqual({ fore: 0, port: 0, starboard: 0, aft: 0 });
+
+    expect(spec.propulsion.mainThrust).toBe(serverHull.mainThrust);
+    expect(spec.propulsion.maxGimbalDeg).toBe(10);
+    expect(spec.propulsion.stackGimbalTorque).toBe(false);
+    expect(spec.propulsion.rcsThrust).toBe(serverHull.rcsThrust);
+    expect(spec.propulsion.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.battlestar);
+    expect(spec.propulsion.manualYawRate).toBe(serverHull.maxManualYawRate);
+    expect(spec.propulsion.manualPitchRate).toBe(serverHull.maxManualPitchRate);
+    expect(spec.propulsion.manualRollRate).toBe(serverHull.maxManualRollRate);
+    expect(spec.propulsion.autoOrientYawRate).toBe(serverHull.maxAutoOrientYawRate);
+    expect(spec.propulsion.autoOrientPitchRate).toBe(serverHull.maxAutoOrientPitchRate);
+    expect(spec.mainThrust).toBe(serverHull.mainThrust);
+    expect(spec.rcsThrust).toBe(serverHull.rcsThrust);
+    expect(spec.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.battlestar);
+    expect(spec.maxManualYawRate).toBe(serverHull.maxManualYawRate);
+    expect(spec.maxManualPitchRate).toBe(serverHull.maxManualPitchRate);
+    expect(spec.maxManualRollRate).toBe(serverHull.maxManualRollRate);
+    expect(spec.ratings.speed).toBeLessThan(SHIP_SPECS.dreadnought.ratings.speed);
+    expect(spec.ratings.agility).toBe(8);
+    expect(spec.ratings.agility).toBeLessThan(SHIP_SPECS.dreadnought.ratings.agility);
+    expect(spec.propulsion.rcsJetCount).toBe(RCS_THRUSTER_KEYS.length);
+    expect(spec.propulsion.engineNozzleCount).toBe(GALACTICA_MODEL.engineNozzles.length);
+
+    expect(spec.armament.lasers.equipped).toBe(true);
+    expect(spec.armament.lasers.count).toBe(BATTLESTAR_TURRETS.length);
+    expect(spec.armament.lasers.foreCount).toBe(4);
+    expect(spec.armament.lasers.broadsideCount).toBe(32);
+    expect(spec.armament.lasers.broadsidePerSide).toBe(16);
+    expect(spec.armament.lasers.foreDamagePerBolt).toBe(21.6);
+    expect(spec.armament.lasers.broadsideDamagePerBolt).toBe(2.7);
+    expect(spec.armament.lasers.broadsideDpsPerSide).toBe(240);
+    expect(spec.armament.lasers.maxRange).toBe(BATTLESTAR_LASER_MAX_RANGE);
+    expect(spec.armament.lasers.yawSlewDegPerSec).toBeCloseTo(BATTLESTAR_TURRET_YAW_SLEW * RAD_TO_DEG, 6);
+    expect(spec.armament.lasers.elevSlewDegPerSec).toBeCloseTo(BATTLESTAR_TURRET_ELEV_SLEW * RAD_TO_DEG, 6);
+
+    expect(spec.armament.railgun).toBeNull();
+    expect(serverArmament.hasRailgun).toBe(false);
+
+    expect(spec.armament.flak.mountCount).toBe(BATTLESTAR_PDC_MOUNTS.length);
+    expect(spec.armament.torpedoes.tubeCount).toBe(BATTLESTAR_TORPEDO_TUBES.tubes.length);
+    expect(spec.armament.torpedoes.maxCapacity).toBe(BATTLESTAR_TORPEDO_MAX);
+    expect(spec.armament.torpedoes.cooldownSec).toBe(BATTLESTAR_TORPEDO_COOLDOWN_SEC);
+    expect(spec.armament.torpedoes.damageMultiplier).toBe(BATTLESTAR_TORPEDO_DAMAGE_MULT);
+    expect(spec.armament.torpedoes.speed).toBeCloseTo(TORPEDO_MUZZLE_SPEED * BATTLESTAR_TORPEDO_SPEED_MULT, 6);
+    expect(spec.armament.torpedoes.coneHalfDeg).toBeCloseTo(BATTLESTAR_TORPEDO_TUBES.coneHalfAngle * RAD_TO_DEG, 6);
+
+    expect(spec.engineering.gridRows).toBe(10);
+    expect(spec.engineering.gridCols).toBe(14);
+    expect(spec.engineering.basePowerPool).toBe(serverHull.maxReactorPower);
+    expect(spec.maxReactorPower).toBe(8.8);
+    expect(spec.gridSize).toBe('14\u00d710 (11 systems)');
+  });
+
+  it('resolves getShipSpec("battlestar") Drydock modules cleanly without fake shields or railgun', () => {
+    const baseSpec = getShipSpec('battlestar', {
+      helm: 'overdrive_rcs',
+      weapons: 'heavy_torpedoes',
+      engineer: 'standard_drones',
+    }, 'alpha');
+    expect(baseSpec.hasShields).toBe(false);
+    expect(baseSpec.hasRailgun).toBe(false);
+    expect(baseSpec.shields.totalHp).toBe(0);
+    expect(baseSpec.armament.railgun).toBeNull();
+    expect(baseSpec.effective.rcsThrust).toBeCloseTo(56000 * 1.35, 6);
+    expect(baseSpec.effective.torpedoDamage).toBe(800);
+    expect(baseSpec.effective.torpedoMaxCapacity).toBe(12);
+    expect(baseSpec.effective.maxPowerPool).toBe(8.8);
+
+    const swarmCapSpec = getShipSpec('battlestar', {
+      helm: 'reaction_wheel',
+      weapons: 'swarm_missiles',
+      engineer: 'capacitor_batteries',
+    }, 'omega');
+    expect(swarmCapSpec.team).toBe('omega');
+    expect(swarmCapSpec.effective.emergencyTorqueFactor).toBe(0.25);
+    expect(swarmCapSpec.effective.torpedoType).toBe('swarm');
+    expect(swarmCapSpec.effective.torpedoDamage).toBe(140);
+    expect(swarmCapSpec.effective.torpedoMaxCapacity).toBe(16);
+    expect(swarmCapSpec.effective.maxPowerPool).toBe(12.8);
+  });
+
+  it('integrates battlestar into SpaceRenderer (POV, RCS flushness, turret/PDC poses, muzzle flashes, 2D fallback, no shields)', () => {
+    expect(getPovEyeOffsets('battlestar')).toEqual({
+      helm: { x: 205, z: 30 },
+      weapons: { x: 15, z: 48 },
+    });
+    expect(BSG_HULL_RADII.battlestar).toBe(360);
+    expect(RCS_JET_SPECS.battlestar.plumeLength).toBeGreaterThan(RCS_JET_SPECS.dreadnought.plumeLength);
+
+    const noop = () => {};
+    const mockCtx = {
+      save: noop, restore: noop, translate: noop, rotate: noop, scale: noop,
+      beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arc: noop,
+      fill: noop, stroke: noop, fillRect: noop,
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+      fillStyle: '#000', strokeStyle: '#fff', lineWidth: 1, shadowColor: '', shadowBlur: 0,
+    };
+    const mockCanvas = {
+      width: 1280, height: 720, clientWidth: 1280, clientHeight: 720,
+      getContext: () => mockCtx,
+      getBoundingClientRect: () => ({ width: 1280, height: 720, left: 0, top: 0 }),
+    };
+
+    const renderer = new SpaceRenderer(mockCanvas);
+    const shipState = {
+      id: 'alpha',
+      team: 'alpha',
+      hullClass: 'battlestar',
+      hasShields: false,
+      pos: { x: 100, y: -50, z: 20 },
+      angle: 0.25,
+      pitch: 0.05,
+      rollAngle: 0.1,
+      mainDrive: { throttle: 0.8, gimbalYaw: 0.05, gimbalPitch: -0.03 },
+      weapons: {
+        turrets: [
+          { id: 'laser_fore_dp', yaw: 0.1, elev: 0.05 },
+          { id: 'laser_pf_1', yaw: -0.4, elev: 0.7 },
+        ],
+        pdcs: [
+          { id: 'flak_port_dorsal', yaw: 0.3, elev: 0.5 },
+        ],
+      },
+      thrusters: {
+        bowPort: { isFiring: true, throttle: 0.9, health: 100, powered: true },
+        dorsalRoll: { isFiring: true, throttle: 0.7, health: 100, powered: true },
+      },
+    };
+
+    renderer.syncShips3D({ alpha: shipState });
+    const mesh = renderer.shipMeshes.get('alpha');
+    expect(mesh).toBeDefined();
+    expect(mesh.shieldGroup.visible).toBe(false);
+    expect(mesh.shieldQuads).toBeNull();
+    expect(mesh.galacticaTurrets.laser_fore_dp.azimuthGroup.rotation.z).toBeCloseTo(-0.1, 5);
+    expect(mesh.galacticaTurrets.laser_fore_dp.elevGroup.rotation.y).toBeCloseTo(-0.05, 5);
+    expect(mesh.pdcTurrets[0].azimuthGroup.rotation.z).toBeCloseTo(-0.3, 5);
+    expect(mesh.pdcTurrets[0].elevGroup.rotation.y).toBeCloseTo(-0.5, 5);
+
+    // Flush-seated RCS nozzles (< 0.5m from Galactica hull triangles)
+    const galGeo = getGalacticaHullGeometry();
+    const posAttr = galGeo.attributes.position;
+    const idxAttr = galGeo.index;
+    const tri = new THREE.Triangle();
+    const closest = new THREE.Vector3();
+    const triCount = idxAttr.count / 3;
+    for (const [, pod] of mesh.rcsPods.entries()) {
+      for (const nozzle of pod.nozzles) {
+        const pt = new THREE.Vector3(
+          pod.group.position.x + nozzle.position.x,
+          pod.group.position.y + nozzle.position.y,
+          pod.group.position.z + nozzle.position.z
+        );
+        let best = Infinity;
+        for (let t = 0; t < triCount; t++) {
+          tri.a.fromBufferAttribute(posAttr, idxAttr.getX(t * 3));
+          tri.b.fromBufferAttribute(posAttr, idxAttr.getX(t * 3 + 1));
+          tri.c.fromBufferAttribute(posAttr, idxAttr.getX(t * 3 + 2));
+          tri.closestPointToPoint(pt, closest);
+          const d = pt.distanceTo(closest);
+          if (d < best) best = d;
+        }
+        expect(best).toBeLessThan(0.5);
+      }
+    }
+
+    // Muzzle flashes from Galactica turrets (2 barrels each) and PDCs
+    const laserFlashes = renderer.spawnTurretMuzzleFlashes({
+      type: 'laser_fired',
+      shipId: 'alpha',
+      turrets: [{ id: 'laser_fore_dp' }, { id: 'laser_pf_1' }],
+    });
+    expect(laserFlashes).toBe(4);
+
+    const flakOrigins = renderer.spawnFlakMountMuzzleFlashes({
+      type: 'flak_burst',
+      shipId: 'alpha',
+      pdcIds: ['flak_port_dorsal'],
+    });
+    expect(flakOrigins.length).toBe(1);
+
+    // 2D fallback draws ship & turrets cleanly and skips shields
+    const shieldSpy = { called: false };
+    renderer.drawHexagonalShields = () => { shieldSpy.called = true; };
+    renderer.drawShip(mockCtx, shipState, '#38bdf8', false, false);
+    expect(shieldSpy.called).toBe(false);
+  });
+});
