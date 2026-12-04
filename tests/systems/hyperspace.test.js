@@ -18,6 +18,8 @@ import {
   HYPERSPACE_Z_EDGE_MARGIN,
   createHyperspaceState,
   getHyperspaceRestrictions,
+  getHyperspaceRebootDurations,
+  beginIonSurgeReboot,
   isPointEmptySpace,
   getHullClearanceRadius,
   findHyperspaceDestination,
@@ -424,5 +426,159 @@ describe('Hyperspace hull clearance radius', () => {
   it('capsule hulls cover the capsule tip (74 m for the dreadnought, not 63 m)', () => {
     const body = { length: 140, hull: { hitShape: 'capsule', shieldCapsule: { radius: 22, tipHalfLength: 74 } } };
     expect(getHullClearanceRadius(body, 30)).toBe(74);
+  });
+});
+
+describe('Corvette Hyperspace Removal (hasHyperspace: false)', () => {
+  it('createHyperspaceState(false) sets hasHyperspace: false and health: 0, and getHyperspaceRestrictions keeps hyperspaceOnline: false', () => {
+    const hs = createHyperspaceState(false);
+    expect(hs.hasHyperspace).toBe(false);
+    expect(hs.health).toBe(0);
+    expect(hs.state).toBe('ready');
+
+    const corvette = { hullClass: 'corvette', hasHyperspace: false, hyperspace: hs };
+    const restr = getHyperspaceRestrictions(corvette);
+    expect(restr.hyperspaceOnline).toBe(false);
+    expect(restr.enginesOnline).toBe(true);
+    expect(restr.weaponsOnline).toBe(true);
+  });
+
+  it('updateHyperspaceState cancels charging or jumping to ready with charge: 0 and jumpTimer: 0 without thermal failure', () => {
+    const ship = {
+      hullClass: 'corvette',
+      hasHyperspace: false,
+      body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0 },
+      powerMap: { hyperspace: 1.4, coolantMap: { hyperspace: 0 } },
+      hyperspace: createHyperspaceState(false),
+    };
+
+    ship.hyperspace.state = 'charging';
+    ship.hyperspace.charge = 0.75;
+    ship.hyperspace.heat = 99;
+    ship.hyperspace.overheated = true;
+    const evCharge = updateHyperspaceState(ship, 1 / 60, { enableThermalFailure: true, rng: () => 0 });
+    expect(evCharge).toEqual([]);
+    expect(ship.hyperspace.state).toBe('ready');
+    expect(ship.hyperspace.charge).toBe(0);
+    expect(ship.hyperspace.jumpTimer).toBe(0);
+    expect(ship.hyperspace.failed).toBe(false);
+
+    ship.hyperspace.state = 'jumping';
+    ship.hyperspace.jumpTimer = 1.5;
+    ship.hyperspace.charge = 1.0;
+    const evJump = updateHyperspaceState(ship, 1 / 60, { enableThermalFailure: true, rng: () => 0 });
+    expect(evJump).toEqual([]);
+    expect(ship.hyperspace.state).toBe('ready');
+    expect(ship.hyperspace.charge).toBe(0);
+    expect(ship.hyperspace.jumpTimer).toBe(0);
+    expect(ship.hyperspace.failed).toBe(false);
+  });
+
+  it('beginIonSurgeReboot on Corvette runs full 4.0s / 7.0s reboot without damaged <50 penalty and emits reboot_stage1 and reboot_complete', () => {
+    const ship = {
+      hullClass: 'corvette',
+      hasHyperspace: false,
+      body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0 },
+      powerMap: { hyperspace: 0, coolantMap: { hyperspace: 0 } },
+      hyperspace: createHyperspaceState(false),
+    };
+
+    expect(ship.hyperspace.health).toBe(0);
+    expect(beginIonSurgeReboot(ship, [{ row: 2, col: 3 }])).toBe(true);
+    expect(ship.hyperspace.state).toBe('rebooting');
+    expect(ship.hyperspace.rebootCause).toBe('ion_surge');
+    expect(getHyperspaceRebootDurations(ship)).toEqual({ stage1Sec: 4.0, totalSec: 7.0 });
+
+    const dt = 1 / 60;
+    // Advance 3.983s (239 ticks): no stage 1 yet
+    for (let i = 0; i < 239; i++) {
+      expect(updateHyperspaceState(ship, dt)).toEqual([]);
+    }
+    expect(getHyperspaceRestrictions(ship).externalViewsOnline).toBe(false);
+
+    // 240th tick (4.0s): reboot_stage1
+    expect(updateHyperspaceState(ship, dt)).toEqual(['reboot_stage1']);
+    expect(getHyperspaceRestrictions(ship).externalViewsOnline).toBe(true);
+    expect(getHyperspaceRestrictions(ship).weaponsOnline).toBe(false);
+
+    // Advance until 6.983s (179 ticks)
+    for (let i = 0; i < 179; i++) {
+      expect(updateHyperspaceState(ship, dt)).toEqual([]);
+    }
+
+    // 420th tick (7.0s): reboot_complete
+    expect(updateHyperspaceState(ship, dt)).toEqual(['reboot_complete']);
+    expect(ship.hyperspace.state).toBe('ready');
+    expect(ship.hyperspace.rebootTimer).toBe(0);
+  });
+});
+
+describe('Battlestar Galactica 50% Hyperspace Recovery Reduction', () => {
+  it('getHyperspaceRebootDurations returns halved durations for jump reboots and full 4.0 / 7.0 for ion_surge', () => {
+    const baseShip = {
+      hullClass: 'battlestar',
+      powerMap: { hyperspace: 1.0 },
+      hyperspace: createHyperspaceState(true),
+    };
+    expect(getHyperspaceRebootDurations(baseShip)).toEqual({ stage1Sec: 2.0, totalSec: 3.5 });
+
+    const boostedShip = {
+      hullClass: 'battlestar',
+      powerMap: { hyperspace: 1.2 },
+      hyperspace: createHyperspaceState(true),
+    };
+    expect(getHyperspaceRebootDurations(boostedShip)).toEqual({ stage1Sec: 1.5, totalSec: 2.75 });
+
+    const damagedShip = {
+      hullClass: 'battlestar',
+      powerMap: { hyperspace: 1.0 },
+      hyperspace: { ...createHyperspaceState(true), health: 40 },
+    };
+    expect(getHyperspaceRebootDurations(damagedShip)).toEqual({ stage1Sec: 2.5, totalSec: 4.25 });
+
+    const ionSurgeShip = {
+      hullClass: 'battlestar',
+      powerMap: { hyperspace: 1.0 },
+      hyperspace: { ...createHyperspaceState(true), health: 100, rebootCause: 'ion_surge' },
+    };
+    expect(getHyperspaceRebootDurations(ionSurgeShip)).toEqual({ stage1Sec: 4.0, totalSec: 7.0 });
+  });
+
+  it('transitions Galactica jump cycle through exit_hyperspace, reboot_stage1 at 2.0s, and reboot_complete at 3.5s', () => {
+    const ship = {
+      hullClass: 'battlestar',
+      body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, length: 600 },
+      powerMap: { hyperspace: 1.0, coolantMap: { hyperspace: 1.0 } },
+      hyperspace: createHyperspaceState(true),
+    };
+    ship.hyperspace.state = 'jumping';
+
+    const dt = 1 / 60;
+    for (let i = 0; i < 131; i++) {
+      expect(updateHyperspaceState(ship, dt)).toEqual([]);
+      expect(ship.hyperspace.state).toBe('jumping');
+    }
+
+    expect(updateHyperspaceState(ship, dt)).toEqual(['exit_hyperspace']);
+    expect(ship.hyperspace.state).toBe('rebooting');
+    expect(ship.hyperspace.rebootCause).toBe('hyperspace');
+
+    // Stage 1 at 2.0s (120 ticks)
+    for (let i = 0; i < 119; i++) {
+      expect(updateHyperspaceState(ship, dt)).toEqual([]);
+      expect(getHyperspaceRestrictions(ship).enginesOnline).toBe(false);
+    }
+    expect(updateHyperspaceState(ship, dt)).toEqual(['reboot_stage1']);
+    expect(getHyperspaceRestrictions(ship).enginesOnline).toBe(true);
+    expect(getHyperspaceRestrictions(ship).weaponsOnline).toBe(false);
+
+    // Stage 2 complete at 3.5s (90 more ticks = 210 total)
+    for (let i = 0; i < 89; i++) {
+      expect(updateHyperspaceState(ship, dt)).toEqual([]);
+      expect(ship.hyperspace.state).toBe('rebooting');
+    }
+    expect(updateHyperspaceState(ship, dt)).toEqual(['reboot_complete']);
+    expect(ship.hyperspace.state).toBe('ready');
+    expect(ship.hyperspace.rebootTimer).toBe(0);
   });
 });

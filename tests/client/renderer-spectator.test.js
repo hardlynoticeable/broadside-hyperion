@@ -3193,6 +3193,28 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     expect(isExternalBlackoutActive(shipJumping, 'helm_pov')).toBe(false);
     expect(isExternalBlackoutActive(shipReady, 'helm_pov')).toBe(false);
     expect(isExternalBlackoutActive(null, 'helm_pov')).toBe(false);
+
+    // Galactica (battlestar) clears external blackout at 2.0s for jump reboot, but stays blacked out until 4.0s for ion_surge
+    expect(isExternalBlackoutActive({
+      hullClass: 'battlestar',
+      hyperspace: { state: 'rebooting', rebootTimer: 1.9, rebootCause: 'hyperspace' },
+    }, 'helm_pov')).toBe(true);
+    expect(isExternalBlackoutActive({
+      hullClass: 'battlestar',
+      hyperspace: { state: 'rebooting', rebootTimer: 2.1, rebootCause: 'hyperspace' },
+    }, 'helm_pov')).toBe(false);
+    expect(isExternalBlackoutActive({
+      hullClass: 'battlestar',
+      hyperspace: { state: 'rebooting', rebootTimer: 2.1, rebootCause: 'ion_surge' },
+    }, 'helm_pov')).toBe(true);
+    expect(isExternalBlackoutActive({
+      hullClass: 'battlestar',
+      hyperspace: { state: 'rebooting', rebootTimer: 3.9, rebootCause: 'ion_surge' },
+    }, 'weapons_pov')).toBe(true);
+    expect(isExternalBlackoutActive({
+      hullClass: 'battlestar',
+      hyperspace: { state: 'rebooting', rebootTimer: 4.1, rebootCause: 'ion_surge' },
+    }, 'weapons_pov')).toBe(false);
   });
 
   it('renderFallback2D fills #02040a dark void and skips entity drawing during blackout < 4.0s, and restores full rendering at 4.2s', () => {

@@ -61,11 +61,37 @@ describe('Corvette AI Crew', () => {
       }
     }
 
-    // selectOptimalSubsystemTarget skips weapons_laser when enemy is a corvette
+    // selectOptimalSubsystemTarget skips weapons_laser and hyperspace when enemy is a corvette
     omega.weapons.railgunHardware.health = 0;
     omega.body.mainDrive.health = 0;
+    omega.hyperspace.state = 'charging'; // even if forced, Corvette has no hyperspace drive
     const sub = selectOptimalSubsystemTarget(alpha, omega, 'brawler');
     expect(sub).not.toBe('weapons_laser');
+    expect(sub).not.toBe('hyperspace');
     expect(sub).toBe('weapons_flak');
+  });
+
+  it('Corvette AIEngineer never boosts or assigns repair drones to hyperspace', () => {
+    const room = new GameRoom({ id: 'ai_corv_no_hs', seed: 101, aiEnabled: false });
+    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('omega', { hullClass: 'corvette' });
+    room.startMatch(101);
+
+    const alpha = room.ships.alpha;
+    const omega = room.ships.omega;
+    alpha.hyperspace.state = 'charging'; // stale forced state must still be ignored by AIEngineer
+    alpha.hyperspace.health = 10;
+    alpha.weapons.railgunHardware.health = 100;
+    alpha.weapons.torpedoHardware.health = 100;
+    alpha.weapons.flakHardware.health = 100;
+    alpha.body.mainDrive.health = 100;
+
+    for (let i = 0; i < 600; i++) {
+      AIEngineer.update(alpha, omega, room, DT);
+      expect(alpha.grid.boostedSystems.has('hyperspace')).toBe(false);
+      for (const d of alpha.drones.drones) {
+        expect(d.target).not.toBe('hyperspace');
+      }
+    }
   });
 });

@@ -744,5 +744,89 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(portFwd[0].hardware.health).toBeCloseTo(53.0, 2);
       expect(portFwd[1].hardware.health).toBe(80);
     });
+
+    it('completes Galactica hyperspace jump reboot at 2.0s Stage 1 / 3.5s full recovery while ion_surge keeps 4.0s / 7.0s', () => {
+      const alpha = room.ships.alpha;
+      const events = [];
+      const origEmit = room.emitEvent.bind(room);
+      room.emitEvent = (ev) => {
+        events.push(ev);
+        return origEmit(ev);
+      };
+
+      // Step once so powerMap resolves to nominal 0.80 per system on 14x10 grid
+      room.step(DT);
+      alpha.body.pos = { x: 0, y: 0, z: 0 };
+
+      // Trigger jump exit
+      alpha.hyperspace.state = 'jumping';
+      alpha.hyperspace.jumpTimer = 2.19;
+      room.step(DT);
+      expect(events.some(e => e.type === 'hyperspace_exit' && e.shipId === 'alpha')).toBe(true);
+      expect(alpha.hyperspace.state).toBe('rebooting');
+      expect(alpha.hyperspace.rebootCause).toBe('hyperspace');
+
+      // Step 119 ticks (1.983s): Stage 0 offline
+      for (let i = 0; i < 119; i++) room.step(DT);
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(false);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(false);
+
+      // 120th tick (2.0s): Stage 1 online
+      room.step(DT);
+      expect(events.some(e => e.type === 'hyperspace_reboot_stage1' && e.shipId === 'alpha')).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+      expect(room.getShipControlAvailability(alpha).r.sensorsOnline).toBe(false);
+
+      // 89 more ticks (3.483s): still rebooting weapons/sensors
+      for (let i = 0; i < 89; i++) room.step(DT);
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+
+      // 210th tick (3.5s): full reboot complete
+      room.step(DT);
+      expect(events.some(e => e.type === 'hyperspace_reboot_complete' && e.shipId === 'alpha')).toBe(true);
+      expect(alpha.hyperspace.state).toBe('ready');
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.sensorsOnline).toBe(true);
+
+      // Now trigger Ion Nebula surge on Galactica -> must keep full 4.0s / 7.0s reboot
+      events.length = 0;
+      alpha.body.pos = { x: 0, y: 0, z: 0 };
+      room.ships.omega.body.pos = { x: 2500, y: 0, z: 0 };
+      room.sector.ionNebulae = [{
+        id: 'ion_bs_test',
+        pos: { x: 0, y: 0, z: 0 },
+        radius: 600,
+        surgeTimer: 19.999,
+        surgeInterval: 20,
+        surgeWarningSec: 3,
+        surgeCount: 0,
+        seed: 7,
+      }];
+
+      room.step(DT);
+      expect(events.some(e => e.type === 'ion_surge' && e.affectedShipIds?.includes('alpha'))).toBe(true);
+      expect(alpha.hyperspace.state).toBe('rebooting');
+      expect(alpha.hyperspace.rebootCause).toBe('ion_surge');
+
+      // At 2.5s (150 ticks), still Stage 0 offline (NOT 2.0s)
+      for (let i = 0; i < 150; i++) room.step(DT);
+      expect(alpha.hyperspace.state).toBe('rebooting');
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(false);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(false);
+
+      // At 4.0s (90 more ticks = 240 total): Stage 1 online
+      for (let i = 0; i < 90; i++) room.step(DT);
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+
+      // At 7.0s (180 more ticks = 420 total): full ion_reboot_complete
+      for (let i = 0; i < 180; i++) room.step(DT);
+      expect(alpha.hyperspace.state).toBe('ready');
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(true);
+      expect(events.some(e => e.type === 'ion_reboot_complete' && e.shipId === 'alpha')).toBe(true);
+    });
   });
 });

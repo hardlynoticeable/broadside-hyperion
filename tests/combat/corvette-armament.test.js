@@ -15,7 +15,8 @@ import {
   getHullArmament,
 } from '../../src/physics/constants.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
-import { WeaponSystem } from '../../src/combat/weapons.js';
+import { ShieldSystem } from '../../src/combat/shields.js';
+import { WeaponSystem, applyRailgunImpact } from '../../src/combat/weapons.js';
 import { ConduitGrid10x10, cleanFloat } from '../../src/systems/grid-10x10.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 import { DroneManager } from '../../src/systems/drones.js';
@@ -160,12 +161,14 @@ describe('Corvette Spec & Armament', () => {
     expect(grid.disabledSystems.has('weapons_laser')).toBe(true);
     expect(grid.setSystemBoost('weapons_laser', true)).toBe(false);
     expect(grid.toggleSystemBoost('weapons_laser')).toBe(false);
-    expect(grid.serialize().disabledSystems).toEqual(['weapons_laser']);
+    expect(grid.disabledSystems.has('hyperspace')).toBe(true);
+    expect(grid.serialize().disabledSystems).toEqual(['weapons_laser', 'hyperspace']);
 
     const pmDefault = grid.solvePowerFlow();
     expect(pmDefault.weapons_laser).toBe(0);
     expect(pmDefault.coolantMap.weapons_laser).toBe(0);
-    expect(pmDefault.powerConnectedCount).toBe(10);
+    expect(pmDefault.hyperspace).toBe(0);
+    expect(pmDefault.powerConnectedCount).toBe(9);
 
     // Connect all systems on 2+ sides (turning every rotatable tile into a cross_bridge for this layout check)
     for (let r = 0; r < grid.rows; r++) {
@@ -179,11 +182,14 @@ describe('Corvette Spec & Armament', () => {
     const pmAll2Plus = grid.solvePowerFlow();
     expect(pmAll2Plus.weapons_laser).toBe(0);
     expect(pmAll2Plus.coolantMap.weapons_laser).toBe(0);
-    expect(pmAll2Plus.powerConnectedCount).toBe(10);
-    expect(pmAll2Plus.coolantConnectedCount).toBe(10);
+    expect(pmAll2Plus.hyperspace).toBe(0);
+    expect(pmAll2Plus.coolantMap.hyperspace).toBe(0);
+    expect(pmAll2Plus.powerConnectedCount).toBe(9);
+    expect(pmAll2Plus.coolantConnectedCount).toBe(9);
+    // 9 active systems (weapons_laser and hyperspace disabled) share the 8.8 reactor pool
     for (const key of grid.subsystemNodes) {
-      if (key === 'weapons_laser') continue;
-      expect(pmAll2Plus[key]).toBe(cleanFloat(0.88));
+      if (key === 'weapons_laser' || key === 'hyperspace') continue;
+      expect(pmAll2Plus[key]).toBe(cleanFloat(8.8 / 9));
     }
 
     // Routing evaluator skips weapons_laser
@@ -314,5 +320,117 @@ describe('Corvette Spec & Armament', () => {
     expect(room.projectiles.filter(p => p.type === 'torpedo' && p.shooterId === 'alpha')).toHaveLength(3);
     expect(room.ships.alpha.weapons.torpedoCooldown).toBe(0);
     expect(room.ships.alpha.weapons.magazine).toBe(3);
+  });
+
+  it('rejects toggle_hyperspace on Corvette and never damages/selects hyperspace in ShieldSystem or applyRailgunImpact', () => {
+    const room = new GameRoom({ id: 'corv_no_hs', seed: 123, aiEnabled: false });
+    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.startMatch(123);
+    room.sector.gravityWells = [];
+    room.sector.asteroids = [];
+    room.addPlayer('h', 'Pilot', { team: 'alpha', station: 'helm' });
+
+    const alpha = room.ships.alpha;
+    expect(alpha.hyperspace.hasHyperspace).toBe(false);
+    expect(alpha.hyperspace.health).toBe(0);
+    expect(alpha.hyperspace.state).toBe('ready');
+
+    room.handleClientMessage('h', { type: 'helm_input', toggleHyperspace: true });
+    room.step(DT);
+    expect(alpha.hyperspace.state).toBe('ready');
+    expect(alpha.hyperspace.charge).toBe(0);
+
+    // ShieldSystem('corvette').absorbDamage never picks 'hyperspace' even on starboard overflow
+    const shields = new ShieldSystem('corvette');
+    shields.hp.starboard = 0;
+    const origRandom = Math.random;
+    Math.random = () => 0.9999;
+    try {
+      for (let i = 0; i < 10; i++) {
+        const res = shields.absorbDamage(120, 0, 100, 0);
+        expect(res.damagedSubsystem).not.toBe('hyperspace');
+      }
+    } finally {
+      Math.random = origRandom;
+    }
+
+    // applyRailgunImpact never damages or selects 'hyperspace' on Corvette
+    const body = new RigidBody('corvette', { x: 0, y: 0, z: 0 });
+    const grid = new ConduitGrid10x10('corvette');
+    const weapons = new WeaponSystem('corvette');
+    const hsState = alpha.hyperspace;
+    const impact = applyRailgunImpact(
+      { damage: 300, pos: { x: 0, y: 20, z: 0 }, targetedSubsystem: 'hyperspace' },
+      body,
+      shields,
+      grid,
+      () => 0.9999,
+      weapons,
+      hsState
+    );
+    expect(impact.damagedSubsystem).not.toBe('hyperspace');
+    expect(hsState.health).toBe(0);
+  });
+
+  it('Corvette in GameRoom undergoes full 4.0s / 7.0s ion_surge reboot when struck by Ion Nebula and emits ion_reboot_complete', () => {
+    const room = new GameRoom({ id: 'corv_ion_test', seed: 55, aiEnabled: false });
+    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.startMatch(55);
+    room.sector.gravityWells = [];
+    room.sector.asteroids = [];
+    room.sector.ionNebulae = [{
+      id: 'ion_test',
+      pos: { x: 0, y: 0, z: 0 },
+      radius: 500,
+      surgeTimer: 19.999,
+      surgeInterval: 20,
+      surgeWarningSec: 3,
+      surgeCount: 0,
+      seed: 1,
+    }];
+
+    const alpha = room.ships.alpha;
+    const omega = room.ships.omega;
+    alpha.body.pos = { x: 0, y: 0, z: 0 };
+    omega.body.pos = { x: 2500, y: 0, z: 0 };
+
+    const events = [];
+    const origEmit = room.emitEvent.bind(room);
+    room.emitEvent = (ev) => {
+      events.push(ev);
+      return origEmit(ev);
+    };
+
+    room.step(DT);
+    expect(events.some(e => e.type === 'ion_surge' && e.affectedShipIds?.includes('alpha'))).toBe(true);
+    expect(alpha.hyperspace.state).toBe('rebooting');
+    expect(alpha.hyperspace.rebootCause).toBe('ion_surge');
+
+    // Step 239 ticks (3.983s): Stage 0 blackout/lockout
+    for (let i = 0; i < 239; i++) room.step(DT);
+    expect(alpha.hyperspace.state).toBe('rebooting');
+    expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(false);
+    expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(false);
+
+    // 240th tick (4.0s): Stage 1 online
+    room.step(DT);
+    expect(events.some(e => e.type === 'hyperspace_reboot_stage1' && e.shipId === 'alpha')).toBe(true);
+    expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(true);
+    expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(true);
+    expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+
+    // 179 more ticks (6.983s): still rebooting weapons
+    for (let i = 0; i < 179; i++) room.step(DT);
+    expect(alpha.hyperspace.state).toBe('rebooting');
+    expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+
+    // 420th tick (7.0s): full recovery + ion_reboot_complete
+    room.step(DT);
+    expect(alpha.hyperspace.state).toBe('ready');
+    expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(true);
+    expect(events.some(e => e.type === 'ion_reboot_complete' && e.shipId === 'alpha')).toBe(true);
+    expect(events.some(e => e.type === 'hyperspace_reboot_complete' && e.shipId === 'alpha')).toBe(true);
   });
 });

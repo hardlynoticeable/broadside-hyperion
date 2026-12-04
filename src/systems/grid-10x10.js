@@ -603,7 +603,81 @@ export function allocatePowerPool(sideCounts, totalPool, boostedSystems, surgeCo
   return allocations;
 }
 
+// --- Flow topology cache -------------------------------------------------
+// solvePowerFlow runs for every ship on every tick, but the topology it traces
+// (tile types / orientations / status / EMP / sources / disabled systems) almost never
+// changes between ticks. The traces are memoized per grid in these module-level WeakMaps
+// (never on the grid, so serialize() and deep-equality on grids are unaffected).
+// The topology signature is recomputed from LIVE tile state on every call (tests mutate
+// tiles directly, so no version counters).
+// NOTE: cached trace results are SHARED BY REFERENCE across successive powerMaps and
+// must be treated as read-only by every consumer.
+const FLOW_CACHES = new WeakMap();
+const FLOW_STATS = new WeakMap();
+const FLOW_TYPE_CODES = {
+  empty: 1, void: 2, straight: 3, elbow: 4, t_split: 5,
+  cross_bridge: 6, reactor: 7, coolant: 8, capacitor: 9,
+};
+const FLOW_PORT_CODES = { N: 1, E: 2, S: 3, W: 4 };
+
+function fillFlowSignature(grid, buf) {
+  const rows = grid.rows;
+  const cols = grid.cols;
+  let i = 0;
+  buf[i++] = rows;
+  buf[i++] = cols;
+  buf[i++] = grid.isDualGrid ? 1 : 0;
+  const rp = grid.reactorPos;
+  const cp = grid.coolantPos;
+  buf[i++] = rp?.row ?? -1; buf[i++] = rp?.col ?? -1; buf[i++] = rp?.r ?? -1; buf[i++] = rp?.c ?? -1;
+  buf[i++] = cp?.row ?? -1; buf[i++] = cp?.col ?? -1; buf[i++] = cp?.r ?? -1; buf[i++] = cp?.c ?? -1;
+  const rps = grid.reactorPositions;
+  buf[i++] = rps.length;
+  for (let k = 0; k < rps.length; k++) { buf[i++] = rps[k].row; buf[i++] = rps[k].col; }
+  const cps = grid.coolantPositions;
+  buf[i++] = cps.length;
+  for (let k = 0; k < cps.length; k++) { buf[i++] = cps[k].row; buf[i++] = cps[k].col; }
+  for (let r = 0; r < rows; r++) {
+    const row = grid.tiles[r];
+    for (let c = 0; c < cols; c++) {
+      const t = row[c];
+      buf[i++] = FLOW_TYPE_CODES[t.type] || 15;
+      buf[i++] = t.orientation;
+      const st = t.status === 'nominal' ? 0 : (t.status === 'broken' ? 1 : 2);
+      buf[i++] = st | ((t.empTimer > 0 ? 1 : 0) << 2) | ((FLOW_PORT_CODES[t.coolantPort] || (t.coolantPort ? 9 : 0)) << 3);
+    }
+  }
+  return i;
+}
+
+function flowSignatureLength(grid) {
+  return 13 + 2 * grid.reactorPositions.length + 2 * grid.coolantPositions.length + 3 * grid.rows * grid.cols + 2;
+}
+
+function buildReachGrid(grid, keySet) {
+  const arr = new Uint8Array(grid.rows * grid.cols);
+  for (const key of keySet) {
+    const comma = key.indexOf(',');
+    const r = Number(key.slice(0, comma));
+    const c = Number(key.slice(comma + 1));
+    arr[r * grid.cols + c] = 1;
+  }
+  return arr;
+}
+
 export class ConduitGrid10x10 {
+  /**
+   * Test-only counters for the flow topology cache: { hits, misses }.
+   */
+  get _flowCacheStats() {
+    let s = FLOW_STATS.get(this);
+    if (!s) {
+      s = { hits: 0, misses: 0 };
+      FLOW_STATS.set(this, s);
+    }
+    return s;
+  }
+
   /**
    * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought'
    * @param {object} drydockModules - e.g. { engineer: 'standard_drones' | 'turbo_drones' | 'capacitor_batteries' }
@@ -1227,6 +1301,71 @@ export class ConduitGrid10x10 {
   }
 
   /**
+   * Returns the cached trace entry when the live topology signature is unchanged, else null
+   * (the fresh signature is parked in the cache holder for _storeFlowCache).
+   */
+  _lookupFlowCache() {
+    let holder = FLOW_CACHES.get(this);
+    if (!holder) {
+      holder = { sig: null, sigLen: 0, scratch: null, entry: null, extRef: null, nodesRef: null, disabled: [] };
+      FLOW_CACHES.set(this, holder);
+    }
+    const need = flowSignatureLength(this);
+    if (!holder.scratch || holder.scratch.length !== need) {
+      holder.scratch = new Float64Array(need);
+    }
+    const n = fillFlowSignature(this, holder.scratch);
+    let same = Boolean(holder.entry) && holder.sig && holder.sigLen === n &&
+      holder.extRef === this.externalSystems && holder.nodesRef === this.subsystemNodes;
+    if (same) {
+      const a = holder.sig;
+      const b = holder.scratch;
+      for (let i = 0; i < n; i++) {
+        if (a[i] !== b[i]) { same = false; break; }
+      }
+    }
+    if (same) {
+      const dis = this.disabledSystems;
+      const stored = holder.disabled;
+      if ((dis ? dis.size : 0) !== stored.length) {
+        same = false;
+      } else if (dis) {
+        for (let i = 0; i < stored.length; i++) {
+          if (!dis.has(stored[i])) { same = false; break; }
+        }
+      }
+    }
+    const stats = this._flowCacheStats;
+    if (same) {
+      stats.hits++;
+      return holder.entry;
+    }
+    stats.misses++;
+    holder.pendingLen = n;
+    return null;
+  }
+
+  _storeFlowCache(parts) {
+    const holder = FLOW_CACHES.get(this);
+    const entry = {
+      powerRes: parts.powerRes,
+      coolantRes: parts.coolantRes,
+      reactorCoolant: parts.reactorCoolant,
+      powerReach: buildReachGrid(this, parts.powerRes.reachableTiles),
+      coolantReach: buildReachGrid(this, parts.coolantRes.reachableTiles),
+    };
+    // Swap scratch into sig (scratch gets reallocated on the next lookup if shared).
+    holder.sig = holder.scratch;
+    holder.scratch = null;
+    holder.sigLen = holder.pendingLen;
+    holder.extRef = this.externalSystems;
+    holder.nodesRef = this.subsystemNodes;
+    holder.disabled = Array.from(this.disabledSystems || []);
+    holder.entry = entry;
+    return entry;
+  }
+
+  /**
    * Solves power and coolant flow via dual BFS path tracing and dynamic side-supply allocation.
    * @param {number|null} [poolOverride=null] - Overriding total power pool
    * @param {number} [dt=0] - Simulation delta time in seconds
@@ -1286,19 +1425,51 @@ export class ConduitGrid10x10 {
       portConnected: {},
     });
 
-    const powerRes = reactorOnline
-      ? this.traceResourcePaths(
-          this.isDualGrid ? onlineReactors : this.reactorPos,
-          this.isDualGrid ? coolants : this.coolantPos
-        )
-      : emptyRes();
+    const useFlowCache = this.flowCacheEnabled !== false &&
+      this.traceResourcePaths === ConduitGrid10x10.prototype.traceResourcePaths &&
+      this.traceCoolantToReactor === ConduitGrid10x10.prototype.traceCoolantToReactor;
+    let flowEntry = null;
+    if (useFlowCache) {
+      flowEntry = this._lookupFlowCache();
+      if (!flowEntry) {
+        flowEntry = this._storeFlowCache({
+          powerRes: reactorOnline
+            ? this.traceResourcePaths(
+                this.isDualGrid ? onlineReactors : this.reactorPos,
+                this.isDualGrid ? coolants : this.coolantPos
+              )
+            : emptyRes(),
+          coolantRes: coolantOnline
+            ? this.traceResourcePaths(
+                this.isDualGrid ? onlineCoolants : this.coolantPos,
+                this.isDualGrid ? reactors : this.reactorPos
+              )
+            : emptyRes(),
+          reactorCoolant: this.traceCoolantToReactor(),
+        });
+      }
+    }
 
-    const coolantRes = coolantOnline
-      ? this.traceResourcePaths(
-          this.isDualGrid ? onlineCoolants : this.coolantPos,
-          this.isDualGrid ? reactors : this.reactorPos
-        )
-      : emptyRes();
+    const powerRes = flowEntry
+      ? flowEntry.powerRes
+      : (reactorOnline
+        ? this.traceResourcePaths(
+            this.isDualGrid ? onlineReactors : this.reactorPos,
+            this.isDualGrid ? coolants : this.coolantPos
+          )
+        : emptyRes());
+
+    const coolantRes = flowEntry
+      ? flowEntry.coolantRes
+      : (coolantOnline
+        ? this.traceResourcePaths(
+            this.isDualGrid ? onlineCoolants : this.coolantPos,
+            this.isDualGrid ? reactors : this.reactorPos
+          )
+        : emptyRes());
+    const powerReach = flowEntry ? flowEntry.powerReach : null;
+    const coolantReach = flowEntry ? flowEntry.coolantReach : null;
+    const gridCols = this.cols;
 
     // 4. Update discharging capacitors boost & recharge idle capacitors
     let capacitorSurgingCount = 0;
@@ -1307,7 +1478,9 @@ export class ConduitGrid10x10 {
         for (let c = 0; c < this.cols; c++) {
           const tile = this.tiles[r][c];
           if (tile.type === 'capacitor') {
-            const isReachable = powerRes.reachableTiles.has(`${r},${c}`);
+            const isReachable = powerReach
+              ? powerReach[r * gridCols + c] === 1
+              : powerRes.reachableTiles.has(`${r},${c}`);
             if (tile.discharging && tile.status === 'nominal' && tile.empTimer <= 0 && isReachable) {
               capacitorSurgingCount++;
             } else if (!tile.discharging && tile.status === 'nominal' && tile.empTimer <= 0 && isReachable) {
@@ -1385,7 +1558,7 @@ export class ConduitGrid10x10 {
     powerMap.onlineCoolantCount = onlineCoolantCount;
     powerMap.totalCoolantCount = totalCoolantCount;
 
-    const reactorCoolant = this.traceCoolantToReactor();
+    const reactorCoolant = flowEntry ? flowEntry.reactorCoolant : this.traceCoolantToReactor();
     powerMap.reactorCooled = reactorCoolant.connected;
     powerMap.reactorCoolantPath = reactorCoolant.path;
     powerMap.reactorCoolantPaths = reactorCoolant.paths;
@@ -1432,9 +1605,15 @@ export class ConduitGrid10x10 {
           tile.allocatedPower = 0;
           continue;
         }
-        const tileKey = `${r},${c}`;
-        tile.powerFlow = powerRes.reachableTiles.has(tileKey);
-        tile.coolantFlow = coolantRes.reachableTiles.has(tileKey);
+        if (powerReach) {
+          const idx = r * gridCols + c;
+          tile.powerFlow = powerReach[idx] === 1;
+          tile.coolantFlow = coolantReach[idx] === 1;
+        } else {
+          const tileKey = `${r},${c}`;
+          tile.powerFlow = powerRes.reachableTiles.has(tileKey);
+          tile.coolantFlow = coolantRes.reachableTiles.has(tileKey);
+        }
         tile.allocatedPower = tile.powerFlow ? powerPerSystem : 0;
       }
     }

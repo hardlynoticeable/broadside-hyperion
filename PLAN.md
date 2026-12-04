@@ -1,37 +1,61 @@
-# PLAN - Weapons depot torpedo resupply within 100 m (hull to hull) + resupply feedback
+# PLAN - Power-grid flow solver: memoize path tracing
 
-Status: COMPLETE (2026-11-22). W1+W2 done, W3 docs (AGENTS.md #48) by orchestrator; orchestrator reviewed the server diff; full suite green twice (1782 tests). Previous plan archived to `plans/2026-11-22-adaptive-quality.md`.
+Status: COMPLETE (2026-12-03). W1 + W2 done; orchestrator reviewed the diff. The 3 stale corvette tests (no hyperspace since the last commit) were updated at the user's request: hull-classes hasHyperspace, ship-specs unequipped hyperspace block, corvette-armament disabledSystems and 9-system pool share (8.8 / 9). Full suite green: 129 files, 2172 tests.
 
 ## Goal & acceptance criteria
-User request: "I tried a test where I attempted to restock my torpedoes by getting close to the weapons depot. It did not seem to work (I got very close). Could you make it so one can restock munitions at 100m or less?"
+User request: "Could you please optimize the power-grid?"
 
-Root cause (orchestrator, verified with a scratch sim, seed 4242): `updateMunitionsDerelict` (`src/world/sector-generator.js` ~616) measures ship CENTRE to depot CENTRE and requires <= `resupplyRange` 80 m (set at ~433), relative speed < 15 m/s, held 5.0 s. Centre 70 m resupplies, centre 90 m never does. With the depot's 50 m hit radius (`DERELICT_HIT_RADIUS`) and a frigate hull, 80 m centre-to-centre is about 5 m of hull gap, i.e. practically touching. There is NO client feedback at all (no banner, no sound for `resupply_complete`), so a player cannot tell why it fails. Torpedoes are the only finite munition (railgun, lasers, flak have no ammo).
+Measured (orchestrator, all-AI matches, seed 4242, 3600 ticks, CPU profile): server `step` averages 3.3-3.8 ms/tick. `ConduitGrid10x10.solvePowerFlow` is 56% of all server CPU, and almost all of that is `traceResourcePaths` (power BFS + coolant BFS, string-keyed Sets/Maps) plus `traceCoolantToReactor`. `GameRoom.step()` calls `solvePowerFlow(..., simDt)` for every ship on every tick (`src/server/game-room.js` ~2810), but the grid topology almost never changes between ticks, so the traces recompute the same answer.
 
 Acceptance:
-- A1. Resupply range is measured as the SURFACE GAP between the ship hull and the depot: `gap = max(0, distance from depot centre to the ship's hull axis (hull-shape.js: closest point on the capsule axis for the dreadnought, ship centre for sphere hulls) - shipHullRadius - DERELICT_HIT_RADIUS (50))`, where shipHullRadius is the dreadnought capsule radius (22) or the sphere contact radius (`length * CONTACT_SPHERE_FACTOR`, same as `shipContactWith`) and 0 when the ship has no hull info (plain test objects). Resupply when `gap <= DERELICT_RESUPPLY_RANGE_M = 100`. Export the constant from sector-generator.js; the generator sets `resupplyRange: DERELICT_RESUPPLY_RANGE_M` (field now means surface gap; fallback `?? DERELICT_RESUPPLY_RANGE_M`). Add a small exported pure helper (e.g. `derelictResupplyGap(ship, derelict)`) in sector-generator.js (import from ../physics/hull-shape.js) so server and tests share it.
-- A2. Unchanged rules: relative speed < `maxRelativeSpeed` (15 m/s), powered (reactor online), held `requiredTractorTime` 5.0 s continuously, +3 torpedoes per cycle, depot not destroyed, intangible ships excluded (already via activeHazardShips).
-- A3. New: when the magazine is already at the resupply cap (`weapons.maxMagazine + 6`, the cap used by `resupplyTorpedoes`), the timer does not run and the status is `full`.
-- A4. Per-ship status: `updateMunitionsDerelict` sets `ship.resupplyStatus` each call: `null` when out of range / depot destroyed / no derelict; otherwise `{ state: 'docking' | 'too_fast' | 'unpowered' | 'full', progress (0..1), timeRemaining (s), relSpeed (m/s), maxRelSpeed, gap (m) }`. `serializeShip` emits `resupply` with numbers rounded (progress 2 dp, timeRemaining 1 dp, relSpeed 1 dp, gap 0 dp) or `null`. Reset to null on match start/restart (ships are recreated - verify). Not added to replay ships.
-- A5. Client banner `#resupply-banner` (`.alert-banner` styling like `#dampening-field-banner`, cyan/teal tone, zero emojis) driven by `BroadsideClient.updateResupplyUI(myShip, gamePhase)` from handleSnapshot next to `updateDampeningFieldUI`, visible on every bridge station while playing and the own ship is alive:
-  - docking: `WEAPONS DEPOT — LOADING TORPEDOES ${ (timeRemaining).toFixed(1) }s`
-  - too_fast: `WEAPONS DEPOT IN RANGE — MATCH SPEED (${relSpeed} / ${maxRelSpeed} M/S)`
-  - unpowered: `WEAPONS DEPOT IN RANGE — REACTOR OFFLINE`
-  - full: `WEAPONS DEPOT — MAGAZINE FULL`
-  - for 2.5 s after a live `resupply_complete` event with `shipId === this.team`: `TORPEDOES RESTOCKED +3 (MAGAZINE n)`; also play a short existing-style confirmation chirp if a suitable SoundSynth method exists (reuse e.g. conduit click / a new tiny `playResupplyComplete()` two-tone blip), respecting mute and battle-ended gating.
-  - hidden otherwise, in lobby, replay, gameover, or when destroyed.
-  Banner must not overlap the other banners (stack it like the dampening / wormhole banners do; check CSS).
-- A6. 2D fallback ring in renderer.js (~7977, `resupplyRange` circle) draws at `DERELICT_HIT_RADIUS + resupplyRange` (approximate surface range). AI: grep ai-crew.js for derelict resupply logic using 80 m; if any, switch it to the shared helper.
-- A7. Docs: AGENTS.md Gotcha #48 bullet "Resupply" with the new rule, status field and banner. No emojis.
-- A8. Tests: existing tests that pin the old centre-distance 80 m rule may be updated ONLY where they encode the old range (that is the requested behaviour change); all other assertions stay. New tests: gap helper for sphere hull, dreadnought capsule (broadside vs bow), plain object; resupply at gap 95 m succeeds and at gap 105 m does not; full magazine -> state full, no timer; status states docking / too_fast / unpowered; serializeShip `resupply` rounding and null; client banner texts for each state and the 2.5 s restocked notice (headless DOM mock like other HUD tests, e.g. tests/client/wormhole-hud.test.js).
+- A1. `solvePowerFlow` returns results IDENTICAL (deep-equal on every key, including non-enumerable `paths` / `reactorStatus` on the single-grid `traceCoolantToReactor` result, and the same tile side effects: `empTimer`, capacitor `charge` / `discharging` / `dischargeTimer`, `powerFlow`, `coolantFlow`, `allocatedPower`, `lastPowerMap`) to the current implementation for every grid state, on 14x10 (corvette, frigate, battlestar) and 21x11 dual (dreadnought) grids.
+- A2. The topology-dependent work (the two `traceResourcePaths` calls and `traceCoolantToReactor`) is cached per grid instance and reused while a topology key is unchanged. The key is computed from LIVE state on every call (tests mutate tiles directly; never use a version counter), and must cover everything those traces read: rows/cols, isDualGrid, every tile's `type`, `orientation`, `status`, `empTimer > 0` (evaluated AFTER step 1 decrements timers), reactor tiles' `coolantPort`, the online reactor/coolant sets (follows from tile status/emp), reactor/coolant positions, `disabledSystems` contents, and `externalSystems` (identity plus keys/sides/cells, or identity if it is never mutated in place; check). Boosts, capacitor charge/discharging and the pool are NOT topology and stay computed live every call.
+- A3. Mock safety: the cache is used only when `this.traceResourcePaths === ConduitGrid10x10.prototype.traceResourcePaths` and `this.traceCoolantToReactor === ConduitGrid10x10.prototype.traceCoolantToReactor`. Tests that override these on an instance (tests/server/game-room.test.js ~4205, ~4256; tests/systems/grid-10x10.test.js ~1062, ~1104) must keep passing unchanged.
+- A4. Cached trace result objects are shared by reference across successive powerMaps (`powerSides`, `coolantSides`, `powerSideReached`, `coolantSideReached`, `powerPaths`, `coolantPaths`, `reactorCoolantPath(s)`, `reactorCoolingStatus`). They must be treated as read-only; nothing in src/ or public/ mutates them today (orchestrator grep). Add a short comment at the cache saying so.
+- A5. Step 6 (tile flow flags) and the capacitor loop should not rebuild `"${r},${c}"` strings per tile per call when the cache hits: precompute per-tile booleans (e.g. Uint8Array indexed `r * cols + c`) for power/coolant reachability inside the cache entry. Output identical.
+- A6. A way to bypass the cache for tests (e.g. instance flag `grid.flowCacheEnabled = false`, default true). No change to `grid.serialize()` output (do not add the cache to serialized state; store it in a non-enumerable property or a module-level WeakMap keyed by grid).
+- A7. Performance: re-running the orchestrator benchmark, `solvePowerFlow` drops from ~56% of server CPU to under 10%, and average `step` time drops noticeably (target: under 2.5 ms on the frigate-vs-frigate match).
+- A8. Full suite green (`npx vitest run --maxWorkers=3` on Windows). No existing test weakened, skipped or deleted.
+
+## Decisions
+- Medium task: orchestrator plan, single coder work item (Sonnet: cache invalidation is data-integrity sensitive), tester, orchestrator diff review.
+- Memoize rather than rewrite the BFS: cache hits are the common case (topology changes only on tile rotation, damage, EMP start/expiry, ion surge scramble). Making cache misses faster is out of scope.
+
+## Research findings
+- Profile (orchestrator, `node --cpu-prof`): self time `traceResourcePaths` 36.1%, `solvePowerFlow` 7.8%, anon closure in grid-10x10.js:1037 6.1% (the `sys.cells.some` border check), `traceCoolantToReactor` 3.0%; inclusive `solvePowerFlow` 56.3%. Next: snapshot `encode` 10%, AI crew 8%.
+- Callers: `src/server/game-room.js` (createShip, startMatch, engineer actions, per-tick step with simDt), `src/server/ai-crew.js:3169` (dt 0). Client does not call it.
+- Benchmark script: `C:\Users\steph\AppData\Local\Temp\claude\01757e00f3218a26\a69ee61e-3706-4b0b-b6e7-34e853637a65\scratchpad\bench.mjs` (`node bench.mjs <repo root>`); prints step / getSnapshot / encode timings for 3 hull matchups. Profile summarizer: `sum.mjs` in the same folder (`node --cpu-prof --cpu-prof-dir=<dir> bench.mjs <root>` then `node sum.mjs <dir>`).
 
 ## Work items
-- W1 server (`src/world/sector-generator.js`, `src/server/game-room.js`, `src/server/ai-crew.js` only if needed, tests under tests/world and tests/server): done (2026-11-22; see report: helper `derelictResupplyGap`, `resupply` wire field, 1 existing key-list edit in tests/server/dreadnought-integration.test.js)
-- W2 client (`public/js/main.js`, `public/index.html`, `public/css/style.css`, `public/js/renderer.js` ring only, new tests/client/resupply-hud.test.js): done (2026-11-22; 16/16 in resupply-hud.test.js, 270/270 across the six listed suites)
-- W3 docs AGENTS.md: done
+- W1 (coder, sonnet) `src/systems/grid-10x10.js` + new `tests/systems/grid-flow-cache.test.js`: implement A2-A6; tests below. Status: done (tests/systems 176 pass, game-room 130 pass; bench step avg 1.03 / 0.88 / 0.85 ms)
+- W2 (orchestrator) AGENTS.md: Gotcha #85 + status table row. Status: done
 
 ## Test plan
-- New/updated tests per A8; full suite `npx vitest run` (note: grid-wire-memo staleness test has a 60 s timeout; intermittent AI duel tests in tests/server/game-room.test.js are known flaky).
-- Manual (user): fly to the depot, match its drift (< 15 m/s), hold within ~100 m of its hull: banner counts down 5 s, then "TORPEDOES RESTOCKED +3".
+New `tests/systems/grid-flow-cache.test.js` (made-up data only):
+- T1 Differential fuzz: for each hull (`corvette`, `frigate`, `battlestar`, `dreadnought`, plus one with `capacitor_batteries`), build two identical grids, A (cache on) and B (`flowCacheEnabled = false`). Seeded PRNG, 400+ steps; each step apply the SAME random mutation to both (rotate a rotatable tile; break a tile; set or clear `empTimer`; `applyIonStormSurge`-style scramble if available; toggle a boost; discharge a capacitor; set a reactor `coolantPort`; add/remove a `disabledSystems` entry; sometimes no mutation), then call `solvePowerFlow(pool, dt)` on both with the same random dt in {0, 1/60, 0.5, 3}. Assert `expect(a).toEqual(b)` for the powerMap AND compare non-enumerable `reactorCoolantPaths` / `reactorCoolingStatus`, and assert every tile's `powerFlow`, `coolantFlow`, `allocatedPower`, `empTimer`, `charge`, `discharging`, `dischargeTimer` match.
+- T2 Cache actually hits: spy-count calls to the prototype `traceResourcePaths` via a counter (e.g. wrap through a test-only stat like `grid._flowCacheStats = { hits, misses }`, or `vi.spyOn(ConduitGrid10x10.prototype, 'traceResourcePaths')` installed BEFORE grid construction so the identity check still passes): 100 calls on an unchanged grid trace at most once; a tile rotation forces exactly one re-trace; an EMP expiring (timer crossing 0 via dt) forces a re-trace; boost toggles and capacitor discharge do NOT force a re-trace but still change the output correctly.
+- T3 Mock safety: an instance override of `traceResourcePaths` is called on every solve (no caching).
+- T4 Direct tile mutation without any API call (e.g. `grid.tiles[r][c].orientation = (o + 1) % 4`) invalidates.
+- T5 `grid.serialize()` output keys unchanged and contains no cache data.
+Then: full suite `npx vitest run --maxWorkers=3`; re-run the benchmark and the profile, report step/getSnapshot/encode numbers and the new top-10 profile entries.
 
 ## Test results
+Run 2026-12-03 by tester (W1 verification).
+- Full suite `npx vitest run --maxWorkers=3`: Test Files 3 failed | 126 passed (129); Tests 6 failed | 2166 passed (2172). Duration 85 s.
+- Failing files, rerun alone: same 6 failures, deterministic (not flakes):
+  - tests/combat/corvette-armament.test.js (4 failing tests): `toBe` identity on `corvette_railgun` object (deep-equal, identity check); `WeaponSystem` corvette `hasLasers` still true (expected false); `ConduitGrid10x10('corvette')` disabled systems `['weapons_laser','hyperspace']` (expected `['weapons_laser']`).
+  - tests/client/ship-specs.test.js: corvette parity, `expected +0 to be 10`.
+  - tests/physics/hull-classes.test.js: corvette entry has extra `hasHyperspace: false` key.
+  - Relation to grid/power flow: the failures are in corvette spec, armament and hull data, plus the corvette disabled-system list. The flow-cache diff does not change disabled-system or hyperspace logic (diff only adds the cache, `holder.disabled` snapshot). The `hyperspace` system is already in HEAD's corvette layout. Not verified against HEAD (no stash, to keep the tree intact), so treat as likely pre-existing and unrelated to W1, but it needs its own check before merge.
+- Benchmark (bench.mjs):
+  - frigate vs frigate: ticks 3542 (gameover): step avg 0.97 p99 2.64 max 32.12 ms; getSnapshot avg 0.39; encode avg 0.66, avg delta 21.5 KB
+  - corvette vs dreadnought: ticks 2565 (gameover): step avg 0.72 p99 1.64 max 23.19; getSnapshot avg 0.39; encode avg 0.62, delta 19.9 KB
+  - battlestar vs dreadnought: ticks 3600 (playing): step avg 0.98 p99 2.51 max 19.09; getSnapshot avg 0.40; encode avg 0.66, delta 29.0 KB
+- Profile (prof2, sum.mjs):
+  - solvePowerFlow inclusive 7.6% (A7 target under 10% MET; previously 56.3%). `_lookupFlowCache` 1.9% inclusive. `allocatePowerPool` 2.2% inclusive, `solvePowerFlow` self 2.1%.
+  - SELF top: encode snapshot-delta 20.1%, step 8.5%, serializeGridWire 4.1%, serializeShip 3.5%, bench anon 3.1%, runAICrewForShip 3.0%, traceSources (grid-routing) 2.6%, AI update 2.2%, solvePowerFlow 2.1%, GC 1.6%, AI update 1.4%, bodyToWorld 1.4%, rigid-body update 1.4%, stepThermalSafety 1.3%.
+  - INCLUSIVE top: step 59.3%, runAICrewForShip 21.3%, encode 20.7%, getSnapshot 13.5%, serializeShip 11.4%, AI update 8.1%, solvePowerFlow 7.6%, AI update 6.8%, updateShipTurrets 5.5%, serializeGridWire 5.5%, updateTurrets 4.5%, tryReroute 4.2%, AI update 3.3%, findBestRerouteMove 3.0%, scoreFast 3.0%.
+- Not run: W1 targeted tests (tests/systems/grid-flow-cache.test.js) passed within the full suite run; no separate run needed.
+
+## Review notes
 (pending)

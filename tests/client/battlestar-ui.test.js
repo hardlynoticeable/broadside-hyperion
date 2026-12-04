@@ -680,4 +680,84 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     );
     expect(elements.get('ion-surge-banner-text').textContent).toBe('ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING');
   });
+
+  it('updateHyperspaceUI and WeaponsController.areWeaponsPermitted use 2.0s / 3.5s for Galactica jump reboot vs 4.0s / 7.0s for ion_surge', () => {
+    const elements = new Map();
+    const outcomeEl = makeEl('battle-outcome-overlay');
+    outcomeEl.classList.add('hidden');
+    elements.set('battle-outcome-overlay', outcomeEl);
+    const getOrMake = (id) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id));
+      return elements.get(id);
+    };
+    globalThis.document = {
+      getElementById: (id) => getOrMake(id),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+
+    const fakeClient = {};
+    const bsBase = makeBattlestarSnapshot();
+
+    // Jump reboot at t = 1.0s (< 2.0s Stage 1): blackout active, 2.0s / 3.5s timers
+    BroadsideClient.prototype.updateHyperspaceUI.call(
+      fakeClient,
+      { ...bsBase, hyperspace: { state: 'rebooting', rebootTimer: 1.0, rebootCause: 'hyperspace' } },
+      'playing'
+    );
+    expect(elements.get('hyperspace-blackout-overlay').classList.contains('hidden')).toBe(false);
+    expect(elements.get('hyperspace-blackout-bar').style.width).toBe('50.0%');
+    expect(elements.get('hyperspace-blackout-timers').textContent).toBe('VIEWS / DRIVE / RCS: 1.0s · ALL SYSTEMS: 2.5s');
+    expect(elements.get('hyperspace-banner-text').textContent).toBe('HYPERSPACE EXIT — SHIP REBOOTING (VIEWS/ENGINES 1.0s · ALL 2.5s)');
+
+    // Jump reboot at t = 2.5s (>= 2.0s Stage 1, < 3.5s total): blackout clears, 1.0s remaining
+    BroadsideClient.prototype.updateHyperspaceUI.call(
+      fakeClient,
+      { ...bsBase, hyperspace: { state: 'rebooting', rebootTimer: 2.5, rebootCause: 'hyperspace' } },
+      'playing'
+    );
+    expect(elements.get('hyperspace-blackout-overlay').classList.contains('hidden')).toBe(true);
+    expect(elements.get('hyperspace-banner-text').textContent).toBe('VIEWS & DRIVE ONLINE — REBOOTING WPN / TGT (1.0s)');
+
+    // Ion surge reboot at t = 1.0s and t = 2.5s keeps full 4.0s / 7.0s timers & blackout
+    BroadsideClient.prototype.updateHyperspaceUI.call(
+      fakeClient,
+      { ...bsBase, hyperspace: { state: 'rebooting', rebootTimer: 1.0, rebootCause: 'ion_surge' } },
+      'playing'
+    );
+    expect(elements.get('hyperspace-blackout-overlay').classList.contains('hidden')).toBe(false);
+    expect(elements.get('hyperspace-blackout-bar').style.width).toBe('25.0%');
+    expect(elements.get('hyperspace-blackout-timers').textContent).toBe('VIEWS / DRIVE / RCS: 3.0s · ALL SYSTEMS: 6.0s');
+    expect(elements.get('hyperspace-banner-text').textContent).toBe('ION SURGE REBOOT — ENGINES ONLINE IN 3.0s');
+
+    BroadsideClient.prototype.updateHyperspaceUI.call(
+      fakeClient,
+      { ...bsBase, hyperspace: { state: 'rebooting', rebootTimer: 2.5, rebootCause: 'ion_surge' } },
+      'playing'
+    );
+    expect(elements.get('hyperspace-blackout-overlay').classList.contains('hidden')).toBe(false);
+    expect(elements.get('hyperspace-blackout-bar').style.width).toBe('62.5%');
+    expect(elements.get('hyperspace-blackout-timers').textContent).toBe('VIEWS / DRIVE / RCS: 1.5s · ALL SYSTEMS: 4.5s');
+    expect(elements.get('hyperspace-banner-text').textContent).toBe('ION SURGE REBOOT — ENGINES ONLINE IN 1.5s');
+
+    // WeaponsController.areWeaponsPermitted permits Galactica weapons once rebootTimer >= 3.5s on jump reboot,
+    // while keeping them blocked until 7.0s on ion_surge
+    const ctrl = new WeaponsController({ sendFn: () => {}, isActive: true });
+    expect(ctrl.areWeaponsPermitted({
+      ...bsBase,
+      hyperspace: { state: 'rebooting', rebootTimer: 2.5, rebootCause: 'hyperspace' },
+    })).toBe(false);
+    expect(ctrl.areWeaponsPermitted({
+      ...bsBase,
+      hyperspace: { state: 'rebooting', rebootTimer: 3.5, rebootCause: 'hyperspace' },
+    })).toBe(true);
+    expect(ctrl.areWeaponsPermitted({
+      ...bsBase,
+      hyperspace: { state: 'rebooting', rebootTimer: 3.5, rebootCause: 'ion_surge' },
+    })).toBe(false);
+    expect(ctrl.areWeaponsPermitted({
+      ...bsBase,
+      hyperspace: { state: 'rebooting', rebootTimer: 7.0, rebootCause: 'ion_surge' },
+    })).toBe(true);
+  });
 });

@@ -43,6 +43,7 @@ describe('HULL_CLASSES specs', () => {
       maxManualPitchRate: 0.975,
       maxManualRollRate: 1.65,
       maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
+      hasHyperspace: false,
     });
   });
 

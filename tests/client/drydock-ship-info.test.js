@@ -17,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DrydockShipInfoController } from '../../public/js/drydock-ship-info.js';
+import { getShipSpec } from '../../public/js/ship-specs.js';
 import { BroadsideClient } from '../../public/js/main.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -813,6 +814,19 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     expect(viewerStub.setShowShields).toHaveBeenCalledWith(true);
     doc.getElementById('btn-msd-drives').click();
     expect(viewerStub.setShowDrives).toHaveBeenCalledWith(true);
+
+    // Explicit _buildDossierBlocks verification for corvette (no FTL) vs battlestar (halved recovery)
+    const corvPropBlock = ctrl._buildDossierBlocks(getShipSpec('corvette')).find((b) => b.id === 'propulsion');
+    expect(corvPropBlock.title).toBe('PROPULSION & ATTITUDE');
+    expect(corvPropBlock.rows.find((r) => r.label === 'HYPERSPACE DRIVE')?.value).toBe(
+      'NONE — UNEQUIPPED (NO FTL JUMP CAPABILITY)'
+    );
+
+    const bsPropBlock = ctrl._buildDossierBlocks(getShipSpec('battlestar')).find((b) => b.id === 'propulsion');
+    expect(bsPropBlock.title).toBe('PROPULSION, ATTITUDE & HYPERSPACE');
+    expect(bsPropBlock.rows.find((r) => r.label === 'STAGED POST-JUMP REBOOT')?.value).toBe(
+      '2.0s / 3.5s NOMINAL (1.5s / 2.75s BOOSTED | 2.5s / 4.25s DAMAGED)'
+    );
 
     ctrl.destroy();
   });

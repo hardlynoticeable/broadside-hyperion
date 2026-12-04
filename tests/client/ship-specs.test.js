@@ -176,7 +176,15 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       const expectedNozzleCount = hullKey === 'frigate' ? NEBULON_MODEL.engineNozzles.length : 1;
       expect(spec.propulsion.engineNozzleCount).toBe(expectedNozzleCount);
 
-      // Hyperspace
+      // Hyperspace (the corvette has no jump drive: unequipped, every stat 0)
+      if (serverHull.hasHyperspace === false) {
+        expect(spec.hasHyperspace).toBe(false);
+        expect(spec.hyperspace.equipped).toBe(false);
+        for (const [statKey, value] of Object.entries(spec.hyperspace)) {
+          if (statKey !== 'equipped') expect(value).toBe(0);
+        }
+        expect(grid.disabledSystems.has('hyperspace')).toBe(true);
+      } else {
       expect(spec.hyperspace.chargeSec).toBe(HYPERSPACE_CHARGE_DURATION_100);
       expect(spec.hyperspace.warpSec).toBe(HYPERSPACE_JUMP_DURATION);
       expect(spec.hyperspace.rebootStage1Sec).toBe(HYPERSPACE_REBOOT_STAGE1_SEC);
@@ -188,6 +196,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.hyperspace.minJumpDist).toBe(HYPERSPACE_MIN_JUMP_DIST);
       expect(spec.hyperspace.maxJumpDist).toBe(HYPERSPACE_MAX_JUMP_DIST);
       expect(spec.hyperspace.coneHalfDeg).toBeCloseTo(HYPERSPACE_FORWARD_HALF_ANGLE * RAD_TO_DEG, 6);
+      }
 
       // Armament: Lasers
       expect(spec.armament.lasers.equipped).toBe(weaponSys.hasLasers);
@@ -491,6 +500,14 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.engineering.basePowerPool).toBe(serverHull.maxReactorPower);
     expect(spec.maxReactorPower).toBe(8.8);
     expect(spec.gridSize).toBe('14\u00d710 (11 systems)');
+
+    expect(spec.hyperspace.equipped).toBe(true);
+    expect(spec.hyperspace.rebootStage1Sec).toBe(2.0);
+    expect(spec.hyperspace.rebootTotalSec).toBe(3.5);
+    expect(spec.hyperspace.boostStage1Sec).toBe(1.5);
+    expect(spec.hyperspace.boostTotalSec).toBe(2.75);
+    expect(spec.hyperspace.damagedStage1Sec).toBe(2.5);
+    expect(spec.hyperspace.damagedTotalSec).toBe(4.25);
   });
 
   it('resolves getShipSpec("battlestar") Drydock modules cleanly without fake shields or railgun', () => {
@@ -499,6 +516,9 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
       weapons: 'heavy_torpedoes',
       engineer: 'standard_drones',
     }, 'alpha');
+    expect(getShipSpec('battlestar').hyperspaceRebootScale).toBe(0.5);
+    expect(getShipSpec('corvette').hasHyperspace).toBe(false);
+    expect(getShipSpec('corvette').engineering.activeSystems).toBe(9);
     expect(baseSpec.hasShields).toBe(false);
     expect(baseSpec.hasRailgun).toBe(false);
     expect(baseSpec.shields.totalHp).toBe(0);

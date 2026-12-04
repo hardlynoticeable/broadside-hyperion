@@ -470,5 +470,102 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
         Math.random = realRandom;
       }
     }, 30000);
+
+    it('AIHelm resumes at 2.0s and AIWeapons resumes at 3.5s after Galactica hyperspace jump, while ion_surge keeps 4.0s / 7.0s', () => {
+      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', seed: 5150, aiEnabled: false });
+      const alpha = room.ships.alpha;
+      const omega = room.ships.omega;
+      const events = [];
+      const origEmit = room.emitEvent.bind(room);
+      room.emitEvent = (ev) => {
+        events.push(ev);
+        return origEmit(ev);
+      };
+
+      // Step 1 tick so powerMap is populated (0.8 per system on 14x10 11-system grid -> nominal 2.0s / 3.5s)
+      room.step(DT);
+      place(alpha, { x: 0, y: 0, z: 0 }, 0);
+      place(omega, { x: 0, y: 950, z: 0 }, -Math.PI / 2);
+
+      // Put alpha near the end of warp jump so next step exits hyperspace into rebooting
+      alpha.hyperspace.state = 'jumping';
+      alpha.hyperspace.jumpTimer = 2.19;
+      room.step(DT);
+      expect(alpha.hyperspace.state).toBe('rebooting');
+      expect(alpha.hyperspace.rebootCause).toBe('hyperspace');
+
+      // Re-position alpha near arena edge (facing inward) so Stage 1 AIHelm boundary avoidance commands thrust once unlocked
+      const edgeX = (room.sector.arenaRadius || 5250) * 0.85;
+      place(alpha, { x: edgeX, y: 0, z: 0 }, Math.PI);
+      place(omega, { x: edgeX, y: 950, z: 0 }, -Math.PI / 2);
+
+      // Before 2.0s (119 ticks = 1.983s): both AIHelm and AIWeapons remain locked out
+      for (let i = 0; i < 119; i++) {
+        room.step(DT);
+      }
+      const helmBeforeStage1 = AIHelm.update(alpha, omega, room, DT);
+      const wpnBeforeStage1 = AIWeapons.update(alpha, omega, room, DT);
+      expect(helmBeforeStage1).toEqual({ forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0, throttle: 0, rcsForward: 0 });
+      expect(wpnBeforeStage1).toEqual({ fireLaser: false, chargeRailgun: false, fireRailgun: false });
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(false);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(false);
+
+      // At 2.0s (120th tick): Stage 1 event emitted and engines/views online; 1 more tick crosses 2.0s float threshold cleanly so AIHelm resumes while AIWeapons remains locked out
+      room.step(DT);
+      expect(events.some(e => e.type === 'hyperspace_reboot_stage1' && e.shipId === 'alpha')).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.enginesOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.externalViewsOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+
+      room.step(DT);
+      const helmAtStage1 = AIHelm.update(alpha, omega, room, DT);
+      expect(helmAtStage1.forward).toBeGreaterThan(0);
+      const wpnAtStage1 = AIWeapons.update(alpha, omega, room, DT);
+      expect(wpnAtStage1).toEqual({ fireLaser: false, chargeRailgun: false, fireRailgun: false });
+
+      // Position ships abeam inside laser range for Stage 2 weapons check
+      place(alpha, { x: 0, y: 0, z: 0 }, 0);
+      place(omega, { x: 0, y: 950, z: 0 }, -Math.PI / 2);
+
+      // At 3.483s (88 more ticks = 209 total): AIWeapons still locked out
+      for (let i = 0; i < 88; i++) {
+        room.step(DT);
+      }
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(false);
+      expect(AIWeapons.update(alpha, omega, room, DT)).toEqual({ fireLaser: false, chargeRailgun: false, fireRailgun: false });
+
+      // At 3.5s (210th tick): full reboot complete -> weapons/sensors online and AIWeapons resumes
+      room.step(DT);
+      expect(events.some(e => e.type === 'hyperspace_reboot_complete' && e.shipId === 'alpha')).toBe(true);
+      expect(alpha.hyperspace.state).toBe('ready');
+      expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(true);
+      expect(room.getShipControlAvailability(alpha).r.sensorsOnline).toBe(true);
+
+      // Slew turrets and run AIWeapons at Stage 2 (3.5s) -> resumes firing lasers
+      events.length = 0;
+      for (let i = 0; i < 60; i++) {
+        room.updateShipTurrets(alpha, omega, DT);
+        alpha.weapons.update(DT, alpha.powerMap);
+        AIWeapons.update(alpha, omega, room, DT);
+      }
+      expect(events.some(e => e.type === 'laser_fired' && e.shipId === 'alpha')).toBe(true);
+
+      // Verify ion_surge reboot on Galactica keeps AIHelm locked at 2.5s and resumes at 4.0s / 7.0s
+      place(alpha, { x: edgeX, y: 0, z: 0 }, Math.PI);
+      alpha.hyperspace.state = 'rebooting';
+      alpha.hyperspace.rebootTimer = 2.5;
+      alpha.hyperspace.rebootCause = 'ion_surge';
+      room.updateShipSensorFlags(alpha, omega);
+      expect(AIHelm.update(alpha, omega, room, DT)).toEqual({
+        forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0, throttle: 0, rcsForward: 0,
+      });
+
+      alpha.hyperspace.rebootTimer = 4.05;
+      room.updateShipSensorFlags(alpha, omega);
+      expect(AIHelm.update(alpha, omega, room, DT).forward).toBeGreaterThan(0);
+      expect(AIWeapons.update(alpha, omega, room, DT)).toEqual({
+        fireLaser: false, chargeRailgun: false, fireRailgun: false,
+      });
+    });
   });
 });

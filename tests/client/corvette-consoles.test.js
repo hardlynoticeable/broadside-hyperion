@@ -111,6 +111,7 @@ function makeMockDocument(extraIds = []) {
     'main-gun-align-banner', 'main-gun-align-text',
     'helm-speed', 'helm-heading', 'helm-omega', 'helm-roll-telemetry', 'helm-pitch', 'helm-alt',
     'helm-throttle', 'helm-throttle-value', 'helm-throttle-slider', 'helm-throttle-panel',
+    'btn-hyperspace',
     'enemy-ship-diagram', 'enemy-diagram-signal-msg', 'enemy-hull-pct', 'enemy-hull-outline',
     'enemy-main-drive', 'enemy-wpn-railgun', 'enemy-wpn-railgun-label',
     'enemy-wpn-laser', 'enemy-wpn-laser-label', 'enemy-wpn-torpedo', 'enemy-wpn-flak',
@@ -136,6 +137,7 @@ function makeCorvette(overrides = {}) {
   const { weapons: wOver, grid: gOver, powerMap: pmOver, ...rest } = overrides;
   return {
     hullClass: 'corvette',
+    hasHyperspace: false,
     team: 'alpha',
     hullHp: 600,
     maxHullHp: 600,
@@ -155,13 +157,14 @@ function makeCorvette(overrides = {}) {
       weapons_railgun: 1,
       weapons_torpedo: 1,
       weapons_flak: 1,
+      hyperspace: 0,
       ...(pmOver || {}),
     },
     grid: {
       rows: 10,
       cols: 14,
       hullClass: 'corvette',
-      disabledSystems: ['weapons_laser'],
+      disabledSystems: ['weapons_laser', 'hyperspace'],
       tiles: [],
       ...(gOver || {}),
     },
@@ -558,10 +561,62 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       }));
       expect(text.textContent).toBe('MAIN GUN ON BORESIGHT');
     });
+
+    it('hides #btn-hyperspace on Corvette and shows it on Frigate and Battlestar, and blocks triggerHyperspace / [H] hotkey on Corvette', () => {
+      const { doc, elements } = makeMockDocument();
+      globalThis.document = doc;
+      const send = vi.fn();
+      const helm = new HelmController({ send, isActive: true });
+      helm.latestSnapshot = { state: 'playing' };
+
+      const btnHyperspace = elements.get('btn-hyperspace');
+
+      // Corvette hides #btn-hyperspace and disables it
+      const corvette = makeCorvette();
+      helm.updateHUD(corvette);
+      expect(btnHyperspace.classList.contains('hidden')).toBe(true);
+      expect(btnHyperspace.disabled).toBe(true);
+
+      // Direct triggerHyperspace() and [H] hotkey are blocked on Corvette
+      helm.triggerHyperspace();
+      helm.handleKeyDown({
+        code: 'KeyH',
+        repeat: false,
+        preventDefault: vi.fn(),
+      });
+      expect(send).not.toHaveBeenCalled();
+
+      // Frigate restores #btn-hyperspace visibility
+      helm.updateHUD(makeFrigate({
+        hyperspace: { state: 'ready', charge: 0, health: 100 },
+        powerMap: { hyperspace: 1, main_drive: 1, rcs_thrusters: 1 },
+      }));
+      expect(btnHyperspace.classList.contains('hidden')).toBe(false);
+      expect(btnHyperspace.disabled).toBe(false);
+
+      // Battlestar shows #btn-hyperspace visibility as well
+      helm.updateHUD({
+        hullClass: 'battlestar',
+        hasShields: false,
+        hasHyperspace: true,
+        pos: { x: 0, y: 0, z: 0 },
+        vel: { x: 0, y: 0, z: 0 },
+        angle: 0,
+        pitch: 0,
+        hyperspace: { state: 'ready', charge: 0, health: 100 },
+        powerMap: { hyperspace: 1, main_drive: 1, rcs_thrusters: 1 },
+      });
+      expect(btnHyperspace.classList.contains('hidden')).toBe(false);
+      expect(btnHyperspace.disabled).toBe(false);
+
+      // Verify Frigate/Battlestar triggerHyperspace sends toggleHyperspace
+      helm.triggerHyperspace();
+      expect(send).toHaveBeenCalledWith({ type: 'helm_input', toggleHyperspace: true });
+    });
   });
 
-  describe('4. controls-engineer.js disabled weapons_laser on Corvette', () => {
-    it('detects weapons_laser as disabled and rejects boost, drone assignment, hover & drop', () => {
+  describe('4. controls-engineer.js disabled weapons_laser & hyperspace on Corvette', () => {
+    it('detects weapons_laser and hyperspace as disabled and rejects boost, drone assignment, hover & drop', () => {
       const send = vi.fn();
       const eng = new EngineerController({ send });
       eng.latestSnapshot = { state: 'playing' };
@@ -569,6 +624,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       eng.updateHUD(makeCorvette());
 
       expect(eng.isSystemDisabled('weapons_laser')).toBe(true);
+      expect(eng.isSystemDisabled('hyperspace')).toBe(true);
       expect(eng.isSystemDisabled('weapons_railgun')).toBe(false);
 
       // Direct boost & drone calls rejected
