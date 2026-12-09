@@ -87,20 +87,22 @@ export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
 ];
 
 /**
- * Exact 11 perimeter systems for the Battlestar Galactica 14x10 conduit matrix.
+ * Exact 11 perimeter systems for the Battlestar Galactica dual joined 21x11 conduit matrix
+ * (mirrors BATTLESTAR_EXTERNAL_SYSTEMS in src/systems/grid-10x10.js; port systems on the left
+ * sub-grid, starboard systems on the right sub-grid, North = bow, South = stern).
  */
 export const BATTLESTAR_EXTERNAL_SYSTEMS = [
-  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
-  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 6], [0, 7]], droneAnchor: { row: 0, col: 6.5 } },
-  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'N', cells: [[0, 11], [0, 12]], droneAnchor: { row: 0, col: 11.5 } },
-  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[9, 2], [9, 3]], droneAnchor: { row: 9, col: 2.5 } },
-  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[9, 10], [9, 11]], droneAnchor: { row: 9, col: 10.5 } },
-  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'W', cells: [[1, 0], [2, 0]], droneAnchor: { row: 1.5, col: 0 } },
-  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'W', cells: [[4, 0], [5, 0]], droneAnchor: { row: 4.5, col: 0 } },
+  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
+  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', short: 'LSR SF', side: 'N', cells: [[0, 18], [0, 19]], droneAnchor: { row: 0, col: 18.5 } },
+  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'W', cells: [[2, 0], [3, 0]], droneAnchor: { row: 2.5, col: 0 } },
   { key: 'weapons_laser_port_aft', label: 'PORT AFT LAS', short: 'LSR PA', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
-  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', short: 'LSR SF', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
-  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
-  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', short: 'LSR SA', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'E', cells: [[2, 20], [3, 20]], droneAnchor: { row: 2.5, col: 20 } },
+  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', short: 'LSR SA', side: 'E', cells: [[7, 20], [8, 20]], droneAnchor: { row: 7.5, col: 20 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[10, 1], [10, 2]], droneAnchor: { row: 10, col: 1.5 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'S', cells: [[10, 15], [10, 16]], droneAnchor: { row: 10, col: 15.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
 const DRONE_TARGET_ALIASES = new Map([
@@ -956,7 +958,7 @@ export class EngineerController {
 
   /**
    * Switches canvas dimensions, box geometry, and system list dynamically between
-   * standard 14x10 hulls (including Battlestar Galactica) and Dreadnought 21x11 dual joined matrices.
+   * standard 14x10 hulls and the 21x11 dual joined matrices (Yamato Dreadnought and Battlestar Galactica).
    */
   _syncGridGeometry(gridData) {
     const isDual = Boolean(
@@ -1020,10 +1022,10 @@ export class EngineerController {
         label: sys.label || SUBSYSTEM_LABELS[sys.key] || sys.key,
         short: sys.short || SUBSYSTEM_SHORT_LABELS[sys.key] || sys.label || sys.key,
       }));
-    } else if (isDual) {
-      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
     } else if (hullClass === 'battlestar') {
       this.externalSystems = BATTLESTAR_EXTERNAL_SYSTEMS;
+    } else if (isDual) {
+      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
     } else {
       this.externalSystems = EXTERNAL_SYSTEMS;
     }
@@ -1041,7 +1043,7 @@ export class EngineerController {
       const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
       if (titleEl) {
         titleEl.textContent = isDual
-          ? 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX'
+          ? (hullClass === 'battlestar' ? 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX' : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
           : '14x10 POWER CONDUIT MATRIX';
       }
     }
@@ -1837,7 +1839,7 @@ export class EngineerController {
         this._syncPill('output', outputEl, 'PWR POOL: OFFLINE', ['alert'], removeOutput);
       } else {
         const used = this.powerMap?.reactorOutputUsed ?? this.powerMap?.totalPower ?? 0;
-        const cap = this.powerMap?.reactorPoolCap ?? (this.isDualGrid ? 12.8 : 8.8);
+        const cap = this.powerMap?.reactorPoolCap ?? (this.isDualGrid && (this.ship?.hullClass || 'dreadnought') !== 'battlestar' ? 12.8 : 8.8);
         const usedPct = Math.round(used * 100);
         const capPct = Math.round(cap * 100);
         const statusCls = Boolean(this.powerMap?.poolLimited) ? 'warning' : 'nominal';

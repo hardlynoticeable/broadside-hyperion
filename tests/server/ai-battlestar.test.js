@@ -133,6 +133,13 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
       place(omega, { x: 0, y: 950, z: 0 }, -Math.PI / 2);
       alpha.weapons.magazine = 12;
       alpha.weapons.torpedoCooldown = 0;
+      // The dual 21x11 grid feeds both broadsides symmetrically on Turn 0, so make the port battery
+      // the healthier one explicitly (light starboard battery damage).
+      for (const t of alpha.weapons.turrets) {
+        if (t.systemKey === 'weapons_laser_stbd_fwd' || t.systemKey === 'weapons_laser_stbd_aft') {
+          t.hardware.health = 80;
+        }
+      }
 
       // Step AIHelm enough to slew aimYaw toward angleToEnemy (+PI/2)
       for (let i = 0; i < 60; i++) {
@@ -482,7 +489,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
         return origEmit(ev);
       };
 
-      // Step 1 tick so powerMap is populated (0.8 per system on 14x10 11-system grid -> nominal 2.0s / 3.5s)
+      // Step 1 tick so powerMap is populated (0.70 per system on the Turn-0 dual 21x11 11-system grid -> nominal 2.0s / 3.5s)
       room.step(DT);
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
       place(omega, { x: 0, y: 950, z: 0 }, -Math.PI / 2);

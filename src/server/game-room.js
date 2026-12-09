@@ -4977,6 +4977,7 @@ export class GameRoom {
         gravityWells: this.sector.gravityWells,
         ionNebulae: this.sector.ionNebulae,
         munitionsDerelict: this.sector.munitionsDerelict,
+        backdrop: this.sector.backdrop || 'black_hole',
       },
       events: snapshotEvents,
       replayActive: this.replayActive,

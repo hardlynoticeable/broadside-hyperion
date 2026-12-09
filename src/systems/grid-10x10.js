@@ -40,21 +40,24 @@ export const EXTERNAL_SYSTEMS = [
 export const SUBSYSTEM_NODES = EXTERNAL_SYSTEMS.map(s => s.key);
 
 /**
- * Exact 11 perimeter systems for the Battlestar Galactica 14x10 conduit matrix.
- * Cell coordinates match EXTERNAL_SYSTEMS so DEFAULT_GRID_LAYOUT connects all 11 systems on Turn 0.
+ * Exact 11 perimeter systems for the Battlestar Galactica dual joined 21x11 conduit matrix
+ * (same topology as the Yamato: two mirrored 10x11 sub-grids at cols 0..9 / 11..20, joined across col 10).
+ * Port-side systems sit on the port (left) sub-grid, starboard-side systems on the starboard (right) sub-grid,
+ * North = bow, South = stern. Every slot is one the Yamato's DREADNOUGHT_EXTERNAL_SYSTEMS also uses, so
+ * DREADNOUGHT_GRID_LAYOUT reaches all 11 systems on Turn 0.
  */
 export const BATTLESTAR_EXTERNAL_SYSTEMS = [
-  { key: 'weapons_flak_port', label: 'PORT FLAK', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
-  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', side: 'N', cells: [[0, 6], [0, 7]], droneAnchor: { row: 0, col: 6.5 } },
-  { key: 'weapons_flak_starboard', label: 'STBD FLAK', side: 'N', cells: [[0, 11], [0, 12]], droneAnchor: { row: 0, col: 11.5 } },
-  { key: 'weapons_torpedo', label: 'WPN TORPEDO', side: 'S', cells: [[9, 2], [9, 3]], droneAnchor: { row: 9, col: 2.5 } },
-  { key: 'main_drive', label: 'MAIN DRIVE', side: 'S', cells: [[9, 10], [9, 11]], droneAnchor: { row: 9, col: 10.5 } },
-  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', side: 'W', cells: [[1, 0], [2, 0]], droneAnchor: { row: 1.5, col: 0 } },
-  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', side: 'W', cells: [[4, 0], [5, 0]], droneAnchor: { row: 4.5, col: 0 } },
-  { key: 'weapons_laser_port_aft', label: 'PORT AFT LAS', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
-  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', side: 'E', cells: [[1, 13], [2, 13]], droneAnchor: { row: 1.5, col: 13 } },
-  { key: 'hyperspace', label: 'HYPERSPACE', side: 'E', cells: [[4, 13], [5, 13]], droneAnchor: { row: 4.5, col: 13 } },
-  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', side: 'E', cells: [[7, 13], [8, 13]], droneAnchor: { row: 7.5, col: 13 } },
+  { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
+  { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
+  { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
+  { key: 'weapons_laser_stbd_fwd', label: 'STBD FWD LAS', short: 'LSR SF', side: 'N', cells: [[0, 18], [0, 19]], droneAnchor: { row: 0, col: 18.5 } },
+  { key: 'weapons_flak_port', label: 'PORT FLAK', short: 'FLAK PRT', side: 'W', cells: [[2, 0], [3, 0]], droneAnchor: { row: 2.5, col: 0 } },
+  { key: 'weapons_laser_port_aft', label: 'PORT AFT LAS', short: 'LSR PA', side: 'W', cells: [[7, 0], [8, 0]], droneAnchor: { row: 7.5, col: 0 } },
+  { key: 'weapons_flak_starboard', label: 'STBD FLAK', short: 'FLAK STB', side: 'E', cells: [[2, 20], [3, 20]], droneAnchor: { row: 2.5, col: 20 } },
+  { key: 'weapons_laser_stbd_aft', label: 'STBD AFT LAS', short: 'LSR SA', side: 'E', cells: [[7, 20], [8, 20]], droneAnchor: { row: 7.5, col: 20 } },
+  { key: 'weapons_torpedo', label: 'WPN TORPEDO', short: 'TORP', side: 'S', cells: [[10, 1], [10, 2]], droneAnchor: { row: 10, col: 1.5 } },
+  { key: 'hyperspace', label: 'HYPERSPACE', short: 'HYPER', side: 'S', cells: [[10, 15], [10, 16]], droneAnchor: { row: 10, col: 15.5 } },
+  { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
 export const BATTLESTAR_SUBSYSTEM_NODES = BATTLESTAR_EXTERNAL_SYSTEMS.map(s => s.key);
@@ -80,6 +83,9 @@ export const DREADNOUGHT_BRIDGE_ROWS = Object.freeze([2, 5, 8]);
 export const DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS = 16;
 export const DREADNOUGHT_BASE_RESOURCE_POOL = Math.round((DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
 HULL_REACTOR_CAPS.dreadnought = DREADNOUGHT_BASE_RESOURCE_POOL;
+/** Battlestar dual grid: 11 systems x 0.8 = 8.8 total (4.4 per online reactor). */
+export const BATTLESTAR_BASE_RESOURCE_POOL = Math.round((BATTLESTAR_EXTERNAL_SYSTEMS.length * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
+HULL_REACTOR_CAPS.battlestar = BATTLESTAR_BASE_RESOURCE_POOL;
 
 export const DREADNOUGHT_REACTOR_POSITIONS = Object.freeze([
   Object.freeze({ row: 3, col: 4 }),
@@ -217,18 +223,18 @@ export function getGridConfigForHull(hullClass = 'frigate') {
   }
   if (hullClass === 'battlestar') {
     return {
-      isDualGrid: false,
-      rows: GRID_ROWS,
-      cols: GRID_COLS,
-      bridgeCol: null,
-      bridgeRows: null,
-      layout: DEFAULT_GRID_LAYOUT,
+      isDualGrid: true,
+      rows: DREADNOUGHT_GRID_ROWS,
+      cols: DREADNOUGHT_GRID_COLS,
+      bridgeCol: DREADNOUGHT_BRIDGE_COL,
+      bridgeRows: DREADNOUGHT_BRIDGE_ROWS,
+      layout: DREADNOUGHT_GRID_LAYOUT,
       externalSystems: BATTLESTAR_EXTERNAL_SYSTEMS,
       subsystemNodes: BATTLESTAR_SUBSYSTEM_NODES,
-      reactorPositions: [{ row: 2, col: 3 }],
-      coolantPositions: [{ row: 2, col: 10 }],
-      capacitorPositions: [{ row: 3, col: 4 }, { row: 4, col: 4 }],
-      baseResourcePool: BASE_RESOURCE_POOL,
+      reactorPositions: DREADNOUGHT_REACTOR_POSITIONS,
+      coolantPositions: DREADNOUGHT_COOLANT_POSITIONS,
+      capacitorPositions: DREADNOUGHT_CAPACITOR_POSITIONS,
+      baseResourcePool: BATTLESTAR_BASE_RESOURCE_POOL,
     };
   }
   return {
@@ -679,7 +685,7 @@ export class ConduitGrid10x10 {
   }
 
   /**
-   * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought'
+   * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought' | 'battlestar'
    * @param {object} drydockModules - e.g. { engineer: 'standard_drones' | 'turbo_drones' | 'capacitor_batteries' }
    */
   constructor(hullClass = 'frigate', drydockModules = {}) {

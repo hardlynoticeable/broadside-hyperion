@@ -9,7 +9,7 @@
  *   - Articulated 3D hardware: rotating/recoiling turrets, glowing spinal railgun, 6 RCS nozzle pods with ConeGeometry plumes, multi-cone fusion plasma plumes, radiator fin arrays ramping from dark gunmetal to white-hot
  *   - 4-Quadrant 3D Geodesic Hex Shields with WireframeGeometry lattice
  *   - 3D Polyhedral tumbling asteroids with flat shading, dark craters & crystal ore veins
- *   - 3D Singularities with black event horizon, glowing photon ring, tilted accretion disk & relativistic polar jets
+ *   - 3D Singularities with black event horizon, lensed photon-ring billboard, natural blackbody Keplerian accretion disk (stacked soft annuli, Doppler beaming) & faint synchrotron polar jets
  *   - Volumetric-style ion storm nebulae, tumbling debris chunks & orbital munitions derelict
  * - WebGLRenderer in real browser environments with ACESFilmicToneMapping & high performance
  * - 3D-projected fallback rendering onto 2D canvas context for test/headless environments
@@ -62,7 +62,69 @@ import {
 
 import { YAMATO_MODEL } from './yamato-model-data.js';
 import { WaveMotionFx } from './wave-motion-fx.js';
-import { CosmicBackdrop } from './cosmic-backdrop.js';
+import { CosmicBackdrop, COSMIC_BACKDROP_VARIANTS } from './cosmic-backdrop.js';
+
+let _backdropUrlOverride; // undefined until read once; null when absent
+
+/**
+ * Session-only `?backdrop=black_hole|megastructure` override, read once (headless-safe).
+ * @returns {string|null}
+ */
+export function getBackdropUrlOverride() {
+  if (_backdropUrlOverride !== undefined) return _backdropUrlOverride;
+  _backdropUrlOverride = null;
+  try {
+    if (typeof location !== 'undefined' && location && typeof location.search === 'string'
+      && typeof URLSearchParams === 'function') {
+      const v = new URLSearchParams(location.search).get('backdrop');
+      if (v && COSMIC_BACKDROP_VARIANTS.includes(v)) _backdropUrlOverride = v;
+    }
+  } catch {
+    _backdropUrlOverride = null;
+  }
+  return _backdropUrlOverride;
+}
+
+/** Test hook: forget the cached URL override so the next call re-reads location. */
+export function resetBackdropUrlOverrideForTests() {
+  _backdropUrlOverride = undefined;
+  _megaTimeScaleUrlOverride = undefined;
+}
+
+let _megaTimeScaleUrlOverride; // undefined until read once
+
+/**
+ * Session-only `?megaTimeScale=<n>` debug multiplier of the megastructure animation clock (previews slow
+ * traffic fast). Read once, headless-safe; default 1, clamped to 0..600.
+ * @returns {number}
+ */
+export function getMegaTimeScaleUrlOverride() {
+  if (_megaTimeScaleUrlOverride !== undefined) return _megaTimeScaleUrlOverride;
+  _megaTimeScaleUrlOverride = 1;
+  try {
+    if (typeof location !== 'undefined' && location && typeof location.search === 'string'
+      && typeof URLSearchParams === 'function') {
+      const raw = new URLSearchParams(location.search).get('megaTimeScale');
+      const v = raw === null || raw === '' ? NaN : Number(raw);
+      if (Number.isFinite(v)) _megaTimeScaleUrlOverride = Math.max(0, Math.min(600, v));
+    }
+  } catch {
+    _megaTimeScaleUrlOverride = 1;
+  }
+  return _megaTimeScaleUrlOverride;
+}
+
+/**
+ * Backdrop variant for a snapshot: URL override, else the server's sector.backdrop, else 'black_hole'.
+ * @param {object} snapshot
+ * @returns {string}
+ */
+export function resolveBackdropVariant(snapshot) {
+  const override = getBackdropUrlOverride();
+  if (override) return override;
+  const v = snapshot?.sector?.backdrop;
+  return COSMIC_BACKDROP_VARIANTS.includes(v) ? v : 'black_hole';
+}
 import { PostFx } from './post-fx.js';
 import {
   createExplosionRingMaterial,
@@ -318,6 +380,258 @@ function createPhotonFlareMaterial(tint) {
     vertexShader: PHOTON_FLARE_VERTEX_SHADER,
     fragmentShader: PHOTON_FLARE_FRAGMENT_SHADER,
   });
+}
+
+// --- BLACK HOLE (GRAVITY WELL) LOOK: natural accretion disk, lensed photon ring, faint jets ---
+// Strict GLSL ES 1.00 (Gotcha #58): no tanh/round/in/out, every float literal has a decimal point,
+// every pow() base is strictly positive.
+
+const BH_NOISE_GLSL = `
+  float bhH3(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float bhVn(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(bhH3(i), bhH3(i + vec3(1.0, 0.0, 0.0)), f.x), mix(bhH3(i + vec3(0.0, 1.0, 0.0)), bhH3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+      mix(mix(bhH3(i + vec3(0.0, 0.0, 1.0)), bhH3(i + vec3(1.0, 0.0, 1.0)), f.x), mix(bhH3(i + vec3(0.0, 1.0, 1.0)), bhH3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+      f.z);
+  }
+  float bhFbm(vec3 p) {
+    return 0.5 * bhVn(p) + 0.27 * bhVn(p * 2.07 + 3.7) + 0.15 * bhVn(p * 4.13 + 9.1) + 0.08 * bhVn(p * 8.31 + 17.3);
+  }
+`;
+
+/** Disk ring inner / outer radius as multiples of the event horizon radius. */
+export const BLACK_HOLE_DISK_INNER = 1.35;
+export const BLACK_HOLE_DISK_OUTER = 5.5;
+/** Stacked disk layers: offset along the local disk normal (x horizon), radial scale, alpha, outer-flare weight. */
+export const BLACK_HOLE_DISK_LAYERS = [
+  { z: 0.0, scale: 1.0, alpha: 0.6, flare: 0.0 },
+  { z: 0.13, scale: 1.03, alpha: 0.32, flare: 0.6 },
+  { z: -0.13, scale: 1.03, alpha: 0.32, flare: 0.6 },
+  { z: 0.3, scale: 1.08, alpha: 0.14, flare: 1.0 },
+  { z: -0.3, scale: 1.08, alpha: 0.14, flare: 1.0 },
+];
+
+export const BLACK_HOLE_DISK_VERTEX_SHADER = `
+  varying vec2 vPos;
+  varying float vDopp;
+  void main() {
+    vPos = position.xy;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    // Orbital tangent (view space) dotted with the camera direction: positive approaching, negative receding.
+    vec3 tang = normalize((modelViewMatrix * vec4(-position.y, position.x, 0.0, 0.0)).xyz);
+    vDopp = dot(tang, normalize(-mv.xyz));
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+export const BLACK_HOLE_DISK_FRAGMENT_SHADER = `
+  precision highp float;
+  uniform float uTime;
+  uniform float uInner;
+  uniform float uOuter;
+  uniform float uAlpha;
+  uniform float uFlare;
+  uniform float uSeed;
+  varying vec2 vPos;
+  varying float vDopp;
+  ${BH_NOISE_GLSL}
+  float diskNoise(float ang, float lr, float s) {
+    vec3 q = vec3(cos(ang) * 1.6, sin(ang) * 1.6, lr * 6.0) + vec3(s * 1.7, s * 3.1, s * 0.9);
+    float w = bhFbm(q * 0.7 + vec3(11.0, 5.0, 2.0));
+    q.z += (w - 0.5) * 2.2;
+    float base = bhFbm(q);
+    float fil = bhFbm(vec3(cos(ang) * 3.0, sin(ang) * 3.0, lr * 22.0) + vec3(s, w * 1.5, 5.0));
+    float ridge = 1.0 - abs(2.0 * fil - 1.0);
+    ridge = ridge * ridge * ridge;
+    return base * 0.75 + ridge * 0.55;
+  }
+  void main() {
+    float rad = length(vPos);
+    float rr = max(rad / uInner, 1.0);
+    float x = clamp((rad - uInner) / (uOuter - uInner), 0.0, 1.0);
+    float a = atan(vPos.y, vPos.x);
+    float lr = log(rr);
+    // Differential Keplerian rotation: omega ~ r^-1.5. Two staggered phases crossfade so the
+    // shear stays bounded (each phase resets, with a new seed, while its weight is zero).
+    float omega = 0.9 * pow(rr, -1.5);
+    float period = 12.0;
+    float ph1 = fract(uTime / period);
+    float ph2 = fract(uTime / period + 0.5);
+    float s1 = uSeed + floor(uTime / period) * 7.13;
+    float s2 = uSeed + floor(uTime / period + 0.5) * 7.13 + 3.7;
+    float n1 = diskNoise(a - omega * ph1 * period, lr, s1);
+    float n2 = diskNoise(a - omega * ph2 * period, lr, s2);
+    float w1 = 1.0 - abs(2.0 * ph1 - 1.0);
+    float n = n1 * w1 + n2 * (1.0 - w1);
+
+    // Blackbody temperature ramp: white-hot inner edge -> gold -> orange -> dusty red-brown.
+    vec3 col = mix(vec3(1.0, 0.95, 0.85), vec3(1.0, 0.72, 0.35), smoothstep(0.0, 0.18, x));
+    col = mix(col, vec3(0.95, 0.42, 0.12), smoothstep(0.15, 0.5, x));
+    col = mix(col, vec3(0.45, 0.12, 0.04), smoothstep(0.45, 0.95, x));
+    float bright = 0.12 + 2.6 * pow(rr, -1.6);
+
+    // Relativistic Doppler beaming (orbital speed ~ r^-0.5): approaching side brighter and whiter.
+    float beta = clamp(vDopp, -1.0, 1.0) * pow(rr, -0.5);
+    bright *= 1.0 + 0.6 * beta;
+    col = mix(col, vec3(1.0, 0.97, 0.94), clamp(beta, 0.0, 1.0) * 0.35);
+    col *= mix(vec3(1.0), vec3(1.0, 0.78, 0.6), clamp(-beta, 0.0, 1.0) * 0.5);
+
+    float innerFade = smoothstep(0.0, 0.06, x);
+    float outerFade = 1.0 - smoothstep(0.45, 1.0, x + (n - 0.5) * 0.3);
+    float layerW = mix(1.0, smoothstep(0.08, 0.6, x), uFlare);
+    float lum = bright * (0.3 + 0.9 * n) * innerFade * outerFade * layerW * uAlpha;
+    gl_FragColor = vec4(col * max(lum, 0.0), 1.0);
+  }
+`;
+
+export const BLACK_HOLE_RING_VERTEX_SHADER = 'varying vec2 vPos; void main() { vPos = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+
+export const BLACK_HOLE_RING_FRAGMENT_SHADER = `
+  precision highp float;
+  uniform float uTime;
+  uniform float uHorizon;
+  uniform vec3 uColor;
+  varying vec2 vPos;
+  ${BH_NOISE_GLSL}
+  void main() {
+    float rn = length(vPos) / uHorizon;
+    float a = atan(vPos.y, vPos.x);
+    float outside = smoothstep(0.98, 1.02, rn);
+    // Thin warm-white photon ring with slight flicker.
+    float flick = 0.82 + 0.18 * bhVn(vec3(cos(a) * 3.0, sin(a) * 3.0, uTime * 1.7));
+    float d = (rn - 1.07) / 0.022;
+    float ring = exp(-d * d) * 2.6 * flick;
+    // Broad lensed image of the far side of the disk (gold/amber), falling off smoothly.
+    float halo = smoothstep(1.03, 1.2, rn) * exp(-(rn - 1.1) * 2.4) * (1.0 - smoothstep(1.7, 2.2, rn));
+    halo *= 0.32 * (0.7 + 0.3 * bhVn(vec3(cos(a) * 2.0, sin(a) * 2.0, rn * 3.0 - uTime * 0.3)));
+    vec3 col = uColor * ring + vec3(1.0, 0.68, 0.3) * halo;
+    gl_FragColor = vec4(col * outside, 1.0);
+  }
+`;
+
+export const BLACK_HOLE_JET_VERTEX_SHADER = `
+  varying vec2 vUv;
+  varying float vFacing;
+  void main() {
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFacing = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+export const BLACK_HOLE_JET_FRAGMENT_SHADER = `
+  precision highp float;
+  uniform float uTime;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+  varying float vFacing;
+  void main() {
+    float s = 1.0 - vUv.y;
+    float lenFade = smoothstep(0.0, 0.08, s) * pow(1.0 - s + 0.001, 1.6);
+    float knots = 0.72 + 0.28 * sin(s * 30.0 - uTime * 5.0 + sin(vUv.x * 6.2831853) * 0.8);
+    float edge = pow(vFacing + 0.001, 1.5);
+    float lum = 0.22 * lenFade * knots * edge;
+    gl_FragColor = vec4(uColor * lum, 1.0);
+  }
+`;
+
+/**
+ * Builds the natural accretion disk: the primary mid-plane annulus mesh (tilted PI/3, returned) with the
+ * extra stacked layers as children. All layers share one RingGeometry; each has its own ShaderMaterial.
+ * `material.map` on the primary layer is the (unused by the shader) accretion skin DataTexture.
+ */
+function createBlackHoleAccretionDisk(horizon, diskTex, seedBase = 0) {
+  const inner = horizon * BLACK_HOLE_DISK_INNER;
+  const outer = horizon * BLACK_HOLE_DISK_OUTER;
+  const geo = new THREE.RingGeometry(inner, outer, 128, 8);
+  const materials = [];
+  const makeMat = (layer, i) => {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uInner: { value: inner },
+        uOuter: { value: outer },
+        uAlpha: { value: layer.alpha },
+        uFlare: { value: layer.flare },
+        uSeed: { value: seedBase + i * 4.37 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: BLACK_HOLE_DISK_VERTEX_SHADER,
+      fragmentShader: BLACK_HOLE_DISK_FRAGMENT_SHADER,
+    });
+    mat.map = diskTex;
+    materials.push(mat);
+    return mat;
+  };
+  const primary = new THREE.Mesh(geo, makeMat(BLACK_HOLE_DISK_LAYERS[0], 0));
+  primary.name = 'accretionDisk';
+  for (let i = 1; i < BLACK_HOLE_DISK_LAYERS.length; i++) {
+    const layer = BLACK_HOLE_DISK_LAYERS[i];
+    const m = new THREE.Mesh(geo, makeMat(layer, i));
+    m.position.z = layer.z * horizon;
+    m.scale.setScalar(layer.scale);
+    primary.add(m);
+  }
+  primary.rotation.x = Math.PI / 3;
+  primary.userData.diskMaterials = materials;
+  return primary;
+}
+
+/** Camera-facing photon ring + lensing halo billboard; base size baked into the geometry (scale stays ~1). */
+function createBlackHolePhotonRing(horizon) {
+  const uColor = new THREE.Color(0xfff0d8);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uHorizon: { value: horizon },
+      uColor: { value: uColor },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: BLACK_HOLE_RING_VERTEX_SHADER,
+    fragmentShader: BLACK_HOLE_RING_FRAGMENT_SHADER,
+  });
+  // updateWormholeVortices3D drives `material.color` (setHex/lerp): alias it to the uniform's Color.
+  mat.color = mat.uniforms.uColor.value;
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(horizon * 4.5, horizon * 4.5), mat);
+  ring.name = 'photonRing';
+  ring.frustumCulled = false;
+  return ring;
+}
+
+/** Faint open-ended bluish-white synchrotron jet; apex at the pole, widening outward along +/-Z. */
+function createBlackHoleJet(horizon, sign, jetTex) {
+  const length = horizon * 6.0;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0xcfe3ff) },
+    },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    vertexShader: BLACK_HOLE_JET_VERTEX_SHADER,
+    fragmentShader: BLACK_HOLE_JET_FRAGMENT_SHADER,
+  });
+  mat.map = jetTex;
+  const jet = new THREE.Mesh(new THREE.ConeGeometry(horizon * 0.25, length, 16, 1, true), mat);
+  // ConeGeometry apex is +Y. North (+Z) jet: +Y -> -Z puts the apex at the pole; south mirrors it.
+  jet.rotateX(sign > 0 ? -Math.PI / 2 : Math.PI / 2);
+  jet.position.set(0, 0, sign * (horizon * 0.9 + length / 2));
+  return jet;
 }
 
 // --- ION NEBULA SURGE HELPERS ---
@@ -2571,6 +2885,7 @@ export class SpaceRenderer {
    */
   initCosmicBackdrop3D() {
     this.cosmicBackdrop = new CosmicBackdrop({ pixelRatio: this.dpr });
+    this.cosmicBackdrop.setMegaTimeScale(getMegaTimeScaleUrlOverride());
   }
 
   /**
@@ -2643,7 +2958,7 @@ export class SpaceRenderer {
           exposure: r.toneMappingExposure ?? 1.2,
           strength: isReplay ? 0.50 : 0.42,
           renderSceneFn: () => {
-            this.cosmicBackdrop?.setLinearOutput?.(true);
+            this.cosmicBackdrop?.setLinearOutput?.(true, r.toneMappingExposure ?? 1.2);
             try {
               this.renderSceneWithBackdrop3D(cam);
             } finally {
@@ -3869,7 +4184,7 @@ export class SpaceRenderer {
     group.name = 'wormholeEntryFx';
     group.position.copy(this._whV(p));
 
-    // Infalling particle swirl in the accretion-disk plane (disk torus is tilted PI/3 about X).
+    // Infalling particle swirl in the accretion-disk plane (the disk is tilted PI/3 about X).
     const N = 120;
     const pos = new Float32Array(N * 3);
     const r0 = new Float32Array(N);
@@ -3886,7 +4201,7 @@ export class SpaceRenderer {
     const swirlGeo = new THREE.BufferGeometry();
     swirlGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const swirlMat = new THREE.PointsMaterial({
-      color: 0xc4b5fd, size: 9, transparent: true, opacity: 1,
+      color: 0xffc98a, size: 9, transparent: true, opacity: 1,
       blending: THREE.AdditiveBlending, depthWrite: false,
     });
     const swirl = new THREE.Points(swirlGeo, swirlMat);
@@ -3904,7 +4219,7 @@ export class SpaceRenderer {
 
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1, 0.035, 8, 64),
-      new THREE.MeshBasicMaterial({ color: 0xe9d5ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0xfff0d8, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
     );
     group.add(ring);
 
@@ -4180,7 +4495,7 @@ export class SpaceRenderer {
       if (ring && ring.material) {
         const pulse = 0.5 + 0.5 * Math.sin((this.animTime || 0) * 10);
         ring.scale.setScalar(1 + 0.18 * intensity * (0.6 + 0.4 * pulse));
-        ring.material.color.setHex(0xf3e8ff).lerp(new THREE.Color(0xffffff), Math.min(1, intensity));
+        ring.material.color.setHex(0xfff0d8).lerp(new THREE.Color(0xffffff), Math.min(1, intensity));
       }
     }
   }
@@ -5979,7 +6294,8 @@ export class SpaceRenderer {
   }
 
   /**
-   * Syncs 3D Black Hole Singularities (event horizon, photon ring, accretion disk & polar jets).
+   * Syncs 3D Black Hole Singularities: black event horizon, camera-facing photon ring/lensing billboard,
+   * stacked-annulus Keplerian accretion disk (natural blackbody palette, Doppler beaming) & faint polar jets.
    */
   syncGravityWells3D(wells = [], dt = 0.016) {
     if (!wells) return;
@@ -5991,7 +6307,11 @@ export class SpaceRenderer {
       let mesh = this.wellMeshes.get(id);
 
       if (!mesh || mesh.userData.horizon !== horizon) {
-        if (mesh) this.scene.remove(mesh);
+        if (mesh) {
+          this.scene.remove(mesh);
+          // Per-well geometries/materials only; material.dispose() never touches the shared cached textures.
+          mesh.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
+        }
         mesh = new THREE.Group();
         mesh.userData.horizon = horizon;
 
@@ -6002,46 +6322,24 @@ export class SpaceRenderer {
         );
         mesh.add(horizonMesh);
 
-        // 2. Glowing photon ring
-        const photonRing = new THREE.Mesh(
-          new THREE.TorusGeometry(horizon * 1.08, horizon * 0.04, 16, 64),
-          new THREE.MeshBasicMaterial({ color: 0xf3e8ff })
-        );
+        // 2. Camera-facing photon ring + lensed far-side halo (billboard, oriented each frame)
+        const photonRing = createBlackHolePhotonRing(horizon);
         mesh.add(photonRing);
         mesh.userData.photonRing = photonRing;
 
-        // 3. Tilted multi-ring rotating accretion disk
+        // 3. Natural accretion disk: stacked soft annuli (tilted PI/3), Keplerian shader swirl
         const diskTex = getAccretionDiskSkinBitmap();
         const jetTex = getPlumePlasmaSkinBitmap();
-        const accretionDisk = new THREE.Mesh(
-          new THREE.TorusGeometry(horizon * 2.4, horizon * 0.35, 16, 64),
-          new THREE.MeshBasicMaterial({
-            color: 0xe9d5ff,
-            map: diskTex,
-            transparent: true,
-            opacity: 0.65,
-          })
-        );
-        accretionDisk.rotation.x = Math.PI / 3;
+        const accretionDisk = createBlackHoleAccretionDisk(horizon, diskTex, (w * 13.7) % 97);
         mesh.add(accretionDisk);
         mesh.userData.accretionDisk = accretionDisk;
 
-        // 4. Vertical relativistic polar jets (+Z and -Z)
-        const jetNorth = new THREE.Mesh(
-          new THREE.ConeGeometry(horizon * 0.5, horizon * 3.5, 16),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8, map: jetTex, transparent: true, opacity: 0.7 })
-        );
-        jetNorth.position.set(0, 0, horizon * 2.0);
-        jetNorth.rotateX(Math.PI / 2);
+        // 4. Faint relativistic polar jets (+Z and -Z)
+        const jetNorth = createBlackHoleJet(horizon, 1, jetTex);
+        const jetSouth = createBlackHoleJet(horizon, -1, jetTex);
         mesh.add(jetNorth);
-
-        const jetSouth = new THREE.Mesh(
-          new THREE.ConeGeometry(horizon * 0.5, horizon * 3.5, 16),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8, map: jetTex, transparent: true, opacity: 0.7 })
-        );
-        jetSouth.position.set(0, 0, -horizon * 2.0);
-        jetSouth.rotateX(-Math.PI / 2);
         mesh.add(jetSouth);
+        mesh.userData.jets = [jetNorth, jetSouth];
 
         // 5. Wormhole vortex flare (camera-facing additive spiral disk, hidden while idle)
         const vortexMat = new THREE.ShaderMaterial({
@@ -6107,9 +6405,22 @@ export class SpaceRenderer {
 
       mesh.userData.wellId = well.id !== undefined ? well.id : w;
       mesh.position.set(well.pos?.x ?? well.x ?? 0, -(well.pos?.y ?? well.y ?? 0), well.pos?.z ?? well.z ?? 0);
-      if (mesh.userData.accretionDisk) {
-        mesh.userData.accretionDisk.rotation.z -= dt * 1.2;
+      const bhTime = (mesh.userData.bhTime || 0) + (Number.isFinite(dt) ? dt : 0);
+      mesh.userData.bhTime = bhTime;
+      const disk = mesh.userData.accretionDisk;
+      if (disk) {
+        const mats = disk.userData?.diskMaterials;
+        if (mats) for (const m of mats) m.uniforms.uTime.value = bhTime;
+        // Swirl comes from the shader; only a very slow bulk rotation here.
+        disk.rotation.z -= dt * 0.02;
       }
+      const ring = mesh.userData.photonRing;
+      if (ring) {
+        if (ring.material?.uniforms?.uTime) ring.material.uniforms.uTime.value = bhTime;
+        if (this.camera3d) ring.quaternion.copy(this.camera3d.quaternion);
+      }
+      const jets = mesh.userData.jets;
+      if (jets) for (const j of jets) if (j.material?.uniforms?.uTime) j.material.uniforms.uTime.value = bhTime;
     }
   }
 
@@ -8676,6 +8987,11 @@ export class SpaceRenderer {
       };
     }
 
+    this.backdropVariant = resolveBackdropVariant(snapshot);
+    if (this.cosmicBackdrop && typeof this.cosmicBackdrop.setVariant === 'function') {
+      this.cosmicBackdrop.setVariant(this.backdropVariant);
+    }
+
     const isReplay = Boolean(snapshot.replayActive || (snapshot.replayFrame && snapshot.replayFrame.isReplay) || snapshot.isReplay);
     const replayPass = isReplay ? Math.max(1, Math.round(Number(snapshot.replayPass) || 1)) : 0;
     const passChanged = isReplay && this._wasReplayActive && replayPass !== this._lastReplayPass;
@@ -8987,6 +9303,23 @@ export class SpaceRenderer {
    * Uses only mock-safe 2D canvas primitives (no ctx.ellipse).
    */
   drawCosmicBackdrop2D(ctx, width, height, cameraPos = { x: 0, y: 0 }) {
+    if (this.backdropVariant === 'megastructure') {
+      // Megastructure variant: no black hole, only a faint cool glow where the station hangs.
+      const s = Math.min(width, height) / 720;
+      const gx = width * 0.5 - (cameraPos?.x || 0) * 0.045;
+      const gy = height * 0.44 - (cameraPos?.y || 0) * 0.045;
+      const glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, 300 * s);
+      glow.addColorStop(0, 'rgba(120, 200, 255, 0.14)');
+      glow.addColorStop(0.5, 'rgba(70, 110, 170, 0.06)');
+      glow.addColorStop(1, 'rgba(7, 11, 20, 0)');
+      ctx.save();
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 300 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
     const pxOff = -(cameraPos?.x || 0) * 0.045;
     const pyOff = -(cameraPos?.y || 0) * 0.045;
     const scale = Math.min(width, height) / 720;
@@ -9185,7 +9518,7 @@ export class SpaceRenderer {
       const pulse = Math.sin(this.animTime * 2.5 - i * 0.8) * 4;
       ctx.beginPath();
       ctx.arc(0, 0, ringRadius + pulse, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(192, 132, 252, ${0.12 - i * 0.02})`;
+      ctx.strokeStyle = `rgba(214, 120, 48, ${0.12 - i * 0.02})`;
       ctx.lineWidth = 2;
       ctx.setLineDash([12, 18]);
       ctx.stroke();
@@ -9202,7 +9535,7 @@ export class SpaceRenderer {
         Math.cos(armAngle + 2.2) * (horizon * 4.5),
         Math.sin(armAngle + 2.2) * (horizon * 4.5)
       );
-      ctx.strokeStyle = 'rgba(168, 85, 247, 0.25)';
+      ctx.strokeStyle = 'rgba(240, 150, 60, 0.25)';
       ctx.lineWidth = 3;
       ctx.stroke();
     }
@@ -9212,8 +9545,8 @@ export class SpaceRenderer {
     ctx.fillStyle = '#000000';
     ctx.fill();
     ctx.lineWidth = 3;
-    ctx.strokeStyle = '#f3e8ff';
-    ctx.shadowColor = '#c084fc';
+    ctx.strokeStyle = '#fff0d8';
+    ctx.shadowColor = '#f59e0b';
     ctx.shadowBlur = 18;
     ctx.stroke();
     ctx.restore();

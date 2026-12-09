@@ -1596,7 +1596,7 @@ export function getHazardStripeSkinBitmaps() {
 }
 
 /**
- * Generates swirling relativistic plasma vortex bitmap (256x256) for black hole accretion disks.
+ * Generates swirling relativistic plasma bitmap (256x256, natural blackbody red-brown/amber/white palette) for black hole accretion disks.
  */
 export function getAccretionDiskSkinBitmap() {
   if (cache.accretionDisk) return cache.accretionDisk;
@@ -1612,9 +1612,10 @@ export function getAccretionDiskSkinBitmap() {
       const band = 0.5 + 0.5 * Math.sin(v * Math.PI * 10 + swirl * 6.0);
       const filament = smoothstep(0.25, 0.9, band * 0.65 + swirl * 0.55);
 
-      const r = lerp(95, 255, filament);
-      const g = lerp(45, 215, filament * filament);
-      const b = lerp(195, 255, filament);
+      // Natural blackbody palette: dusty red-brown -> amber/gold -> pale white-hot filaments
+      const r = lerp(115, 255, Math.min(1, filament * 1.6));
+      const g = lerp(30, 236, filament * filament);
+      const b = lerp(10, 210, filament * filament * filament);
 
       const idx = (y * size + x) * 4;
       data[idx] = clampByte(r);

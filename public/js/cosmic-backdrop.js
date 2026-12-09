@@ -7,6 +7,18 @@
  */
 
 import * as THREE from 'three';
+import {
+  MEGA_MAX_SHIPS,
+  MEGA_RING_HOMOGRAPHY_INV,
+  MegaTraffic,
+  buildMegaAnimGlsl,
+  buildMegaRingPulses,
+  buildMegaSpokePulses,
+  megaWrapTime,
+  packMegaLights,
+} from './megastructure-anim.js';
+
+export { MEGA_ANIM_TUNING } from './megastructure-anim.js';
 
 export const BACKDROP_DISTANCE = 780;
 export const BACKDROP_BH_RADIUS = 46;
@@ -545,6 +557,315 @@ vec3 warmGlow(vec3 dir, vec3 bhDir) {
 }
 `;
 
+// ============================================================================
+// Alternate "megastructure" backdrop (Gotcha #87): a painted alien ring station
+// composited into the sky dome in place of the black-hole phenomenon.
+// ============================================================================
+
+/** Client-side list of backdrop variants (mirrors src/world/sector-generator.js BACKDROP_VARIANTS). */
+export const COSMIC_BACKDROP_VARIANTS = ['black_hole', 'megastructure'];
+export const MEGA_IMAGE_URL = '/textures/alien-megastructure.jpg';
+// All image parameters are resolution independent: positions are normalized image coordinates
+// (x = u from the left, yDown = 1 - v from the top) and lengths are fractions of the image WIDTH.
+// Only the aspect ratio matters, so a same-framing upscale of the texture needs no code change.
+// (Measured on the 2720x1530 original.)
+/** Image height / width. */
+export const MEGA_IMAGE_ASPECT = 0.5625;
+/** Glowing core of the station, normalized image coordinates from the top-left. */
+export const MEGA_CORE_NORM = { x: 0.501838, yDown: 0.493464 };
+/** Horizontal extent of the structure (outer ring incl. spikes), normalized x. */
+export const MEGA_STRUCTURE_X = { left: 0.077206, right: 0.945956 };
+/** Degrees of sky the structure's full width covers (same as the black-hole system). */
+export const MEGA_STRUCTURE_SPAN_DEG = 175;
+/** Image width in radians of sky (azimuthal equidistant), and height with square pixels. */
+export const MEGA_SPAN_X = (MEGA_STRUCTURE_SPAN_DEG * Math.PI / 180)
+  / (MEGA_STRUCTURE_X.right - MEGA_STRUCTURE_X.left);
+export const MEGA_SPAN_Y = MEGA_SPAN_X * MEGA_IMAGE_ASPECT;
+/** Texture uv of the core (flipY: v = 1 is the image top). */
+export const MEGA_CORE_UV = { u: MEGA_CORE_NORM.x, v: 1 - MEGA_CORE_NORM.yDown };
+/**
+ * Rotated ellipse containing every part of the structure plus margin. Centre in normalized image
+ * coordinates (x, yDown); semi-axes a, b as fractions of the image width; angleDeg is the major-axis
+ * angle in the square-pixel frame with y down (negative = rising to the right). feather is the extra
+ * normalized radius over which the mask falls from 1 to 0.
+ */
+export const MEGA_MASK_ELLIPSE = {
+  cx: 0.521691, cy: 0.541830, a: 0.477941, b: 0.202941, angleDeg: -13, feather: 0.2,
+};
+/** Beyond this angle from the core the image is never sampled (back-side singularity). */
+export const MEGA_THETA_FADE = { start: 2.45, end: 2.6 };
+/** Width (uv) of the fade at the image border. */
+export const MEGA_FRAME_FEATHER = 0.05;
+/** Median raw sRGB background of the painting outside the structure (reference for the band grade). */
+export const MEGA_IMAGE_BG = [0.035, 0.055, 0.082];
+/** Mip bias for the low-pass local-background estimate removed in the feather band (keeps only stars). */
+export const MEGA_BG_MIP_BIAS = 6;
+
+const ACES_INPUT_MAT = [
+  [0.59719, 0.35458, 0.04823],
+  [0.07600, 0.90834, 0.01566],
+  [0.02840, 0.13383, 0.83777],
+];
+const ACES_OUTPUT_MAT = [
+  [1.60475, -0.53108, -0.07367],
+  [-0.10208, 1.10813, -0.00605],
+  [-0.00327, -0.07276, 1.07602],
+];
+function invert3(m) {
+  const [a, b, c] = m[0];
+  const [d, e, f] = m[1];
+  const [g, h, i] = m[2];
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  return [
+    [A / det, -(b * i - c * h) / det, (b * f - c * e) / det],
+    [B / det, (a * i - c * g) / det, -(a * f - c * d) / det],
+    [C / det, -(a * h - b * g) / det, (a * e - b * d) / det],
+  ];
+}
+const ACES_INPUT_INV = invert3(ACES_INPUT_MAT);
+const ACES_OUTPUT_INV = invert3(ACES_OUTPUT_MAT);
+const mul3 = (m, v) => [
+  m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+  m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+  m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+];
+const ACES_LIN_MAX = 0.97;
+const ACES_RRT_MAX = 0.99;
+
+function srgbToLinear1(s) {
+  const c = Math.max(0, Math.min(1, s));
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function linearToSrgb1(c) {
+  const cl = Math.max(0, c);
+  return cl <= 0.0031308 ? cl * 12.92 : Math.pow(Math.max(cl, 0.0031308), 0.41666) * 1.055 - 0.055;
+}
+function rrtAndOdtFit1(v) {
+  return (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
+}
+function inverseRrtAndOdtFit1(y) {
+  const a = 1 - 0.983729 * y;
+  const b = 0.0245786 - 0.4329510 * y;
+  const c = -(0.000090537 + 0.238081 * y);
+  return (-b + Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+}
+
+/**
+ * Forward replica of the PostFx composite (public/js/post-fx.js) without bloom:
+ * exposure, ACES input matrix, RRT/ODT fit, output matrix, clamp, linear -> sRGB.
+ * @param {number[]} hdr linear HDR rgb
+ * @param {number} [exposure=1.2]
+ * @returns {number[]} sRGB [0,1]
+ */
+export function acesCompositeForward(hdr, exposure = 1.2) {
+  const k = exposure / 0.6;
+  const c = mul3(ACES_INPUT_MAT, [hdr[0] * k, hdr[1] * k, hdr[2] * k]).map(rrtAndOdtFit1);
+  return mul3(ACES_OUTPUT_MAT, c).map((x) => linearToSrgb1(Math.max(0, Math.min(1, x))));
+}
+
+/**
+ * HDR linear value that the PostFx composite maps back to the given sRGB texel, so the painting keeps its
+ * painted brightness under ACES. Colours ACES cannot reach (rare, very saturated cyans) are desaturated
+ * toward their grey in HDR space instead of being clipped per channel. Mirrored by GLSL megaInverseAces.
+ * @param {number[]} srgb raw sRGB [0,1]
+ * @param {number} [exposure=1.2]
+ * @returns {number[]} linear HDR rgb (>= 0)
+ */
+export function inverseAcesComposite(srgb, exposure = 1.2) {
+  const lin = srgb.map((s) => Math.min(ACES_LIN_MAX, srgbToLinear1(s)));
+  const v = mul3(ACES_OUTPUT_INV, lin).map((y) => inverseRrtAndOdtFit1(Math.max(0, Math.min(ACES_RRT_MAX, y))));
+  const c = mul3(ACES_INPUT_INV, v);
+  const m = (c[0] + c[1] + c[2]) / 3;
+  let t = 1;
+  for (let i = 0; i < 3; i++) {
+    if (c[i] < 0) t = Math.min(t, m / Math.max(1e-6, m - c[i]));
+  }
+  const k = exposure / 0.6;
+  return c.map((x) => Math.max(0, m + (x - m) * t) / k);
+}
+
+/**
+ * Orthonormal image basis in backdrop-root space: C = core direction, U = world up (+Z) brought into root
+ * space and orthogonalized against C, R = C x U (screen right when looking toward C with up U).
+ * @param {THREE.Vector3} cDir root-local core direction
+ * @param {THREE.Quaternion} rootQuat current root quaternion
+ * @param {{C?: THREE.Vector3, R?: THREE.Vector3, U?: THREE.Vector3}} [out]
+ */
+export function computeMegaBasis(cDir, rootQuat, out = {}) {
+  const C = (out.C || new THREE.Vector3()).copy(cDir).normalize();
+  const inv = new THREE.Quaternion().copy(rootQuat).invert();
+  const U = (out.U || new THREE.Vector3()).set(0, 0, 1).applyQuaternion(inv);
+  U.addScaledVector(C, -U.dot(C));
+  if (U.lengthSq() < 1e-8) {
+    U.set(0, 1, 0).applyQuaternion(inv);
+    U.addScaledVector(C, -U.dot(C));
+  }
+  U.normalize();
+  const R = (out.R || new THREE.Vector3()).crossVectors(C, U).normalize();
+  return { C, R, U };
+}
+
+/**
+ * JS replica of GLSL megaUvTheta: azimuthal equidistant projection about C.
+ * @returns {{u: number, v: number, theta: number}}
+ */
+export function megaDirToUv(dir, basis) {
+  const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+  const dx = dir.x / len;
+  const dy = dir.y / len;
+  const dz = dir.z / len;
+  const { C, R, U } = basis;
+  const theta = Math.acos(Math.max(-1, Math.min(1, dx * C.x + dy * C.y + dz * C.z)));
+  const tx = dx * R.x + dy * R.y + dz * R.z;
+  const ty = dx * U.x + dy * U.y + dz * U.z;
+  const tl = Math.hypot(tx, ty);
+  const px = tl > 1e-6 ? tx * theta / tl : 0;
+  const py = tl > 1e-6 ? ty * theta / tl : 0;
+  return { u: MEGA_CORE_UV.u + px / MEGA_SPAN_X, v: MEGA_CORE_UV.v + py / MEGA_SPAN_Y, theta };
+}
+
+/** Inverse of megaDirToUv: sky direction (root-local) for an image uv. */
+export function megaUvToDir(u, v, basis) {
+  const px = (u - MEGA_CORE_UV.u) * MEGA_SPAN_X;
+  const py = (v - MEGA_CORE_UV.v) * MEGA_SPAN_Y;
+  const theta = Math.hypot(px, py);
+  const { C, R, U } = basis;
+  if (theta < 1e-9) return C.clone();
+  const s = Math.sin(theta) / theta;
+  return new THREE.Vector3()
+    .copy(C).multiplyScalar(Math.cos(theta))
+    .addScaledVector(R, px * s)
+    .addScaledVector(U, py * s)
+    .normalize();
+}
+
+function smoothstep1(e0, e1, x) {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Image-border and back-side fade (GLSL megaFrame). */
+export function megaFrameWeight(u, v, theta) {
+  const e = Math.min(u, 1 - u, v, 1 - v);
+  return smoothstep1(0, MEGA_FRAME_FEATHER, e) * (1 - smoothstep1(MEGA_THETA_FADE.start, MEGA_THETA_FADE.end, theta));
+}
+
+/** Normalized ellipse radius of an image uv (GLSL megaEllipseR); <= 1 is fully inside. */
+export function megaEllipseRadius(u, v) {
+  const e = MEGA_MASK_ELLIPSE;
+  const a = e.angleDeg * Math.PI / 180;
+  const dx = u - e.cx;
+  const dy = ((1 - v) - e.cy) * MEGA_IMAGE_ASPECT;
+  const q1 = dx * Math.cos(a) + dy * Math.sin(a);
+  const q2 = -dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.hypot(q1 / e.a, q2 / e.b);
+}
+
+/** Structure mask (GLSL megaStructureMask): 1 inside the ellipse, feathered, times the frame weight. */
+export function megaStructureMask(u, v, theta) {
+  const r = megaEllipseRadius(u, v);
+  return (1 - smoothstep1(1, 1 + MEGA_MASK_ELLIPSE.feather, r)) * megaFrameWeight(u, v, theta);
+}
+
+const glslF = (x) => Number(x).toFixed(8);
+const glslMat3 = (m) => `mat3(vec3(${glslF(m[0][0])}, ${glslF(m[1][0])}, ${glslF(m[2][0])}), `
+  + `vec3(${glslF(m[0][1])}, ${glslF(m[1][1])}, ${glslF(m[2][1])}), `
+  + `vec3(${glslF(m[0][2])}, ${glslF(m[1][2])}, ${glslF(m[2][2])}))`;
+
+/** Shared mapping + mask GLSL (sky dome fragment shaders and deep-star vertex shader). */
+const GLSL_MEGA_MAP = `
+uniform vec3 uMegaC;
+uniform vec3 uMegaR;
+uniform vec3 uMegaU;
+vec3 megaUvTheta(vec3 d) {
+  vec3 dn = normalize(d);
+  float theta = acos(clamp(dot(dn, uMegaC), -1.0, 1.0));
+  vec2 t = vec2(dot(dn, uMegaR), dot(dn, uMegaU));
+  float tl = length(t);
+  vec2 p = tl > 1e-6 ? t * (theta / tl) : vec2(0.0);
+  return vec3(${glslF(MEGA_CORE_UV.u)} + p.x / ${glslF(MEGA_SPAN_X)}, ${glslF(MEGA_CORE_UV.v)} + p.y / ${glslF(MEGA_SPAN_Y)}, theta);
+}
+float megaFrame(vec3 uvt) {
+  float e = min(min(uvt.x, 1.0 - uvt.x), min(uvt.y, 1.0 - uvt.y));
+  return smoothstep(0.0, ${glslF(MEGA_FRAME_FEATHER)}, e) * (1.0 - smoothstep(${glslF(MEGA_THETA_FADE.start)}, ${glslF(MEGA_THETA_FADE.end)}, uvt.z));
+}
+float megaEllipseR(vec3 uvt) {
+  float dx = uvt.x - ${glslF(MEGA_MASK_ELLIPSE.cx)};
+  float dy = ((1.0 - uvt.y) - ${glslF(MEGA_MASK_ELLIPSE.cy)}) * ${glslF(MEGA_IMAGE_ASPECT)};
+  float ca = ${glslF(Math.cos(MEGA_MASK_ELLIPSE.angleDeg * Math.PI / 180))};
+  float sa = ${glslF(Math.sin(MEGA_MASK_ELLIPSE.angleDeg * Math.PI / 180))};
+  float q1 = (dx * ca + dy * sa) / ${glslF(MEGA_MASK_ELLIPSE.a)};
+  float q2 = (dy * ca - dx * sa) / ${glslF(MEGA_MASK_ELLIPSE.b)};
+  return length(vec2(q1, q2));
+}
+float megaStructureMask(vec3 uvt) {
+  return (1.0 - smoothstep(1.0, ${glslF(1 + MEGA_MASK_ELLIPSE.feather)}, megaEllipseR(uvt))) * megaFrame(uvt);
+}
+`;
+
+/** Animation overlay GLSL (pulses, running lights, ship traffic); see public/js/megastructure-anim.js. */
+export const GLSL_MEGA_ANIM = buildMegaAnimGlsl(glslF);
+
+/**
+ * Sky-dome composite (needs uMegaTex, uMegaReady, uExposure, uLinearize, uIntensity and GLSL_MEGA_MAP).
+ * sky = procedural sky after its 0.21 clamp, before uIntensity. Returns the final fragment colour.
+ */
+const GLSL_MEGA_COMPOSITE = `
+${GLSL_MEGA_ANIM}
+uniform sampler2D uMegaTex;
+uniform float uMegaReady;
+uniform float uExposure;
+vec3 megaSrgbToLinear(vec3 s) {
+  vec3 c = clamp(s, 0.0, 1.0);
+  vec3 hi = pow(clamp((c + vec3(0.055)) / 1.055, 1e-4, 1.0), vec3(2.4));
+  return mix(hi, c / 12.92, vec3(lessThanEqual(c, vec3(0.04045))));
+}
+vec3 megaInverseAces(vec3 srgb, float exposure) {
+  vec3 lin = min(megaSrgbToLinear(srgb), vec3(${glslF(ACES_LIN_MAX)}));
+  vec3 y = clamp(${glslMat3(ACES_OUTPUT_INV)} * lin, 0.0, ${glslF(ACES_RRT_MAX)});
+  vec3 qa = vec3(1.0) - 0.983729 * y;
+  vec3 qb = vec3(0.0245786) - 0.4329510 * y;
+  vec3 qc = -(vec3(0.000090537) + 0.238081 * y);
+  vec3 v = (-qb + sqrt(max(vec3(0.0), qb * qb - 4.0 * qa * qc))) / (2.0 * qa);
+  vec3 c = ${glslMat3(ACES_INPUT_INV)} * v;
+  float m = (c.r + c.g + c.b) / 3.0;
+  vec3 tv = mix(vec3(1.0), vec3(m) / max(vec3(1e-6), vec3(m) - c), vec3(lessThan(c, vec3(0.0))));
+  float t = min(tv.r, min(tv.g, tv.b));
+  return max(vec3(m) + (c - vec3(m)) * t, vec3(0.0)) / (exposure / 0.6);
+}
+vec3 megaComposite(vec3 dir, vec3 sky) {
+  vec3 skyD = sky * uIntensity;
+  vec3 uvt = megaUvTheta(dir);
+  vec3 img = texture2D(uMegaTex, uvt.xy).rgb;
+  float frame = megaFrame(uvt) * uMegaReady;
+  float ell = 1.0 - smoothstep(1.0, ${glslF(1 + MEGA_MASK_ELLIPSE.feather)}, megaEllipseR(uvt));
+  float m = ell * frame;
+  float s = frame - m;
+  // Feather-band grade: remove the painting's low-frequency background (navy wash, nebula) so only its
+  // stars add over the procedural sky; never applied inside the ellipse (ell = 1 there).
+  vec3 localBg = texture2D(uMegaTex, uvt.xy, ${glslF(MEGA_BG_MIP_BIAS)}).rgb;
+  vec3 imgG = max(img - (1.0 - ell) * max(localBg, vec3(${glslF(MEGA_IMAGE_BG[0])}, ${glslF(MEGA_IMAGE_BG[1])}, ${glslF(MEGA_IMAGE_BG[2])})), vec3(0.0));
+  vec3 stars = max(imgG - skyD, vec3(0.0));
+  // Emissive animation overlay, only evaluated over the structure and weighted by the mask.
+  vec3 animE = vec3(0.0);
+  bool anim = uMegaAnimOn > 0.5 && m > 0.001;
+  if (anim) animE = megaAnimEmission(uvt.xy, uLinearize) * m;
+  if (uLinearize > 0.5) {
+    vec3 skyLin = pow(clamp(skyD, 1e-4, 1.0), vec3(2.2));
+    vec3 zeroHdr = megaInverseAces(vec3(0.0), uExposure);
+    vec3 imgHdr = m * megaInverseAces(img, uExposure)
+      + s * max(megaInverseAces(stars, uExposure) - zeroHdr, vec3(0.0));
+    return (1.0 - m) * skyLin + imgHdr + animE;
+  }
+  vec3 disp = (1.0 - m) * skyD + m * img + s * stars;
+  if (anim) disp = min(disp + animE, vec3(1.0));
+  return disp;
+}
+`;
+
 export class CosmicBackdrop {
   /**
    * @param {{ pixelRatio?: number }} [options={}]
@@ -558,6 +879,15 @@ export class CosmicBackdrop {
     this._envPMREM = null;
     this._envBakeFailed = false;
     this._linearOutput = false;
+    this._exposure = 1.2;
+    this.variant = 'black_hole';
+    this._megaTexture = null;
+    this._megaLoading = false;
+    this._megaLoadFailed = false;
+    /** Megastructure animation clock (seconds, double precision) and its debug time scale (?megaTimeScale=). */
+    this._megaAnimTime = 0;
+    this._megaTimeScale = 1;
+    this._megaTraffic = null;
     this.pixelRatio = Math.max(0.5, Math.min(3, Number.isFinite(pixelRatio) ? pixelRatio : 1));
 
     this.spec = createTidalStreamSpec();
@@ -619,12 +949,119 @@ export class CosmicBackdrop {
     const bhDir = bhRoot.normalize();
     this._bhDir = bhDir;
 
+    // Uniform objects shared by every sky-dome material and the deep stars (megastructure variant).
+    this._megaBasis = { C: new THREE.Vector3(), R: new THREE.Vector3(), U: new THREE.Vector3() };
+    this._megaUniforms = {
+      uMegaOn: { value: 0.0 },
+      uMegaReady: { value: 0.0 },
+      uMegaTex: { value: null },
+      uMegaC: { value: this._megaBasis.C },
+      uMegaR: { value: this._megaBasis.R },
+      uMegaU: { value: this._megaBasis.U },
+      uWarmGlow: { value: 1.0 },
+      uExposure: { value: this._exposure },
+      ...this._createMegaAnimUniforms(),
+    };
+
     this._buildSkyDome(bhDir);
     this._buildDeepStars(bhDir);
     this._buildPhenomenonGroup();
 
     this.setViewMode('horizon');
     this.update(0);
+  }
+
+  /** Uniforms of the megastructure animation overlay (static pulse / light tables filled once). */
+  _createMegaAnimUniforms() {
+    const hi = MEGA_RING_HOMOGRAPHY_INV;
+    const hinv = new THREE.Matrix3().set(
+      hi[0][0], hi[0][1], hi[0][2],
+      hi[1][0], hi[1][1], hi[1][2],
+      hi[2][0], hi[2][1], hi[2][2],
+    );
+    const spokes = buildMegaSpokePulses().map(
+      (sp) => new THREE.Vector4(Math.cos(sp.angle), Math.sin(sp.angle), sp.period, sp.phase),
+    );
+    const rings = buildMegaRingPulses();
+    const ringA = rings.map((rp) => new THREE.Vector4(rp.radius, rp.period, rp.phase, rp.omega));
+    const ringB = rings.map((rp) => new THREE.Vector4(rp.travel, 0, rp.startAngle, rp.stepAngle));
+    const lights = packMegaLights().map((l) => new THREE.Vector4(l[0], l[1], l[2], l[3]));
+    const shipA = [];
+    const shipB = [];
+    for (let i = 0; i < MEGA_MAX_SHIPS; i++) {
+      shipA.push(new THREE.Vector4(0, 0, 1, 0));
+      shipB.push(new THREE.Vector4(0, 0, 0, 0));
+    }
+    return {
+      uMegaAnimOn: { value: 0.0 },
+      uMegaAnimT: { value: 0.0 },
+      uMegaHinv: { value: hinv },
+      uMegaSpoke: { value: spokes },
+      uMegaRingPulseA: { value: ringA },
+      uMegaRingPulseB: { value: ringB },
+      uMegaLight: { value: lights },
+      uMegaShipA: { value: shipA },
+      uMegaShipB: { value: shipB },
+    };
+  }
+
+  /**
+   * Debug multiplier of the megastructure animation clock (?megaTimeScale=, clamped 0..600).
+   * @param {number} scale
+   */
+  setMegaTimeScale(scale) {
+    const s = Number(scale);
+    this._megaTimeScale = Number.isFinite(s) ? Math.max(0, Math.min(600, s)) : 1;
+    return this._megaTimeScale;
+  }
+
+  /** Megastructure animation clock in seconds. */
+  get megaAnimTime() {
+    return this._megaAnimTime;
+  }
+
+  /**
+   * Sets the megastructure animation clock (previews / tests) and refreshes the overlay uniforms.
+   * @param {number} seconds
+   */
+  setMegaAnimTime(seconds) {
+    this._megaAnimTime = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+    this._updateMegaAnimation(0);
+  }
+
+  /** True when the overlay is drawn: megastructure variant with its painting loaded. */
+  get isMegaAnimActive() {
+    return this.variant === 'megastructure' && this._megaUniforms.uMegaReady.value > 0.5 && !this._disposed;
+  }
+
+  /**
+   * Advances the megastructure clock and uploads the wrapped pulse/light time and CPU ship positions.
+   * Does nothing (and turns the overlay off) unless the megastructure is active.
+   * @param {number} dt seconds (already clamped by update)
+   */
+  _updateMegaAnimation(dt) {
+    const u = this._megaUniforms;
+    if (!this.isMegaAnimActive) {
+      u.uMegaAnimOn.value = 0.0;
+      return false;
+    }
+    this._megaAnimTime += dt * this._megaTimeScale;
+    u.uMegaAnimOn.value = 1.0;
+    u.uMegaAnimT.value = megaWrapTime(this._megaAnimTime);
+    if (!this._megaTraffic) this._megaTraffic = new MegaTraffic({ spanX: MEGA_SPAN_X, maskRadius: megaEllipseRadius });
+    const ships = this._megaTraffic.update(this._megaAnimTime);
+    const A = u.uMegaShipA.value;
+    const B = u.uMegaShipB.value;
+    for (let i = 0; i < MEGA_MAX_SHIPS; i++) {
+      const s = ships[i];
+      if (s) {
+        A[i].set(s.x, 1 - s.y, s.hx, s.hy);
+        B[i].set(s.alpha, s.length, s.width, 0);
+      } else {
+        B[i].set(0, 0, 0, 0);
+      }
+    }
+    return true;
   }
 
   _trackShader(mat) {
@@ -646,6 +1083,7 @@ export class CosmicBackdrop {
         uIntensity: { value: this.intensity },
         uBhDir: { value: bhDir.clone() },
         uLinearize: { value: this._linearOutput ? 1.0 : 0.0 },
+        ...this._megaUniforms,
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -664,14 +1102,22 @@ export class CosmicBackdrop {
         uniform float uIntensity;
         uniform vec3 uBhDir;
         uniform float uLinearize;
+        uniform float uMegaOn;
+        uniform float uWarmGlow;
         varying vec3 vDir;
         ${GLSL_NOISE_3D}
         ${GLSL_SKY_BASE}
         ${GLSL_SKY_WARM_GLOW}
+        ${GLSL_MEGA_MAP}
+        ${GLSL_MEGA_COMPOSITE}
         void main() {
           vec3 dir = normalize(vDir);
-          vec3 col = skyBase(dir, uTime * 0.002) + warmGlow(dir, uBhDir);
+          vec3 col = skyBase(dir, uTime * 0.002) + warmGlow(dir, uBhDir) * uWarmGlow;
           col = min(col, vec3(0.21));
+          if (uMegaOn > 0.5) {
+            gl_FragColor = vec4(megaComposite(dir, col), 1.0);
+            return;
+          }
           vec3 outCol = col * uIntensity;
           if (uLinearize > 0.5) {
             outCol.r = pow(max(1e-4, outCol.r), 2.2);
@@ -790,6 +1236,7 @@ export class CosmicBackdrop {
           uBhDir: { value: (old.uniforms.uBhDir?.value ?? this._bhDir).clone() },
           uSky: { value: cubeRT.texture },
           uLinearize: { value: this._linearOutput ? 1.0 : 0.0 },
+          ...this._megaUniforms,
         },
         side: THREE.BackSide,
         depthWrite: false,
@@ -803,13 +1250,21 @@ export class CosmicBackdrop {
           uniform vec3 uBhDir;
           uniform samplerCube uSky;
           uniform float uLinearize;
+          uniform float uMegaOn;
+          uniform float uWarmGlow;
           varying vec3 vDir;
           ${GLSL_SKY_WARM_GLOW}
+          ${GLSL_MEGA_MAP}
+          ${GLSL_MEGA_COMPOSITE}
           void main() {
             vec3 dir = normalize(vDir);
             float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
             vec3 col = textureCube(uSky, dir).rgb * 0.21 + vec3(dither * 0.21 / 255.0);
-            col = min(col + warmGlow(dir, uBhDir), vec3(0.21));
+            col = min(col + warmGlow(dir, uBhDir) * uWarmGlow, vec3(0.21));
+            if (uMegaOn > 0.5) {
+              gl_FragColor = vec4(megaComposite(dir, col), 1.0);
+              return;
+            }
             vec3 outCol = col * uIntensity;
             if (uLinearize > 0.5) {
               outCol.r = pow(max(1e-4, outCol.r), 2.2);
@@ -862,9 +1317,14 @@ export class CosmicBackdrop {
    * Switches skyDome output between legacy sRGB-encoded values and linear-HDR values
    * (used when PostFx composites with ACES + linear-to-sRGB).
    * @param {boolean} enabled
+   * @param {number} [exposure=1.2] PostFx tone-mapping exposure (used to invert ACES for the megastructure image)
    */
-  setLinearOutput(enabled) {
+  setLinearOutput(enabled, exposure = 1.2) {
     this._linearOutput = Boolean(enabled);
+    if (Number.isFinite(exposure) && exposure > 0) {
+      this._exposure = exposure;
+      this._megaUniforms.uExposure.value = exposure;
+    }
     const val = this._linearOutput ? 1.0 : 0.0;
     if (this.skyDome?.material?.uniforms?.uLinearize) {
       this.skyDome.material.uniforms.uLinearize.value = val;
@@ -921,6 +1381,7 @@ export class CosmicBackdrop {
         transparent: false,
         uniforms: {
           uBhDir: { value: this._bhDir.clone() },
+          uMega: { value: this.variant === 'megastructure' ? 1.0 : 0.0 },
         },
         vertexShader: `
           varying vec3 vDir;
@@ -932,6 +1393,7 @@ export class CosmicBackdrop {
         fragmentShader: `
           precision highp float;
           uniform vec3 uBhDir;
+          uniform float uMega;
           varying vec3 vDir;
           ${GLSL_NOISE_3D}
           ${GLSL_SKY_BASE}
@@ -940,6 +1402,15 @@ export class CosmicBackdrop {
             vec3 dir = normalize(vDir);
             vec3 bhD = normalize(uBhDir);
             vec3 base = skyBase(dir, 0.0) * 1.45;
+            if (uMega > 0.5) {
+              // Megastructure: cool cyan core lobe toward the station plus a dim grey-blue broad fill.
+              float coreDot = max(0.0, dot(dir, bhD));
+              vec3 coreLobe = vec3(0.35, 0.70, 1.0) * pow(max(1e-4, coreDot), 18.0) * 1.6;
+              vec3 coreHalo = vec3(0.30, 0.48, 0.70) * pow(max(1e-4, coreDot), 3.0) * 0.18;
+              vec3 fill = vec3(0.060, 0.072, 0.095) * (0.6 + 0.4 * coreDot);
+              gl_FragColor = vec4(base + coreLobe + coreHalo + fill, 1.0);
+              return;
+            }
             vec3 warm = warmGlow(dir, bhD) * 3.2;
             float bhDot = max(0.0, dot(dir, bhD));
             vec3 accSpec = vec3(1.0, 0.56, 0.16) * pow(max(0.0001, bhDot), 18.0) * 2.4;
@@ -1048,6 +1519,12 @@ export class CosmicBackdrop {
         uPixelRatio: { value: this.pixelRatio },
         uBhDir: { value: bhDir.clone() },
         uBhAngR: { value: this._bhAngR },
+        uLensing: { value: 1.0 },
+        uMegaOn: this._megaUniforms.uMegaOn,
+        uMegaReady: this._megaUniforms.uMegaReady,
+        uMegaC: this._megaUniforms.uMegaC,
+        uMegaR: this._megaUniforms.uMegaR,
+        uMegaU: this._megaUniforms.uMegaU,
       },
       transparent: true,
       depthWrite: false,
@@ -1060,9 +1537,13 @@ export class CosmicBackdrop {
         uniform float uPixelRatio;
         uniform vec3 uBhDir;
         uniform float uBhAngR;
+        uniform float uLensing;
+        uniform float uMegaOn;
+        uniform float uMegaReady;
         varying vec3 vColor;
         varying float vAlpha;
         varying float vPhase;
+        ${GLSL_MEGA_MAP}
         void main() {
           vec3 dir = normalize(position);
           vec3 bhD = normalize(uBhDir);
@@ -1083,8 +1564,18 @@ export class CosmicBackdrop {
           float ringDist = (ang - einsteinR) / (uBhAngR * 0.273);
           float ringBoost = 1.0 + 1.35 * exp(-ringDist * ringDist);
 
+          if (uLensing < 0.5) {
+            lensedDir = dir;
+            shadow = 1.0;
+            ringBoost = 1.0;
+          }
+
           vColor = color;
           vAlpha = shadow * ringBoost;
+          if (uMegaOn > 0.5) {
+            // Procedural stars never draw on top of the painted structure.
+            vAlpha *= 1.0 - megaStructureMask(megaUvTheta(dir)) * uMegaReady;
+          }
           vPhase = aPhase;
 
           gl_Position = projectionMatrix * modelViewMatrix * vec4(lensedDir * 1250.0, 1.0);
@@ -2079,11 +2570,88 @@ export class CosmicBackdrop {
       this.skyAnchor.updateMatrixWorld(true);
     }
     this.root.updateMatrixWorld(true);
+    computeMegaBasis(this._bhDir, this.root.quaternion, this._megaBasis);
     for (let i = 0; i < this._shaderMaterials.length; i++) {
       const uniforms = this._shaderMaterials[i].uniforms;
       if (uniforms && uniforms.uIntensity) {
         uniforms.uIntensity.value = this.intensity;
       }
+    }
+  }
+
+  /**
+   * Selects the backdrop variant: 'black_hole' (animated phenomenon, default) or 'megastructure'
+   * (painted alien station composited into the sky dome). Unknown values fall back to 'black_hole'.
+   * Idempotent and cheap when unchanged.
+   * @param {string} variant
+   * @returns {string} the active variant
+   */
+  setVariant(variant) {
+    const next = COSMIC_BACKDROP_VARIANTS.includes(variant) ? variant : 'black_hole';
+    if (next === this.variant || this._disposed) return this.variant;
+    this.variant = next;
+    const mega = next === 'megastructure';
+    if (this.phenomenonGroup) this.phenomenonGroup.visible = !mega;
+    this._megaUniforms.uMegaOn.value = mega ? 1.0 : 0.0;
+    this._megaUniforms.uWarmGlow.value = mega ? 0.0 : 1.0;
+    if (this.deepStars?.material?.uniforms?.uLensing) {
+      this.deepStars.material.uniforms.uLensing.value = mega ? 0.0 : 1.0;
+    }
+    if (mega) this._ensureMegaTexture();
+    else this._megaUniforms.uMegaAnimOn.value = 0.0;
+    this.invalidateEnvironmentBake();
+    return this.variant;
+  }
+
+  /** True once the megastructure painting has loaded and is composited. */
+  get isMegaTextureReady() {
+    return this._megaUniforms.uMegaReady.value > 0.5;
+  }
+
+  /**
+   * Loads the megastructure painting once (browser only; headless never loads and never throws).
+   */
+  _ensureMegaTexture() {
+    if (this._megaTexture || this._megaLoading || this._megaLoadFailed || this._disposed) return;
+    if (
+      typeof document === 'undefined'
+      || typeof document.createElementNS !== 'function'
+      || typeof THREE.TextureLoader !== 'function'
+    ) {
+      return;
+    }
+    this._megaLoading = true;
+    try {
+      const loader = new THREE.TextureLoader();
+      loader.load(
+        MEGA_IMAGE_URL,
+        (tex) => {
+          this._megaLoading = false;
+          if (this._disposed) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.NoColorSpace; // sampled as raw sRGB values
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.anisotropy = 8;
+          tex.needsUpdate = true;
+          this._megaTexture = tex;
+          this._megaUniforms.uMegaTex.value = tex;
+          this._megaUniforms.uMegaReady.value = 1.0;
+        },
+        undefined,
+        () => {
+          this._megaLoading = false;
+          this._megaLoadFailed = true;
+        },
+      );
+    } catch {
+      this._megaLoading = false;
+      this._megaLoadFailed = true;
     }
   }
 
@@ -2229,7 +2797,9 @@ export class CosmicBackdrop {
       }
     }
 
-    if (this.crustChunks && this._chunkDefs) {
+    this._updateMegaAnimation(safeDt);
+
+    if (this.crustChunks && this._chunkDefs && this.phenomenonGroup?.visible !== false) {
       const sample = this._sampleOut;
       const pos = this._tmpVecA;
       const quat = this._tmpQuat;
@@ -2291,6 +2861,10 @@ export class CosmicBackdrop {
     this._skyReadMaterial = null;
     this._envPMREM?.dispose?.();
     this._envPMREM = null;
+    this._megaTexture?.dispose?.();
+    this._megaTexture = null;
+    this._megaUniforms.uMegaTex.value = null;
+    this._megaUniforms.uMegaReady.value = 0.0;
     for (let i = 0; i < this._disposables.length; i++) {
       this._disposables[i]?.dispose?.();
     }

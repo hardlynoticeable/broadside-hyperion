@@ -461,7 +461,21 @@ export function generateSector(seed = 12345, options = {}) {
     gravityWells,
     ionNebulae,
     munitionsDerelict,
+    backdrop: pickBackdropVariant(seed),
   };
+}
+
+/** Skybox backdrop variants; the server picks one per sector so every client renders the same one. */
+export const BACKDROP_VARIANTS = ['black_hole', 'megastructure'];
+
+/**
+ * Deterministic backdrop variant for a sector seed. Uses its own hash, never the sector RNG stream,
+ * so seeded asteroid / well / debris layouts are unchanged.
+ * @param {number|string} seed
+ * @returns {'black_hole'|'megastructure'}
+ */
+export function pickBackdropVariant(seed) {
+  return BACKDROP_VARIANTS[hashStr(String(seed) + ':backdrop') % BACKDROP_VARIANTS.length];
 }
 
 function wellClearanceOf(pos, radius, wells) {

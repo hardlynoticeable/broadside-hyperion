@@ -19,6 +19,8 @@ const APP_SHELL_ASSETS = [
   '/js/spectator.js',
   '/js/renderer.js',
   '/js/cosmic-backdrop.js',
+  '/js/megastructure-anim.js',
+  '/textures/alien-megastructure.jpg',
   '/js/controls-helm.js',
   '/js/controls-weapons.js',
   '/js/gunnery-targeting.js',

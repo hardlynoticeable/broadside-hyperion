@@ -495,11 +495,16 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.armament.torpedoes.speed).toBeCloseTo(TORPEDO_MUZZLE_SPEED * BATTLESTAR_TORPEDO_SPEED_MULT, 6);
     expect(spec.armament.torpedoes.coneHalfDeg).toBeCloseTo(BATTLESTAR_TORPEDO_TUBES.coneHalfAngle * RAD_TO_DEG, 6);
 
-    expect(spec.engineering.gridRows).toBe(10);
-    expect(spec.engineering.gridCols).toBe(14);
+    expect(spec.engineering.gridRows).toBe(11);
+    expect(spec.engineering.gridCols).toBe(21);
+    expect(spec.engineering.isDualGrid).toBe(true);
+    expect(spec.engineering.reactors).toBe(2);
+    expect(spec.engineering.coolants).toBe(2);
+    expect(spec.engineering.bridgeCount).toBe(3);
+    expect(spec.engineering.totalSystems).toBe(11);
     expect(spec.engineering.basePowerPool).toBe(serverHull.maxReactorPower);
     expect(spec.maxReactorPower).toBe(8.8);
-    expect(spec.gridSize).toBe('14\u00d710 (11 systems)');
+    expect(spec.gridSize).toBe('Dual 21\u00d711 (11 systems)');
 
     expect(spec.hyperspace.equipped).toBe(true);
     expect(spec.hyperspace.rebootStage1Sec).toBe(2.0);

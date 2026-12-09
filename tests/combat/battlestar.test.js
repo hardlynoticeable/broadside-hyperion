@@ -520,12 +520,12 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
   });
 
-  describe('5. 14x10 Galactica Conduit Grid, TOPOLOGY_CACHE Isolation & Drones', () => {
-    it('initializes 14x10 grid with 11 Galactica systems, 8.8 pool, and full Turn 0 connectivity', () => {
+  describe('5. Dual 21x11 Galactica Conduit Grid, TOPOLOGY_CACHE Isolation & Drones', () => {
+    it('initializes dual 21x11 grid with 11 Galactica systems, 8.8 pool, and full Turn 0 connectivity', () => {
       const grid = new ConduitGrid10x10('battlestar');
-      expect(grid.rows).toBe(10);
-      expect(grid.cols).toBe(14);
-      expect(grid.isDualGrid).toBe(false);
+      expect(grid.rows).toBe(11);
+      expect(grid.cols).toBe(21);
+      expect(grid.isDualGrid).toBe(true);
       expect(grid.defaultReactorCap).toBeCloseTo(BASE_RESOURCE_POOL, 6);
       expect(grid.externalSystems).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS);
       expect(grid.subsystemNodes).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
@@ -548,7 +548,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(ser.externalSystems).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS);
     });
 
-    it('isolates TOPOLOGY_CACHE between frigate (14x10) and battlestar (14x10) grids', () => {
+    it('isolates TOPOLOGY_CACHE between frigate (14x10) and battlestar (dual 21x11) grids', () => {
       const frigateGrid = new ConduitGrid10x10('frigate');
       const battlestarGrid = new ConduitGrid10x10('battlestar');
 
@@ -578,8 +578,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(dm.assignToSubsystem(1, 'weapons_railgun', grid)).toBe(false);
       expect(dm.assignToSubsystem(1, 'weapons_laser_port_fwd', grid)).toBe(true);
       expect(dm.assignToSubsystem(2, 'weapons_flak_starboard', grid)).toBe(true);
-      expect(dm.drones[0].targetPos).toEqual({ row: 1.5, col: 0, x: 1.5, y: 0 });
-      expect(dm.drones[1].targetPos).toEqual({ row: 0, col: 11.5, x: 0, y: 11.5 });
+      expect(dm.drones[0].targetPos).toEqual({ row: 0, col: 1.5, x: 0, y: 1.5 });
+      expect(dm.drones[1].targetPos).toEqual({ row: 2.5, col: 20, x: 2.5, y: 20 });
 
       // Direct array repair support for battery groups
       const group = [{ hardware: { health: 60 } }, { hardware: { health: 90 } }];
@@ -607,7 +607,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       room.addPlayer('w2', 'OmegaGunner', { team: 'omega', station: 'weapons' });
     });
 
-    it('serializes battlestar snapshot & replay with hasShields=false, hasRailgun=false, 36 turrets, and 14x10 Galactica grid', () => {
+    it('serializes battlestar snapshot & replay with hasShields=false, hasRailgun=false, 36 turrets, and dual 21x11 Galactica grid', () => {
       room.step(DT);
       const snap = room.getSnapshot();
       const bs = snap.ships.alpha;
@@ -622,8 +622,9 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(bs.weapons.turrets).toHaveLength(36);
       expect(bs.weapons.flakSides.port).toBeDefined();
       expect(bs.weapons.flakSides.starboard).toBeDefined();
-      expect(bs.grid.rows).toBe(10);
-      expect(bs.grid.cols).toBe(14);
+      expect(bs.grid.rows).toBe(11);
+      expect(bs.grid.cols).toBe(21);
+      expect(bs.grid.isDualGrid).toBe(true);
       expect(bs.grid.externalSystems.map(s => s.key)).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
 
       const replay = room.serializeReplayShip(room.ships.alpha);
@@ -754,7 +755,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
         return origEmit(ev);
       };
 
-      // Step once so powerMap resolves to nominal 0.80 per system on 14x10 grid
+      // Step once so powerMap resolves to nominal 0.70 per system on the Turn-0 dual 21x11 grid
       room.step(DT);
       alpha.body.pos = { x: 0, y: 0, z: 0 };
 

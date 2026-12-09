@@ -4,7 +4,7 @@
  * Verifies:
  * 1. Drydock hull select options for Galactica in both Alpha and Omega cards (emoji-free)
  * 2. Service worker precache includes Galactica assets
- * 3. EngineerController._syncGridGeometry switching between 14x10 Frigate and 14x10 Battlestar
+ * 3. EngineerController._syncGridGeometry switching between 14x10 Frigate and dual 21x11 Battlestar
  *    plus multi-turret battery health & thermal aggregation
  * 4. Gunnery targeting ranges, compatibility, bounding radius, and isMainGunShip
  * 5. WeaponsController HUD, 5 laser battery pips + TURRETS n/36, railgun suppression,
@@ -190,9 +190,11 @@ function makeBattlestarSnapshot(overrides = {}) {
       hyperspace: 1,
     },
     grid: {
-      rows: 10,
-      cols: 14,
-      isDualGrid: false,
+      rows: 11,
+      cols: 21,
+      isDualGrid: true,
+      bridgeCol: 10,
+      bridgeRows: [2, 5, 8],
       hullClass: 'battlestar',
       externalSystems: BATTLESTAR_EXTERNAL_SYSTEMS.map(({ key, label, side, cells, droneAnchor }) => ({
         key, label, side, cells, droneAnchor,
@@ -220,7 +222,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(swJs).toContain("'/js/galactica-mesh.js'");
   });
 
-  it('EngineerController switches cleanly between 14x10 frigate and 14x10 battlestar grids and aggregates battery health', () => {
+  it('EngineerController switches cleanly between 14x10 frigate and dual 21x11 battlestar grids and aggregates battery health', () => {
     expect(SUBSYSTEM_LABELS.weapons_laser_fore).toBe('FORE HVY LAS');
     expect(SUBSYSTEM_LABELS.weapons_laser_port_fwd).toBe('PORT FWD LAS');
     expect(SUBSYSTEM_LABELS.weapons_laser_port_aft).toBe('PORT AFT LAS');
@@ -253,10 +255,15 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     eng._staticLayerKey = 'cached-frigate';
     eng._flowCache = { sig: 'cached' };
 
-    // Same 14x10 dimensions, different hullClass & externalSystems -> must rebuild & invalidate caches
+    // Different dimensions (dual 21x11), hullClass & externalSystems -> must rebuild & invalidate caches
     expect(eng._syncGridGeometry(bsShip.grid)).toBe(true);
     expect(eng._staticLayerKey).toBeNull();
     expect(eng._flowCache).toBeNull();
+    expect(eng.isDualGrid).toBe(true);
+    expect(eng.canvasWidth).toBe(1480);
+    expect(eng.canvasHeight).toBe(820);
+    expect(eng.gridRows).toBe(11);
+    expect(eng.gridCols).toBe(21);
     expect(eng.externalSystems.map((s) => s.key)).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS.map((s) => s.key));
     expect(eng.externalSystems.find((s) => s.key === 'weapons_laser_port_fwd').short).toBe('LSR PF');
 

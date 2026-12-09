@@ -2700,7 +2700,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   const powerMap = ship.powerMap || grid.lastPowerMap || {};
   const powerSides = powerMap.powerSides;
   const coolantMap = powerMap.coolantMap ?? powerMap.coolant;
-  const isDreadnought = ship.hullClass === 'dreadnought' || Boolean(grid.isDualGrid);
+  const isDreadnought = ship.hullClass === 'dreadnought' || grid.hullClass === 'dreadnought';
   const isBattlestar = ship.hullClass === 'battlestar' || grid.hullClass === 'battlestar';
   const hasShields = shipHasShields(ship);
   const hasRailgun = shipHasRailgun(ship);
@@ -3027,7 +3027,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
 
 export class AIEngineer {
   /**
-   * Updates 14x10 conduit routing (improve-only, never reverts to the default layout), repair drone dispatching,
+   * Updates conduit routing (14x10 or dual 21x11) (improve-only, never reverts to the default layout), repair drone dispatching,
    * idle system disconnection (zero-waste rule), and automatic derelict resupply.
    *
    * @param {object} ship - friendly ship entity { id, body, grid, drones, weapons, ... }
