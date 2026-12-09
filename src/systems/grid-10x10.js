@@ -254,6 +254,15 @@ export function getGridConfigForHull(hullClass = 'frigate') {
 }
 
 /**
+ * Systems a hull does not have (skipped by routing, boosts and drones).
+ * @param {string} hullClass
+ * @returns {string[]}
+ */
+export function getDisabledSystemsForHull(hullClass) {
+  return hullClass === 'corvette' ? ['weapons_laser', 'hyperspace'] : [];
+}
+
+/**
  * Parses shorthand string cell code into { type, orientation }
  * @param {string} code
  * @returns {{ type: string, orientation: number }}
@@ -687,8 +696,9 @@ export class ConduitGrid10x10 {
   /**
    * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought' | 'battlestar'
    * @param {object} drydockModules - e.g. { engineer: 'standard_drones' | 'turbo_drones' | 'capacitor_batteries' }
+   * @param {{ layout?: string[][] }} [options] - optional replacement default layout (must match rows x cols)
    */
-  constructor(hullClass = 'frigate', drydockModules = {}) {
+  constructor(hullClass = 'frigate', drydockModules = {}, { layout = null } = {}) {
     this.hullClass = hullClass;
     this.drydockModules = { ...drydockModules };
     const cfg = getGridConfigForHull(hullClass);
@@ -697,7 +707,9 @@ export class ConduitGrid10x10 {
     this.cols = cfg.cols;
     this.bridgeCol = cfg.bridgeCol;
     this.bridgeRows = cfg.bridgeRows ? [...cfg.bridgeRows] : null;
-    this.defaultLayout = cfg.layout;
+    const layoutOk = Array.isArray(layout) && layout.length === cfg.rows &&
+      layout.every(row => Array.isArray(row) && row.length === cfg.cols);
+    this.defaultLayout = layoutOk ? layout : cfg.layout;
     this.externalSystems = cfg.externalSystems;
     this.subsystemNodes = cfg.subsystemNodes;
     this.reactorPositions = cfg.reactorPositions.map(p => ({ ...p }));
@@ -718,7 +730,7 @@ export class ConduitGrid10x10 {
     }
 
     this.boostedSystems = new Set();
-    this.disabledSystems = new Set(hullClass === 'corvette' ? ['weapons_laser', 'hyperspace'] : []);
+    this.disabledSystems = new Set(getDisabledSystemsForHull(hullClass));
     this.lastPowerMap = null;
     this.initGrid();
   }

@@ -70,7 +70,7 @@ function normalizeOrientation(typeCode, orientation) {
 
 const TOPOLOGY_CACHE = new Map();
 
-function buildTopology(rows, cols, externalSystems, subsystemNodes, defaultLayout, disabledSystems = null) {
+function buildTopology(rows, cols, externalSystems, subsystemNodes, disabledSystems = null) {
   const cells = rows * cols;
   const numSystems = externalSystems.length;
 
@@ -104,21 +104,6 @@ function buildTopology(rows, cols, externalSystems, subsystemNodes, defaultLayou
   }
   EXIT_START[cells] = EXIT_BIT.length;
 
-  const DEFAULT_TYPE = new Uint8Array(cells);
-  const DEFAULT_ORI = new Int8Array(cells).fill(-1);
-  if (Array.isArray(defaultLayout)) {
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const parsed = parseLayoutCell(defaultLayout[r]?.[c]);
-        const code = TYPE_CODE[parsed.type] ?? T_OTHER;
-        DEFAULT_TYPE[r * cols + c] = code;
-        if (code === T_STRAIGHT || code === T_ELBOW || code === T_TSPLIT) {
-          DEFAULT_ORI[r * cols + c] = normalizeOrientation(code, parsed.orientation);
-        }
-      }
-    }
-  }
-
   return {
     rows,
     cols,
@@ -129,13 +114,39 @@ function buildTopology(rows, cols, externalSystems, subsystemNodes, defaultLayou
     EXIT_START,
     EXIT_BIT_ARR: Uint8Array.from(EXIT_BIT),
     EXIT_SYS_ARR: Uint8Array.from(EXIT_SYS),
-    DEFAULT_TYPE,
-    DEFAULT_ORI,
     seen: new Int32Array(cells),
     stamp: 0,
     queue: new Int16Array(cells),
     isCandidateBuf: new Uint8Array(cells),
   };
+}
+
+// Per-layout default type / orientation tables. Keyed by the layout array itself (WeakMap), so each
+// grid's own `defaultLayout` (hand-drawn or randomly generated per match) is scored against its own
+// baseline and the cache never outlives the layouts.
+const LAYOUT_DEFAULTS = new WeakMap();
+
+function getLayoutDefaults(topo, grid) {
+  const isDual = topo.rows === DREADNOUGHT_GRID_ROWS && topo.cols === DREADNOUGHT_GRID_COLS;
+  const layout = grid?.defaultLayout || (isDual ? DREADNOUGHT_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
+  let entry = LAYOUT_DEFAULTS.get(layout);
+  if (entry && entry.rows === topo.rows && entry.cols === topo.cols) return entry;
+  const { rows, cols, cells } = topo;
+  const DEFAULT_TYPE = new Uint8Array(cells);
+  const DEFAULT_ORI = new Int8Array(cells).fill(-1);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const parsed = parseLayoutCell(layout[r]?.[c]);
+      const code = TYPE_CODE[parsed.type] ?? T_OTHER;
+      DEFAULT_TYPE[r * cols + c] = code;
+      if (code === T_STRAIGHT || code === T_ELBOW || code === T_TSPLIT) {
+        DEFAULT_ORI[r * cols + c] = normalizeOrientation(code, parsed.orientation);
+      }
+    }
+  }
+  entry = { rows, cols, DEFAULT_TYPE, DEFAULT_ORI };
+  LAYOUT_DEFAULTS.set(layout, entry);
+  return entry;
 }
 
 function getTopology(grid) {
@@ -156,8 +167,7 @@ function getTopology(grid) {
   let topo = TOPOLOGY_CACHE.get(key);
   if (!topo) {
     const nodes = grid?.subsystemNodes || (isBattlestar ? BATTLESTAR_SUBSYSTEM_NODES : (isDual ? DREADNOUGHT_SUBSYSTEM_NODES : ext.map(s => s.key)));
-    const layout = grid?.defaultLayout || (isDual ? DREADNOUGHT_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
-    topo = buildTopology(rows, cols, ext, nodes, layout, disabledSet);
+    topo = buildTopology(rows, cols, ext, nodes, disabledSet);
     TOPOLOGY_CACHE.set(key, topo);
   }
   return topo;
@@ -250,6 +260,7 @@ export function buildRoutingModel(grid) {
 
   return {
     topo,
+    defaults: getLayoutDefaults(topo, grid),
     ports,
     nominal,
     typeCode,
@@ -447,8 +458,8 @@ export function evaluateGridRouting(grid) {
  */
 export function computeDefaultLayoutScore(grid) {
   const model = buildRoutingModel(grid);
-  const { topo, ports, typeCode, candidates } = model;
-  const { DEFAULT_TYPE, DEFAULT_ORI } = topo;
+  const { ports, typeCode, candidates } = model;
+  const { DEFAULT_TYPE, DEFAULT_ORI } = model.defaults;
   for (let k = 0; k < candidates.length; k++) {
     const idx = candidates[k];
     if (DEFAULT_TYPE[idx] === typeCode[idx] && DEFAULT_ORI[idx] >= 0) {
@@ -470,7 +481,8 @@ export function computeDefaultLayoutScore(grid) {
 export function findBestRerouteMove(grid, { allowPairs = true } = {}) {
   const model = buildRoutingModel(grid);
   const { topo, ports, typeCode, orient, candidates } = model;
-  const { cols, cells, DEFAULT_TYPE, DEFAULT_ORI, isCandidateBuf } = topo;
+  const { cols, cells, isCandidateBuf } = topo;
+  const { DEFAULT_TYPE, DEFAULT_ORI } = model.defaults;
   const fromScore = scoreFast(model);
 
   isCandidateBuf.fill(0);

@@ -12,6 +12,8 @@ import { RigidBody } from '../physics/rigid-body.js';
 import { computeAutoDodgeCommand } from '../physics/auto-dodge.js';
 import { isCapsuleHull, shipHitNormal, shipPointHit, shipContactWith, shipShipContact } from '../physics/hull-shape.js';
 import { ConduitGrid10x10, REACTOR_MELTDOWN_SEC } from '../systems/grid-10x10.js';
+import { createMatchGridLayout } from '../systems/grid-generator.js';
+import { hashStr } from '../../public/js/asteroid-fracture.js';
 import { DroneManager } from '../systems/drones.js';
 import {
   HULL_CLASSES,
@@ -390,6 +392,9 @@ export class GameRoom {
     };
 
     this.seed = options.seed || 12345;
+    // Per-match random Engineering matrix (Gotcha #88). Off by default so tests keep the hand-drawn layout.
+    this.randomizeGrid = options.randomizeGrid === true;
+    this.gridSeed = options.gridSeed ?? Date.now();
     this.sector = generateSector(this.seed);
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();
@@ -474,7 +479,11 @@ export class GameRoom {
     });
     body.id = team;
 
-    const grid = new ConduitGrid10x10(hullClass, modules);
+    const grid = this.randomizeGrid
+      ? new ConduitGrid10x10(hullClass, modules, {
+        layout: createMatchGridLayout(hullClass, `${this.gridSeed}:${team}:${hullClass}`),
+      })
+      : new ConduitGrid10x10(hullClass, modules);
     const drones = new DroneManager(
       modules.engineer,
       grid.isDualGrid ? { homePos: { row: 5, col: 10, x: 5, y: 10 } } : undefined
@@ -983,6 +992,8 @@ export class GameRoom {
     const prevOmega = this.ships?.omega;
 
     this.seed = seed;
+    // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
+    if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
     this.sector = generateSector(this.seed);
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();

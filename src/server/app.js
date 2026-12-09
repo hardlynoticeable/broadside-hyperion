@@ -48,6 +48,7 @@ export function getLanAddresses() {
  * @param {object} [options={}]
  * @param {number} [options.port=3000]
  * @param {GameRoom} [options.room]
+ * @param {boolean} [options.randomizeGrid=true] - random per-match Engineering matrix when app.js creates the room
  * @param {string} [options.publicDir]
  * @param {boolean} [options.listen=true]
  * @param {boolean} [options.autoStartLoop=true]
@@ -55,7 +56,7 @@ export function getLanAddresses() {
  */
 export function createAppServer(options = {}) {
   const app = express();
-  const room = options.room || new GameRoom();
+  const room = options.room || new GameRoom({ randomizeGrid: options.randomizeGrid !== false });
   const publicDir = options.publicDir || defaultPublicDir;
   const port = options.port !== undefined ? options.port : (process.env.PORT || 3000);
 
