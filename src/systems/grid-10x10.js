@@ -74,6 +74,7 @@ export const HULL_REACTOR_CAPS = {
   frigate: BASE_RESOURCE_POOL,
   dreadnought: 12.8,
   battlestar: BASE_RESOURCE_POOL,
+  nx01: BASE_RESOURCE_POOL,
 };
 
 export const DREADNOUGHT_GRID_ROWS = 11;
@@ -259,7 +260,18 @@ export function getGridConfigForHull(hullClass = 'frigate') {
  * @returns {string[]}
  */
 export function getDisabledSystemsForHull(hullClass) {
-  return hullClass === 'corvette' ? ['weapons_laser', 'hyperspace'] : [];
+  if (hullClass === 'corvette') return ['weapons_laser', 'hyperspace'];
+  if (hullClass === 'nx01') {
+    return [
+      'weapons_flak',
+      'weapons_railgun',
+      'shields_fore',
+      'shields_aft',
+      'shields_port',
+      'shields_starboard',
+    ];
+  }
+  return [];
 }
 
 /**

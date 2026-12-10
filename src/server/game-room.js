@@ -1844,12 +1844,19 @@ export class GameRoom {
               // The main gun is fixed to the hull (railgunAngle follows the nose), so the gunner's aim
               // is what the +/-2 deg cone clamps. Other hulls keep the turret angle.
               const gunnerAim = Boolean(ship.weapons.mainGun);
-              const relAngle = gunnerAim
-                ? (ship.weaponsInput?.aimAngle ?? ship.body.angle)
-                : ship.weapons.railgunAngle;
-              const relPitch = gunnerAim
-                ? (ship.weaponsInput?.aimPitch || 0)
-                : (ship.weapons.railgunPitch || 0);
+              // Manual gunnery `boresight: true`: this release flies straight along the bow
+              // (body +X in world yaw/pitch). weaponsInput.aim* is left untouched.
+              const boresight = msg.boresight === true;
+              const relAngle = boresight
+                ? (ship.body.angle ?? 0)
+                : (gunnerAim
+                  ? (ship.weaponsInput?.aimAngle ?? ship.body.angle)
+                  : ship.weapons.railgunAngle);
+              const relPitch = boresight
+                ? (ship.body.pitch ?? 0)
+                : (gunnerAim
+                  ? (ship.weaponsInput?.aimPitch || 0)
+                  : (ship.weapons.railgunPitch || 0));
               const slug = ship.weapons.releaseRailgun(ship.body, relAngle, power, relPitch);
               if (slug) {
                 if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
@@ -1870,7 +1877,27 @@ export class GameRoom {
           }
           if (msg.launchTorpedo) {
             const power = ship.powerMap?.weapons_torpedo || 0;
-            if (msg.targetType !== undefined || msg.targetId !== undefined) {
+            if (msg.dumbfire === true) {
+              // Manual gunnery dumbfire: straight along the bow from the normal tube muzzle,
+              // no target (targetType 'none' never homes in updateProjectiles).
+              if (power > 0 && ship.weapons.magazine > 0 && ship.weapons.torpedoCooldown <= 0) {
+                const bowYaw = ship.body.angle ?? 0;
+                const bowPitch = ship.body.pitch ?? 0;
+                const torp = ship.weapons.launchTorpedo(ship.body, bowYaw, null, power, bowPitch, 'none');
+                if (torp) {
+                  if (!this.projectiles.includes(torp)) this.projectiles.push(torp);
+                  this.emitEvent({
+                    type: 'torpedo_launched',
+                    shipId: ship.id,
+                    pos: { ...ship.body.pos },
+                    ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
+                    targetId: null,
+                    targetType: 'none',
+                    aimPitch: bowPitch,
+                  });
+                }
+              }
+            } else if (msg.targetType !== undefined || msg.targetId !== undefined) {
               const torpHealth = ship.weapons.torpedoHardware?.health ?? 100;
               if (
                 isWeaponAllowedForTarget('torpedo', msg.targetType) &&
@@ -1895,16 +1922,34 @@ export class GameRoom {
                     ship.weapons.torpedoMuzzleSpeed || TORPEDO_MUZZLE_SPEED,
                     true
                   );
-                  const torpAlign = ship.weapons.torpedoConeHalfAngle > 0
-                    ? ship.weapons.getTorpedoAlignment(ship.body, lead.aimAngle, lead.aimPitch)
+                  let aimA = lead.aimAngle;
+                  let aimP = lead.aimPitch;
+                  let torpAlign = ship.weapons.torpedoConeHalfAngle > 0
+                    ? ship.weapons.getTorpedoAlignment(ship.body, aimA, aimP)
                     : null;
+                  if (torpAlign && !torpAlign.inCone && Array.isArray(ship.weapons.torpedoTubes)) {
+                    // The client gates on the direct bearing. A large intercept lead against a fast crossing target
+                    // can leave the cone even though the target is inside it; torpedoes home in 3D, so launch along
+                    // the direct bearing instead of silently dropping the order.
+                    const dx = resolved.pos.x - torpMuzzlePos.x;
+                    const dy = resolved.pos.y - torpMuzzlePos.y;
+                    const dz = (resolved.pos.z ?? 0) - (torpMuzzlePos.z ?? 0);
+                    const directA = Math.atan2(dy, dx);
+                    const directP = Math.atan2(dz, Math.max(1, Math.hypot(dx, dy)));
+                    const directAlign = ship.weapons.getTorpedoAlignment(ship.body, directA, directP);
+                    if (directAlign?.inCone) {
+                      aimA = directA;
+                      aimP = directP;
+                      torpAlign = directAlign;
+                    }
+                  }
                   if (!torpAlign || torpAlign.inCone) {
                     const torp = ship.weapons.launchTorpedo(
                       ship.body,
-                      lead.aimAngle,
+                      aimA,
                       resolved.id,
                       power,
-                      lead.aimPitch,
+                      aimP,
                       resolved.type
                     );
                     if (torp) {
@@ -1916,7 +1961,7 @@ export class GameRoom {
                         ...(torp.tubePos ? { tubePos: { ...torp.tubePos } } : {}),
                         targetId: resolved.id,
                         targetType: resolved.type,
-                        aimPitch: lead.aimPitch,
+                        aimPitch: aimP,
                       });
                     }
                   }
@@ -2889,7 +2934,7 @@ export class GameRoom {
         ...(ship.weapons.hasRailgun !== false ? { weapons_railgun: ship.weapons.railgunHardware } : {}),
         ...(ship.weapons.hasLasers ? { weapons_laser: ship.weapons.laserHardware } : {}),
         weapons_torpedo: ship.weapons.torpedoHardware,
-        weapons_flak: ship.weapons.flakHardware,
+        ...(ship.weapons.hasFlak !== false ? { weapons_flak: ship.weapons.flakHardware } : {}),
         ...(shipHasHyperspace(ship) ? { hyperspace: ship.hyperspace } : {}),
         ...(ship.shields?.hasShields !== false
           ? {
@@ -4300,6 +4345,7 @@ export class GameRoom {
       modules: ship.modules,
       ...(ship.shields?.hasShields === false ? { hasShields: false } : {}),
       ...(ship.weapons?.hasRailgun === false ? { hasRailgun: false } : {}),
+      ...(ship.weapons?.hasFlak === false ? { hasFlak: false } : {}),
       ...(ship.hull?.hasHyperspace === false ? { hasHyperspace: false } : {}),
       pos: { x: ship.body.pos.x, y: ship.body.pos.y, z: ship.body.pos.z || 0 },
       vel: { x: ship.body.vel.x, y: ship.body.vel.y, z: ship.body.vel.z || 0 },
@@ -4418,6 +4464,7 @@ export class GameRoom {
       weapons: {
         hasLasers: Boolean(ship.weapons.hasLasers),
         ...(ship.weapons?.hasRailgun === false ? { hasRailgun: false } : {}),
+        ...(ship.weapons?.hasFlak === false ? { hasFlak: false } : {}),
         heat: roundOpt(ship.weapons.heat, 3),
         maxHeat: ship.weapons.maxHeat,
         overheated: ship.weapons.overheated,
@@ -4470,6 +4517,9 @@ export class GameRoom {
         ...this.serializeHeavyWeapons(ship, r.weaponsOnline),
       },
       ...(ship.weapons.mainGun ? { mainGunAlignRequest: roundN(ship.mainGunAlignRequest || 0, 2) } : {}),
+      ...(ship.aiHyperspaceIntent?.wantBoost === true && hs.state === 'charging' && !ship.grid?.boostedSystems?.has?.('hyperspace')
+        ? { hyperspaceBoostRequest: true }
+        : {}),
       leadTarget: ship.leadTarget || null,
       grid: this.serializeGridWire(ship.grid),
       drones: ship.drones.drones,
@@ -4772,6 +4822,7 @@ export class GameRoom {
       hullClass: ship.hullClass,
       hasShields: Boolean(ship.shields?.hasShields),
       hasRailgun: Boolean(ship.weapons?.hasRailgun),
+      ...(ship.weapons?.hasFlak === false ? { hasFlak: false } : {}),
       hasHyperspace: shipHasHyperspace(ship),
       destroyed: Boolean(ship.destroyed),
       hullHp: ship.hullHp,

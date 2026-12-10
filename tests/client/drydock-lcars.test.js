@@ -413,7 +413,7 @@ describe('Star Trek LCARS Drydock Console', () => {
     const drawer = ctrl.drawers.get('alpha-hull-select');
     expect(drawer.mainEl.textContent).toBe('NEBULON-B');
     expect(drawer.metaEl.textContent).toBe('FRIGATE / 1200 HP');
-    expect(drawer.optionButtons.map((b) => b.style.getPropertyValue('--lcars-opt-idx'))).toEqual(['0', '1', '2', '3']);
+    expect(drawer.optionButtons.map((b) => b.style.getPropertyValue('--lcars-opt-idx'))).toEqual(['0', '1', '2', '3', '4']);
     expect(drawer.optionButtons[1].classList.contains('is-selected')).toBe(true);
     expect(drawer.optionButtons[1].getAttribute('aria-selected')).toBe('true');
 

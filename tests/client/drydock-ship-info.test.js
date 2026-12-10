@@ -830,4 +830,27 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
 
     ctrl.destroy();
   });
+
+  it('lists JUMP RANGE and JUMP ACCURACY rows for FTL hulls and omits them for the corvette', () => {
+    const doc = loadRealLobbyIntoDom();
+    installDomGlobals(doc);
+    const ctrl = new DrydockShipInfoController({ viewerFactory: () => ({ destroy: vi.fn() }) });
+    const rowsFor = (hull) => ctrl._buildDossierBlocks(getShipSpec(hull)).find((b) => b.id === 'propulsion').rows;
+
+    for (const hull of ['frigate', 'dreadnought']) {
+      const rows = rowsFor(hull);
+      expect(rows.find((r) => r.label === 'JUMP ENVELOPE')).toBeUndefined();
+      const range = rows.find((r) => r.label === 'JUMP RANGE');
+      expect(range.value).toContain('1,800 - 6,300 m');
+      expect(range.value).toContain('~4,425 m @ 70%');
+      expect(range.value).toContain('~5,550 m @ 100%');
+      expect(range.value).toContain('~6,300 m @ 120% BOOST');
+      expect(range.value).toContain('450 m');
+      const acc = rows.find((r) => r.label === 'JUMP ACCURACY');
+      expect(acc.value).toBe('+- 8 deg OF HELM HEADING AT 100% DRIVE HEALTH, WIDENING TO +- 60 deg AT 0%');
+    }
+
+    const corv = rowsFor('corvette');
+    expect(corv.some((r) => r.label === 'JUMP RANGE' || r.label === 'JUMP ACCURACY')).toBe(false);
+  });
 });

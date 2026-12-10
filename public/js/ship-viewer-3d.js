@@ -21,7 +21,7 @@ const SCRATCH_Q_YAW = new THREE.Quaternion();
 const SCRATCH_Q_PITCH = new THREE.Quaternion();
 const SCRATCH_Q_SPIN = new THREE.Quaternion();
 
-const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar']);
+const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
 const VALID_TEAMS = new Set(['alpha', 'omega']);
 const DEFAULT_FOV_DEG = 42;
 const VIEWPORT_FILL_RATIO = 0.72;
@@ -132,7 +132,7 @@ export function computeCameraDistance(hullClass = 'frigate', zoom = 1.0, fovDeg 
  * Normalizes hullClass to one of 'corvette' | 'frigate' | 'dreadnought' | 'battlestar'.
  *
  * @param {string} hullClass
- * @returns {'corvette'|'frigate'|'dreadnought'|'battlestar'}
+ * @returns {'corvette'|'frigate'|'dreadnought'|'battlestar'|'nx01'}
  */
 function normalizeHullClass(hullClass) {
   return VALID_HULLS.has(hullClass) ? hullClass : 'frigate';

@@ -1402,63 +1402,23 @@ html, body {
   height: 100%;
   pointer-events: none;
   z-index: 80;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.gunner-aim-reticle {
-  width: 32px;
-  height: 32px;
-  border: 1.5px solid rgba(56, 189, 248, 0.75);
-  border-radius: 50%;
-  position: absolute;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
-}
-
-.gunner-aim-reticle::before,
-.gunner-aim-reticle::after {
-  content: '';
-  position: absolute;
-  background: rgba(56, 189, 248, 0.75);
-}
-.gunner-aim-reticle::before {
-  top: 50%;
-  left: -6px;
-  right: -6px;
-  height: 1px;
-  transform: translateY(-50%);
-}
-.gunner-aim-reticle::after {
-  left: 50%;
-  top: -6px;
-  bottom: -6px;
-  width: 1px;
-  transform: translateX(-50%);
 }
 
 .railgun-barrel-reticle {
   position: absolute;
+  left: 0;
+  top: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  transition: all 0.15s ease;
+  will-change: transform;
 }
 
-.barrel-cross {
-  width: 18px;
-  height: 18px;
-  border: 1.5px dashed rgba(192, 132, 252, 0.85);
-  border-radius: 2px;
-}
-
-.railgun-barrel-reticle.slewing .barrel-cross {
-  border-color: var(--color-warning);
-}
-
-.railgun-barrel-reticle.jammed .barrel-cross {
-  border-color: var(--color-danger);
-  animation: reticlePulse 0.5s infinite alternate;
+/* Off-screen PROW marker (or no 3D camera): the status tag sits at a small fixed spot instead. */
+.railgun-barrel-reticle.fixed-tag {
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
 }
 
 @keyframes reticlePulse {
@@ -7534,4 +7494,257 @@ body.drydock-open #top-hud-bar {
 .railgun-status-hud.railgun-unequipped,
 .railgun-unequipped {
   display: none !important;
+}
+
+
+/* ==========================================================================
+   MANUAL GUNNERY (LCARS-styled toggle, aim stick, fire controls, bearing lights)
+   ========================================================================== */
+#console-weapons {
+  --lcars-ink: #07090f;
+  --lcars-amber: #ff9900;
+  --lcars-apricot: #ffaa66;
+  --lcars-lilac: #cc99cc;
+  --lcars-sky: #66ccff;
+  --lcars-mint: #55d6a6;
+  --lcars-coral: #f07070;
+  --lcars-slate: #667799;
+  --lcars-ice: #e6f4ff;
+  --lcars-font: 'Bahnschrift', 'DIN Condensed', 'Arial Narrow', 'Roboto Condensed', var(--font-hud);
+}
+
+#console-weapons.manual-mode .fire-control-hint,
+#console-weapons.manual-mode #weapons-target-boxes,
+#console-weapons.manual-mode #weapons-active-orders {
+  display: none !important;
+}
+
+#console-weapons .lcars-manual-toggle {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 100;
+  min-width: 168px;
+  min-height: 44px;
+  padding: 0 22px;
+  border: 2px solid var(--lcars-amber);
+  border-radius: 999px;
+  background: rgba(7, 9, 15, 0.55);
+  color: var(--lcars-amber);
+  font-family: var(--lcars-font);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+#console-weapons .lcars-manual-toggle:hover,
+#console-weapons .lcars-manual-toggle.active {
+  background: var(--lcars-amber);
+  color: var(--lcars-ink);
+  box-shadow: 0 0 12px rgba(255, 153, 0, 0.55);
+}
+
+#console-weapons .weapons-manual-deck {
+  position: absolute;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 480px));
+  min-width: 340px;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  background: transparent;
+  pointer-events: none;
+  font-family: var(--lcars-font);
+}
+#console-weapons .weapons-manual-deck.hidden {
+  display: none;
+}
+#console-weapons .weapons-manual-deck button,
+#console-weapons .weapons-manual-deck .manual-stick-zone {
+  pointer-events: auto;
+}
+
+#console-weapons .manual-laser-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+#console-weapons .manual-laser-group.hidden {
+  display: none;
+}
+
+#console-weapons .manual-stick-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  touch-action: none;
+  user-select: none;
+}
+#console-weapons .manual-stick-base {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border: 3px solid var(--lcars-sky);
+  border-radius: 50%;
+  background: rgba(7, 9, 15, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#console-weapons .manual-stick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(102, 204, 255, 0.55);
+  border: 2px solid var(--lcars-sky);
+  will-change: transform;
+}
+#console-weapons .manual-stick-label {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--lcars-ice);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+
+#console-weapons .manual-laser-col {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+#console-weapons .manual-bearing-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+#console-weapons .manual-bearing-title {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--lcars-ice);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+}
+#console-weapons .manual-bearing-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#console-weapons .manual-bearing-light {
+  min-width: 38px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 2px solid var(--lcars-slate);
+  background: rgba(7, 9, 15, 0.5);
+  color: var(--lcars-slate);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+#console-weapons .manual-bearing-light.is-lit {
+  background: var(--lcars-mint);
+  border-color: var(--lcars-mint);
+  color: var(--lcars-ink);
+  box-shadow: 0 0 10px rgba(85, 214, 166, 0.65);
+}
+#console-weapons .manual-bearing-light.is-dim {
+  border-color: var(--lcars-amber);
+  color: var(--lcars-amber);
+  opacity: 0.7;
+}
+#console-weapons .manual-bearing-light.is-off {
+  opacity: 0.4;
+}
+
+#console-weapons .manual-fire-row {
+  display: flex;
+  gap: 8px;
+}
+#console-weapons .manual-fire-row .lcars-manual-btn {
+  flex: 1 1 0;
+}
+
+#console-weapons .lcars-manual-btn {
+  --tone: var(--lcars-sky);
+  min-height: 52px;
+  min-width: 112px;
+  padding: 0 16px;
+  border: 2px solid var(--tone);
+  border-radius: 999px;
+  background: rgba(7, 9, 15, 0.55);
+  color: var(--tone);
+  font-family: var(--lcars-font);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+#console-weapons .lcars-manual-btn.hidden { display: none; }
+#console-weapons .lcars-manual-btn.tone-sky { --tone: var(--lcars-sky); }
+#console-weapons .lcars-manual-btn.tone-amber { --tone: var(--lcars-amber); }
+#console-weapons .lcars-manual-btn.tone-coral { --tone: var(--lcars-coral); }
+#console-weapons .lcars-manual-btn.tone-lilac { --tone: var(--lcars-lilac); }
+#console-weapons .lcars-manual-btn:hover:not(:disabled),
+#console-weapons .lcars-manual-btn:active:not(:disabled),
+#console-weapons .lcars-manual-btn.is-ready {
+  background: var(--tone);
+  color: var(--lcars-ink);
+  box-shadow: 0 0 12px var(--tone);
+}
+#console-weapons .lcars-manual-btn.is-charging {
+  box-shadow: 0 0 10px var(--tone);
+}
+#console-weapons .lcars-manual-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (max-width: 1100px) {
+  #console-weapons .weapons-manual-deck {
+    width: min(520px, calc(100% - 440px));
+  }
+}
+@media (max-width: 900px) {
+  #console-weapons .weapons-manual-deck {
+    width: calc(100% - 430px);
+    min-width: 300px;
+  }
+  #console-weapons .lcars-manual-btn {
+    min-width: 84px;
+    font-size: 13px;
+    padding: 0 10px;
+  }
+}
+@media (max-height: 650px) {
+  #console-weapons .lcars-manual-toggle {
+    min-height: 38px;
+    bottom: 8px;
+  }
+  #console-weapons .weapons-manual-deck {
+    bottom: 54px;
+    gap: 6px;
+  }
+  #console-weapons .manual-stick-base {
+    width: 92px;
+    height: 92px;
+  }
+  #console-weapons .manual-stick-knob {
+    width: 38px;
+    height: 38px;
+  }
+  #console-weapons .lcars-manual-btn {
+    min-height: 46px;
+  }
 }

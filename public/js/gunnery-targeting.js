@@ -27,6 +27,7 @@ import {
   BATTLESTAR_TORPEDO_TUBES,
   BATTLESTAR_PDC_MOUNTS,
 } from './galactica-spec.js';
+import { NX01_TORPEDO_TUBES } from './nx01-spec.js';
 
 export const MAX_AIM_PITCH_RAD = (80 * Math.PI) / 180;
 
@@ -123,9 +124,22 @@ export function hasShipLasers(ship = null) {
  */
 export function hasShipRailgun(ship = null) {
   if (!ship) return true;
-  if (ship.hasRailgun === false || ship.weapons?.hasRailgun === false || ship.hullClass === 'battlestar') {
+  if (ship.hasRailgun === false || ship.weapons?.hasRailgun === false || ship.hullClass === 'battlestar' || ship.hullClass === 'nx01') {
     return false;
   }
+  return true;
+}
+
+/**
+ * Returns true if the given ship snapshot carries point-defense flak.
+ * The Enterprise NX-01 carries none (`hasFlak === false`, `weapons.hasFlak === false`, or `hullClass === 'nx01'`).
+ *
+ * @param {object|null} [ship=null]
+ * @returns {boolean}
+ */
+export function hasShipFlak(ship = null) {
+  if (!ship) return true;
+  if (ship.hasFlak === false || ship.weapons?.hasFlak === false || ship.hullClass === 'nx01') return false;
   return true;
 }
 
@@ -150,6 +164,7 @@ export function getTargetBoundingRadius(target = null) {
   if (Number.isFinite(target.radius) && target.radius > 0) return target.radius;
   if (target.hullClass === 'battlestar') return 195;
   if (target.hullClass === 'dreadnought') return 176;
+  if (target.hullClass === 'nx01') return 112;
   if (target.hullClass === 'frigate') return 162;
   return 25;
 }
@@ -181,8 +196,18 @@ export function getAllowedWeaponsForTarget(targetType, ship = null) {
   if (!lasers && !railgun) compat = WEAPON_COMPATIBILITY_NO_LASER_NO_RAILGUN;
   else if (!lasers) compat = WEAPON_COMPATIBILITY_NO_LASER;
   else if (!railgun) compat = WEAPON_COMPATIBILITY_NO_RAILGUN;
-  return compat[targetType] || EMPTY_WEAPONS;
+  const list = compat[targetType] || EMPTY_WEAPONS;
+  if (!list.includes('flak') || hasShipFlak(ship)) return list;
+  let filtered = NO_FLAK_LISTS.get(list);
+  if (!filtered) {
+    filtered = Object.freeze(list.filter((w) => w !== 'flak'));
+    NO_FLAK_LISTS.set(list, filtered);
+  }
+  return filtered;
 }
+
+/** Cache of flak-stripped weapon lists (ships without flak, e.g. the NX-01). */
+const NO_FLAK_LISTS = new WeakMap();
 
 /**
  * Checks whether a weapon key is compatible with the given target type for the ship.
@@ -261,6 +286,7 @@ export function getShipTorpedoConeHalfAngle(ship) {
   if (ship?.hullClass === 'frigate') return FRIGATE_TORPEDO_TUBES.coneHalfAngle;
   if (ship?.hullClass === 'dreadnought') return DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle;
   if (ship?.hullClass === 'battlestar') return BATTLESTAR_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'nx01') return NX01_TORPEDO_TUBES.coneHalfAngle;
   return 0;
 }
 
@@ -623,6 +649,7 @@ export function collectTargetCandidates(snapshot, myTeam = 'alpha') {
   // 2. Enemy torpedoes
   for (const p of snapshot?.projectiles || []) {
     if (
+      hasShipFlak(myShip) &&
       (p.type === 'torpedo' || p.torpedoType) &&
       !p.destroyed &&
       p.shooterId !== myTeam &&

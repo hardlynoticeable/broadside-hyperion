@@ -6,7 +6,7 @@
  * consoles (Helm, Weapons, Engineer), and Lobby / Drydock fleet configuration.
  */
 
-import { HelmController } from './controls-helm.js';
+import { HelmController, usesWarpWording } from './controls-helm.js';
 import { WeaponsController } from './controls-weapons.js';
 import { EngineerController } from './controls-engineer.js';
 import { SpaceRenderer } from './renderer.js';
@@ -2931,6 +2931,513 @@ export class SoundSynth {
     return true;
   }
 
+  // ---------------------------------------------------------------------------
+  // NX-01 (Star Trek: Enterprise flavoured) procedural sounds. Original synthesis only.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Builds the shared output chain for one NX-01 one-shot: master gain -> optional compressor -> dest,
+   * plus an optional reverb send (shared cached impulse). Returns null when nodes are unavailable.
+   */
+  _nx01Chain(ctx, level = 0.8, reverb = 0.25) {
+    const master = ctx.createGain();
+    master.gain.value = level;
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14;
+      comp.knee.value = 8;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.25;
+      master.connect(comp);
+      comp.connect(this.dest(ctx));
+    } else {
+      master.connect(this.dest(ctx));
+    }
+    let send = null;
+    if (reverb > 0 && typeof ctx.createConvolver === 'function') {
+      send = ctx.createGain();
+      send.gain.value = reverb;
+      const convolver = ctx.createConvolver();
+      convolver.buffer = this.getReverbImpulse();
+      const ret = ctx.createGain();
+      ret.gain.value = 0.8;
+      send.connect(convolver);
+      convolver.connect(ret);
+      ret.connect(master);
+    }
+    return { master, send };
+  }
+
+  /** Short bandpassed noise burst helper. Returns the source node (already started). */
+  _nx01NoiseBurst(ctx, dest, kind, t0, dur, f0, f1, q, peak) {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(kind);
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.Q.value = q;
+    filt.frequency.setValueAtTime(f0, t0);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(peak, t0 + Math.min(0.02, dur * 0.2));
+    g.gain.exponentialRampToValueAtTime(0.0005, t0 + dur);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(dest);
+    src.start(t0, Math.random() * 1.5);
+    src.stop(t0 + dur + 0.02);
+    return src;
+  }
+
+  /**
+   * NX-01 phase cannon: short punchy bright bolt (~0.35 s). Two detuned saw/square oscillators sweep
+   * ~2.4 kHz -> ~600 Hz in ~0.18 s through a resonant bandpass with a fast sweep, plus a crackle noise
+   * layer and a ring-modulated metallic shimmer tail. Per-shot pitch jitter; rate limited to ~60 ms.
+   */
+  playNx01PhaseCannon() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+
+    try {
+      const now = ctx.currentTime;
+      if (this._nx01LastPhaseT !== undefined && now - this._nx01LastPhaseT < 0.06 && now >= this._nx01LastPhaseT) return false;
+      this._nx01LastPhaseT = now;
+
+      const jitter = 0.94 + Math.random() * 0.12;
+      const { master, send } = this._nx01Chain(ctx, 0.7, 0.15);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 6;
+      bp.frequency.setValueAtTime(3200 * jitter, now);
+      bp.frequency.exponentialRampToValueAtTime(700 * jitter, now + 0.18);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.5, now + 0.004);
+      env.gain.exponentialRampToValueAtTime(0.08, now + 0.12);
+      env.gain.exponentialRampToValueAtTime(0.0005, now + 0.2);
+      bp.connect(env);
+      env.connect(master);
+      if (send) env.connect(send);
+
+      const mk = (type, detune) => {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.setValueAtTime(2400 * jitter * detune, now);
+        o.frequency.exponentialRampToValueAtTime(600 * jitter * detune, now + 0.18);
+        o.connect(bp);
+        o.start(now);
+        o.stop(now + 0.22);
+      };
+      mk('sawtooth', 1.0);
+      mk('square', 1.012);
+
+      // Crackle: short bright noise
+      this._nx01NoiseBurst(ctx, master, 'white', now, 0.12, 5200, 1800, 1.2, 0.22);
+
+      // Metallic ring-mod shimmer tail
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sine';
+      carrier.frequency.setValueAtTime(1500 * jitter, now);
+      carrier.frequency.exponentialRampToValueAtTime(900 * jitter, now + 0.35);
+      const modOsc = ctx.createOscillator();
+      modOsc.type = 'sine';
+      modOsc.frequency.value = 410 * jitter;
+      const ring = ctx.createGain();
+      ring.gain.value = 0;
+      modOsc.connect(ring.gain);
+      const tail = ctx.createGain();
+      tail.gain.setValueAtTime(0.0001, now + 0.03);
+      tail.gain.linearRampToValueAtTime(0.16, now + 0.07);
+      tail.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
+      carrier.connect(ring);
+      ring.connect(tail);
+      tail.connect(master);
+      if (send) tail.connect(send);
+      carrier.start(now);
+      modOsc.start(now);
+      carrier.stop(now + 0.37);
+      modOsc.stop(now + 0.37);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 photonic torpedo launch: hollow resonant thoom (sine 120 -> 50 Hz, ~0.25 s), filtered noise
+   * whoosh, and a glassy descending chime (detuned sines ~1.5 kHz -> 900 Hz with fast vibrato, ~0.9 s)
+   * sent through the reverb.
+   */
+  playNx01PhotonicTorpedoLaunch() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const { master, send } = this._nx01Chain(ctx, 0.75, 0.4);
+
+      const thump = ctx.createOscillator();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(120, now);
+      thump.frequency.exponentialRampToValueAtTime(50, now + 0.25);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, now);
+      tg.gain.linearRampToValueAtTime(0.5, now + 0.01);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      thump.connect(tg);
+      tg.connect(master);
+      thump.start(now);
+      thump.stop(now + 0.3);
+
+      this._nx01NoiseBurst(ctx, master, 'pink', now, 0.5, 300, 2200, 0.8, 0.2);
+
+      const base = [1500, 1507, 1893];
+      for (let i = 0; i < base.length; i++) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        const f = base[i];
+        o.frequency.setValueAtTime(f, now + 0.03);
+        o.frequency.exponentialRampToValueAtTime(f * 0.6, now + 0.93);
+        const vib = ctx.createOscillator();
+        vib.type = 'sine';
+        vib.frequency.value = 9 + i * 1.7;
+        const vibDepth = ctx.createGain();
+        vibDepth.gain.value = f * 0.015;
+        vib.connect(vibDepth);
+        vibDepth.connect(o.frequency);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now + 0.03);
+        g.gain.linearRampToValueAtTime(0.07, now + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0005, now + 0.93);
+        o.connect(g);
+        g.connect(master);
+        if (send) g.connect(send);
+        o.start(now + 0.03);
+        vib.start(now + 0.03);
+        o.stop(now + 0.95);
+        vib.stop(now + 0.95);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 photonic torpedo detonation: crisp bright crack and low thump with a sparkly high tail
+   * (randomised high sine pings through the reverb).
+   */
+  playNx01PhotonicTorpedoImpact() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const { master, send } = this._nx01Chain(ctx, 0.8, 0.45);
+
+      this._nx01NoiseBurst(ctx, master, 'white', now, 0.25, 6000, 900, 0.7, 0.45);
+      const thud = ctx.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(140, now);
+      thud.frequency.exponentialRampToValueAtTime(40, now + 0.3);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.5, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      thud.connect(tg);
+      tg.connect(master);
+      thud.start(now);
+      thud.stop(now + 0.34);
+
+      for (let i = 0; i < 7; i++) {
+        const t = now + 0.04 + i * 0.07 + Math.random() * 0.03;
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.value = 2400 + Math.random() * 2800;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.07 * (1 - i / 9), t + 0.005);
+        g.gain.exponentialRampToValueAtTime(0.0005, t + 0.25);
+        o.connect(g);
+        g.connect(master);
+        if (send) g.connect(send);
+        o.start(t);
+        o.stop(t + 0.27);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 warp reactor charge: continuous rising two-tone pulsing whine with a low throb tracking charge 0..1.
+   * Single voice (never stacks); call every snapshot, pass active=false to release.
+   */
+  updateNx01WarpCharge(active, charge = 0, muted = false) {
+    const isMuted = this.muted || muted;
+    if (!active || isMuted || charge <= 0) {
+      if (this.nx01WarpCharge) {
+        const wc = this.nx01WarpCharge;
+        this.nx01WarpCharge = null;
+        try {
+          const now = this.ctx?.currentTime || 0;
+          wc.gain.gain.setTargetAtTime(0, now, 0.08);
+          setTimeout(() => {
+            try {
+              wc.oscA?.stop();
+              wc.oscB?.stop();
+              wc.throb?.stop();
+              wc.lfo?.stop();
+              wc.gain?.disconnect();
+            } catch (e) {}
+          }, 250);
+        } catch (e) {}
+      }
+      return false;
+    }
+    const ctx = this.initContext();
+    if (!ctx) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const p = Math.max(0, Math.min(1, Number(charge) || 0));
+      if (!this.nx01WarpCharge) {
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.connect(this.dest(ctx));
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 900;
+        filt.connect(gain);
+        const oscA = ctx.createOscillator();
+        oscA.type = 'sawtooth';
+        const oscB = ctx.createOscillator();
+        oscB.type = 'triangle';
+        oscA.connect(filt);
+        oscB.connect(filt);
+        const throb = ctx.createOscillator();
+        throb.type = 'sine';
+        throb.frequency.value = 48;
+        const throbGain = ctx.createGain();
+        throbGain.gain.value = 0.5;
+        throb.connect(throbGain);
+        throbGain.connect(gain);
+        // Pulse LFO on the master gain (warp reactor spinning up)
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 2;
+        const lfoDepth = ctx.createGain();
+        lfoDepth.gain.value = 0.05;
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(gain.gain);
+        oscA.start(now);
+        oscB.start(now);
+        throb.start(now);
+        lfo.start(now);
+        this.nx01WarpCharge = { oscA, oscB, throb, lfo, lfoDepth, filt, gain };
+      }
+      const w = this.nx01WarpCharge;
+      w.oscA.frequency.setTargetAtTime(160 + p * 520, now, 0.1);
+      w.oscB.frequency.setTargetAtTime((160 + p * 520) * 1.5, now, 0.1);
+      w.filt.frequency.setTargetAtTime(600 + p * 2200, now, 0.1);
+      w.lfo.frequency.setTargetAtTime(2 + p * 9, now, 0.1);
+      w.lfoDepth.gain.setTargetAtTime(0.03 + p * 0.05, now, 0.1);
+      w.gain.gain.setTargetAtTime(0.12 + p * 0.08, now, 0.1);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 "go to warp": quick rising whoosh (~0.5 s) into a deep boom, with a bright flash shimmer.
+   */
+  playNx01WarpEngage() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const { master, send } = this._nx01Chain(ctx, 0.85, 0.35);
+
+      this._nx01NoiseBurst(ctx, master, 'pink', now, 0.55, 200, 5000, 1.0, 0.45);
+      const rise = ctx.createOscillator();
+      rise.type = 'sawtooth';
+      rise.frequency.setValueAtTime(90, now);
+      rise.frequency.exponentialRampToValueAtTime(1400, now + 0.5);
+      const rf = ctx.createBiquadFilter();
+      rf.type = 'lowpass';
+      rf.frequency.setValueAtTime(400, now);
+      rf.frequency.exponentialRampToValueAtTime(5000, now + 0.5);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.02, now);
+      rg.gain.linearRampToValueAtTime(0.22, now + 0.48);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+      rise.connect(rf);
+      rf.connect(rg);
+      rg.connect(master);
+      rise.start(now);
+      rise.stop(now + 0.58);
+
+      const t1 = now + 0.5;
+      const boom = ctx.createOscillator();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(110, t1);
+      boom.frequency.exponentialRampToValueAtTime(30, t1 + 1.0);
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.0001, t1);
+      bg.gain.linearRampToValueAtTime(0.7, t1 + 0.015);
+      bg.gain.exponentialRampToValueAtTime(0.001, t1 + 1.1);
+      boom.connect(bg);
+      bg.connect(master);
+      boom.start(t1);
+      boom.stop(t1 + 1.15);
+
+      for (const f of [2600, 3900, 5200]) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(f, t1);
+        o.frequency.exponentialRampToValueAtTime(f * 0.5, t1 + 0.6);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t1);
+        g.gain.linearRampToValueAtTime(0.06, t1 + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0005, t1 + 0.6);
+        o.connect(g);
+        g.connect(master);
+        if (send) g.connect(send);
+        o.start(t1);
+        o.stop(t1 + 0.62);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 drop out of warp: descending whoosh plus a soft thump.
+   */
+  playNx01WarpExit() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+
+    try {
+      const now = ctx.currentTime;
+      const { master } = this._nx01Chain(ctx, 0.75, 0.25);
+      this._nx01NoiseBurst(ctx, master, 'pink', now, 0.7, 4500, 150, 0.9, 0.4);
+      const sweep = ctx.createOscillator();
+      sweep.type = 'sawtooth';
+      sweep.frequency.setValueAtTime(1100, now);
+      sweep.frequency.exponentialRampToValueAtTime(70, now + 0.6);
+      const sf = ctx.createBiquadFilter();
+      sf.type = 'lowpass';
+      sf.frequency.setValueAtTime(3500, now);
+      sf.frequency.exponentialRampToValueAtTime(200, now + 0.6);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.16, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      sweep.connect(sf);
+      sf.connect(sg);
+      sg.connect(master);
+      sweep.start(now);
+      sweep.stop(now + 0.67);
+
+      const t1 = now + 0.45;
+      const thump = ctx.createOscillator();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(90, t1);
+      thump.frequency.exponentialRampToValueAtTime(38, t1 + 0.3);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.0001, t1);
+      tg.gain.linearRampToValueAtTime(0.35, t1 + 0.01);
+      tg.gain.exponentialRampToValueAtTime(0.001, t1 + 0.35);
+      thump.connect(tg);
+      tg.connect(master);
+      thump.start(t1);
+      thump.stop(t1 + 0.37);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * NX-01 impulse hum: continuous warm sawtooth chord (~55 / 82 Hz) through a lowpass with a slow LFO.
+   * Gain follows throttle (0..1, max 0.12). Single voice; throttle 0 releases and tears it down.
+   */
+  updateNx01Impulse(throttle = 0) {
+    const level = this.muted ? 0 : Math.max(0, Math.min(1, Number(throttle) || 0));
+    if (level <= 0.001) {
+      if (this.nx01Impulse) {
+        const h = this.nx01Impulse;
+        this.nx01Impulse = null;
+        try {
+          const now = this.ctx?.currentTime || 0;
+          h.gain.gain.setTargetAtTime(0, now, 0.1);
+          setTimeout(() => {
+            try {
+              h.oscA?.stop();
+              h.oscB?.stop();
+              h.lfo?.stop();
+              h.gain?.disconnect();
+            } catch (e) {}
+          }, 300);
+        } catch (e) {}
+      }
+      return false;
+    }
+    const ctx = this.initContext();
+    if (!ctx) return false;
+
+    try {
+      const now = ctx.currentTime;
+      if (!this.nx01Impulse) {
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.connect(ctx.destination);
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 220;
+        filt.Q.value = 0.7;
+        filt.connect(gain);
+        const oscA = ctx.createOscillator();
+        oscA.type = 'sawtooth';
+        oscA.frequency.value = 55;
+        const oscB = ctx.createOscillator();
+        oscB.type = 'sawtooth';
+        oscB.frequency.value = 82.4;
+        oscA.connect(filt);
+        oscB.connect(filt);
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 0.35;
+        const lfoDepth = ctx.createGain();
+        lfoDepth.gain.value = 40;
+        lfo.connect(lfoDepth);
+        lfoDepth.connect(filt.frequency);
+        oscA.start(now);
+        oscB.start(now);
+        lfo.start(now);
+        this.nx01Impulse = { oscA, oscB, lfo, lfoDepth, filt, gain };
+      }
+      const h = this.nx01Impulse;
+      h.gain.gain.setTargetAtTime(0.03 + level * 0.09, now, 0.2);
+      h.filt.frequency.setTargetAtTime(180 + level * 260, now, 0.3);
+      h.oscA.frequency.setTargetAtTime(55 + level * 4, now, 0.4);
+      h.oscB.frequency.setTargetAtTime(82.4 + level * 6, now, 0.4);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /**
    * Stops all active continuous sound loops (railgun charge, claxxon, engine, warp charge, warp transit).
    */
@@ -2943,6 +3450,8 @@ export class SoundSynth {
     if (typeof this.updateEngine === 'function') this.updateEngine(0);
     if (typeof this.updateWarpChargeSound === 'function') this.updateWarpChargeSound(false, 0);
     if (typeof this.stopWarpTravelSound === 'function') this.stopWarpTravelSound();
+    this.updateNx01WarpCharge(false, 0);
+    this.updateNx01Impulse(0);
   }
 }
 
@@ -4343,7 +4852,9 @@ export class BroadsideClient {
       } else if (hs.state === 'charging') {
         bannerEl.classList.remove('hidden');
         if (bannerTextEl) {
-          bannerTextEl.textContent = `HYPERSPACE CHARGING: ${Math.round((hs.charge || 0) * 100)}%`;
+          bannerTextEl.textContent = usesWarpWording(myShip)
+            ? `WARP DRIVE CHARGING: ${Math.round((hs.charge || 0) * 100)}%`
+            : `HYPERSPACE CHARGING: ${Math.round((hs.charge || 0) * 100)}%`;
         }
       } else if (hs.state === 'jumping') {
         bannerEl.classList.remove('hidden');
@@ -4361,9 +4872,9 @@ export class BroadsideClient {
               bannerTextEl.textContent = `ION SURGE REBOOT — FULL SYSTEMS IN ${(total - t).toFixed(1)}s`;
             }
           } else if (t < stage1) {
-            bannerTextEl.textContent = `HYPERSPACE EXIT — SHIP REBOOTING (VIEWS/ENGINES ${(stage1 - t).toFixed(1)}s · ALL ${(total - t).toFixed(1)}s)`;
+            bannerTextEl.textContent = `${usesWarpWording(myShip) ? 'WARP EXIT' : 'HYPERSPACE EXIT'} — SHIP REBOOTING (VIEWS/ENGINES ${(stage1 - t).toFixed(1)}s · ALL ${(total - t).toFixed(1)}s)`;
           } else {
-            const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar';
+            const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar' && myShip?.hullClass !== 'nx01';
             bannerTextEl.textContent = hasShields
               ? `VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (${(total - t).toFixed(1)}s)`
               : `VIEWS & DRIVE ONLINE — REBOOTING WPN / TGT (${(total - t).toFixed(1)}s)`;
@@ -4858,6 +5369,12 @@ export class BroadsideClient {
     }
   }
 
+  /** Hull class of a ship id from the live snapshot (falls back to the replay frame). */
+  _getShipHullClass(shipId) {
+    const snap = this.currentSnapshot;
+    return snap?.ships?.[shipId]?.hullClass || snap?.replayFrame?.ships?.[shipId]?.hullClass || null;
+  }
+
   /**
    * Plays the sound for a weapon-fire event. Every crew station hears it: the player's own
    * ship at full volume, the enemy ship at reduced volume.
@@ -4900,7 +5417,28 @@ export class BroadsideClient {
       }
       return;
     }
-    const method = players[ev.type];
+    let method = players[ev.type];
+    // NX-01 (Enterprise) variants: chosen by the hull class of the ship that caused the event.
+    const nx01Methods = {
+      laser_fired: 'playNx01PhaseCannon',
+      torpedo_launched: 'playNx01PhotonicTorpedoLaunch',
+      hyperspace_enter: 'playNx01WarpEngage',
+      hyperspace_exit: 'playNx01WarpExit',
+    };
+    if (ev.type === 'torpedo_hit') {
+      // torpedo_hit carries only the target; the shooter is the other team.
+      const shooter = ev.shooterId || (ev.targetId === 'alpha' ? 'omega' : ev.targetId === 'omega' ? 'alpha' : null);
+      if (shooter && this._getShipHullClass(shooter) === 'nx01' && typeof this.sound.playNx01PhotonicTorpedoImpact === 'function') {
+        const own = !ev.targetId || ev.targetId === this.team || shooter === this.team;
+        const v = own ? 1.0 : 0.35;
+        if (typeof this.sound.playAtVolume === 'function') this.sound.playAtVolume(v, () => this.sound.playNx01PhotonicTorpedoImpact());
+        else this.sound.playNx01PhotonicTorpedoImpact();
+      }
+      return;
+    }
+    if (nx01Methods[ev.type] && ev.shipId && this._getShipHullClass(ev.shipId) === 'nx01' && typeof this.sound[nx01Methods[ev.type]] === 'function') {
+      method = nx01Methods[ev.type];
+    }
     if (!method || typeof this.sound[method] !== 'function') return;
 
     const own = !ev.shipId || ev.shipId === this.team;
@@ -4980,6 +5518,13 @@ export class BroadsideClient {
       ship.wormhole?.state !== 'transit'
     );
     const throttle = mdActive ? (md.throttle || 0) : 0;
+    if (ship?.hullClass === 'nx01') {
+      // NX-01: smooth impulse hum instead of the default rocket roar.
+      this.sound.updateEngine(0);
+      this.sound.updateNx01Impulse?.(throttle);
+      return;
+    }
+    this.sound.updateNx01Impulse?.(0);
     this.sound.updateEngine(throttle);
   }
 
@@ -5099,8 +5644,15 @@ export class BroadsideClient {
       const hs = myShip?.hyperspace;
       const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || myShip?.hullClass === 'corvette');
       const isCharging = Boolean(live && hasHyperspace && hs?.state === 'charging');
-      if (typeof this.sound.updateWarpChargeSound === 'function') {
-        this.sound.updateWarpChargeSound(isCharging, isCharging ? (hs?.charge || 0) : 0);
+      const nx01Warp = myShip?.hullClass === 'nx01';
+      if (nx01Warp && typeof this.sound.updateNx01WarpCharge === 'function') {
+        this.sound.updateWarpChargeSound?.(false, 0);
+        this.sound.updateNx01WarpCharge(isCharging, isCharging ? (hs?.charge || 0) : 0);
+      } else {
+        this.sound.updateNx01WarpCharge?.(false, 0);
+        if (typeof this.sound.updateWarpChargeSound === 'function') {
+          this.sound.updateWarpChargeSound(isCharging, isCharging ? (hs?.charge || 0) : 0);
+        }
       }
       if (typeof this.sound.startWarpTravelSound === 'function' && typeof this.sound.stopWarpTravelSound === 'function') {
         if (live && hasHyperspace && hs?.state === 'jumping') {
@@ -5819,7 +6371,9 @@ export class BroadsideClient {
             const gunnerWorldAngle = this.weapons ? this.weapons.getGunnerWorldAngle(myShip) : (myShip?.angle || 0);
             const pitchOffset = this.weapons?.gunnerPitchOffset || 0;
             const weaponsZoom = this.weapons?.weaponsZoom ?? 1.0;
-            const leadReticle = this.weapons ? this.weapons.getLeadReticle() : null;
+            // Manual gunnery hides the 3D lead reticle (the server's ship.leadTarget fallback too).
+            const manualGunnery = currentStation === 'weapons' && Boolean(this.weapons?.manualMode);
+            const leadReticle = (this.weapons && !manualGunnery) ? this.weapons.getLeadReticle() : null;
 
             this.renderer.render(renderSnap, {
               cameraPos: this.camera,
@@ -5830,12 +6384,17 @@ export class BroadsideClient {
               gunnerWorldAngle,
               pitchOffset,
               weaponsZoom,
-              showLeadReticle: this.station === 'weapons' || Boolean(leadReticle),
+              showLeadReticle: !manualGunnery && (this.station === 'weapons' || Boolean(leadReticle)),
               leadReticle,
             });
             const battleEnded = this._isBattleEndedOrReplay(this.currentSnapshot);
             if (currentStation === 'weapons' && this.weapons && !battleEnded) {
-              this.weapons.updateTargetingOverlay?.(dt, renderSnap);
+              // Single owner of the gunnery overlay canvas: pentagons (auto), PROW / STERN markers, manual crosshair.
+              if (typeof this.weapons.renderGunneryOverlay === 'function') {
+                this.weapons.renderGunneryOverlay(dt, renderSnap);
+              } else {
+                this.weapons.updateTargetingOverlay?.(dt, renderSnap);
+              }
             } else {
               this.weapons?.clearTargetingOverlay?.();
             }

@@ -47,6 +47,28 @@ import {
   BATTLESTAR_TURRET_ELEV_SLEW,
 } from '../../public/js/galactica-spec.js';
 
+import {
+  NX01_DIMS,
+  NX01_SCALE,
+  NX01_ROLL_WIDTH_RATIO,
+  NX01_HIT_CAPSULE,
+  NX01_TURRETS,
+  NX01_TORPEDO_TUBES,
+  NX01_TORPEDO_MAX,
+  NX01_TORPEDO_DAMAGE_MULT,
+  NX01_TORPEDO_COOLDOWN_SEC,
+  NX01_HAS_HYPERSPACE,
+  NX01_LASER_MAX_RANGE,
+  NX01_TURRET_YAW_SLEW,
+  NX01_TURRET_ELEV_SLEW,
+  NX01_TURRET_LASER_DAMAGE,
+  NX01_TURRET_LASER_HEAT,
+  NX01_TURRET_LASER_COOLDOWN,
+  NX01_TURRET_LASER_OVERHEAT_COOLDOWN,
+  NX01_TURRET_LASER_LIFETIME,
+  NX01_ARMAMENT,
+} from '../../public/js/nx01-spec.js';
+
 export const CORVETTE_SCALE = 46 / 40;
 export const FRIGATE_SCALE = 300 / 60;
 export const DREADNOUGHT_SCALE = 333 / 140;
@@ -79,6 +101,7 @@ export const RCS_TRANSLATION_SCALE = Object.freeze({
   frigate: 0.80,
   dreadnought: 0.55,
   battlestar: 0.50,
+  nx01: 0.55,
 });
 
 /**
@@ -221,6 +244,51 @@ export const HULL_CLASSES = {
     turretYawSlew: BATTLESTAR_TURRET_YAW_SLEW,
     turretElevSlew: BATTLESTAR_TURRET_ELEV_SLEW,
   },
+  // Enterprise NX-01: shieldless 225 m frigate-weight cruiser with Yamato-class handling.
+  // Inertias are the Yamato's scaled by L ratio (yaw/pitch) and by W ratio (roll, whose
+  // torque lever arm is 0.5 * width) so angular accelerations match the Yamato's.
+  nx01: {
+    mass: 5120,
+    length: NX01_DIMS.L,
+    width: NX01_DIMS.W,
+    height: NX01_DIMS.H,
+    momentOfInertia: NX01_SCALE * DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
+    pitchInertia: NX01_SCALE * DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
+    rollMomentOfInertia: NX01_ROLL_WIDTH_RATIO * DREADNOUGHT_SCALE * 860000,
+    armor: 90,
+    maxHullHp: 1800,
+    rcsThrust: 72000,
+    mainThrust: 288000,
+    maxReactorPower: 8.8,
+    maxTorpedoes: NX01_TORPEDO_MAX,
+    torpedoCooldownSec: NX01_TORPEDO_COOLDOWN_SEC,
+    torpedoDamageMultiplier: NX01_TORPEDO_DAMAGE_MULT,
+    maxManualYawRate: 0.18,
+    maxManualPitchRate: 0.16,
+    maxManualRollRate: 0.295,
+    maxAutoOrientYawRate: 0.18,
+    maxAutoOrientPitchRate: 0.16,
+    stackGimbalTorque: true,
+    hasShields: false,
+    hasRailgun: false,
+    hasFlak: false,
+    hasLasers: true,
+    hasHyperspace: NX01_HAS_HYPERSPACE,
+    hitShape: 'capsule',
+    shieldCapsule: NX01_HIT_CAPSULE,
+    turrets: NX01_TURRETS,
+    mainGun: null,
+    laserMaxRange: NX01_LASER_MAX_RANGE,
+    torpedoConeHalfAngle: NX01_TORPEDO_TUBES.coneHalfAngle,
+    torpedoTubes: NX01_TORPEDO_TUBES.tubes,
+    turretYawSlew: NX01_TURRET_YAW_SLEW,
+    turretElevSlew: NX01_TURRET_ELEV_SLEW,
+    turretLaserDamage: NX01_TURRET_LASER_DAMAGE,
+    turretLaserHeat: NX01_TURRET_LASER_HEAT,
+    turretLaserCooldown: NX01_TURRET_LASER_COOLDOWN,
+    turretLaserOverheatCooldown: NX01_TURRET_LASER_OVERHEAT_COOLDOWN,
+    turretLaserLifetime: NX01_TURRET_LASER_LIFETIME,
+  },
 };
 
 export const CORVETTE_ARMAMENT = Object.freeze({
@@ -261,6 +329,8 @@ export const BATTLESTAR_ARMAMENT = Object.freeze({
   torpedoTubes: BATTLESTAR_TORPEDO_TUBES.tubes,
 });
 
+export { NX01_ARMAMENT };
+
 const DEFAULT_ARMAMENT = Object.freeze({
   hasLasers: true,
   mainGun: null,
@@ -274,6 +344,7 @@ export function getHullArmament(hullClassKey = 'frigate') {
   if (hullClassKey === 'frigate') return FRIGATE_ARMAMENT;
   if (hullClassKey === 'dreadnought') return DREADNOUGHT_ARMAMENT;
   if (hullClassKey === 'battlestar') return BATTLESTAR_ARMAMENT;
+  if (hullClassKey === 'nx01') return NX01_ARMAMENT;
   return DEFAULT_ARMAMENT;
 }
 
@@ -282,6 +353,7 @@ export const SHIP_EXPLOSION_SPECS = {
   frigate: { radius: 600, maxDamage: 700, impulse: 200000 },
   dreadnought: { radius: 800, maxDamage: 1100, impulse: 320000 },
   battlestar: { radius: 1000, maxDamage: 1400, impulse: 420000 },
+  nx01: { radius: 600, maxDamage: 700, impulse: 200000 },
 };
 
 export const DRYDOCK_MODULES = {

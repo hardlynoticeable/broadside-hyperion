@@ -65,6 +65,14 @@ export const EXTERNAL_SYSTEMS = [
 ];
 
 /**
+ * Enterprise NX-01 perimeter systems: the standard 14x10 layout with the Hyperspace box relabelled `WARP`
+ * (the system key and every server message stay `hyperspace`).
+ */
+export const NX01_EXTERNAL_SYSTEMS = EXTERNAL_SYSTEMS.map((sys) => (
+  sys.key === 'hyperspace' ? { ...sys, label: 'WARP DRIVE', short: 'WARP' } : sys
+));
+
+/**
  * 16 perimeter systems arranged around the dual 10x11 joined Dreadnought matrix (21x11).
  */
 export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
@@ -1024,6 +1032,8 @@ export class EngineerController {
       }));
     } else if (hullClass === 'battlestar') {
       this.externalSystems = BATTLESTAR_EXTERNAL_SYSTEMS;
+    } else if (hullClass === 'nx01' && !isDual) {
+      this.externalSystems = NX01_EXTERNAL_SYSTEMS;
     } else if (isDual) {
       this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
     } else {
@@ -2459,6 +2469,24 @@ export class EngineerController {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Helm request: flashing amber label on the hyperspace box (AI helm wants a boosted jump).
+    if (this.ship?.hyperspaceBoostRequest === true) {
+      const hsSys = this.externalSystems.find((sys) => sys.key === 'hyperspace');
+      const hsBox = hsSys ? getPerimeterBoxRect(hsSys, offX, offY, size, this.protrusion, boxDims) : null;
+      if (hsBox) {
+        const flash = 0.55 + 0.45 * (0.5 + 0.5 * Math.sin((this._animTime || 0) * 8));
+        ctx.save();
+        ctx.globalAlpha = flash;
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.9)';
+        ctx.fillRect(hsBox.x + 4, hsBox.y + hsBox.height - 24, hsBox.width - 8, 20);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('HELM REQ: BOOST', hsBox.x + hsBox.width / 2, hsBox.y + hsBox.height - 9, hsBox.width - 12);
+        ctx.restore();
+      }
+    }
   }
 
   /**
@@ -2675,72 +2703,7 @@ export class EngineerController {
       if (!box) continue;
 
       const isWE = sys.side === 'W' || sys.side === 'E';
-      if (this.isSystemDisabled(sys.key)) {
-        // Muted stub lines into the grid border cells
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = '#1e293b';
-        for (const [cr, cc] of sys.cells) {
-          const cellCenterX = offX + cc * size + size / 2;
-          const cellCenterY = offY + cr * size + size / 2;
-          ctx.beginPath();
-          if (sys.side === 'N') {
-            ctx.moveTo(cellCenterX, box.y + box.height);
-            ctx.lineTo(cellCenterX, cellCenterY);
-          } else if (sys.side === 'S') {
-            ctx.moveTo(cellCenterX, box.y);
-            ctx.lineTo(cellCenterX, cellCenterY);
-          } else if (sys.side === 'W') {
-            ctx.moveTo(box.x + box.width, cellCenterY);
-            ctx.lineTo(cellCenterX, cellCenterY);
-          } else if (sys.side === 'E') {
-            ctx.moveTo(box.x, cellCenterY);
-            ctx.lineTo(cellCenterX, cellCenterY);
-          }
-          ctx.stroke();
-        }
-
-        // Muted box fill & border (no boost/hover/alarm)
-        ctx.fillStyle = '#090e1a';
-        ctx.fillRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
-
-        const padX = isWE ? 10 : 6;
-        const leftX = box.x + padX;
-        const dotRadius = isWE ? 21 : 17;
-        const dotX = box.x + box.width - (isWE ? padX : 5) - dotRadius;
-        const dotY = isWE ? box.y + 28 : box.y + 24;
-        const maxLeftTextW = Math.max(20, dotX - dotRadius - leftX - (isWE ? 6 : 4));
-
-        const headerY = isWE ? box.y + 18 : box.y + 16;
-        ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
-        ctx.fillStyle = '#475569';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(sys.short || sys.label, leftX, headerY, maxLeftTextW);
-
-        const statusY = isWE ? box.y + 37 : box.y + 33;
-        ctx.font = isWE ? 'bold 11px monospace' : 'bold 9px monospace';
-        ctx.fillStyle = '#475569';
-        ctx.fillText('UNEQUIPPED', leftX, statusY, maxLeftTextW);
-
-        ctx.save();
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, dotRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = '#64748b';
-        ctx.font = isWE ? 'bold 13px monospace' : 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('N/A', dotX, dotY, dotRadius * 1.75);
-        ctx.restore();
-        continue;
-      }
+      if (this.isSystemDisabled(sys.key)) continue;
 
       const pwr = powerMap[sys.key] || 0;
       const col = coolantMap[sys.key] || 0;

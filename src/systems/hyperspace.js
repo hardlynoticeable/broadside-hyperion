@@ -8,10 +8,12 @@
  * -> 'ready'
  *
  * Includes forward-cone destination sampling with clearance verification
+ * (cone narrows 60 -> 8 deg with drive health; distance band scales with hyperspace power)
  * across celestial bodies, debris, asteroid fragments, singularities, and enemy ships.
  */
 
 import { HULL_CLASSES, SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
+import { BOOST_TARGET_RATIO } from './grid-10x10.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const HYPERSPACE_CHARGE_DURATION_100 = 10.0;
@@ -30,6 +32,61 @@ export const HYPERSPACE_FORWARD_HALF_ANGLE = Math.PI / 3; // 60 deg half-angle c
 export const HYPERSPACE_CLEARANCE_PADDING = 270;
 export const HYPERSPACE_ARENA_EDGE_MARGIN = 330;
 export const HYPERSPACE_Z_EDGE_MARGIN = 300;
+export const HYPERSPACE_AIM_MIN_HALF_ANGLE = 8 * Math.PI / 180; // cone half-angle at 100% health
+export const HYPERSPACE_DIST_SPREAD_FRAC = 0.10; // +/- fraction of min..max span around power-chosen distance
+export const HYPERSPACE_FULL_POWER = BOOST_TARGET_RATIO; // power that maps to max distance (1.2)
+
+/**
+ * Forward-cone half-angle for a given hyperspace drive health (100% -> 8 deg, 0% -> 60 deg).
+ * @param {number} health
+ * @returns {number} radians
+ */
+export function getHyperspaceAimHalfAngle(health) {
+  const h = Number.isFinite(health) ? Math.min(100, Math.max(0, health)) : 100;
+  return HYPERSPACE_AIM_MIN_HALF_ANGLE +
+    (1 - h / 100) * (HYPERSPACE_FORWARD_HALF_ANGLE - HYPERSPACE_AIM_MIN_HALF_ANGLE);
+}
+
+/**
+ * Jump distance band for a given hyperspace power (0 -> near MIN, FULL_POWER -> near MAX).
+ * @param {number} power
+ * @returns {{center: number, min: number, max: number}}
+ */
+export function getHyperspaceJumpDistanceBand(power) {
+  const raw = Number.isFinite(power) ? power : HYPERSPACE_FULL_POWER;
+  const p = Math.min(1, Math.max(0, raw / HYPERSPACE_FULL_POWER));
+  const span = HYPERSPACE_MAX_JUMP_DIST - HYPERSPACE_MIN_JUMP_DIST;
+  const center = HYPERSPACE_MIN_JUMP_DIST + p * span;
+  const half = HYPERSPACE_DIST_SPREAD_FRAC * span;
+  return {
+    center,
+    min: Math.max(HYPERSPACE_MIN_JUMP_DIST, center - half),
+    max: Math.min(HYPERSPACE_MAX_JUMP_DIST, center + half),
+  };
+}
+
+/**
+ * Jump aiming/distance profile, preferring values captured at jump entry.
+ * @param {object} ship
+ * @returns {{power: number, health: number, halfAngle: number, distMin: number, distMax: number, distCenter: number}}
+ */
+export function getHyperspaceJumpProfile(ship) {
+  const hs = ship?.hyperspace || {};
+  const livePower = Number(ship?.powerMap?.hyperspace);
+  const power = Number.isFinite(hs.jumpPower)
+    ? hs.jumpPower
+    : (ship?.powerMap?.hyperspace != null && Number.isFinite(livePower) ? livePower : 1.0);
+  const health = Number.isFinite(hs.jumpHealth) ? hs.jumpHealth : Number(hs.health ?? 100);
+  const band = getHyperspaceJumpDistanceBand(power);
+  return {
+    power,
+    health,
+    halfAngle: getHyperspaceAimHalfAngle(health),
+    distMin: band.min,
+    distMax: band.max,
+    distCenter: band.center,
+  };
+}
 
 /**
  * Returns true if the ship/hull has an equipped Hyperspace Jump Drive.
@@ -89,6 +146,8 @@ export function createHyperspaceState(hasHyperspace = true) {
     warpHeadingAngle: 0,
     warpHeadingPitch: 0,
     jumpCount: 0,
+    jumpPower: null,
+    jumpHealth: null,
   };
 }
 
@@ -562,9 +621,27 @@ export function findHyperspaceDestination(ship, sector = null, otherShips = [], 
   const uLen = Math.hypot(Ux, Uy, Uz) || 1;
   const Un = { x: Ux / uLen, y: Uy / uLen, z: Uz / uLen };
 
-  // Pass 1 (96 tries): uniform cone cosTheta in [cos(HYPERSPACE_FORWARD_HALF_ANGLE), 1]
+  // Pass 1a (64 tries): preferred zone, cone narrowed by drive health and distance band set by power
+  const profile = getHyperspaceJumpProfile(ship);
+  const minCosAim = Math.cos(profile.halfAngle);
+  for (let i = 0; i < 64; i++) {
+    const cosTheta = minCosAim + rng() * (1 - minCosAim);
+    const phi = rng() * 2 * Math.PI;
+    const dist = profile.distMin + rng() * (profile.distMax - profile.distMin);
+    const cand = sampleConePoint(originPos, Fn, Rn, Un, cosTheta, phi, dist);
+    const score = getCandidateClearanceScore(cand, shipRadius, originPos, sector, livingOtherShips);
+    if (score > bestCandidateScore) {
+      bestCandidateScore = score;
+      bestCandidate = cand;
+    }
+    if (isPointEmptySpace(cand, shipRadius, originPos, sector, livingOtherShips, 500)) {
+      return cand;
+    }
+  }
+
+  // Pass 1b (48 tries): fallback when the preferred zone is blocked (full 60 deg cone, full distance range)
   const minCos1 = Math.cos(HYPERSPACE_FORWARD_HALF_ANGLE);
-  for (let i = 0; i < 96; i++) {
+  for (let i = 0; i < 48; i++) {
     const cosTheta = minCos1 + rng() * (1 - minCos1);
     const phi = rng() * 2 * Math.PI;
     const dist = HYPERSPACE_MIN_JUMP_DIST + rng() * (HYPERSPACE_MAX_JUMP_DIST - HYPERSPACE_MIN_JUMP_DIST);
@@ -729,6 +806,8 @@ export function updateHyperspaceState(ship, dt, { sector, enemyShip, rng = Math.
       };
       hs.warpHeadingAngle = ship.body?.angle ?? ship.angle ?? 0;
       hs.warpHeadingPitch = ship.body?.pitch ?? ship.pitch ?? 0;
+      hs.jumpPower = power;
+      hs.jumpHealth = postHealth;
       events.push('enter_hyperspace');
     }
   } else if (hs.state === 'jumping') {

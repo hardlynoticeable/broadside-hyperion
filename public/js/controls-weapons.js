@@ -17,6 +17,7 @@ import {
   MAX_VISIBLE_ASTEROIDS,
   makeTargetKey,
   hasShipRailgun,
+  hasShipFlak,
   getAllowedWeaponsForTarget,
   isWeaponAllowedForTarget,
   getWeaponMaxRange,
@@ -35,6 +36,23 @@ import { getSafeControlFraction } from './thermal-safety.js';
 import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
 import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
+import { NX01_TURRETS } from './nx01-spec.js';
+import {
+  MANUAL_AIM_HEARTBEAT_SEC,
+  MANUAL_RAILGUN_LONG_PRESS_SEC,
+  applyStickResponse,
+  aimToDir,
+  clampAimPitch,
+  stepCrosshairAim,
+  getBowSternDirs,
+  resolveMarkerOnScreen,
+  getLaserBearing,
+  getBearingLightState,
+  isTargetingUnavailable,
+} from './manual-gunnery.js';
+
+/** Changed-aim sends in manual mode are limited to ~30 Hz; the heartbeat covers the idle case. */
+const MANUAL_AIM_CHANGE_SEND_SEC = 1 / 30;
 
 const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
 
@@ -406,6 +424,9 @@ export class WeaponsController {
     this.isFiringLaser = false;
     this.isChargingRailgun = false;
 
+    // Manual Gunnery mode (client-only; never switched automatically, see Gotcha #89)
+    this.manualMode = false;
+
     // Weapons optical zoom state (mouse wheel / 2-finger pinch)
     this.weaponsZoom = 1.0;
     this.isPinchZooming = false;
@@ -505,6 +526,7 @@ export class WeaponsController {
       this.viewAutoMode = null;
       this._syncViewModeButtons();
       this._cancelPointerFireWithoutFiring();
+      this._resetManualInputs();
       this.clearTargetingOverlay();
       this.sound?.stopRailgunCharge?.(true);
     }
@@ -997,6 +1019,8 @@ export class WeaponsController {
       }
       this._syncViewModeButtons(ship, resolvedEnemy);
     }
+
+    this.stepManual(dt);
   }
 
   /**
@@ -1163,7 +1187,7 @@ export class WeaponsController {
    * @param {object|number|null} [targetPosOrAim=null]
    * @returns {boolean}
    */
-  canLaunchTorpedo(ship = this._lastShip, targetPosOrAim = null) {
+  canLaunchTorpedo(ship = this._lastShip, targetPosOrAim = null, opts = {}) {
     if (!this.areWeaponsPermitted(ship)) return false;
     if (ship?.thermal?.torpedo?.failed) return false;
     if (ship?.powerMap && (ship.powerMap.weapons_torpedo ?? 0) <= 0) return false;
@@ -1172,7 +1196,7 @@ export class WeaponsController {
     if (ship?.weapons && (ship.weapons.magazine ?? 1) <= 0) return false;
     if (ship?.weapons && (ship.weapons.torpedoCooldown ?? 0) > 0) return false;
 
-    const coneRad = getShipTorpedoConeHalfAngle(ship);
+    const coneRad = opts?.skipCone ? 0 : getShipTorpedoConeHalfAngle(ship);
     if (coneRad > 0) {
       if (targetPosOrAim && typeof targetPosOrAim === 'object' && targetPosOrAim.x !== undefined && targetPosOrAim.y !== undefined) {
         if (!isTargetInForwardTorpedoArc(ship, targetPosOrAim, coneRad).inArc) return false;
@@ -1199,6 +1223,7 @@ export class WeaponsController {
    * @returns {boolean}
    */
   canFireFlak(ship = this._lastShip) {
+    if (!hasShipFlak(ship)) return false;
     if (!this.areWeaponsPermitted(ship)) return false;
     const flakSides = ship?.weapons?.flakSides;
     if (flakSides && (flakSides.port || flakSides.starboard)) {
@@ -1709,6 +1734,169 @@ export class WeaponsController {
       btnBowAlign.addEventListener('click', onBowAlignClick);
       this._listeners.push(() => btnBowAlign.removeEventListener('click', onBowAlignClick));
     }
+
+    this._bindManualControls();
+  }
+
+  /**
+   * Binds the MANUAL toggle and the manual deck (laser stick, FIRE LASERS, RAILGUN, TORPEDO, FLAK).
+   */
+  _bindManualControls() {
+    const on = (el, type, fn, opts) => {
+      if (!el || typeof el.addEventListener !== 'function') return;
+      el.addEventListener(type, fn, opts);
+      this._listeners.push(() => el.removeEventListener?.(type, fn, opts));
+    };
+
+    const btnManual = document.getElementById('btn-gunnery-manual');
+    on(btnManual, 'click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      if (!this.canHandleInput()) return;
+      this.toggleManualMode();
+      btnManual.blur?.();
+    });
+
+    const btnFire = document.getElementById('btn-manual-fire-lasers');
+    const fireDown = (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      if (!this.manualMode || !this.canHandleInput()) return;
+      this._m().laserHeld = true;
+      this.setLaserFiring(true);
+    };
+    const fireUp = (e) => {
+      e?.preventDefault?.();
+      const m = this._m();
+      if (!m.laserHeld) return;
+      m.laserHeld = false;
+      this.setLaserFiring(false);
+    };
+    on(btnFire, 'pointerdown', fireDown);
+    on(btnFire, 'pointerup', fireUp);
+    on(btnFire, 'pointercancel', fireUp);
+    on(btnFire, 'pointerleave', fireUp);
+
+    const btnRail = document.getElementById('btn-manual-railgun');
+    on(btnRail, 'pointerdown', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      if (!this.manualMode || !this.canHandleInput()) return;
+      this.beginManualRailgunPress();
+    });
+    const railUp = (e) => {
+      e?.preventDefault?.();
+      if (!this.manualMode) return;
+      this.endManualRailgunPress();
+    };
+    on(btnRail, 'pointerup', railUp);
+    on(btnRail, 'pointercancel', () => { this._m().railPress = null; });
+    on(btnRail, 'pointerleave', () => { this._m().railPress = null; });
+
+    on(document.getElementById('btn-manual-torpedo'), 'click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      this.manualLaunchTorpedo();
+    });
+    on(document.getElementById('btn-manual-flak'), 'click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      this.manualFireFlak();
+    });
+
+    const stickZone = document.getElementById('weapons-manual-stick-zone');
+    if (stickZone) this._bindManualStick(stickZone);
+
+    // Stuck-input guard: blur / tab switch zeroes the stick, keys and held buttons.
+    if (typeof window !== 'undefined') {
+      const onBlur = () => this._resetManualInputsAndStopFire();
+      window.addEventListener('blur', onBlur);
+      this._listeners.push(() => window.removeEventListener?.('blur', onBlur));
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      const onVis = () => {
+        if (document.hidden) this._resetManualInputsAndStopFire();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      this._listeners.push(() => document.removeEventListener?.('visibilitychange', onVis));
+    }
+  }
+
+  _resetManualInputsAndStopFire() {
+    const wasHeld = Boolean(this._manualState?.laserHeld);
+    this._resetManualInputs();
+    if (this.manualMode && (wasHeld || this.isFiringLaser)) this.setLaserFiring(false);
+  }
+
+  /**
+   * Manual laser aim stick (touch + mouse via pointer events): 0.12 radial deadzone and 1.5 power
+   * curve are applied per frame in `stepManual` through `applyStickResponse`.
+   */
+  _bindManualStick(zone) {
+    // The measured circle is the stick base, not the whole zone (which also holds the label).
+    const knob = document.getElementById('weapons-manual-stick-knob') || zone.querySelector?.('.manual-stick-knob');
+    const base = zone.querySelector?.('.manual-stick-base') || zone;
+    const st = () => {
+      const m = this._m();
+      if (!m.stick) m.stick = { pointerId: null, cx: 0, cy: 0, radius: 45, zone: null };
+      m.stick.zone = zone;
+      return m.stick;
+    };
+    st();
+
+    const update = (clientX, clientY) => {
+      const s2 = st();
+      const dx = clientX - s2.cx;
+      const dy = clientY - s2.cy;
+      const dist = Math.hypot(dx, dy);
+      const clamped = Math.min(dist, s2.radius);
+      const ang = Math.atan2(dy, dx);
+      const kx = Math.cos(ang) * clamped;
+      const ky = Math.sin(ang) * clamped;
+      if (knob?.style) knob.style.transform = `translate3d(${kx}px, ${ky}px, 0)`;
+      this._m().stickRaw = { x: kx / s2.radius, y: ky / s2.radius };
+    };
+
+    const onDown = (e) => {
+      const s2 = st();
+      if (!this.manualMode || !this.canHandleInput()) return;
+      if (s2.pointerId !== null) return;
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      s2.pointerId = e.pointerId ?? 0;
+      const w = base.offsetWidth || 0;
+      s2.radius = w > 0 ? w / 2 : 45;
+      const rect = base.getBoundingClientRect ? base.getBoundingClientRect() : { left: 0, top: 0, width: s2.radius * 2, height: s2.radius * 2 };
+      s2.cx = rect.left + rect.width / 2;
+      s2.cy = rect.top + rect.height / 2;
+      zone.setPointerCapture?.(s2.pointerId);
+      update(e.clientX, e.clientY);
+    };
+    const onMove = (e) => {
+      const s2 = st();
+      if (s2.pointerId === null || (e.pointerId ?? 0) !== s2.pointerId) return;
+      e.preventDefault?.();
+      update(e.clientX, e.clientY);
+    };
+    const onUp = (e) => {
+      const s2 = st();
+      if (s2.pointerId === null || (e.pointerId ?? 0) !== s2.pointerId) return;
+      e.preventDefault?.();
+      this._releaseManualStick();
+    };
+    const onLost = () => this._releaseManualStick();
+    zone.addEventListener('pointerdown', onDown);
+    zone.addEventListener('pointermove', onMove);
+    zone.addEventListener('pointerup', onUp);
+    zone.addEventListener('pointercancel', onUp);
+    zone.addEventListener('lostpointercapture', onLost);
+    this._listeners.push(() => {
+      zone.removeEventListener('lostpointercapture', onLost);
+      zone.removeEventListener('pointerdown', onDown);
+      zone.removeEventListener('pointermove', onMove);
+      zone.removeEventListener('pointerup', onUp);
+      zone.removeEventListener('pointercancel', onUp);
+    });
   }
 
   /**
@@ -1906,7 +2094,18 @@ export class WeaponsController {
       return;
     }
 
-    if (e.repeat && ['ShiftLeft', 'ShiftRight', 'Space', 'KeyT', 'KeyX', 'KeyF', 'KeyE'].includes(e.code)) {
+    if (e.repeat && ['ShiftLeft', 'ShiftRight', 'Space', 'KeyT', 'KeyX', 'KeyF', 'KeyE', 'KeyM', 'KeyR'].includes(e.code)) {
+      return;
+    }
+
+    if (e.code === 'KeyM') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault?.();
+      this.toggleManualMode();
+      return;
+    }
+
+    if (this.manualMode && this._handleManualKeyDown(e)) {
       return;
     }
 
@@ -1994,6 +2193,10 @@ export class WeaponsController {
   handleKeyUp(e) {
     if (e.code in this.lookKeys) {
       this.lookKeys[e.code] = false;
+    }
+
+    if (this._handleManualKeyUp(e)) {
+      return;
     }
 
     if (e.code === 'Space') {
@@ -2135,6 +2338,488 @@ export class WeaponsController {
       fireFlak: true,
     });
     // Burst sound plays from the authoritative flak_burst event for all crew stations.
+  }
+
+  // ==========================================================================
+  // MANUAL GUNNERY MODE (client-only; never switched automatically, Gotcha #89)
+  // ==========================================================================
+
+  /** Lazily created manual-mode state (safe for `Object.create(WeaponsController.prototype)` tests). */
+  _m() {
+    if (!this._manualState) {
+      this._manualState = {
+        aim: { yaw: 0, pitch: 0 },
+        stickRaw: { x: 0, y: 0 },
+        keys: { KeyI: false, KeyJ: false, KeyK: false, KeyL: false },
+        sendClock: 0,
+        railPress: null,
+        laserHeld: false,
+        deckSig: '',
+        bearingSig: '',
+        tagSig: '',
+      };
+    }
+    return this._manualState;
+  }
+
+  /** Current manual laser crosshair as world `{ yaw, pitch }` (copy). */
+  getManualAim() {
+    const a = this._m().aim;
+    return { yaw: a.yaw, pitch: a.pitch };
+  }
+
+  /**
+   * True when gunnery targeting is unavailable for `ship` (single gate; extension point for a
+   * future "targeting" matrix system, see manual-gunnery.js `isTargetingUnavailable`).
+   */
+  isTargetingUnavailable(ship = this._lastShip) {
+    return isTargetingUnavailable(ship);
+  }
+
+  toggleManualMode() {
+    this.setManualMode(!this.manualMode);
+  }
+
+  /**
+   * Enters or leaves manual gunnery. Entering cancels every fire order, drops the target
+   * selection and all pentagons / boxes, and starts the laser crosshair on the current look
+   * direction. Leaving stops the lasers (a railgun charge is kept) and restores the auto UI.
+   *
+   * @param {boolean} on
+   */
+  setManualMode(on) {
+    const next = Boolean(on);
+    if (next === Boolean(this.manualMode)) {
+      this._syncManualUI();
+      return;
+    }
+    if (next) {
+      this.cancelAllOrders({ preserveManualCharge: true });
+      this.clearSelectedTarget();
+      this.manualMode = true;
+      this.clearTargetingOverlay();
+      const m = this._m();
+      const ship = this._lastShip;
+      m.aim = {
+        yaw: this.normalizeAngle(this.getGunnerWorldAngle(ship)),
+        pitch: clampAimPitch(this.getGunnerAimPitch()),
+      };
+      m.sendClock = MANUAL_AIM_HEARTBEAT_SEC; // first step sends the initial crosshair
+      this.aimAngle = m.aim.yaw;
+      this.aimPitch = m.aim.pitch;
+    } else {
+      this.manualMode = false;
+      this._resetManualInputs();
+      this.setLaserFiring(false);
+    }
+    this._syncManualUI();
+  }
+
+  _setClass(el, cls, on) {
+    if (!el?.classList) return;
+    if (on) el.classList.add(cls);
+    else el.classList.remove(cls);
+  }
+
+  /** Mode-dependent DOM state: console class, deck visibility and the MANUAL button. */
+  _syncManualUI() {
+    if (typeof document === 'undefined') return;
+    const manual = Boolean(this.manualMode);
+    this._setClass(document.getElementById('console-weapons'), 'manual-mode', manual);
+    const deck = document.getElementById('weapons-manual-deck');
+    if (deck) {
+      this._setClass(deck, 'hidden', !manual);
+      deck.setAttribute?.('aria-hidden', manual ? 'false' : 'true');
+    }
+    const btn = document.getElementById('btn-gunnery-manual');
+    if (btn) {
+      btn.setAttribute?.('aria-pressed', manual ? 'true' : 'false');
+      this._setClass(btn, 'active', manual);
+      const label = manual ? 'MANUAL ON [M]' : 'MANUAL [M]';
+      if (btn.textContent !== label) btn.textContent = label;
+    }
+  }
+
+  /** Releases the aim stick: forgets the captured pointer, zeroes the vector and re-centres the knob. */
+  _releaseManualStick() {
+    const m = this._manualState;
+    if (!m) return;
+    if (m.stick) {
+      const pid = m.stick.pointerId;
+      m.stick.pointerId = null;
+      if (pid !== null) m.stick.zone?.releasePointerCapture?.(pid);
+    }
+    m.stickRaw = { x: 0, y: 0 };
+    if (typeof document !== 'undefined') {
+      const knob = document.getElementById('weapons-manual-stick-knob');
+      if (knob?.style) knob.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+  }
+
+  /** Zeroes held manual inputs (stick, I/J/K/L, railgun press, laser button) without sending. */
+  _resetManualInputs() {
+    const m = this._manualState;
+    if (!m) return;
+    this._releaseManualStick();
+    m.stickRaw = { x: 0, y: 0 };
+    m.keys = { KeyI: false, KeyJ: false, KeyK: false, KeyL: false };
+    m.railPress = null;
+    m.laserHeld = false;
+    if (typeof document !== 'undefined') {
+      const knob = document.getElementById('weapons-manual-stick-knob');
+      if (knob?.style) knob.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+  }
+
+  _handleManualKeyDown(e) {
+    const m = this._m();
+    const manualKeys = ['KeyI', 'KeyJ', 'KeyK', 'KeyL', 'KeyR', 'KeyT', 'KeyX'];
+    if ((e.ctrlKey || e.metaKey || e.altKey) && manualKeys.includes(e.code)) {
+      // Browser / OS shortcuts (Ctrl+R, Alt+X, ...) are swallowed without acting or preventing default.
+      return true;
+    }
+    if (e.code in m.keys) {
+      e.preventDefault?.();
+      m.keys[e.code] = true;
+      return true;
+    }
+    if (e.code === 'KeyR' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      e.preventDefault?.();
+      if (!e.repeat) this.beginManualRailgunPress();
+      return true;
+    }
+    if (e.code === 'KeyT') {
+      e.preventDefault?.();
+      this.manualLaunchTorpedo();
+      return true;
+    }
+    if (e.code === 'KeyX') {
+      e.preventDefault?.();
+      this.manualFireFlak();
+      return true;
+    }
+    return false;
+  }
+
+  _handleManualKeyUp(e) {
+    const m = this._manualState;
+    if (m && e.code in m.keys) {
+      m.keys[e.code] = false;
+      return true;
+    }
+    if (this.manualMode && (e.code === 'KeyR' || e.code === 'ShiftLeft' || e.code === 'ShiftRight')) {
+      this.endManualRailgunPress();
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Per-frame manual update: advances the crosshair from the stick and I/J/K/L, times the railgun
+   * long press, and sends the aim when it changed (<= 30 Hz) or at least every 0.25 s. The heartbeat
+   * matters: the server only holds turrets on the gunner aim while `_aimAge <= 0.5 s` (or the
+   * lasers are firing); without it they would drift back to auto-tracking the enemy.
+   *
+   * @param {number} dt
+   */
+  stepManual(dt) {
+    if (!this.manualMode) return;
+    const m = this._m();
+    const safeDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0));
+
+    const press = m.railPress;
+    if (press && press.down && !press.cancelled) {
+      press.t += Number.isFinite(dt) ? Math.max(0, dt) : 0;
+      if (press.t >= MANUAL_RAILGUN_LONG_PRESS_SEC) {
+        press.cancelled = true;
+        this.cancelManualRailgun();
+      }
+    }
+
+    if (!this.isActive) return;
+
+    const stick = applyStickResponse(m.stickRaw.x, m.stickRaw.y);
+    let kx = 0;
+    let ky = 0;
+    if (m.keys.KeyJ) kx -= 1;
+    if (m.keys.KeyL) kx += 1;
+    if (m.keys.KeyI) ky -= 1;
+    if (m.keys.KeyK) ky += 1;
+    const input = {
+      x: Math.max(-1, Math.min(1, stick.x + kx)),
+      y: Math.max(-1, Math.min(1, stick.y + ky)),
+    };
+    const prev = m.aim;
+    const next = stepCrosshairAim(prev, input, this.weaponsZoom, safeDt);
+    const changed = next.yaw !== prev.yaw || next.pitch !== prev.pitch;
+    m.aim = next;
+    this.aimAngle = next.yaw;
+    this.aimPitch = next.pitch;
+
+    m.sendClock += safeDt;
+    const due = m.sendClock >= MANUAL_AIM_HEARTBEAT_SEC || (changed && m.sendClock >= MANUAL_AIM_CHANGE_SEND_SEC);
+    if (due && this.canHandleInput() && this.areWeaponsPermitted()) {
+      m.sendClock = 0;
+      this.send({ type: 'weapons_input', aimAngle: next.yaw, aimPitch: next.pitch });
+    }
+  }
+
+  /** Places the laser crosshair where the viewport was tapped and sends it at once. */
+  placeManualCrosshairFromScreen(clientX, clientY) {
+    this.computeAimAngleFromScreen(clientX, clientY);
+    const m = this._m();
+    m.aim = { yaw: this.normalizeAngle(this.aimAngle), pitch: clampAimPitch(this.aimPitch) };
+    this.aimAngle = m.aim.yaw;
+    this.aimPitch = m.aim.pitch;
+    m.sendClock = 0;
+    if (this.areWeaponsPermitted()) {
+      this.send({ type: 'weapons_input', aimAngle: m.aim.yaw, aimPitch: m.aim.pitch });
+    }
+  }
+
+  beginManualRailgunPress() {
+    const m = this._m();
+    if (m.railPress?.down) return;
+    m.railPress = { down: true, t: 0, cancelled: false };
+  }
+
+  /** Releasing the RAILGUN control: a short press is a tap, a long press already cancelled. */
+  endManualRailgunPress() {
+    const m = this._m();
+    const press = m.railPress;
+    m.railPress = null;
+    if (!press || press.cancelled) return;
+    this.manualRailgunTap();
+  }
+
+  /**
+   * RAILGUN tap: first tap starts the charge and asks for bow alignment, the tap after the charge
+   * is full releases along the bow (`boresight: true`); taps while charging do nothing.
+   */
+  manualRailgunTap() {
+    const ship = this._lastShip;
+    if (!this.canHandleInput() || !this.areWeaponsPermitted(ship)) return false;
+    if (this.canReleaseRailgun(ship)) {
+      this.sound?.stopRailgunCharge?.();
+      this.isChargingRailgun = false;
+      this.send({ type: 'weapons_input', releaseRailgun: true, boresight: true });
+      return true;
+    }
+    const charging = Boolean(this.isChargingRailgun || ship?.weapons?.charging);
+    if (charging) return false;
+    if (!this.canChargeRailgun(ship)) return false;
+    this.startRailgunCharge();
+    this.requestBowAlign();
+    return true;
+  }
+
+  /** Cancels a railgun charge (long press / holding R). */
+  cancelManualRailgun() {
+    this.isChargingRailgun = false;
+    this.railgunPointerCharging = false;
+    this.sound?.stopRailgunCharge?.(true);
+    this.send({ type: 'weapons_input', stopRailgunCharge: true });
+  }
+
+  /** TORPEDO: dumbfire straight along the bow (server `dumbfire: true`, no homing). */
+  manualLaunchTorpedo() {
+    const ship = this._lastShip;
+    if (!this.canHandleInput() || !this.areWeaponsPermitted(ship)) return false;
+    // The bow is always inside the tube cone, so the aim-cone check is skipped.
+    if (!this.canLaunchTorpedo(ship, null, { skipCone: true })) return false;
+    this.send({ type: 'weapons_input', launchTorpedo: true, dumbfire: true });
+    return true;
+  }
+
+  /** FLAK: untargeted point-defense burst. */
+  manualFireFlak() {
+    const ship = this._lastShip;
+    if (!this.canHandleInput() || !this.canFireFlak(ship)) return false;
+    this.fireFlak();
+    return true;
+  }
+
+  /** Per-snapshot manual deck state: button readiness, labels, flashes and hull-specific hiding. */
+  _updateManualDeckHUD(ship) {
+    if (typeof document === 'undefined' || !ship) return;
+    const manual = Boolean(this.manualMode);
+    const weapons = ship.weapons || {};
+    const btn = document.getElementById('btn-gunnery-manual');
+    if (btn) {
+      const flash = !manual && isTargetingUnavailable(ship);
+      this._setClass(btn, 'alert-flash-yellow', flash);
+    }
+    if (!manual) return;
+
+    const hasLasers = ship.hullClass !== 'corvette' && weapons.hasLasers !== false;
+    const hasRailgun = hasShipRailgun(ship);
+    const laserGroup = document.getElementById('weapons-manual-laser-group');
+    const railBtn = document.getElementById('btn-manual-railgun');
+    const torpBtn = document.getElementById('btn-manual-torpedo');
+    const flakBtn = document.getElementById('btn-manual-flak');
+    const fireBtn = document.getElementById('btn-manual-fire-lasers');
+
+    this._setClass(laserGroup, 'hidden', !hasLasers);
+    this._setClass(railBtn, 'hidden', !hasRailgun);
+    if (fireBtn) fireBtn.disabled = !hasLasers || !this.canFireLaser(ship);
+    if (torpBtn) torpBtn.disabled = !this.canLaunchTorpedo(ship, null, { skipCone: true });
+    this._setClass(flakBtn, 'hidden', !hasShipFlak(ship));
+    if (flakBtn) flakBtn.disabled = !this.canFireFlak(ship);
+    if (railBtn && hasRailgun) {
+      const charged = (weapons.chargeProgress ?? 0) >= 1.0;
+      const pct = Math.min(99, Math.floor((weapons.chargeProgress ?? 0) * 100));
+      const charging = !charged && Boolean(weapons.charging || this.isChargingRailgun);
+      let label = 'RAILGUN [R]';
+      if (charged) label = 'FIRE [R]';
+      else if (charging) label = `CHARGING ${pct}% [R]`;
+      if (railBtn.textContent !== label) railBtn.textContent = label;
+      railBtn.disabled = !(charged ? this.canReleaseRailgun(ship) : (charging || this.canChargeRailgun(ship)));
+      this._setClass(railBtn, 'is-ready', charged && !railBtn.disabled);
+      this._setClass(railBtn, 'is-charging', charging);
+    }
+  }
+
+  /** Lights row of the manual deck: lit = bears & ready, dim = bears but not ready, off = cannot bear. */
+  _syncBearingLights(bearing) {
+    if (typeof document === 'undefined' || !bearing) return;
+    const row = document.getElementById('weapons-manual-bearing');
+    if (!row) return;
+    const sig = bearing.units.map((u) => `${u.id}:${getBearingLightState(u)}`).join('|');
+    const m = this._m();
+    if (m.bearingSig === sig) return;
+    m.bearingSig = sig;
+    const countEl = document.getElementById('weapons-manual-bearing-count');
+    if (countEl) countEl.textContent = `${bearing.ready}/${bearing.total}`;
+    if (typeof document.createElement !== 'function' || typeof row.appendChild !== 'function') return;
+    const lights = row.children ? Array.from(row.children) : [];
+    if (lights.length !== bearing.units.length) {
+      while (row.firstChild) row.removeChild(row.firstChild);
+      for (const u of bearing.units) {
+        const light = document.createElement('span');
+        light.className = 'manual-bearing-light';
+        light.setAttribute?.('data-unit', u.id);
+        light.textContent = u.label;
+        row.appendChild(light);
+      }
+    }
+    const els = Array.from(row.children || []);
+    bearing.units.forEach((u, i) => {
+      const el = els[i];
+      if (!el) return;
+      const st = getBearingLightState(u);
+      el.className = `manual-bearing-light is-${st}`;
+      el.setAttribute?.('data-state', st);
+    });
+  }
+
+  /**
+   * Whether the Gunnery view is live for overlay drawing (markers, crosshair, pentagons).
+   */
+  _isGunneryViewLive(snap, myShip) {
+    const lobbyEl = typeof document !== 'undefined' ? document.getElementById('lobby-overlay') : null;
+    const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList?.contains('active') || lobbyEl.style?.display === 'flex'));
+    return !(
+      !this.isActive ||
+      lobbyOpen ||
+      this._isOutcomeOverlayVisible() ||
+      !snap ||
+      snap.replayActive ||
+      ['gameover', 'game_over', 'restarting'].includes(snap.state) ||
+      !myShip ||
+      myShip.destroyed === true ||
+      (typeof myShip.hullHp === 'number' && myShip.hullHp <= 0) ||
+      myShip.externalViewsOnline === false
+    );
+  }
+
+  /** Resolves the overlay canvas 2D context, sizing it to the viewport (same rules as the pentagon pass). */
+  _getOverlayContext() {
+    if (typeof document === 'undefined') return null;
+    const canvas = document.getElementById('weapons-target-canvas');
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    let rect = this._currentViewportRect();
+    if (typeof canvas.getBoundingClientRect === 'function') {
+      const r = canvas.getBoundingClientRect();
+      if ((r.width || 0) > 0 && (r.height || 0) > 0) rect = r;
+    }
+    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    ctx.setTransform?.(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  /**
+   * Single owner of the gunnery overlay canvas each live frame. Called right after
+   * `renderer.render(...)` with the same interpolated snapshot the camera used. Runs the target
+   * pentagon pass (suppressed in manual mode), clears the canvas if that pass did not, then draws
+   * the PROW / STERN markers (and the laser crosshair in manual mode) on top. Markers therefore
+   * draw even while the targeting overlay is cleared, and a non-live view clears everything.
+   *
+   * @param {number} [dt=0.016]
+   * @param {object} [snapshot]
+   */
+  renderGunneryOverlay(dt = 0.016, snapshot = this._lastOverlaySnapshot || this.latestSnapshot) {
+    if (snapshot) this._lastOverlaySnapshot = snapshot;
+    const snap = snapshot || this._lastOverlaySnapshot || this.latestSnapshot;
+    const myShip = snap?.ships?.[this.myTeam] || this._lastShip;
+    if (!this._isGunneryViewLive(snap, myShip)) {
+      this.clearTargetingOverlay();
+      this._placeReticleTag(null, 0, 0);
+      return;
+    }
+
+    // This method clears the canvas below whenever the pentagon pass did not.
+    this._markersDrawn = false;
+    this._overlayClearedThisFrame = false;
+    this.updateTargetingOverlay(dt, snap);
+    const surface = this._getOverlayContext();
+    if (!surface) return;
+    const { ctx, w, h } = surface;
+    if (!this._overlayClearedThisFrame) ctx.clearRect?.(0, 0, w, h);
+    this._overlayClearedThisFrame = false;
+
+    const markers = computeGunneryMarkers({
+      ship: myShip,
+      renderer: this.renderer,
+      width: w,
+      height: h,
+      manual: Boolean(this.manualMode),
+      aim: this.manualMode ? this.getManualAim() : null,
+    });
+    if (markers) {
+      drawGunneryMarkers(ctx, w, h, markers);
+      this._markersDrawn = true;
+      if (markers.bearing) this._syncBearingLights(markers.bearing);
+    }
+    this._placeReticleTag(markers?.prow || null, w, h);
+  }
+
+  /**
+   * Places the `#railgun-reticle-status` tag (inside `#railgun-barrel-reticle`) just under the PROW
+   * marker, or as a small fixed tag when the marker is off-screen or unavailable.
+   */
+  _placeReticleTag(prow, width, height) {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById('railgun-barrel-reticle');
+    if (!el?.style) return;
+    const m = this._m();
+    const onScreen = Boolean(prow && prow.onScreen);
+    const sig = onScreen ? `${Math.round(prow.x)}:${Math.round(prow.y)}` : 'fixed';
+    if (m.tagSig === sig) return;
+    m.tagSig = sig;
+    this._setClass(el, 'fixed-tag', !onScreen);
+    el.style.transform = onScreen
+      ? `translate3d(${Math.round(prow.x)}px, ${Math.round(prow.y + 22)}px, 0) translateX(-50%)`
+      : '';
   }
 
   /**
@@ -2284,16 +2969,17 @@ export class WeaponsController {
    */
   updateDreadnoughtPanel(ship, weapons) {
     const isBattlestar = ship?.hullClass === 'battlestar';
+    const isNx01 = ship?.hullClass === 'nx01';
     const isFrigate = ship?.hullClass === 'frigate';
     const isCorvette = ship?.hullClass === 'corvette';
     const hasTurrets = Array.isArray(weapons?.turrets) && weapons.turrets.length > 0;
     const hasRailgun = hasShipRailgun(ship);
     const isDreadnought = Boolean(
       ship?.hullClass === 'dreadnought' ||
-      (!isFrigate && !isCorvette && !isBattlestar && Array.isArray(weapons?.turrets))
+      (!isFrigate && !isCorvette && !isBattlestar && !isNx01 && Array.isArray(weapons?.turrets))
     );
     const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || weapons?.mainGun?.fixed));
-    const showTurretPips = Boolean(isDreadnought || ((isFrigate || isBattlestar) && hasTurrets));
+    const showTurretPips = Boolean(isDreadnought || ((isFrigate || isBattlestar || isNx01) && hasTurrets));
 
     const strip = document.getElementById('weapons-turret-pips');
     if (strip) {
@@ -2315,7 +3001,7 @@ export class WeaponsController {
         list.push(t);
       }
     }
-    const slots = isBattlestar ? BATTLESTAR_PIP_SLOTS : (isFrigate ? FRIGATE_PIP_SLOTS : DREADNOUGHT_PIP_SLOTS);
+    const slots = isBattlestar ? BATTLESTAR_PIP_SLOTS : (isNx01 ? NX01_PIP_SLOTS : (isFrigate ? FRIGATE_PIP_SLOTS : DREADNOUGHT_PIP_SLOTS));
     const pips = typeof document.querySelectorAll === 'function'
       ? document.querySelectorAll('#weapons-turret-pips .turret-pip')
       : [];
@@ -2396,7 +3082,7 @@ export class WeaponsController {
         const usable = t && !t.disabled && !t.failed && t.powered !== false && (t.health ?? 100) > 0;
         if (t?.onTarget && usable) onTarget++;
       }
-      const totalTurrets = isBattlestar ? BATTLESTAR_TURRETS.length : (isFrigate ? FRIGATE_TURRETS.length : 5);
+      const totalTurrets = isBattlestar ? BATTLESTAR_TURRETS.length : (isNx01 ? NX01_TURRETS.length : (isFrigate ? FRIGATE_TURRETS.length : 5));
       const countEl = document.getElementById('turret-bearing-count');
       if (countEl) countEl.textContent = `TURRETS ${onTarget}/${totalTurrets}`;
     }
@@ -2484,6 +3170,8 @@ export class WeaponsController {
     if (this.viewAutoMode === 'face_enemy' && !this.isEnemyVisibleForTracking(ship, currentEnemyShip)) {
       this.viewAutoMode = null;
     }
+
+    this._updateManualDeckHUD(ship);
 
     if (typeof document === 'undefined') {
       const isSensorsOffline = ship.sensorsOnline === false;
@@ -2944,7 +3632,12 @@ export class WeaponsController {
     } = resolveFlakStatus(ship, weapons, powerMap, flakCMap, thermal);
     const flakRadius = Math.round(weapons.flakBurstRadius || (FLAK_BURST_RADIUS * flakEff));
 
-    if (flakOffline) {
+    // Hulls without flak (NX-01) hide the whole flak row and never flash a flak alert.
+    const shipHasFlak = hasShipFlak(ship);
+    this._setClass(rowFlak, 'hidden', !shipHasFlak);
+    this._setClass(btnSelectFlak, 'hidden', !shipHasFlak);
+    this._setClass(btnFlak, 'hidden', !shipHasFlak);
+    if (shipHasFlak && flakOffline) {
       btnSelectFlak?.classList?.add('alert-flash-red');
       btnSelectFlak?.classList?.remove('alert-flash-yellow', 'thermal-unsafe');
       rowFlak?.classList?.add('alert-flash-red');
@@ -3219,6 +3912,7 @@ export class WeaponsController {
     this._wormholeDebrisKeys?.clear();
     if (
       this._targetingOverlayCleared &&
+      !this._markersDrawn &&
       this.trackedTargets.size === 0 &&
       this.selectedTargetKey === null &&
       this.openTargetBoxes.size === 0
@@ -3238,6 +3932,7 @@ export class WeaponsController {
       }
     }
     this._targetingOverlayCleared = true;
+    this._markersDrawn = false;
   }
 
   /**
@@ -3294,6 +3989,11 @@ export class WeaponsController {
    */
   handleCanvasTap(clientX, clientY) {
     if (!this.canHandleInput()) return null;
+    if (this.manualMode) {
+      // Manual mode: no target hit-testing; a tap places the laser crosshair.
+      this.placeManualCrosshairFromScreen(clientX, clientY);
+      return null;
+    }
     const hit = this.hitTestTarget(clientX, clientY);
     if (hit && hit.type === 'torpedo') {
       // Enemy torpedo triangles never open the option box: a tap aims and fires
@@ -3420,20 +4120,27 @@ export class WeaponsController {
   /**
    * Cancels all active tracked fire orders.
    */
-  cancelAllOrders() {
+  cancelAllOrders({ preserveManualCharge = false } = {}) {
+    // Entering manual mode keeps an in-progress (manual) railgun charge: the server's
+    // `railgunOrder: null` / `stopRailgunCharge` would dump it, so they are only sent when a
+    // railgun ORDER was actually active.
+    const railgunOrderWasActive = this._hasActiveOrder('railgun');
+    const keepCharge = Boolean(preserveManualCharge) && !railgunOrderWasActive;
     const existingFlak = this._getActiveOrders(this._lastShip)?.flakTargets || [];
     this._activeOrdersCache = { laserTarget: null, railgunTarget: null, flakTargets: [] };
     this._flakOrderPending = new Map();
     for (const id of existingFlak) this._flakOrderPending.set(id, false);
+    // A held Space / laser button is stopped too (fireLaser: false); manual fire restarts it.
     this.isFiringLaser = false;
-    this.isChargingRailgun = false;
-    this.sound?.stopRailgunCharge?.(true);
+    if (!keepCharge) {
+      this.isChargingRailgun = false;
+      this.sound?.stopRailgunCharge?.(true);
+    }
     this.send({
       type: 'weapons_input',
       laserOrder: null,
       fireLaser: false,
-      railgunOrder: null,
-      stopRailgunCharge: true,
+      ...(keepCharge ? {} : { railgunOrder: null, stopRailgunCharge: true }),
       flakOrder: null,
     });
     this._updateActiveOrdersHUD(this._lastShip);
@@ -3581,6 +4288,7 @@ export class WeaponsController {
     const myShip = snap?.ships?.[this.myTeam] || this._lastShip;
     const blocked = Boolean(
       !this.isActive ||
+      this.manualMode ||
       lobbyOpen ||
       this._isOutcomeOverlayVisible() ||
       !snap ||
@@ -3756,6 +4464,8 @@ export class WeaponsController {
           boxLinks: this._getBoxLinks(),
           ship: myShip,
         });
+        // drawTargetingOverlay clears the canvas itself: it owns this frame's clear.
+        this._overlayClearedThisFrame = true;
       }
     }
   }
@@ -4486,7 +5196,7 @@ export class WeaponsController {
         const ready = this.canFireLaser(myShip);
         title = activeOrder
           ? `[${keyNum}] STOP LASER`
-          : `[${keyNum}] ${(isDreadnought || isBattlestar) ? 'LASER TURRETS' : 'PULSE LASERS'}`;
+          : `[${keyNum}] ${myShip?.hullClass === 'nx01' ? 'PHASE CANNONS' : ((isDreadnought || isBattlestar) ? 'LASER TURRETS' : 'PULSE LASERS')}`;
         if (!target.acquired) sub = 'ACQUIRING LOCK...';
         else if (activeOrder) sub = 'AUTO-TRACKING TARGET (TAP TO STOP)';
         else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
@@ -5040,6 +5750,7 @@ export function getEnemyWeaponStatus(weaponKey, enemy) {
   }
 
   if (weaponKey === 'flak') {
+    if (!hasShipFlak(enemy)) return 'unequipped';
     const hasSideKeys = 'weapons_flak_port' in pm || 'weapons_flak_starboard' in pm;
     if (w.flakSides || hasSideKeys) {
       if (!weaponsOnline || reactorDown) return 'offline';
@@ -5150,6 +5861,7 @@ const FRIGATE_PIP_SLOTS = [
   ['laser_broadside_port', 'LP'],
   ['laser_broadside_stbd', 'RS'],
 ];
+const NX01_PIP_SLOTS = NX01_TURRETS.map((t) => [t.id, t.label || t.id]);
 const BATTLESTAR_PIP_SLOTS = [
   ['weapons_laser_fore', 'FORE'],
   ['weapons_laser_port_fwd', 'PF'],
@@ -5858,4 +6570,156 @@ export function drawTargetingOverlay(ctx, width, height, opts = {}) {
     ctx.fill();
     ctx.restore?.();
   }
+}
+
+
+// ============================================================================
+// Gunnery PROW / STERN markers & manual laser crosshair
+// ============================================================================
+
+/**
+ * Computes the screen placement of the PROW and STERN markers (and, in manual mode, the laser
+ * crosshair with its bearing result) for the gunner camera. Markers are infinite-distance
+ * directions: they are projected through the renderer's last camera (`getCameraViewDirection`), so
+ * they stay correct under free-look and zoom; off-screen or behind-camera markers are clamped to
+ * the viewport edge with an arrow angle. Returns null when the renderer has no 3D camera.
+ *
+ * @param {{ ship: object, renderer: object, width: number, height: number, manual?: boolean, aim?: {yaw:number,pitch:number}|null }} opts
+ */
+export function computeGunneryMarkers({ ship, renderer, width, height, manual = false, aim = null }) {
+  if (!ship || !renderer || typeof renderer.getCameraViewDirection !== 'function') return null;
+  const pose = {
+    angle: ship.angle || 0,
+    pitch: ship.pitch || 0,
+    rollAngle: ship.rollAngle !== undefined ? ship.rollAngle : ((ship.rollState || 0) * Math.PI),
+  };
+  const resolve = (dir) => {
+    const v = renderer.getCameraViewDirection(dir);
+    return v ? resolveMarkerOnScreen(v, v.fov, width, height) : null;
+  };
+  const { prow, stern } = getBowSternDirs(pose);
+  const out = { prow: resolve(prow), stern: resolve(stern), crosshair: null, bearing: null };
+  const hasLasers = ship.hullClass !== 'corvette' && ship.weapons?.hasLasers !== false;
+  if (manual && aim && hasLasers) {
+    const dir = aimToDir(aim.yaw, aim.pitch);
+    const bearing = getLaserBearing(ship.hullClass, pose, dir, ship.weapons?.turrets, {
+      weaponsOnline: ship.weaponsOnline !== false,
+      powerMap: ship.powerMap,
+    });
+    const pos = resolve(dir);
+    if (bearing.total > 0) out.bearing = bearing;
+    if (pos && bearing.total > 0) {
+      out.crosshair = { ...pos, ready: bearing.ready, total: bearing.total };
+    }
+  }
+  return out;
+}
+
+function drawEdgeArrow(ctx, x, y, angle, size, color) {
+  const tipX = x + Math.cos(angle) * (size + 6);
+  const tipY = y + Math.sin(angle) * (size + 6);
+  const bx = Math.cos(angle + Math.PI / 2) * (size * 0.6);
+  const by = Math.sin(angle + Math.PI / 2) * (size * 0.6);
+  const baseX = x + Math.cos(angle) * 6;
+  const baseY = y + Math.sin(angle) * 6;
+  ctx.beginPath();
+  ctx.moveTo(tipX, tipY);
+  ctx.lineTo(baseX + bx, baseY + by);
+  ctx.lineTo(baseX - bx, baseY - by);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function drawMarkerLabel(ctx, text, x, y, color, height) {
+  ctx.font = '700 11px monospace';
+  ctx.textAlign = 'center';
+  const ly = y + 24 > height - 8 ? y - 16 : y + 24;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.fillText(text, x + 1, ly + 1);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, ly);
+}
+
+/**
+ * Draws the markers on the (already cleared) gunnery overlay canvas. Uses only mock-safe 2D
+ * primitives (no `ellipse`). It never clears the canvas: the caller owns the per-frame clear.
+ *
+ * PROW is a filled amber diamond with a chevron; STERN is a dimmer hollow diamond with a centre
+ * dot; the laser crosshair is a ringed cross, green when at least one unit can bear and red when
+ * none, labelled `ready/total`.
+ */
+export function drawGunneryMarkers(ctx, width, height, markers = {}) {
+  if (!ctx || !markers) return;
+  const { prow, stern, crosshair } = markers;
+  ctx.save?.();
+
+  const diamond = (x, y, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+  };
+
+  if (stern) {
+    const col = 'rgba(148, 163, 184, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = col;
+    diamond(stern.x, stern.y, 9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(stern.x, stern.y, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    if (stern.clamped) drawEdgeArrow(ctx, stern.x, stern.y, stern.angle, 8, col);
+    drawMarkerLabel(ctx, 'STERN', stern.x, stern.y, col, height);
+  }
+
+  if (prow) {
+    const col = '#ffb347';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = col;
+    diamond(prow.x, prow.y, 10);
+    ctx.fillStyle = 'rgba(255, 179, 71, 0.35)';
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(prow.x - 6, prow.y + 3);
+    ctx.lineTo(prow.x, prow.y - 4);
+    ctx.lineTo(prow.x + 6, prow.y + 3);
+    ctx.stroke();
+    if (prow.clamped) drawEdgeArrow(ctx, prow.x, prow.y, prow.angle, 9, col);
+    drawMarkerLabel(ctx, 'PROW', prow.x, prow.y, col, height);
+  }
+
+  if (crosshair) {
+    const col = crosshair.ready >= 1 ? '#4ade80' : '#f87171';
+    const { x, y } = crosshair;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.arc(x, y, 13, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 22, y);
+    ctx.lineTo(x - 7, y);
+    ctx.moveTo(x + 7, y);
+    ctx.lineTo(x + 22, y);
+    ctx.moveTo(x, y - 22);
+    ctx.lineTo(x, y - 7);
+    ctx.moveTo(x, y + 7);
+    ctx.lineTo(x, y + 22);
+    ctx.stroke();
+    if (crosshair.clamped) drawEdgeArrow(ctx, x, y, crosshair.angle, 10, col);
+    ctx.font = '700 12px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
+    ctx.fillText(`${crosshair.ready}/${crosshair.total}`, x + 25, y - 8);
+    ctx.fillStyle = col;
+    ctx.fillText(`${crosshair.ready}/${crosshair.total}`, x + 24, y - 9);
+  }
+
+  ctx.restore?.();
 }

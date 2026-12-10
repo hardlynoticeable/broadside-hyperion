@@ -657,7 +657,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    it('renders weapons_laser as N/A / UNEQUIPPED without PWR/COL bars or alarm text, and updates static layer key', () => {
+    it('draws nothing for disabled weapons_laser / hyperspace (no box, header, UNEQUIPPED or N/A) while enabled systems still draw, and updates static layer key', () => {
       const eng = new EngineerController({ send: vi.fn() });
       eng.updateHUD(makeFrigate());
       const frigateKey = eng._computeStaticLayerKey(1280, 820);
@@ -684,15 +684,22 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       };
 
       const origExternal = eng.externalSystems;
-      eng.externalSystems = [EXTERNAL_SYSTEMS.find((s) => s.key === 'weapons_laser')];
+      eng.externalSystems = [EXTERNAL_SYSTEMS.find((s) => s.key === 'weapons_laser'), EXTERNAL_SYSTEMS.find((s) => s.key === 'hyperspace')];
+      eng.drawPerimeterSystems(ctx);
+      expect(texts).toEqual([]);
+      expect(ctx.fillRect).not.toHaveBeenCalled();
+      expect(ctx.strokeRect).not.toHaveBeenCalled();
+      expect(ctx.stroke).not.toHaveBeenCalled();
+
+      eng.externalSystems = [EXTERNAL_SYSTEMS.find((s) => s.key === 'weapons_railgun')];
       eng.drawPerimeterSystems(ctx);
       eng.externalSystems = origExternal;
+      expect(texts.length).toBeGreaterThan(0);
 
-      expect(texts).toContain('LASER');
-      expect(texts).toContain('UNEQUIPPED');
-      expect(texts).toContain('N/A');
-      expect(texts).not.toContain('PWR');
-      expect(texts).not.toContain('COL');
+      expect(texts).not.toContain('LASER');
+      expect(texts).not.toContain('HYPER');
+      expect(texts).not.toContain('UNEQUIPPED');
+      expect(texts).not.toContain('N/A');
       expect(texts).not.toContain('POOL STARVED');
       expect(texts).not.toContain('OFFLINE');
     });

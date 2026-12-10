@@ -412,12 +412,37 @@
         <!-- Pinned Target Weapon Option Boxes (created dynamically, anchored left/right) -->
         <div id="weapons-target-boxes" class="weapons-target-boxes" aria-label="Pinned target weapon option boxes"></div>
 
-        <!-- Center Gunner Reticle Overlay -->
+        <!-- Railgun / Main Gun status tag: sits under the PROW marker drawn on #weapons-target-canvas -->
         <div id="weapons-reticle-overlay" class="weapons-reticle-overlay">
-          <div class="gunner-aim-reticle"></div>
-          <div id="railgun-barrel-reticle" class="railgun-barrel-reticle">
-            <div class="barrel-cross"></div>
+          <div id="railgun-barrel-reticle" class="railgun-barrel-reticle fixed-tag">
             <span id="railgun-reticle-status" class="reticle-status-tag">READY</span>
+          </div>
+        </div>
+
+        <!-- Manual Gunnery toggle (always visible) -->
+        <button id="btn-gunnery-manual" class="lcars-manual-toggle" type="button" aria-pressed="false" title="Manual gunnery (M)">MANUAL [M]</button>
+
+        <!-- Manual Gunnery deck (visible only in manual mode): laser aim stick, fire controls, bearing lights -->
+        <div id="weapons-manual-deck" class="weapons-manual-deck hidden" aria-label="Manual gunnery controls" aria-hidden="true">
+          <div id="weapons-manual-laser-group" class="manual-laser-group">
+            <div id="weapons-manual-stick-zone" class="manual-stick-zone" aria-label="Laser aim stick">
+              <div class="manual-stick-base">
+                <div id="weapons-manual-stick-knob" class="manual-stick-knob"></div>
+              </div>
+              <span class="manual-stick-label">LASER AIM (I J K L)</span>
+            </div>
+            <div class="manual-laser-col">
+              <div class="manual-bearing-wrap" aria-label="Laser bearing indicator">
+                <span class="manual-bearing-title">BEARING <span id="weapons-manual-bearing-count">0/0</span></span>
+                <div id="weapons-manual-bearing" class="manual-bearing-row"></div>
+              </div>
+              <button id="btn-manual-fire-lasers" class="lcars-manual-btn tone-sky" type="button">FIRE LASERS [SPACE]</button>
+            </div>
+          </div>
+          <div class="manual-fire-row">
+            <button id="btn-manual-railgun" class="lcars-manual-btn tone-amber" type="button">RAILGUN [R]</button>
+            <button id="btn-manual-torpedo" class="lcars-manual-btn tone-coral" type="button">TORPEDO [T]</button>
+            <button id="btn-manual-flak" class="lcars-manual-btn tone-lilac" type="button">FLAK [X]</button>
           </div>
         </div>
 
@@ -763,6 +788,7 @@
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
                     <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
+                    <option value="nx01">ENTERPRISE NX-01 (FRIGATE / 1800 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="02" data-lcars-tone="sky">
@@ -831,6 +857,7 @@
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
                     <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
+                    <option value="nx01">ENTERPRISE NX-01 (FRIGATE / 1800 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="omega" data-lcars-code="02" data-lcars-tone="apricot">

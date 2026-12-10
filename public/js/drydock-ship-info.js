@@ -12,7 +12,7 @@
 import { SHIP_SPECS, getShipSpec } from './ship-specs.js';
 import { ShipViewer3D } from './ship-viewer-3d.js';
 
-const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar']);
+const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
 const VALID_TEAMS = new Set(['alpha', 'omega']);
 const VALID_CATEGORIES = new Set(['all', 'hull', 'propulsion', 'armament', 'engineering']);
 
@@ -177,6 +177,18 @@ export class DrydockShipInfoController {
         galPill.textContent = 'GALACTICA (BATTLESTAR)';
         hullGroup.appendChild(galPill);
         this._hullPills.push(galPill);
+      }
+    }
+    if (this._hullPills.length > 0 && !this._hullPills.some((p) => p.dataset?.msdHull === 'nx01')) {
+      const hullGroup = this._hullPills[0].parentNode;
+      if (hullGroup && typeof hullGroup.appendChild === 'function') {
+        const nxPill = document.createElement('button');
+        nxPill.className = 'lcars-msd-pill lcars-msd-hull-pill';
+        nxPill.type = 'button';
+        nxPill.dataset.msdHull = 'nx01';
+        nxPill.textContent = 'ENTERPRISE (NX-01)';
+        hullGroup.appendChild(nxPill);
+        this._hullPills.push(nxPill);
       }
     }
     this._teamPills = Array.from(panel.querySelectorAll?.('.lcars-msd-team-pill') || []);
@@ -694,6 +706,9 @@ export class DrydockShipInfoController {
         : `SPHERE (RADIUS ${formatNum(shields.radius)} m)`)
       : 'NONE';
 
+    // Hulls with a custom FTL control label (NX-01: 'GO TO WARP') use warp-drive wording; others keep "Hyperspace".
+    const isWarpLabel = typeof hyperspace?.label === 'string' && /warp/i.test(hyperspace.label);
+
     const rcsEffectiveText = effective.rcsTorqueMultiplier > 1
       ? `${formatInt(effective.rcsThrust)} N (${formatInt(propulsion.rcsThrust)} N BASE, +35% OVERDRIVE)`
       : (effective.emergencyTorqueFactor > 0
@@ -825,7 +840,7 @@ export class DrydockShipInfoController {
         code: 'MSD-03',
         tone: 'apricot',
         title: (spec.hasHyperspace !== false && hyperspace?.equipped !== false)
-          ? 'PROPULSION, ATTITUDE & HYPERSPACE'
+          ? (isWarpLabel ? 'PROPULSION, ATTITUDE & WARP DRIVE' : 'PROPULSION, ATTITUDE & HYPERSPACE')
           : 'PROPULSION & ATTITUDE',
         rows: [
           {
@@ -851,7 +866,7 @@ export class DrydockShipInfoController {
                 };
                 return [
                   {
-                    label: 'HYPERSPACE CHARGE / WARP',
+                    label: isWarpLabel ? 'WARP CHARGE / WARP TRANSIT' : 'HYPERSPACE CHARGE / WARP',
                     value: `${fmtSec(hyperspace.chargeSec)}s CHARGE | ${fmtSec(hyperspace.warpSec)}s WARP TRANSIT`,
                   },
                   {
@@ -859,8 +874,12 @@ export class DrydockShipInfoController {
                     value: `${fmtSec(hyperspace.rebootStage1Sec)}s / ${fmtSec(hyperspace.rebootTotalSec)}s NOMINAL (${fmtSec(hyperspace.boostStage1Sec)}s / ${fmtSec(hyperspace.boostTotalSec)}s BOOSTED | ${fmtSec(hyperspace.damagedStage1Sec)}s / ${fmtSec(hyperspace.damagedTotalSec)}s DAMAGED)`,
                   },
                   {
-                    label: 'JUMP ENVELOPE',
-                    value: `${formatInt(hyperspace.minJumpDist)} - ${formatInt(hyperspace.maxJumpDist)} m | +- ${hyperspace.coneHalfDeg} deg CLEARANCE CONE`,
+                    label: isWarpLabel ? 'WARP RANGE' : 'JUMP RANGE',
+                    value: `${formatInt(hyperspace.minJumpDist)} - ${formatInt(hyperspace.maxJumpDist)} m | SCALES WITH DRIVE POWER: ~${formatInt(hyperspace.jumpDistAt70)} m @ 70% | ~${formatInt(hyperspace.jumpDistAt100)} m @ 100% | ~${formatInt(hyperspace.jumpDistAt120)} m @ 120% BOOST (+- ${formatInt(Math.round(hyperspace.distSpreadFrac * (hyperspace.maxJumpDist - hyperspace.minJumpDist)))} m) (SET AT JUMP START)`,
+                  },
+                  {
+                    label: isWarpLabel ? 'WARP ACCURACY' : 'JUMP ACCURACY',
+                    value: `+- ${hyperspace.aimMinHalfDeg} deg OF HELM HEADING AT 100% DRIVE HEALTH, WIDENING TO +- ${hyperspace.coneHalfDeg} deg AT 0%`,
                   },
                 ];
               })()
@@ -881,10 +900,12 @@ export class DrydockShipInfoController {
         rows: [
           ...laserRows,
           ...railgunRows,
-          {
+          ...(armament.flak.equipped === false || spec.hasFlak === false
+            ? [{ label: 'POINT-DEFENSE FLAK', value: 'NONE \u2014 UNEQUIPPED' }]
+            : [{
             label: 'POINT-DEFENSE FLAK',
             value: `${armament.flak.name} (${armament.flak.mountCount} MOUNTS) | ${armament.flak.burstRadius} m BURST | ${armament.flak.cooldownSec.toFixed(1)}s CD | ${armament.flak.derelictDamage} DERELICT DMG${armament.flak.dualBatteries ? ` | +- ${armament.flak.centerlineOverlapM} m OVERLAP` : ''}`,
-          },
+          }]),
           {
             label: 'TORPEDO LAUNCHERS',
             value: `${armament.torpedoes.name} (${armament.torpedoes.tubeCount} TUBES, +- ${armament.torpedoes.coneHalfDeg} deg) | ${equippedModules.weapons.name.toUpperCase()} (${effective.torpedoMaxCapacity}x MAG, ${torpDamageNote}, ${armament.torpedoes.cooldownSec.toFixed(1)}s CD, ${armament.torpedoes.speed} m/s, ${armament.torpedoes.lifetimeSec.toFixed(0)}s)`,

@@ -44,6 +44,16 @@ export function hasShipHyperspace(ship) {
   return !(ship?.hasHyperspace === false || ship?.hyperspace?.hasHyperspace === false || ship?.hullClass === 'corvette');
 }
 
+/**
+ * True when the hull's FTL drive is presented as a warp drive (Enterprise NX-01: `GO TO WARP`).
+ * Every other hull keeps the "Hyperspace" wording.
+ * @param {object} [ship]
+ * @returns {boolean}
+ */
+export function usesWarpWording(ship) {
+  return ship?.hullClass === 'nx01' || ship?.hyperspace?.label === 'GO TO WARP';
+}
+
 function getHyperspaceRebootTimings(ship) {
   const hs = ship?.hyperspace || {};
   const isBattlestarJump = ship?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge';
@@ -2428,6 +2438,8 @@ export class HelmController {
         );
       } else {
         btnHyperspace.classList?.remove('hidden');
+        const warpWording = usesWarpWording(ship);
+        if (warpWording && btnHyperspace.title !== 'Engage Warp Drive [H]') btnHyperspace.title = 'Engage Warp Drive [H]';
         const hsFailed = Boolean(hs.failed || ship.thermal?.hyperspace?.failed);
         const hsCoolant = (ship.powerMap?.coolantMap ?? ship.powerMap?.coolant)?.hyperspace ?? 1;
         const hsUnsafe = !hsFailed && hsPower > 0 && hsHealth > 0 && !ship.destroyed && getSafeControlFraction(hsPower, hsCoolant).unsafe;
@@ -2468,22 +2480,24 @@ export class HelmController {
           }
           btnHyperspace.disabled = true;
         } else if (hsFailed) {
-          btnHyperspace.textContent = 'HYPERSPACE FAILED';
+          btnHyperspace.textContent = warpWording ? 'WARP DRIVE FAILED' : 'HYPERSPACE FAILED';
           btnHyperspace.classList?.add('disabled', 'alert-flash-red', 'thermal-failed');
           btnHyperspace.disabled = true;
         } else if (hsState === 'charging') {
-          btnHyperspace.textContent = `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
+          btnHyperspace.textContent = warpWording
+            ? `ABORT WARP ${Math.round(hsCharge * 100)}%`
+            : `ABORT JUMP ${Math.round(hsCharge * 100)}%`;
           btnHyperspace.classList?.add('charging');
           if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
           btnHyperspace.disabled = false;
         } else {
           // ready state
           if (hsPower <= 0 || hsHealth <= 0 || ship.destroyed) {
-            btnHyperspace.textContent = 'HYPERSPACE OFFLINE';
+            btnHyperspace.textContent = warpWording ? 'WARP DRIVE OFFLINE' : 'HYPERSPACE OFFLINE';
             btnHyperspace.classList?.add('disabled');
             btnHyperspace.disabled = true;
           } else {
-            btnHyperspace.textContent = 'HYPERSPACE [H]';
+            btnHyperspace.textContent = warpWording ? 'GO TO WARP [H]' : 'HYPERSPACE [H]';
             if (hsUnsafe) btnHyperspace.classList?.add('throttle-unsafe', 'thermal-unsafe');
             btnHyperspace.disabled = false;
           }

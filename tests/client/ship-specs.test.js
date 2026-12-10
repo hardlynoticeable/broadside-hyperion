@@ -73,6 +73,10 @@ import {
   HYPERSPACE_MIN_JUMP_DIST,
   HYPERSPACE_MAX_JUMP_DIST,
   HYPERSPACE_FORWARD_HALF_ANGLE,
+  HYPERSPACE_AIM_MIN_HALF_ANGLE,
+  HYPERSPACE_DIST_SPREAD_FRAC,
+  HYPERSPACE_FULL_POWER,
+  getHyperspaceJumpDistanceBand,
 } from '../../src/systems/hyperspace.js';
 import { DRONE_CONFIGS, SUBSYSTEM_REPAIR_RATE } from '../../src/systems/drones.js';
 import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
@@ -196,6 +200,12 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.hyperspace.minJumpDist).toBe(HYPERSPACE_MIN_JUMP_DIST);
       expect(spec.hyperspace.maxJumpDist).toBe(HYPERSPACE_MAX_JUMP_DIST);
       expect(spec.hyperspace.coneHalfDeg).toBeCloseTo(HYPERSPACE_FORWARD_HALF_ANGLE * RAD_TO_DEG, 6);
+      expect(spec.hyperspace.aimMinHalfDeg).toBeCloseTo(HYPERSPACE_AIM_MIN_HALF_ANGLE * RAD_TO_DEG, 6);
+      expect(spec.hyperspace.distSpreadFrac).toBe(HYPERSPACE_DIST_SPREAD_FRAC);
+      expect(spec.hyperspace.fullPower).toBe(HYPERSPACE_FULL_POWER);
+      expect(spec.hyperspace.jumpDistAt70).toBeCloseTo(getHyperspaceJumpDistanceBand(0.7).center, 6);
+      expect(spec.hyperspace.jumpDistAt100).toBeCloseTo(getHyperspaceJumpDistanceBand(1.0).center, 6);
+      expect(spec.hyperspace.jumpDistAt120).toBeCloseTo(getHyperspaceJumpDistanceBand(1.2).center, 6);
       }
 
       // Armament: Lasers
@@ -652,5 +662,53 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     renderer.drawHexagonalShields = () => { shieldSpy.called = true; };
     renderer.drawShip(mockCtx, shipState, '#38bdf8', false, false);
     expect(shieldSpy.called).toBe(false);
+  });
+});
+
+import { NX01_DIMS as NX01_SPEC_DIMS, NX01_TURRETS as NX01_SPEC_TURRETS } from '../../public/js/nx01-spec.js';
+
+describe('SHIP_SPECS.nx01 authoritative server parity', () => {
+  it('matches src/physics/constants.js and nx01-spec.js', () => {
+    const spec = SHIP_SPECS.nx01;
+    const hull = HULL_CLASSES.nx01;
+    expect(Object.isFrozen(spec)).toBe(true);
+    expect(spec.id).toBe('nx01');
+    expect(spec.className).toBe('NX-CLASS');
+    expect(spec.registryPrefix).toBe('NX-01');
+    expect(spec.dimensions).toEqual({ length: NX01_SPEC_DIMS.L, width: NX01_SPEC_DIMS.W, height: NX01_SPEC_DIMS.H });
+    expect(spec.mass).toBe(hull.mass);
+    expect(spec.armor).toBe(hull.armor);
+    expect(spec.maxHullHp).toBe(hull.maxHullHp);
+    expect(spec.hasShields).toBe(false);
+    expect(spec.hasRailgun).toBe(false);
+    expect(spec.hasFlak).toBe(false);
+    expect(spec.explosion).toEqual(SHIP_EXPLOSION_SPECS.nx01);
+    expect(spec.shields.totalHp).toBe(0);
+    expect(spec.propulsion.mainThrust).toBe(hull.mainThrust);
+    expect(spec.propulsion.rcsThrust).toBe(hull.rcsThrust);
+    expect(spec.propulsion.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.nx01);
+    expect(spec.propulsion.manualYawRate).toBe(hull.maxManualYawRate);
+    expect(spec.propulsion.manualPitchRate).toBe(hull.maxManualPitchRate);
+    expect(spec.propulsion.manualRollRate).toBe(hull.maxManualRollRate);
+    expect(spec.propulsion.autoOrientYawRate).toBe(hull.maxAutoOrientYawRate);
+    expect(spec.armament.lasers.count).toBe(NX01_SPEC_TURRETS.length);
+    expect(spec.armament.railgun).toBeNull();
+    expect(spec.armament.flak.mountCount).toBe(0);
+    expect(spec.armament.torpedoes.maxCapacity).toBe(125);
+    expect(spec.armament.torpedoes.cooldownSec).toBe(0);
+    expect(spec.armament.torpedoes.damage).toBe(200);
+    expect(spec.hyperspace.label).toBe('GO TO WARP');
+    expect(spec.engineering.activeSystems).toBe(5);
+    expect(spec.engineering.disabledSystems.length).toBe(6);
+  });
+
+  it('resolves getShipSpec("nx01") with 125 torpedoes at half yield and unchanged frigate labels', () => {
+    const s = getShipSpec('nx01', { weapons: 'heavy_torpedoes' }, 'alpha');
+    expect(s.hasShields).toBe(false);
+    expect(s.hasFlak).toBe(false);
+    expect(s.effective.torpedoMaxCapacity).toBe(125);
+    expect(s.effective.torpedoDamage).toBe(200);
+    expect(getShipSpec('frigate').hasFlak).toBe(true);
+    expect(SHIP_SPECS.frigate.hyperspace.label).toBeUndefined();
   });
 });

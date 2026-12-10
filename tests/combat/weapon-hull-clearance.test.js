@@ -67,6 +67,18 @@ import {
   buildGalacticaTorpedoTubes,
 } from '../../public/js/galactica-mesh.js';
 
+import {
+  NX01_TURRETS,
+  NX01_TURRET_BARRELS,
+  NX01_TORPEDO_TUBES,
+} from '../../public/js/nx01-spec.js';
+import {
+  getNx01HullGeometry,
+  buildNx01Turrets,
+  applyNx01TurretPoses,
+  buildNx01TorpedoTubes,
+} from '../../public/js/nx01-mesh.js';
+
 const MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
 function toThreeVec(v) {
@@ -654,6 +666,52 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
       // 19° off bow toward the broadside (inside 72° broadside cone) is accepted
       const inBroadside = { x: Math.cos(19 * DEG), y: sideSign * Math.sin(19 * DEG), z: 0 };
       expect(clampToArc(mount, turretDesired(mount, inBroadside)).inArc).toBe(true);
+    }
+  });
+
+  it('k) NX-01 4 phase-cannon turrets and 2 bow torpedo tubes clear hull, tubes, and neighbor turrets', () => {
+    const root = new THREE.Group();
+    const hull = buildBucketedHullGroup(getNx01HullGeometry(), 'nx01Hull', 24);
+    const torpedoTubes = buildNx01TorpedoTubes(MAT, MAT);
+    const turrets = buildNx01Turrets(MAT, MAT, MAT);
+    root.add(hull, torpedoTubes);
+    for (const t of Object.values(turrets)) root.add(t.group);
+    root.updateMatrixWorld(true);
+    const rc = createRaycaster();
+    const hits = [];
+
+    for (const mount of NX01_TURRETS) {
+      const t = turrets[mount.id];
+      const barrelLen = NX01_TURRET_BARRELS.nx01.length;
+      const others = [
+        hull,
+        torpedoTubes,
+        ...Object.values(turrets).filter((x) => x !== t).map((x) => x.group),
+      ];
+      for (let relDeg = -180; relDeg < 180; relDeg += 5) {
+        for (let elevDeg = 0; elevDeg <= 90; elevDeg += 3) {
+          const res = clampToArc(mount, mount.restYaw + relDeg * DEG, elevDeg * DEG);
+          if (!res.inArc) continue;
+          applyNx01TurretPoses(turrets, [{ id: mount.id, yaw: res.yaw, elev: res.elev }]);
+          root.updateMatrixWorld(true);
+          const muzzle = new THREE.Vector3(barrelLen, 0, 0).applyMatrix4(t.elevGroup.matrixWorld);
+          const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
+          const h = raycastTargets(rc, muzzle, dir, others);
+          if (h) hits.push({ id: mount.id, relDeg, elevDeg, ...h });
+        }
+      }
+      applyNx01TurretPoses(turrets, [{ id: mount.id, yaw: mount.restYaw, elev: mount.restElev }]);
+    }
+    expect(hits).toEqual([]);
+
+    const targets = [hull, torpedoTubes, ...Object.values(turrets).map((t) => t.group)];
+    for (const tube of NX01_TORPEDO_TUBES.tubes) {
+      const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
+      // A tube never occludes itself; the NX-01 bow is blunt, so use the 1 m torpedo body radius.
+      const own = torpedoTubes.getObjectByName(`nx01Torp_${tube.id}`);
+      const others = targets.filter((x) => x !== torpedoTubes);
+      others.push(...torpedoTubes.children.filter((c) => c !== own));
+      expect(sweepForwardCone(rc, origin, 45, 1, others, `nx01_${tube.id}`)).toEqual([]);
     }
   });
 });

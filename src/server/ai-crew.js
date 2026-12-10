@@ -18,7 +18,7 @@ import {
 import { findBestRerouteMove, computeGridSignature, computeDefaultLayoutScore, evaluateGridRouting } from '../systems/grid-routing.js';
 import { getQuadrantForAngle } from '../combat/shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
-import { getHyperspaceRebootDurations, shipHasHyperspace } from '../systems/hyperspace.js';
+import { getHyperspaceRebootDurations, getHyperspaceJumpDistanceBand, shipHasHyperspace } from '../systems/hyperspace.js';
 import { worldToBody, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
@@ -174,6 +174,32 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     lateralHealthyRatio: 0.45,
     preferBowFacing: true,
     useDeckRoll: true,
+  }),
+  // Enterprise NX-01: Yamato-class handling, shieldless, bow torpedo tubes (no railgun to wait for),
+  // phase cannons cover every arc, so the bow stays on the enemy and strafing stays off.
+  nx01: Object.freeze({
+    calmTurnCap: 0.55,
+    raceTurnCap: 1.0,
+    calmPitchCap: 0.55,
+    racePitchCap: 1.0,
+    calmPGain: 1.5,
+    racePGain: 2.5,
+    dGain: 0.45,
+    calmSettleErr: 0.025,
+    raceSettleErr: 0.01,
+    calmSlewRate: 0.35,
+    maxPursuitLeadBiasRad: (14 * Math.PI) / 180,
+    driftBiasVtanStart: 35,
+    driftBiasVtanSpan: 85,
+    allowTacticalStrafe: false,
+    kiteStrafe: 0,
+    flankStrafe: 0,
+    mainGunMinRange: 0,
+    mainGunCloseAlignRad: 0,
+    foreCriticalRatio: 0,
+    lateralHealthyRatio: 0,
+    preferBowFacing: true,
+    useDeckRoll: false,
   }),
   battlestar: Object.freeze({
     calmTurnCap: 0.48,
@@ -504,6 +530,10 @@ export function evaluateTacticalSituation(ship, enemyShip, roomState) {
     stance = isFlankWeakQuad ? 'flank_weak_quad' : 'brawler';
     minRange = 700;
     maxRange = 1200;
+  } else if (ship?.hullClass === 'nx01') {
+    stance = 'brawler';
+    minRange = 700;
+    maxRange = 1300;
   } else if (isFlankWeakQuad) {
     stance = 'flank_weak_quad';
     minRange = 550;
@@ -767,6 +797,7 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     const stbdHp = enemyShip.weapons.flakSides.starboard?.hardware?.health ?? 100;
     return portHp >= stbdHp ? 'weapons_flak_port' : 'weapons_flak_starboard';
   }
+  if (enemyShip.weapons?.hasFlak === false) return 'weapons_torpedo';
   return 'weapons_flak';
 }
 
@@ -1001,6 +1032,8 @@ function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
   const committed = commitStance(state, desired, urgent);
   const band = (ship?.hullClass === 'battlestar' && committed !== 'evasive_regen')
     ? [700, 1200]
+    : (ship?.hullClass === 'nx01' && committed !== 'evasive_regen')
+    ? [700, 1300]
     : (AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler);
   tactical.stance = committed;
   tactical.minRange = band[0];
@@ -1085,6 +1118,23 @@ export function hasTorpedoArc(ship, aimAngle, aimPitch = 0) {
   return Math.acos(dot) <= weapons.torpedoConeHalfAngle;
 }
 
+/** Closing-jump standoff: the AI wants to land this far short of the enemy. */
+export const AI_HYPERSPACE_CLOSE_STANDOFF_M = 900;
+/** Refuse a closing jump whose shortest unboosted landing overshoots the desired distance by more than this. */
+export const AI_HYPERSPACE_MAX_OVERSHOOT_M = 1500;
+/** Charge at which the engineer commits to the boost state that fixes the jump distance. */
+export const AI_HYPERSPACE_BOOST_DECIDE_CHARGE = 0.80;
+
+/**
+ * Closing-jump intent: desired travel distance and whether a boosted (power 1.2) jump lands closer than an unboosted (1.0) one.
+ */
+export function computeHyperspaceCloseIntent(distEnemy) {
+  const desiredDist = Math.max(0, distEnemy - AI_HYPERSPACE_CLOSE_STANDOFF_M);
+  const c120 = getHyperspaceJumpDistanceBand(1.2).center;
+  const c100 = getHyperspaceJumpDistanceBand(1.0).center;
+  return { desiredDist, wantBoost: Math.abs(c120 - desiredDist) < Math.abs(c100 - desiredDist) };
+}
+
 /**
  * Determines whether a Battlestar should initiate a Hyperspace Jump to close distance
  * on an enemy outside its 1800 m laser range.
@@ -1118,6 +1168,11 @@ export function shouldJumpToCloseDistance(ship, enemyShip, roomState = null, eme
   const maxLaserRange = ship.weapons?.laserMaxRange || 1800;
   if (distEnemy <= maxLaserRange) return false;
 
+  // Do not start a jump whose shortest landing would fly far past the enemy.
+  const closeIntent = computeHyperspaceCloseIntent(distEnemy);
+  const unboostedPower = Math.min(1.0, Math.max(0, Number(ship.powerMap?.hyperspace ?? 1.0)));
+  if (closeIntent.desiredDist + AI_HYPERSPACE_MAX_OVERSHOOT_M < getHyperspaceJumpDistanceBand(unboostedPower).min) return false;
+
   const uLosX = dx / Math.max(1, distEnemy);
   const uLosY = dy / Math.max(1, distEnemy);
   const uLosZ = dz / Math.max(1, distEnemy);
@@ -1143,6 +1198,14 @@ export function shouldJumpToCloseDistance(ship, enemyShip, roomState = null, eme
  * with hysteresis. A small HP change never flips the broadside; a collapse does, immediately.
  */
 export function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false, preferBowFacing = true) {
+  if (ship?.hullClass === 'nx01' && !broadsideOnly) {
+    // Bow-mounted torpedo tubes (+/-45 degree cone) and omni-arc phase cannons: keep the bow on the enemy.
+    if (state.presentSide !== 'fore') {
+      state.presentSide = 'fore';
+      state.presentSince = state.t;
+    }
+    return 'fore';
+  }
   if (ship?.hullClass === 'battlestar' || !shipHasShields(ship)) {
     const portScore = getBattlestarBatteryScore(ship, ['weapons_laser_port_fwd', 'weapons_laser_port_aft']);
     const stbdScore = getBattlestarBatteryScore(ship, ['weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft']);
@@ -1783,12 +1846,14 @@ export class AIHelm {
 
       // 2bb. Battlestar Hyperspace Jump Closing: when kited outside 1800 m laser range, trigger jump to close distance.
       let hyperspaceJumpAlign = false;
+      if (isBattlestar) ship.aiHyperspaceIntent = null;
       if (isBattlestar && !cover) {
         if (ship.hyperspace?.state === 'charging') {
           if (distEnemy <= 1350 && (ship.hyperspace.charge ?? 0) < 0.90) {
             ship.hyperspace.state = 'ready';
             ship.hyperspace.charge = 0;
           } else {
+            ship.aiHyperspaceIntent = computeHyperspaceCloseIntent(distEnemy);
             desiredAngle = angleToEnemy;
             desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
             hyperspaceJumpAlign = true;
@@ -1796,6 +1861,7 @@ export class AIHelm {
         } else if (shouldJumpToCloseDistance(ship, enemyShip, roomState, emergencyNav)) {
           ship.hyperspace.state = 'charging';
           ship.hyperspace.charge = 0;
+          ship.aiHyperspaceIntent = computeHyperspaceCloseIntent(distEnemy);
           desiredAngle = angleToEnemy;
           desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
           hyperspaceJumpAlign = true;
@@ -2504,9 +2570,24 @@ export class AIWeapons {
       enemyShip.body.vel,
       weapons.torpedoMuzzleSpeed || TORPEDO_MUZZLE_SPEED
     );
-    const torpAimAngle = Number.isFinite(torpLead?.aimAngle) ? torpLead.aimAngle : lead.aimAngle;
-    const torpAimPitch = Number.isFinite(torpLead?.aimPitch) ? torpLead.aimPitch : (lead.aimPitch || 0);
-    const torpConeOk = hasTorpedoArc(ship, torpAimAngle, torpAimPitch);
+    let torpAimAngle = Number.isFinite(torpLead?.aimAngle) ? torpLead.aimAngle : lead.aimAngle;
+    let torpAimPitch = Number.isFinite(torpLead?.aimPitch) ? torpLead.aimPitch : (lead.aimPitch || 0);
+    let torpConeOk = hasTorpedoArc(ship, torpAimAngle, torpAimPitch);
+    if (!torpConeOk && ship.hullClass === 'nx01') {
+      // The NX-01's torpedoes are its main weapon and they home in 3D, so when the (very large) lead
+      // against a fast, slowly-tracked enemy falls outside the +/-45 degree tube cone, launch along the
+      // direct bearing instead of holding fire.
+      const bdx = enemyShip.body.pos.x - torpMuzzlePos.x;
+      const bdy = enemyShip.body.pos.y - torpMuzzlePos.y;
+      const bdz = (enemyShip.body.pos.z ?? 0) - (torpMuzzlePos.z ?? 0);
+      const directAngle = Math.atan2(bdy, bdx);
+      const directPitch = Math.atan2(bdz, Math.max(1, Math.hypot(bdx, bdy)));
+      if (hasTorpedoArc(ship, directAngle, directPitch)) {
+        torpAimAngle = directAngle;
+        torpAimPitch = directPitch;
+        torpConeOk = true;
+      }
+    }
     const torpLaunchRange = ship.hullClass === 'battlestar' ? 2200 : 1500;
 
     if (
@@ -2770,7 +2851,13 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   // 1. Hyperspace Jump / Reboot (urgent)
   if (shipHasHyperspace(ship) && (ship.hyperspace?.state === 'charging' || ship.hyperspace?.state === 'rebooting')) {
     maxBoosts = 3;
-    tryAdd('hyperspace', { urgent: true });
+    const hsState = ship.hyperspace.state;
+    const intent = ship.aiHyperspaceIntent;
+    const committed = hsState === 'charging' && (ship.hyperspace.charge ?? 0) >= AI_HYPERSPACE_BOOST_DECIDE_CHARGE;
+    // Past the decide charge the boost state at jump entry fixes the distance: honour the helm's intent.
+    if (!(committed && intent && intent.wantBoost !== true)) {
+      tryAdd('hyperspace', { urgent: true });
+    }
   }
 
   // 2. Inbound Torpedo Defense (urgent)
@@ -3111,7 +3198,7 @@ export class AIEngineer {
           damagedSubsystems.push({ key: sObj.systemKey, health: hp });
         }
       }
-    } else if (ship.weapons?.flakHardware && ship.weapons.flakHardware.health < 100 && hasGridNode('weapons_flak')) {
+    } else if (ship.weapons?.hasFlak !== false && ship.weapons?.flakHardware && ship.weapons.flakHardware.health < 100 && hasGridNode('weapons_flak')) {
       damagedSubsystems.push({ key: 'weapons_flak', health: ship.weapons.flakHardware.health });
     }
     if (shipHasHyperspace(ship) && ship.hyperspace && ship.hyperspace.health < 100 && hasGridNode('hyperspace')) {

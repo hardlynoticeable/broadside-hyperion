@@ -66,7 +66,8 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
   if (
     enemyShip.hasRailgun === false ||
     enemyShip.weapons?.hasRailgun === false ||
-    enemyShip.hullClass === 'battlestar'
+    enemyShip.hullClass === 'battlestar' ||
+    enemyShip.hullClass === 'nx01'
   ) {
     return { active: false };
   }

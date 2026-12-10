@@ -164,7 +164,8 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
       const omega = room.ships.omega;
 
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
-      place(omega, { x: 2600, y: 0, z: 0 }, Math.PI);
+      // Far enough that the shortest unboosted jump does not overshoot (AI_HYPERSPACE_MAX_OVERSHOOT_M)
+      place(omega, { x: 5200, y: 0, z: 0 }, Math.PI);
 
       expect(shouldJumpToCloseDistance(alpha, omega, room, false)).toBe(true);
 

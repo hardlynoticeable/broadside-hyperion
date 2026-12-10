@@ -12,6 +12,7 @@ import {
   FRIGATE_ARMAMENT,
   DREADNOUGHT_ARMAMENT,
   BATTLESTAR_ARMAMENT,
+  NX01_ARMAMENT,
   getHullArmament,
   MAX_PITCH_RAD,
   ARENA_RADIUS,
@@ -82,6 +83,7 @@ import {
   BATTLESTAR_TORPEDO_COOLDOWN_SEC,
   BATTLESTAR_TORPEDO_SPEED_MULT,
 } from '../../public/js/galactica-spec.js';
+import { NX01_TURRET_TRUNNION, NX01_TURRET_BARRELS } from '../../public/js/nx01-spec.js';
 import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/corvette-spec.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
@@ -292,7 +294,9 @@ export class WeaponSystem {
     );
     this.hullClass = typeof hullClassKey === 'string'
       ? hullClassKey
-      : (isBattlestarHull
+      : (hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT
+        ? 'nx01'
+        : isBattlestarHull
         ? 'battlestar'
         : (hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT || hull?.hasLasers === false
           ? 'corvette'
@@ -301,10 +305,13 @@ export class WeaponSystem {
       || hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT
       || hull === HULL_CLASSES.frigate || hull === FRIGATE_ARMAMENT
       || hull === HULL_CLASSES.dreadnought || hull === DREADNOUGHT_ARMAMENT
-      || hull === HULL_CLASSES.battlestar || hull === BATTLESTAR_ARMAMENT;
+      || hull === HULL_CLASSES.battlestar || hull === BATTLESTAR_ARMAMENT
+      || hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT;
     const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
     this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : (this.hullClass !== 'corvette');
     this.hasRailgun = hull.hasRailgun !== false && hull.mainGun !== null && armament?.hasRailgun !== false;
+
+    this.hasFlak = hull.hasFlak !== false && armament?.hasFlak !== false;
 
     // Twin Pulse Lasers
     this.laserThermal = createThermalState();
@@ -968,8 +975,8 @@ export class WeaponSystem {
       }
 
       const m = t.mount;
-      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || BATTLESTAR_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
-      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || BATTLESTAR_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
+      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || NX01_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || BATTLESTAR_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
+      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || NX01_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || BATTLESTAR_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
       const barrelLen = barrelSpec.length;
       const { u, v, n } = getMountFrame(m);
       const bodyDir = turretBodyDir(t.yaw, t.elev, m);
@@ -1443,7 +1450,9 @@ export class WeaponSystem {
 
     const shotHeat = 8
       * (pwr > 1.0 ? (1 + (pwr - 1.0) * 1.5) : (0.5 + 0.5 * pwr))
-      * (1 + 0.4 * (1 - healthNorm));
+      * (1 + 0.4 * (1 - healthNorm))
+      // NX-01: no reload cooldown, so per-shot heat is halved; a launch every ~0.6 s stays under the overheat line.
+      * (this.hullClass === 'nx01' ? 0.5 : 1);
     if (this.torpedoThermal) {
       this.torpedoThermal.heat = Math.min(100, (this.torpedoThermal.heat || 0) + shotHeat);
       if (this.torpedoThermal.heat >= 100) {
@@ -1674,6 +1683,22 @@ export class WeaponSystem {
    * }}
    */
   getFlakStatus(powerMap = null) {
+    if (this.hasFlak === false) {
+      return {
+        online: false,
+        ready: false,
+        health: 0,
+        power: 0,
+        coolant: 0,
+        failed: false,
+        effectiveness: 0,
+        effectiveRadius: 0,
+        collateralRadius: 0,
+        interceptChance: 0,
+        collateralChance: 0,
+        derelictDamage: 0,
+      };
+    }
     if (this.dualFlak && this.flakSides) {
       const port = this.getFlakSideStatus('port', powerMap);
       const starboard = this.getFlakSideStatus('starboard', powerMap);
@@ -1740,6 +1765,18 @@ export class WeaponSystem {
    * @returns {object} { fired, sides, destroyedProjectiles, derelictDamage, effectiveRadius, collateralRadius, interceptChance, collateralChance, effectiveness }
    */
   fireFlak(ship, projectiles = [], derelict = null, options = null) {
+    if (this.hasFlak === false) {
+      return {
+        fired: false,
+        destroyedProjectiles: [],
+        derelictDamage: null,
+        effectiveRadius: 0,
+        collateralRadius: 0,
+        interceptChance: 0,
+        collateralChance: 0,
+        effectiveness: 0,
+      };
+    }
     let effectivePowerMap = null;
     if (options?.powerMap && typeof options.powerMap === 'object') {
       effectivePowerMap = options.powerMap;
@@ -2812,11 +2849,13 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
     if (Array.isArray(candidates)) {
       const noShields = targetShields?.hasShields === false || targetHull?.hasShields === false;
       const noRailgun = weapons?.hasRailgun === false || targetHull?.hasRailgun === false;
-      if (noShields || noRailgun || noHyperspace) {
+      const noFlak = weapons?.hasFlak === false || targetHull?.hasFlak === false;
+      if (noShields || noRailgun || noHyperspace || noFlak) {
         candidates = candidates.filter(
           c =>
             !(noShields && c.startsWith('shields_')) &&
             !(noRailgun && c === 'weapons_railgun') &&
+            !(noFlak && c === 'weapons_flak') &&
             !(noHyperspace && c === 'hyperspace')
         );
       }
@@ -2858,6 +2897,12 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
       damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
     }
     if (damagedSubsystem === 'hyperspace' && noHyperspace) {
+      damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
+    }
+    if (
+      (damagedSubsystem === 'weapons_flak' || damagedSubsystem?.startsWith?.('weapons_flak_')) &&
+      (weapons?.hasFlak === false || targetHull?.hasFlak === false)
+    ) {
       damagedSubsystem = shieldRes?.damagedSubsystem || 'bowPort';
     }
 

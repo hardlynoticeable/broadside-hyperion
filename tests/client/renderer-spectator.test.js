@@ -2377,6 +2377,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         frigate: 300,
         dreadnought: 214,
         battlestar: 360,
+        nx01: 130,
       });
     });
 
