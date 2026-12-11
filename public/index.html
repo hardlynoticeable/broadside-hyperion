@@ -142,15 +142,27 @@
       </div>
     </div>
 
-    <!-- BATTLE OUTCOME OVERLAY -->
+    <!-- BATTLE OUTCOME OVERLAY (STARFLEET LCARS MODAL) -->
     <div id="battle-outcome-overlay" class="battle-outcome-overlay hidden" role="status" aria-live="assertive">
-      <div id="battle-outcome-banner" class="battle-outcome-banner glass-card">
-        <div id="battle-outcome-kicker" class="outcome-kicker">COMBAT ACTION CONCLUDED</div>
-        <h1 id="battle-outcome-title" class="outcome-title"></h1>
-        <div id="battle-outcome-subtitle" class="outcome-subtitle"></div>
-        <div class="outcome-actions">
-          <button id="btn-outcome-rematch" class="btn-tactical outcome-btn" type="button">PLAY AGAIN</button>
-          <button id="btn-outcome-drydock" class="btn-tactical outcome-btn" type="button">DRYDOCK / ROLES</button>
+      <div id="battle-outcome-banner" class="battle-outcome-banner lcars-modal-frame">
+        <div class="lcars-modal-top" aria-hidden="true">
+          <div class="lcars-modal-elbow">LCARS 47-901</div>
+          <div class="lcars-modal-bar"></div>
+          <div class="lcars-modal-cap">TAC-OUTCOME</div>
+        </div>
+        <div class="lcars-modal-body">
+          <div id="battle-outcome-kicker" class="outcome-kicker">COMBAT ACTION CONCLUDED</div>
+          <h1 id="battle-outcome-title" class="outcome-title"></h1>
+          <div id="battle-outcome-subtitle" class="outcome-subtitle"></div>
+          <div class="outcome-actions">
+            <button id="btn-outcome-rematch" class="btn-tactical outcome-btn lcars-pill-primary" type="button">PLAY AGAIN</button>
+            <button id="btn-outcome-drydock" class="btn-tactical outcome-btn lcars-pill-secondary" type="button">DRYDOCK / ROLES</button>
+          </div>
+        </div>
+        <div class="lcars-modal-bottom" aria-hidden="true">
+          <div class="lcars-modal-elbow-bot"></div>
+          <div class="lcars-modal-bar-bot"></div>
+          <div class="lcars-modal-cap-bot">STARFLEET COMMAND</div>
         </div>
       </div>
     </div>
@@ -676,18 +688,22 @@
     </section>
   </main>
 
-  <!-- STATION TAKEOVER CONSENT PROMPT & REQUEST BANNER (non-modal) -->
-  <div id="takeover-prompt" class="takeover-prompt hidden" role="alertdialog" aria-live="assertive" aria-labelledby="takeover-prompt-text">
-    <div id="takeover-prompt-text" class="takeover-text"></div>
-    <div id="takeover-prompt-countdown" class="takeover-countdown"></div>
-    <div class="takeover-actions">
-      <button id="btn-takeover-accept" class="btn btn-primary" type="button" tabindex="-1">ACCEPT</button>
-      <button id="btn-takeover-decline" class="btn btn-secondary" type="button" tabindex="-1">DECLINE</button>
+  <!-- STATION TAKEOVER CONSENT PROMPT & REQUEST BANNER (STARFLEET LCARS) -->
+  <div id="takeover-prompt" class="takeover-prompt lcars-toast-frame hidden" role="alertdialog" aria-live="assertive" aria-labelledby="takeover-prompt-text">
+    <div class="lcars-toast-rail" aria-hidden="true"></div>
+    <div class="lcars-toast-content">
+      <div id="takeover-prompt-text" class="takeover-text"></div>
+      <div id="takeover-prompt-countdown" class="takeover-countdown"></div>
+      <div class="takeover-actions">
+        <button id="btn-takeover-accept" class="btn btn-primary lcars-pill-primary" type="button" tabindex="-1">ACCEPT</button>
+        <button id="btn-takeover-decline" class="btn btn-secondary lcars-pill-secondary" type="button" tabindex="-1">DECLINE</button>
+      </div>
     </div>
   </div>
-  <div id="station-request-banner" class="station-request-banner hidden" aria-live="polite">
+  <div id="station-request-banner" class="station-request-banner lcars-toast-frame hidden" aria-live="polite">
+    <div class="lcars-toast-rail" aria-hidden="true"></div>
     <span id="station-request-text" class="takeover-text"></span>
-    <button id="btn-station-request-cancel" class="btn btn-secondary hidden" type="button" tabindex="-1">CANCEL</button>
+    <button id="btn-station-request-cancel" class="btn btn-secondary lcars-pill-secondary hidden" type="button" tabindex="-1">CANCEL</button>
   </div>
 
   <!-- LOBBY & DRYDOCK MODAL OVERLAY (STAR TREK LCARS CONSOLE) -->

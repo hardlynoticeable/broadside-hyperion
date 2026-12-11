@@ -7971,3 +7971,150 @@ body.drydock-open #top-hud-bar {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+
+/* ==========================================================================
+   STARFLEET LCARS MODAL & TOAST FRAMES (OUTCOME, VICTOR, TAKEOVER)
+   ========================================================================== */
+
+.lcars-modal-frame {
+  --lcars-accent: #ff9900;
+  --lcars-secondary: #66ccff;
+  --lcars-font: 'Bahnschrift', 'DIN Condensed', 'Arial Narrow', 'Roboto Condensed', var(--font-hud);
+  background: #000000 !important;
+  border: none !important;
+  border-radius: 32px 12px 12px 32px !important;
+  padding: 0 !important;
+  overflow: hidden;
+  box-shadow: 0 0 48px rgba(0, 0, 0, 0.92), 0 0 24px rgba(102, 204, 255, 0.16) !important;
+  font-family: var(--lcars-font);
+}
+
+.lcars-modal-top,
+.lcars-modal-bottom {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.lcars-modal-elbow {
+  background: var(--lcars-accent);
+  color: #000000;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 6px 18px;
+  border-radius: 28px 0 0 0;
+  display: flex;
+  align-items: center;
+}
+
+.lcars-modal-bar {
+  flex: 1;
+  background: var(--lcars-secondary);
+  min-height: 16px;
+}
+
+.lcars-modal-cap {
+  background: #cc99cc;
+  color: #000000;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 6px 14px;
+  border-radius: 0 10px 0 0;
+  display: flex;
+  align-items: center;
+}
+
+.lcars-modal-body {
+  padding: 28px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border-left: 14px solid var(--lcars-accent);
+}
+
+.lcars-modal-elbow-bot {
+  width: 96px;
+  background: var(--lcars-accent);
+  border-radius: 0 0 0 28px;
+  min-height: 14px;
+}
+
+.lcars-modal-bar-bot {
+  flex: 1;
+  background: #ffaa66;
+  min-height: 14px;
+}
+
+.lcars-modal-cap-bot {
+  background: var(--lcars-secondary);
+  color: #000000;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 4px 14px;
+  border-radius: 0 0 10px 0;
+}
+
+.battle-outcome-overlay.outcome-victorious .lcars-modal-frame {
+  --lcars-accent: #55d6a6;
+  --lcars-secondary: #66ccff;
+}
+
+.battle-outcome-overlay.outcome-destroyed .lcars-modal-frame {
+  --lcars-accent: #f07070;
+  --lcars-secondary: #ff8877;
+}
+
+.battle-outcome-overlay.outcome-draw .lcars-modal-frame {
+  --lcars-accent: #9999ff;
+  --lcars-secondary: #ffcc88;
+}
+
+.outcome-btn.lcars-pill-primary,
+.lcars-toast-frame .lcars-pill-primary {
+  background: #ff9900;
+  color: #000000;
+  border: none;
+  border-radius: 999px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.outcome-btn.lcars-pill-secondary,
+.lcars-toast-frame .lcars-pill-secondary {
+  background: #66ccff;
+  color: #000000;
+  border: none;
+  border-radius: 999px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.lcars-toast-frame {
+  background: #000000 !important;
+  border: 2px solid #ff9900 !important;
+  border-radius: 18px 8px 8px 18px !important;
+  padding: 10px 16px 10px 0 !important;
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  overflow: hidden;
+  font-family: 'Bahnschrift', 'DIN Condensed', 'Arial Narrow', var(--font-hud);
+}
+
+.lcars-toast-rail {
+  width: 14px;
+  background: #ff9900;
+  flex-shrink: 0;
+}
+
+.lcars-toast-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
