@@ -13,7 +13,7 @@
  */
 
 const TEAMS = ['alpha', 'omega'];
-const SHIP_TRACKED_KEYS = ['grid', 'powerMap', 'drones', 'modules', 'hyperspace', 'wormhole', 'thrusters'];
+const SHIP_TRACKED_KEYS = ['grid', 'capacitorStates', 'powerMap', 'drones', 'modules', 'hyperspace', 'wormhole', 'thrusters'];
 
 /**
  * Dotted paths tracked by default. The `'sector.*'` entry is a wildcard that is
@@ -46,6 +46,163 @@ const wireImmutable = new WeakSet();
 export function markWireImmutable(obj) {
   if (obj !== null && typeof obj === 'object') wireImmutable.add(obj);
   return obj;
+}
+
+const shipWireExtras = new WeakMap();
+const strippedPowerMapCache = new WeakMap();
+const strippedSetPowerMapCache = new WeakMap();
+
+/**
+ * Attaches wire-scoping helpers (gridNoCharge, capacitorStates, powerMapNoPaths)
+ * to a serialized ship object without adding enumerable keys to room.getSnapshot().
+ */
+export function attachShipWireExtras(shipSnap, extras) {
+  if (shipSnap && typeof shipSnap === 'object' && extras) {
+    shipWireExtras.set(shipSnap, extras);
+  }
+  return shipSnap;
+}
+
+/**
+ * Retrieves wire-scoping extras attached by GameRoom.serializeShip().
+ */
+export function getShipWireExtras(shipSnap) {
+  return (shipSnap && typeof shipSnap === 'object') ? shipWireExtras.get(shipSnap) : undefined;
+}
+
+function stripPowerMapSets(powerMap) {
+  if (!powerMap || typeof powerMap !== 'object') return powerMap ?? null;
+  if (!('powerSideReached' in powerMap) && !('coolantSideReached' in powerMap)) {
+    return powerMap;
+  }
+  const hit = strippedSetPowerMapCache.get(powerMap);
+  if (hit) return hit;
+  const copy = { ...powerMap };
+  delete copy.powerSideReached;
+  delete copy.coolantSideReached;
+  markWireImmutable(copy);
+  strippedSetPowerMapCache.set(powerMap, copy);
+  return copy;
+}
+
+function stripPowerMapPaths(powerMap) {
+  if (!powerMap || typeof powerMap !== 'object') return powerMap ?? null;
+  const hit = strippedPowerMapCache.get(powerMap);
+  if (hit) return hit;
+  const copy = { ...powerMap };
+  delete copy.powerSideReached;
+  delete copy.coolantSideReached;
+  delete copy.powerPaths;
+  delete copy.coolantPaths;
+  delete copy.reactorCoolantPath;
+  delete copy.reactorCoolantPaths;
+  markWireImmutable(copy);
+  strippedPowerMapCache.set(powerMap, copy);
+  return copy;
+}
+
+/**
+ * Resolves the broadcast audience key for a connected player.
+ * @param {{ isSpectator?: boolean, team?: string|null, station?: string|null } | null | undefined} player
+ * @returns {string}
+ */
+export function resolveAudienceKey(player) {
+  if (!player || player.isSpectator || !player.team || !player.station) {
+    return 'public';
+  }
+  if (player.station === 'engineer') {
+    return `${player.team}:engineer`;
+  }
+  return `${player.team}:crew`;
+}
+
+/**
+ * Produces a shallow-cloned snapshot tailored for a specific broadcast audience.
+ * Never mutates `fullSnapshot`.
+ * @param {object} fullSnapshot
+ * @param {string} audienceKey
+ * @param {{ room?: object }} [options]
+ * @returns {object}
+ */
+export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {}) {
+  if (!fullSnapshot || typeof fullSnapshot !== 'object' || !fullSnapshot.ships) {
+    return fullSnapshot;
+  }
+
+  const key = typeof audienceKey === 'string' && audienceKey ? audienceKey : 'public';
+  const isPublic = key === 'public' || !key.includes(':');
+  const [ownTeam, role] = isPublic ? [null, null] : key.split(':');
+  const isEngineer = !isPublic && role === 'engineer';
+  const enemyTeam = ownTeam === 'alpha' ? 'omega' : (ownTeam === 'omega' ? 'alpha' : null);
+
+  const ships = { ...fullSnapshot.ships };
+  for (const team of Object.keys(ships)) {
+    const shipSnap = ships[team];
+    if (!shipSnap) continue;
+    const extras = getShipWireExtras(shipSnap);
+
+    if (!isPublic && isEngineer && team === ownTeam) {
+      let gridNoCharge = extras?.gridNoCharge;
+      let capacitorStates = extras?.capacitorStates;
+      if (gridNoCharge === undefined && room?.ships?.[team]?.grid && typeof room.serializeGridWireNoCharge === 'function') {
+        gridNoCharge = room.serializeGridWireNoCharge(room.ships[team].grid);
+      }
+      if (capacitorStates === undefined && room?.ships?.[team]?.grid && typeof room.serializeCapacitorStates === 'function') {
+        capacitorStates = room.serializeCapacitorStates(room.ships[team].grid);
+      }
+      const powerMap = stripPowerMapSets(shipSnap.powerMap);
+      ships[team] = {
+        ...shipSnap,
+        ...(gridNoCharge !== undefined ? { grid: gridNoCharge } : {}),
+        capacitorStates: capacitorStates !== undefined ? capacitorStates : (shipSnap.capacitorStates ?? null),
+        powerMap,
+      };
+    } else {
+      let strippedPowerMap = extras?.powerMapNoPaths;
+      if (strippedPowerMap === undefined) {
+        strippedPowerMap = stripPowerMapPaths(shipSnap.powerMap);
+      }
+      ships[team] = {
+        ...shipSnap,
+        grid: null,
+        capacitorStates: null,
+        powerMap: strippedPowerMap,
+      };
+    }
+  }
+
+  if (!isPublic && ownTeam && enemyTeam) {
+    const ownShip = ships[ownTeam];
+    const enemyShip = ships[enemyTeam];
+    if (
+      ownShip &&
+      enemyShip &&
+      (ownShip.targetAvailable === false || ownShip.enemyHiddenInNebula === true || enemyShip.enemyHiddenInNebula === true)
+    ) {
+      ships[enemyTeam] = {
+        ...enemyShip,
+        pos: null,
+        vel: null,
+        angle: 0,
+        omega: 0,
+        pitch: 0,
+        pitchOmega: 0,
+        rollAngle: 0,
+        rollOmega: 0,
+        drones: null,
+        activeOrders: null,
+        ...(enemyShip.weapons ? { weapons: { ...enemyShip.weapons, activeOrders: null } } : {}),
+        ...(enemyShip.hyperspace
+          ? { hyperspace: { ...enemyShip.hyperspace, originPos: null, destinationPos: null } }
+          : {}),
+      };
+    }
+  }
+
+  return {
+    ...fullSnapshot,
+    ships,
+  };
 }
 
 /**

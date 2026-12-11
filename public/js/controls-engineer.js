@@ -900,6 +900,9 @@ export class EngineerController {
     this.powerMap = null;
     this.ship = null;
     this.latestSnapshot = null;
+    this.capacitorStates = null;
+    this._capacitorStateMap = new Map();
+    this._capacitorStateMapSrc = null;
 
     this.selectedDroneId = null;
     this.draggedDrone = null;
@@ -1574,7 +1577,8 @@ export class EngineerController {
 
     // Capacitor tile discharge
     if (tile.type === 'capacitor') {
-      if (tile.discharging || (tile.empTimer || 0) > 0 || (tile.charge || 0) <= 0) {
+      const cap = this.getTileCapacitorState(tile, row, col);
+      if (cap.discharging || (tile.empTimer || 0) > 0 || (cap.charge || 0) <= 0) {
         return false;
       }
       this.dischargeCapacitor(row, col);
@@ -1786,6 +1790,66 @@ export class EngineerController {
   }
 
   /**
+   * Lazily indexes `this.capacitorStates` by `"r,c"` without mutating `this.grid`.
+   */
+  _syncCapacitorStateMap() {
+    const list = Array.isArray(this.capacitorStates) ? this.capacitorStates : null;
+    if (this._capacitorStateMap && this._capacitorStateMapSrc === list) {
+      return this._capacitorStateMap;
+    }
+    this._capacitorStateMapSrc = list;
+    if (!this._capacitorStateMap) this._capacitorStateMap = new Map();
+    else this._capacitorStateMap.clear();
+    if (list) {
+      for (let i = 0; i < list.length; i++) {
+        const cs = list[i];
+        if (cs && cs.r !== undefined && cs.c !== undefined) {
+          this._capacitorStateMap.set(`${cs.r},${cs.c}`, cs);
+        }
+      }
+    }
+    return this._capacitorStateMap;
+  }
+
+  /**
+   * Reads capacitor charge/discharge state from `capacitorStates` when present,
+   * falling back to `tile` fields for legacy snapshots or unit tests.
+   */
+  getTileCapacitorState(tile, r = tile?.row, c = tile?.col) {
+    if (tile && tile.type === 'capacitor' && r !== undefined && c !== undefined) {
+      const map = this._syncCapacitorStateMap();
+      const cs = map.get(`${r},${c}`);
+      if (cs) {
+        return {
+          charge: cs.charge ?? 0,
+          discharging: Boolean(cs.discharging),
+          dischargeTimer: cs.dischargeTimer ?? 0,
+        };
+      }
+    }
+    return {
+      charge: tile?.charge ?? 0,
+      discharging: Boolean(tile?.discharging),
+      dischargeTimer: tile?.dischargeTimer ?? 0,
+    };
+  }
+
+  /**
+   * Direct state update helper (grid, powerMap, drones, ship, capacitorStates).
+   */
+  update(grid, powerMap = null, drones = [], ship = null, capacitorStates = null) {
+    this.grid = grid;
+    this.powerMap = powerMap || grid?.lastPowerMap || {};
+    this.drones = drones || [];
+    if (ship) this.ship = ship;
+    this.capacitorStates = Array.isArray(capacitorStates)
+      ? capacitorStates
+      : (Array.isArray(ship?.capacitorStates) ? ship.capacitorStates : null);
+    this._syncCapacitorStateMap();
+    this._syncGridGeometry(this.grid);
+  }
+
+  /**
    * Updates engineer console telemetry, grid canvas, and drone fleet stations.
    *
    * @param {object} ship - Player ship snapshot
@@ -1797,6 +1861,8 @@ export class EngineerController {
     this.drones = ship.drones || [];
     this.powerMap = ship.powerMap || ship.grid?.lastPowerMap || {};
     this.coolantMap = this.powerMap.coolantMap || this.powerMap.coolant || ship.coolantMap || {};
+    this.capacitorStates = Array.isArray(ship.capacitorStates) ? ship.capacitorStates : null;
+    this._syncCapacitorStateMap();
     this._syncGridGeometry(this.grid);
 
     if (typeof document === 'undefined') return;
@@ -2413,8 +2479,14 @@ export class EngineerController {
             continue;
           }
           const empStr = (tile.empTimer || 0) > 0 ? tile.empTimer.toFixed(1) : '';
-          const capStr = tile.type === 'capacitor' ? Math.round(tile.charge || 0) : '';
-          key += `${tile.type},${tile.orientation ?? 0},${tile.status || ''},${tile.powerFlow ? 1 : 0},${tile.coolantFlow ? 1 : 0},${(tile.allocatedPower || 0) > 0 ? 1 : 0},${tile.discharging ? 1 : 0},${capStr},${empStr};`;
+          let capStr = '';
+          let capDischarging = tile.discharging ? 1 : 0;
+          if (tile.type === 'capacitor') {
+            const cap = this.getTileCapacitorState(tile, r, c);
+            capStr = Math.round(cap.charge || 0);
+            capDischarging = cap.discharging ? 1 : 0;
+          }
+          key += `${tile.type},${tile.orientation ?? 0},${tile.status || ''},${tile.powerFlow ? 1 : 0},${tile.coolantFlow ? 1 : 0},${(tile.allocatedPower || 0) > 0 ? 1 : 0},${capDischarging},${capStr},${empStr};`;
         }
       }
     }
@@ -3453,12 +3525,13 @@ export class EngineerController {
   }
 
   drawCapacitor(ctx, cx, cy, size, tile, color) {
-    ctx.strokeStyle = tile.discharging ? '#eab308' : color;
+    const cap = this.getTileCapacitorState(tile);
+    ctx.strokeStyle = cap.discharging ? '#eab308' : color;
     ctx.lineWidth = 2;
     ctx.strokeRect(cx - 15, cy - 15, 30, 30);
 
-    const chargePct = Math.min(1, (tile.charge || 0) / (tile.maxCharge || 20));
-    ctx.fillStyle = tile.discharging ? '#facc15' : '#3b82f6';
+    const chargePct = Math.min(1, (cap.charge || 0) / (tile.maxCharge || 20));
+    ctx.fillStyle = cap.discharging ? '#facc15' : '#3b82f6';
     ctx.fillRect(cx - 13, cy + 13 - (26 * chargePct), 26, 26 * chargePct);
 
     ctx.fillStyle = '#ffffff';
@@ -3466,7 +3539,7 @@ export class EngineerController {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('CAP', cx, cy - 4);
-    ctx.fillText(tile.discharging ? 'SURGE' : `${Math.round(tile.charge || 0)}`, cx, cy + 6);
+    ctx.fillText(cap.discharging ? 'SURGE' : `${Math.round(cap.charge || 0)}`, cx, cy + 6);
   }
 
   /**

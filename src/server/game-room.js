@@ -104,10 +104,57 @@ import {
   WORMHOLE_REENTRY_COOLDOWN_SEC,
 } from '../systems/wormhole.js';
 
-import { markWireImmutable } from './snapshot-delta.js';
+import { markWireImmutable, attachShipWireExtras } from './snapshot-delta.js';
 
 const gridR1 = (v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v);
 const gridR3 = (v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);
+
+const STRIPPED_POWERMAP_SET_KEYS = new Set(['powerSideReached', 'coolantSideReached']);
+const STRIPPED_POWERMAP_PATH_KEYS = new Set([
+  'powerPaths',
+  'coolantPaths',
+  'reactorCoolantPath',
+  'reactorCoolantPaths',
+]);
+
+function serializeKeyValue(val) {
+  if (val === null) return 'null';
+  const t = typeof val;
+  if (t !== 'object') return `${t[0]}:${val}`;
+  if (Array.isArray(val)) {
+    let s = '[';
+    for (let i = 0; i < val.length; i++) {
+      if (i > 0) s += ',';
+      s += serializeKeyValue(val[i]);
+    }
+    return s + ']';
+  }
+  const keys = Object.keys(val);
+  let s = '{';
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (i > 0) s += ',';
+    s += `${k}:${serializeKeyValue(val[k])}`;
+  }
+  return s + '}';
+}
+
+export function powerMapWireKey(pm) {
+  if (!pm || typeof pm !== 'object') return '';
+  const keys = Object.keys(pm);
+  let out = '';
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (STRIPPED_POWERMAP_SET_KEYS.has(k) || STRIPPED_POWERMAP_PATH_KEYS.has(k)) continue;
+    out += `${k}=${serializeKeyValue(pm[k])}|`;
+  }
+  return out;
+}
+
+const staticGridWireNoChargeCache = new WeakMap();
+const staticCapacitorStatesCache = new WeakMap();
+const staticPowerMapWireFullCache = new WeakMap();
+const staticPowerMapWireNoPathsCache = new WeakMap();
 
 /**
  * Cache key for the wire form of a conduit grid, derived from LIVE state on every
@@ -124,6 +171,24 @@ export function gridWireKey(grid) {
     for (let c = 0; c < row.length; c++) {
       const t = row[c];
       key += `;${t.type}|${t.orientation}|${t.status}|${gridR1(t.empTimer)}|${gridR3(t.allocatedPower)}|${t.powerFlow ? 1 : 0}|${t.coolantFlow ? 1 : 0}|${gridR1(t.charge)}|${t.maxCharge}|${t.discharging ? 1 : 0}|${gridR1(t.dischargeTimer)}`;
+    }
+  }
+  return key;
+}
+
+/**
+ * Cache key for the WebSocket wire form of a conduit grid that omits live capacitor
+ * `charge` and `dischargeTimer` (so continuous capacitor charging does not bust the
+ * 231-tile grid cache over WebSockets).
+ */
+export function gridWireKeyNoCharge(grid) {
+  let key = `${grid.rows || 10}x${grid.cols || 14}|${grid.isDualGrid ? 1 : 0}|${grid.hullClass}|${Array.from(grid.boostedSystems).join(',')}|${Array.from(grid.disabledSystems || []).join(',')}`;
+  const tiles = grid.tiles;
+  for (let r = 0; r < tiles.length; r++) {
+    const row = tiles[r];
+    for (let c = 0; c < row.length; c++) {
+      const t = row[c];
+      key += `;${t.type}|${t.orientation}|${t.status}|${gridR1(t.empTimer)}|${gridR3(t.allocatedPower)}|${t.powerFlow ? 1 : 0}|${t.coolantFlow ? 1 : 0}|${t.maxCharge}|${t.discharging ? 1 : 0}`;
     }
   }
   return key;
@@ -4286,6 +4351,131 @@ export class GameRoom {
     return g;
   }
 
+  static serializeGridWireNoCharge(grid, cache = staticGridWireNoChargeCache) {
+    if (!grid) return null;
+    const key = gridWireKeyNoCharge(grid);
+    const hit = cache.get(grid);
+    if (hit && hit.key === key) return hit.wire;
+    const g = grid.serialize();
+    delete g.lastPowerMap;
+    g.tiles = g.tiles.map(row => row.map(t => ({
+      ...t,
+      empTimer: gridR1(t.empTimer),
+      charge: 0,
+      dischargeTimer: 0,
+      allocatedPower: gridR3(t.allocatedPower),
+    })));
+    markWireImmutable(g);
+    cache.set(grid, { key, wire: g });
+    return g;
+  }
+
+  serializeGridWireNoCharge(grid) {
+    if (!this._gridWireNoChargeCache) this._gridWireNoChargeCache = new WeakMap();
+    return GameRoom.serializeGridWireNoCharge(grid, this._gridWireNoChargeCache);
+  }
+
+  static serializeCapacitorStates(grid, cache = staticCapacitorStatesCache) {
+    if (!grid || !Array.isArray(grid.tiles)) return [];
+    let key = '';
+    const states = [];
+    const tiles = grid.tiles;
+    for (let r = 0; r < tiles.length; r++) {
+      const row = tiles[r];
+      if (!row) continue;
+      for (let c = 0; c < row.length; c++) {
+        const t = row[c];
+        if (!t || t.type !== 'capacitor') continue;
+        const rr = t.row ?? r;
+        const cc = t.col ?? c;
+        const charge = gridR1(t.charge);
+        const discharging = Boolean(t.discharging);
+        const dischargeTimer = gridR1(t.dischargeTimer);
+        key += `${rr},${cc}:${charge},${discharging ? 1 : 0},${dischargeTimer};`;
+        states.push({ r: rr, c: cc, charge, discharging, dischargeTimer });
+      }
+    }
+    const hit = cache.get(grid);
+    if (hit && hit.key === key) return hit.wire;
+    markWireImmutable(states);
+    cache.set(grid, { key, wire: states });
+    return states;
+  }
+
+  serializeCapacitorStates(grid) {
+    if (!this._capacitorStatesCache) this._capacitorStatesCache = new WeakMap();
+    return GameRoom.serializeCapacitorStates(grid, this._capacitorStatesCache);
+  }
+
+  static serializePowerMapWire(ship, { includePaths = true } = {}, fullCache = staticPowerMapWireFullCache, noPathsCache = staticPowerMapWireNoPathsCache) {
+    const pm = ship?.powerMap;
+    if (!pm || typeof pm !== 'object') return pm ?? null;
+    const cache = includePaths ? fullCache : noPathsCache;
+    const cacheKeyObj = ship.grid || ship;
+    const key = powerMapWireKey(pm);
+    const hit = cache.get(cacheKeyObj);
+
+    if (includePaths) {
+      if (
+        hit &&
+        hit.key === key &&
+        hit.powerPathsRef === pm.powerPaths &&
+        hit.coolantPathsRef === pm.coolantPaths &&
+        hit.reactorCoolantPathRef === pm.reactorCoolantPath &&
+        hit.reactorCoolantPathsRef === pm.reactorCoolantPaths
+      ) {
+        return hit.wire;
+      }
+      const pathsKey = JSON.stringify([
+        pm.powerPaths ?? null,
+        pm.coolantPaths ?? null,
+        pm.reactorCoolantPath ?? null,
+        pm.reactorCoolantPaths ?? null,
+      ]);
+      if (hit && hit.key === key && hit.pathsKey === pathsKey) {
+        hit.powerPathsRef = pm.powerPaths;
+        hit.coolantPathsRef = pm.coolantPaths;
+        hit.reactorCoolantPathRef = pm.reactorCoolantPath;
+        hit.reactorCoolantPathsRef = pm.reactorCoolantPaths;
+        return hit.wire;
+      }
+      const wire = { ...pm };
+      delete wire.powerSideReached;
+      delete wire.coolantSideReached;
+      markWireImmutable(wire);
+      cache.set(cacheKeyObj, {
+        key,
+        pathsKey,
+        powerPathsRef: pm.powerPaths,
+        coolantPathsRef: pm.coolantPaths,
+        reactorCoolantPathRef: pm.reactorCoolantPath,
+        reactorCoolantPathsRef: pm.reactorCoolantPaths,
+        wire,
+      });
+      return wire;
+    }
+
+    if (hit && hit.key === key) {
+      return hit.wire;
+    }
+    const wire = { ...pm };
+    delete wire.powerSideReached;
+    delete wire.coolantSideReached;
+    delete wire.powerPaths;
+    delete wire.coolantPaths;
+    delete wire.reactorCoolantPath;
+    delete wire.reactorCoolantPaths;
+    markWireImmutable(wire);
+    cache.set(cacheKeyObj, { key, wire });
+    return wire;
+  }
+
+  serializePowerMapWire(ship, options = {}) {
+    if (!this._powerMapWireFullCache) this._powerMapWireFullCache = new WeakMap();
+    if (!this._powerMapWireNoPathsCache) this._powerMapWireNoPathsCache = new WeakMap();
+    return GameRoom.serializePowerMapWire(ship, options, this._powerMapWireFullCache, this._powerMapWireNoPathsCache);
+  }
+
   /**
    * Serializes the wormhole transit state of a ship (plain {x,y,z} copies).
    */
@@ -4337,7 +4527,7 @@ export class GameRoom {
       failureChance: roundOpt(tState?.failureChance ?? 0, 3),
       failed: Boolean(tState?.failed),
     });
-    return {
+    const shipSnap = {
       id: ship.id,
       name: ship.name,
       team: ship.team,
@@ -4523,7 +4713,7 @@ export class GameRoom {
       leadTarget: ship.leadTarget || null,
       grid: this.serializeGridWire(ship.grid),
       drones: ship.drones.drones,
-      powerMap: ship.powerMap,
+      powerMap: this.serializePowerMapWire(ship, { includePaths: true }),
       reactorCooled: Boolean(ship.powerMap?.reactorCooled ?? true),
       claxxonStation: this.getClaxxonStation(ship.team),
       reactorMeltdown: {
@@ -4552,6 +4742,12 @@ export class GameRoom {
       turretAngle: ship.turretAngle,
       turretPitch: ship.weapons.turretPitch || 0,
     };
+    attachShipWireExtras(shipSnap, {
+      gridNoCharge: this.serializeGridWireNoCharge(ship.grid),
+      capacitorStates: this.serializeCapacitorStates(ship.grid),
+      powerMapNoPaths: this.serializePowerMapWire(ship, { includePaths: false }),
+    });
+    return shipSnap;
   }
 
   /** Dreadnought-only weapons fields (turret states, dual flak sides, and fixed main gun alignment). */

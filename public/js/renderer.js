@@ -7516,7 +7516,8 @@ export class SpaceRenderer {
           ? ship.rollAngle
           : ((ship.rollState || 0) * Math.PI);
         if (!this.explodedShips.has(team)) {
-          this.triggerShipExplosion3D(team, ship.pos, ship.hullClass || 'frigate', team, {
+          const expPos = ship.pos || { x: mesh.position.x, y: -mesh.position.y, z: mesh.position.z };
+          this.triggerShipExplosion3D(team, expPos, ship.hullClass || 'frigate', team, {
             angle: ship.angle || 0,
             pitch: ship.pitch || 0,
             rollAngle,
@@ -7531,7 +7532,9 @@ export class SpaceRenderer {
         const glowMats = mesh.userData?.hullGlowMaterials || mesh.hullRollGroup?.userData?.hullGlowMaterials;
 
         if (!engulfDone) {
-          mesh.position.set(ship.pos?.x || 0, -(ship.pos?.y || 0), ship.pos?.z || 0);
+          if (ship.pos) {
+            mesh.position.set(ship.pos.x || 0, -(ship.pos.y || 0), ship.pos.z || 0);
+          }
           mesh.rotation.order = 'ZYX';
           mesh.rotation.z = -(ship.angle || 0);
           mesh.rotation.y = -(ship.pitch || 0);
@@ -7593,14 +7596,19 @@ export class SpaceRenderer {
       }
       this.explodedShips.delete(team);
 
+      if (ship.pos === null) {
+        mesh.visible = false;
+        continue;
+      }
+
       // State transitions for Cherenkov flashes
       const shipKey = ship.team || team;
       const prevState = this._shipHyperspaceStates ? this._shipHyperspaceStates.get(shipKey) : undefined;
       const currState = ship.hyperspace?.state;
       if (prevState !== currState) {
-        if (currState === 'jumping') {
+        if (currState === 'jumping' && ship.pos) {
           this.spawnWarpFlash(ship.pos, 0x7dd3fc);
-        } else if (currState === 'rebooting' && prevState === 'jumping') {
+        } else if (currState === 'rebooting' && prevState === 'jumping' && ship.pos) {
           this.spawnWarpFlash(ship.pos, 0x38bdf8);
         }
         if (this._shipHyperspaceStates) {
@@ -10263,7 +10271,7 @@ export class SpaceRenderer {
    * Also ensures 3D mesh roll rotation is kept synchronized.
    */
   drawShip(ctx, ship, teamColor, isPlayerShip, hideHull = false) {
-    if (!ship) return;
+    if (!ship || ship.pos === null) return;
     const team = (teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega';
     if (ship.destroyed) {
       const activeExp = this.explosions3D.find(e => e.id === team);
@@ -11500,7 +11508,7 @@ export class SpaceRenderer {
       let hit = false;
 
       // 1. Check enemy ship sphere
-      if (enemyShip && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
+      if (enemyShip && enemyShip.pos && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
         const enemyThree = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
         const radius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
         const sphere = new THREE.Sphere(enemyThree, radius);
@@ -11615,7 +11623,7 @@ export class SpaceRenderer {
       const enemyShip = snapshot?.ships?.[enemyTeam];
 
       // 1. Check enemy ship sphere if targetAvailable is not false
-      if (enemyShip && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
+      if (enemyShip && enemyShip.pos && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
         const enemyPos = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
         const enemyRadius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
         const sphere = new THREE.Sphere(enemyPos, enemyRadius);
@@ -11669,7 +11677,7 @@ export class SpaceRenderer {
    * @returns {{ visible: boolean, screenX?: number, screenY?: number, arrowAngleRad?: number, inFrustum?: boolean, distanceMeters?: number }}
    */
   projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) {
-    if (!myShip || !enemyShip || enemyShip.destroyed || myShip.targetAvailable === false) {
+    if (!myShip || !myShip.pos || !enemyShip || !enemyShip.pos || enemyShip.destroyed || myShip.targetAvailable === false) {
       return { visible: false };
     }
 
@@ -12089,7 +12097,7 @@ export class SpaceRenderer {
     const enemyJumping = enemyShip?.hyperspace?.state === 'jumping';
     const canSeeEnemy = !enemyJumping && (myShip ? myShip.targetAvailable !== false : true);
 
-    if (enemyShip && !enemyShip.destroyed && canSeeEnemy) {
+    if (enemyShip && enemyShip.pos && !enemyShip.destroyed && canSeeEnemy) {
       const ep = project3D(enemyShip.pos);
       const enemyColor = enemyTeam === 'alpha' ? '#38bdf8' : '#f43f5e';
 

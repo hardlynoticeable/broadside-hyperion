@@ -19,7 +19,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GameRoom } from './game-room.js';
 import { ensureTlsCredentials } from './tls.js';
 import { createFixedStepLoop } from './fixed-step-loop.js';
-import { createSnapshotDeltaEncoder } from './snapshot-delta.js';
+import { createSnapshotDeltaEncoder, resolveAudienceKey, scopeSnapshotForAudience } from './snapshot-delta.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -180,15 +180,17 @@ export function createAppServer(options = {}) {
 
     // Register player
     const player = room.addPlayer(playerId, defaultName, { isSpectator });
+    const audienceKey = resolveAudienceKey(player);
+    ws.audienceKey = audienceKey;
 
-    // Send welcome payload with assigned playerId and initial snapshot
+    // Send welcome payload with assigned playerId and initial scoped snapshot
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'welcome',
         playerId,
         player,
         musicOwnerId: room.musicOwnerId,
-        snapshot: room.getSnapshot({ drainEvents: false }),
+        snapshot: scopeSnapshotForAudience(room.getSnapshot({ drainEvents: false }), audienceKey, { room }),
       }));
     }
 
@@ -221,8 +223,16 @@ export function createAppServer(options = {}) {
     });
   });
 
-  // Delta snapshot broadcast with per-client backpressure (see snapshot-delta.js)
-  const snapshotEncoder = createSnapshotDeltaEncoder();
+  // Audience-scoped delta snapshot broadcast with per-client backpressure (see snapshot-delta.js)
+  const audienceEncoders = new Map();
+  const getAudienceEncoder = (audienceKey) => {
+    let enc = audienceEncoders.get(audienceKey);
+    if (!enc) {
+      enc = createSnapshotDeltaEncoder();
+      audienceEncoders.set(audienceKey, enc);
+    }
+    return enc;
+  };
   const maxSnapshotBufferedBytes = options.maxSnapshotBufferedBytes ?? 256 * 1024;
   const broadcastStats = {
     broadcasts: 0,
@@ -236,7 +246,9 @@ export function createAppServer(options = {}) {
   const broadcastSnapshot = () => {
     if (wss.clients.size === 0) return;
     broadcastStats.broadcasts++;
-    const encoded = snapshotEncoder.encode(room.getSnapshot());
+    const fullSnapshot = room.getSnapshot();
+    const clientsByAudience = new Map();
+
     for (const client of wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
       if (client.bufferedAmount > maxSnapshotBufferedBytes) {
@@ -245,18 +257,38 @@ export function createAppServer(options = {}) {
         broadcastStats.skipped++;
         continue;
       }
-      if (!client.needsFullSnapshot && client.snapshotSeq != null && client.snapshotSeq === encoded.baseSeq) {
-        client.send(encoded.deltaJson);
-        broadcastStats.deltaSent++;
-        broadcastStats.lastDeltaBytes = encoded.deltaJson.length;
-      } else {
-        const fullJson = encoded.getFullJson();
-        client.send(fullJson);
-        broadcastStats.fullSent++;
-        broadcastStats.lastFullBytes = fullJson.length;
+      const player = room.players.get(client.playerId);
+      const audienceKey = resolveAudienceKey(player);
+      if (client.audienceKey !== audienceKey) {
+        // Station/role changed: reset client seq so it gets a full snapshot for the new audience
+        client.snapshotSeq = null;
+        client.audienceKey = audienceKey;
       }
-      client.snapshotSeq = encoded.seq;
-      client.needsFullSnapshot = false;
+      let group = clientsByAudience.get(audienceKey);
+      if (!group) {
+        group = [];
+        clientsByAudience.set(audienceKey, group);
+      }
+      group.push(client);
+    }
+
+    for (const [audienceKey, group] of clientsByAudience) {
+      const scoped = scopeSnapshotForAudience(fullSnapshot, audienceKey, { room });
+      const encoded = getAudienceEncoder(audienceKey).encode(scoped);
+      for (const client of group) {
+        if (!client.needsFullSnapshot && client.snapshotSeq != null && client.snapshotSeq === encoded.baseSeq) {
+          client.send(encoded.deltaJson);
+          broadcastStats.deltaSent++;
+          broadcastStats.lastDeltaBytes = encoded.deltaJson.length;
+        } else {
+          const fullJson = encoded.getFullJson();
+          client.send(fullJson);
+          broadcastStats.fullSent++;
+          broadcastStats.lastFullBytes = fullJson.length;
+        }
+        client.snapshotSeq = encoded.seq;
+        client.needsFullSnapshot = false;
+      }
     }
   };
 

@@ -4423,7 +4423,10 @@ export class BroadsideClient {
       }
       if (this.engineer) {
         this.engineer.latestSnapshot = snapshot;
-        if (myShip) this.engineer.ship = myShip;
+        if (myShip) {
+          this.engineer.ship = myShip;
+          this.engineer.capacitorStates = Array.isArray(myShip.capacitorStates) ? myShip.capacitorStates : null;
+        }
       }
     }
 
