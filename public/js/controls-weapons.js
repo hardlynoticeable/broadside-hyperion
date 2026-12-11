@@ -4380,9 +4380,18 @@ export class WeaponsController {
     );
 
     if (blocked) {
+      if (this.isActive && this._wasTargetAvailable && myShip && myShip.sensorsOnline === false) {
+        this.triggerLockLostNotice();
+      }
+      this._wasTargetAvailable = false;
       this.clearTargetingOverlay();
       return;
     }
+    const nowTargetAvail = myShip.targetAvailable !== false;
+    if (this._wasTargetAvailable && !nowTargetAvail) {
+      this.triggerLockLostNotice();
+    }
+    this._wasTargetAvailable = nowTargetAvail;
 
     this._targetingOverlayCleared = false;
     this._lastShip = myShip;
@@ -4710,6 +4719,30 @@ export class WeaponsController {
       cl.add(reason === 'destroyed' ? 'target-box-flash-destroyed' : 'target-box-flash-out-of-view');
     }
     if (this.selectedTargetKey === view.key) this.selectedTargetKey = null;
+    if (view.target?.type === 'enemy' || view.target?.type === 'ship') {
+      this.triggerLockLostNotice();
+    }
+  }
+
+  triggerLockLostNotice() {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById('weapons-lock-lost-notice');
+    if (!el) return;
+    if (this._lockLostTimer) {
+      clearTimeout(this._lockLostTimer);
+      this._lockLostTimer = null;
+    }
+    el.textContent = 'TARGET LOCK LOST';
+    el.classList?.remove('hidden');
+    if (el.style) {
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    }
+    this._lockLostTimer = setTimeout(() => {
+      this._lockLostTimer = null;
+      el.classList?.add('hidden');
+    }, 1000);
   }
 
   /**

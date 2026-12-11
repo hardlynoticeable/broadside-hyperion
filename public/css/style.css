@@ -8118,3 +8118,40 @@ body.drydock-open #top-hud-bar {
   flex-direction: column;
   gap: 6px;
 }
+
+
+/* ==========================================================================
+   GUNNERY TARGET LOCK LOST NOTICE (RED, NO CONTAINER/BACKGROUND, 1S FLASH)
+   ========================================================================== */
+
+@keyframes lockLostFlash {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}
+
+.weapons-lock-lost-notice {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  pointer-events: none;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  color: #ef4444;
+  text-shadow: 0 0 12px rgba(239, 68, 68, 0.8);
+  font-family: var(--font-mono, monospace);
+  font-size: clamp(18px, 2.4vw, 28px);
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  animation: lockLostFlash 0.2s steps(2, end) 5;
+}
+
+.weapons-lock-lost-notice.hidden {
+  display: none !important;
+  animation: none;
+}

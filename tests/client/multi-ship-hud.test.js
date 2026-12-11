@@ -1,6 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { SpaceRenderer } from '../../public/js/renderer.js';
 import { HelmController } from '../../public/js/controls-helm.js';
+import { WeaponsController } from '../../public/js/controls-weapons.js';
 import { collectTargetCandidates } from '../../public/js/gunnery-targeting.js';
 
 describe('Slice 9 — Multi-Ship HUD, Edge Indicators & Minimap TGT', () => {
@@ -100,5 +103,44 @@ describe('Slice 9 — Multi-Ship HUD, Edge Indicators & Minimap TGT', () => {
 
     const cands = collectTargetCandidates(snapshot, 'alpha_1').filter((c) => c.type === 'enemy');
     expect(cands.map((c) => c.id).sort()).toEqual(['omega_1', 'omega_2']);
+  });
+
+  it('flashes #weapons-lock-lost-notice in red with no background and hides after 1 second', () => {
+    vi.useFakeTimers();
+    try {
+      const classes = new Set(['weapons-lock-lost-notice', 'hidden']);
+      const noticeEl = {
+        textContent: '',
+        style: {},
+        offsetWidth: 0,
+        classList: {
+          add(c) { classes.add(c); },
+          remove(c) { classes.delete(c); },
+          contains(c) { return classes.has(c); },
+        },
+      };
+      globalThis.document = {
+        getElementById: (id) => (id === 'weapons-lock-lost-notice' ? noticeEl : null),
+        addEventListener: () => {},
+      };
+
+      const weapons = new WeaponsController(() => {});
+      weapons.triggerLockLostNotice();
+      expect(noticeEl.classList.contains('hidden')).toBe(false);
+      expect(noticeEl.textContent).toBe('TARGET LOCK LOST');
+
+      vi.advanceTimersByTime(999);
+      expect(noticeEl.classList.contains('hidden')).toBe(false);
+
+      vi.advanceTimersByTime(1);
+      expect(noticeEl.classList.contains('hidden')).toBe(true);
+
+      const css = readFileSync(join(process.cwd(), 'public/css/style.css'), 'utf8');
+      expect(css).toContain('.weapons-lock-lost-notice');
+      expect(css).toContain('background: transparent;');
+      expect(css).toContain('color: #ef4444;');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
