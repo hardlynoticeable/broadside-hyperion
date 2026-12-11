@@ -46,13 +46,6 @@ import {
   getShipLiverySkinBitmaps,
 } from './textures.js';
 import {
-  buildShipHullGeometry,
-  sampleShipHull,
-  sampleShipHullPointAtZFrac,
-  sampleShipHullZAtY,
-  getTaperedBlockGeometry,
-} from './ship-hull.js';
-import {
   buildAsteroidShape,
   asteroidRadialScale,
   asteroidEulerAt,
@@ -1303,7 +1296,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
           ? (x, z = 0) => Math.abs(sampleGalacticaSurface([x, 0, z], [0, 1, 0]).y)
           : isNx01
             ? (x, z = 0) => Math.abs(sampleNx01Surface([x, 0, z], [0, 1, 0]).y)
-            : (x) => sampleShipHull(hullClass, x / L).halfWidth * W;
+            : () => W * 0.5;
   const topAt = isYamato
     ? (x) => sampleYamatoHull(x).top
     : isRocinante
@@ -1314,7 +1307,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
           ? (x, y = 0) => sampleGalacticaSurface([x, y, 0], [0, 0, 1]).z
           : isNx01
             ? (x, y = 0) => sampleNx01Surface([x, y, 0], [0, 0, 1]).z
-            : (x) => sampleShipHull(hullClass, x / L).top * H;
+            : () => H * 0.5;
   const botAt = isYamato
     ? (x) => sampleYamatoHull(x).bottom
     : isRocinante
@@ -1325,7 +1318,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
           ? (x, y = 0) => sampleGalacticaSurface([x, y, 0], [0, 0, -1]).z
           : isNx01
             ? (x, y = 0) => sampleNx01Surface([x, y, 0], [0, 0, -1]).z
-            : (x) => sampleShipHull(hullClass, x / L).bottom * H;
+            : () => -H * 0.5;
 
   // Materials
   const mainHullMat = isYamato
@@ -1446,7 +1439,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
         ? getRocinanteHullGeometry()
         : (isNebulon
           ? getNebulonHullGeometry()
-          : (isGalactica ? getGalacticaHullGeometry() : (isNx01 ? getNx01HullGeometry() : buildShipHullGeometry(hullClass, { L, W, H }))))),
+          : (isGalactica ? getGalacticaHullGeometry() : (isNx01 ? getNx01HullGeometry() : new THREE.BoxGeometry(L, W, H))))),
     mainHullMat
   );
   hullMesh.name = 'hull';
@@ -1626,26 +1619,6 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   }
 
   // --- CLASS-SPECIFIC SUPERSTRUCTURE ---
-  // Each tier is a four-sided tapered block (one mesh each), so towers keep sloped faces
-  // and a pagoda silhouette without extra geometry.
-  const addTier = (cx, cy, baseZ, h, hx, hy, taper, mat) => {
-    const tier = new THREE.Mesh(getTaperedBlockGeometry(taper), mat);
-    tier.position.set(cx, cy, baseZ + h / 2);
-    tier.scale.set(hx / 0.7071, hy / 0.7071, h);
-    hullRollGroup.add(tier);
-    return tier;
-  };
-  const addMast = (x, baseZ, height, mat) => {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, height, 6), mat);
-    mast.rotateX(Math.PI / 2);
-    mast.position.set(x, 0, baseZ + height / 2);
-    hullRollGroup.add(mast);
-    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.4, W * 0.36, 0.4), teamAccentMat);
-    crossbar.position.set(x, 0, baseZ + height * 0.82);
-    hullRollGroup.add(crossbar);
-    return mast;
-  };
-
   if (hullClass === 'corvette') {
     const S = CORVETTE_SCALE;
     // Rocinante-style dorsal comms dish seated flush on the mid-hull dorsal spine (clear of aft PDC).
@@ -1660,69 +1633,6 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     dishGroup.position.set(-4.0 * S, 0, topAt(-4.0 * S) + 0.45 * S);
     hullRollGroup.add(dishGroup);
     shipGroup.userData.commsDish = dishGroup;
-  } else if (hullClass === 'frigate' && !isNebulon) {
-    // Two-tier bridge island on the dorsal spine, with a single mast.
-    const t1 = topAt(-L * 0.08) - 0.4;
-    addTier(-L * 0.08, 0, t1, H * 0.24, L * 0.1, W * 0.2, 0.82, armorPlateMat);
-    const t1Top = t1 + H * 0.24;
-    addTier(-L * 0.08 + L * 0.01, 0, t1Top - 0.2, H * 0.18, L * 0.05, W * 0.14, 0.8, armorPlateMat);
-    // Low dorsal spine running most of the hull: separates the frigate from the corvette
-    const spineBase = topAt(-L * 0.06) - 0.1;
-    addTier(-L * 0.06, 0, spineBase, H * 0.08, L * 0.24, W * 0.1, 0.7, armorPlateMat);
-    const mastBase = t1Top + H * 0.18;
-    addMast(-L * 0.08, mastBase, H * 0.55, darkGreebleMat);
-    // Bridge glass on the forward face of the island
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.6, W * 0.22, H * 0.09), canopyMat);
-    glass.position.set(-L * 0.08 + L * 0.06, 0, t1Top + H * 0.09);
-    hullRollGroup.add(glass);
-    // Radar dish on the mast head (spun by syncShips3D)
-    const radarDish = new THREE.Mesh(new THREE.BoxGeometry(L * 0.08, 0.8, 1.5), teamAccentMat);
-    radarDish.position.set(-L * 0.08, 0, mastBase + H * 0.55 + 0.3);
-    hullRollGroup.add(radarDish);
-    shipGroup.userData.radarDish = radarDish;
-    hullRollGroup.userData.radarDish = radarDish;
-  } else if (!isYamato && !isNebulon && !isGalactica && !isNx01) {
-    // (Legacy lofted-hull dreadnought superstructure; the dreadnought now uses the Yamato mesh.)
-    // Yamato-style pagoda: three stepped tiers, twin masts, and a flat-decked broadside.
-    const cx = -L * 0.12;
-    const t1 = topAt(cx) - 0.4;
-    addTier(cx, 0, t1, H * 0.26, L * 0.12, W * 0.2, 0.84, armorPlateMat);
-    const t1Top = t1 + H * 0.26;
-    addTier(cx, 0, t1Top - 0.2, H * 0.2, L * 0.085, W * 0.15, 0.82, armorPlateMat);
-    const t2Top = t1Top + H * 0.2 - 0.2;
-    addTier(cx, 0, t2Top - 0.2, H * 0.14, L * 0.05, W * 0.1, 0.8, armorPlateMat);
-    const t3Top = t2Top + H * 0.14 - 0.2;
-    // Bridge glass along the forward face of the top tier
-    const bridgeGlass = new THREE.Mesh(new THREE.BoxGeometry(0.6, W * 0.16, H * 0.07), canopyMat);
-    bridgeGlass.position.set(cx + L * 0.05 + 0.2, 0, t2Top + H * 0.07);
-    hullRollGroup.add(bridgeGlass);
-    addMast(cx, t3Top, H * 0.9, darkGreebleMat);
-    addMast(cx + L * 0.07, t1Top, H * 0.45, darkGreebleMat);
-    // Forward flank turrets and an aft centreline turret (triple-barrel groups, one bundle each)
-    const turretSpots = [
-      [L * 0.32, W * 0.24],
-      [L * 0.32, -W * 0.24],
-      [-L * 0.3, 0],
-    ];
-    for (const [tx, ty] of turretSpots) {
-      const tz = topAt(tx) - 0.3;
-      const housing = new THREE.Mesh(new THREE.CylinderGeometry(W * 0.09, W * 0.1, H * 0.1, 14), armorPlateMat);
-      housing.rotateX(Math.PI / 2);
-      housing.position.set(tx, ty, tz + H * 0.05);
-      hullRollGroup.add(housing);
-      const barrels = new THREE.Mesh(new THREE.BoxGeometry(L * 0.12, W * 0.05, H * 0.04), darkNozzleMat);
-      barrels.position.set(tx + L * 0.07, ty, tz + H * 0.12);
-      hullRollGroup.add(barrels);
-    }
-  }
-
-  // Bow-forward canopy bubble (legacy lofted frigate only; Nebulon-B, Yamato, Rocinante & Galactica skip it).
-  if (!isYamato && !isRocinante && !isNebulon && !isGalactica && !isNx01) {
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(2.6, 16, 10), canopyMat);
-    canopy.name = 'canopy';
-    canopy.scale.set(1.1, 1.0, 0.9);
-    canopy.position.set(0.44 * L, 0, 0.14 * H);
-    hullRollGroup.add(canopy);
   }
 
   // Dreadnought, Rocinante & Nebulon-B: legacy ventral turret is hidden (kept for handle compatibility)
@@ -2245,25 +2155,18 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
       { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },
     ];
   } else {
-    const pBow = sampleShipHullPointAtZFrac(hullClass, 0.4, { W, H }, 0);
-    const pStern = sampleShipHullPointAtZFrac(hullClass, -0.4, { W, H }, 0);
-    const dSh = sampleShipHullPointAtZFrac(hullClass, 0, { W, H }, 0.62);
-    const vSh = sampleShipHullPointAtZFrac(hullClass, 0, { W, H }, -0.62);
-    const railClearY = hullClass === 'corvette' ? 3.4 : 4.0;
-    const bowPortPos = [0.4 * L, pBow.y, pBow.z];
-    const bowStbdPos = [0.4 * L, -pBow.y, pBow.z];
-    const sternPortPos = [-0.4 * L, pStern.y, pStern.z];
-    const sternStbdPos = [-0.4 * L, -pStern.y, pStern.z];
-    const drPri = [0, dSh.y, dSh.z];
-    const drCnt = [0, -vSh.y, vSh.z];
-    const vrPri = [0, vSh.y, vSh.z];
-    const vrCnt = [0, -dSh.y, dSh.z];
-    const bdPodPos = [0.35 * L, 0, topAt(0.35 * L)];
-    const bdPortPos = [0.35 * L, railClearY, sampleShipHullZAtY(hullClass, 0.35, { W, H }, railClearY, 1)];
-    const bdStbdPos = [0.35 * L, -railClearY, sampleShipHullZAtY(hullClass, 0.35, { W, H }, -railClearY, 1)];
-    const bvPos = [0.35 * L, 0, botAt(0.35 * L)];
-    const sdPos = [-0.35 * L, 0, topAt(-0.35 * L)];
-    const svPos = [-0.35 * L, 0, botAt(-0.35 * L)];
+    const bowPortPos = [0.4 * L, 0.5 * W, 0];
+    const bowStbdPos = [0.4 * L, -0.5 * W, 0];
+    const sternPortPos = [-0.4 * L, 0.5 * W, 0];
+    const sternStbdPos = [-0.4 * L, -0.5 * W, 0];
+    const drPri = [0, 0.5 * W, 0.5 * H];
+    const drCnt = [0, -0.5 * W, -0.5 * H];
+    const vrPri = [0, 0.5 * W, -0.5 * H];
+    const vrCnt = [0, -0.5 * W, 0.5 * H];
+    const bdPos = [0.4 * L, 0, 0.5 * H];
+    const bvPos = [0.4 * L, 0, -0.5 * H];
+    const sdPos = [-0.4 * L, 0, 0.5 * H];
+    const svPos = [-0.4 * L, 0, -0.5 * H];
 
     mounts = [
       { id: 'bowPort', pos: bowPortPos, dir: [0, 1, 0], emitters: [{ pos: bowPortPos, dir: [0, 1, 0] }] },
@@ -2272,7 +2175,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
       { id: 'sternStarboard', pos: sternStbdPos, dir: [0, -1, 0], emitters: [{ pos: sternStbdPos, dir: [0, -1, 0] }] },
       { id: 'dorsalRoll', pos: drPri, dir: [0, 1, 0], emitters: [{ pos: drPri, dir: [0, 1, 0] }, { pos: drCnt, dir: [0, -1, 0] }] },
       { id: 'ventralRoll', pos: vrPri, dir: [0, 1, 0], emitters: [{ pos: vrPri, dir: [0, 1, 0] }, { pos: vrCnt, dir: [0, -1, 0] }] },
-      { id: 'bowDorsal', pos: bdPodPos, dir: [0, 0, 1], emitters: [{ pos: bdPortPos, dir: [0, 0, 1] }, { pos: bdStbdPos, dir: [0, 0, 1] }] },
+      { id: 'bowDorsal', pos: bdPos, dir: [0, 0, 1], emitters: [{ pos: bdPos, dir: [0, 0, 1] }] },
       { id: 'bowVentral', pos: bvPos, dir: [0, 0, -1], emitters: [{ pos: bvPos, dir: [0, 0, -1] }] },
       { id: 'sternDorsal', pos: sdPos, dir: [0, 0, 1], emitters: [{ pos: sdPos, dir: [0, 0, 1] }] },
       { id: 'sternVentral', pos: svPos, dir: [0, 0, -1], emitters: [{ pos: svPos, dir: [0, 0, -1] }] },

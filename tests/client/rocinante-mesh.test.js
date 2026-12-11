@@ -12,8 +12,14 @@ import {
   CORVETTE_TORPEDO_TUBES,
 } from '../../public/js/corvette-spec.js';
 import {
-  ROCI_VERTEX_SHADER,
-  ROCI_FRAGMENT_SHADER,
+  ROCI_VERTEX_COMMON,
+  ROCI_VERTEX_BEGIN,
+  ROCI_FRAGMENT_COMMON,
+  ROCI_FRAGMENT_COLOR,
+  ROCI_FRAGMENT_ROUGHNESS,
+  ROCI_FRAGMENT_METALNESS,
+  ROCI_FRAGMENT_EMISSIVE,
+  patchRocinanteShader,
   createRocinanteHullMaterial,
 } from '../../public/js/rocinante-shader.js';
 import {
@@ -96,8 +102,17 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     expect(totalTris).toBeLessThanOrEqual(2500);
   });
 
-  it('passes strict GLSL ES 1.00 lint and uses zero textures on mainHullMat', () => {
-    for (const src of [ROCI_VERTEX_SHADER, ROCI_FRAGMENT_SHADER]) {
+  it('passes strict GLSL ES 1.00 lint, injects PBR chunks via onBeforeCompile, and uses zero textures', () => {
+    const chunks = [
+      ROCI_VERTEX_COMMON,
+      ROCI_VERTEX_BEGIN,
+      ROCI_FRAGMENT_COMMON,
+      ROCI_FRAGMENT_COLOR,
+      ROCI_FRAGMENT_ROUGHNESS,
+      ROCI_FRAGMENT_METALNESS,
+      ROCI_FRAGMENT_EMISSIVE,
+    ];
+    for (const src of chunks) {
       expect(src).not.toMatch(/\bin\b/);
       expect(src).not.toMatch(/\bout\b/);
       expect(src).not.toMatch(/\btanh\b/);
@@ -107,26 +122,58 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     const alphaMat = createRocinanteHullMaterial('alpha');
     const omegaMat = createRocinanteHullMaterial('omega');
     for (const mat of [alphaMat, omegaMat]) {
+      expect(mat.isMeshStandardMaterial).toBe(true);
       expect(mat.isRocinanteShader).toBe(true);
-      expect(mat.map).toBeUndefined();
-      expect(mat.bumpMap).toBeUndefined();
-      expect(mat.roughnessMap).toBeUndefined();
-      expect(mat.emissiveMap).toBeUndefined();
+      expect(mat.map).toBeNull();
+      expect(mat.bumpMap).toBeNull();
+      expect(mat.roughnessMap).toBeNull();
+      expect(mat.emissiveMap).toBeNull();
+      expect(mat.customProgramCacheKey()).toBe('rocinante-hull-v1');
       // Ensure no texture uniform exists
-      for (const u of Object.values(mat.uniforms)) {
+      for (const u of Object.values(mat.userData.rociUniforms)) {
         expect(u.value?.isTexture).not.toBe(true);
       }
+
+      const shader = {
+        vertexShader: THREE.ShaderLib.standard.vertexShader,
+        fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+        uniforms: {},
+      };
+      mat.onBeforeCompile(shader);
+      expect(shader.uniforms.uTeamPrimary).toBe(mat.userData.rociUniforms.uTeamPrimary);
+      expect(shader.uniforms.uTeamAccent).toBe(mat.userData.rociUniforms.uTeamAccent);
+      expect(shader.vertexShader).toContain('attribute float aRegion;');
+      expect(shader.vertexShader).toContain('vRociLocalPos = position / 1.15;');
+      expect(shader.fragmentShader).toContain('uniform vec3 uTeamPrimary;');
+      expect(shader.fragmentShader).toContain('uniform vec3 uTeamAccent;');
+      expect(shader.fragmentShader).toContain('diffuseColor.rgb *= albedo;');
+      expect(shader.fragmentShader).toContain('roughnessFactor = rociRoughness;');
+      expect(shader.fragmentShader).toContain('metalnessFactor = rociMetallic;');
+      expect(shader.fragmentShader).toContain('totalEmissiveRadiance += rociSelfGlow;');
     }
-    expect(alphaMat.uniforms.uTeamPrimary.value.getHex()).not.toBe(
-      omegaMat.uniforms.uTeamPrimary.value.getHex()
+
+    const directShader = patchRocinanteShader(
+      {
+        vertexShader: THREE.ShaderLib.standard.vertexShader,
+        fragmentShader: THREE.ShaderLib.standard.fragmentShader,
+        uniforms: {},
+      },
+      alphaMat.userData.rociUniforms
+    );
+    expect(directShader.vertexShader).toContain('vRociRegion = aRegion;');
+    expect(directShader.fragmentShader).toContain('rociSeamMask');
+
+    expect(alphaMat.userData.rociUniforms.uTeamPrimary.value.getHex()).not.toBe(
+      omegaMat.userData.rociUniforms.uTeamPrimary.value.getHex()
     );
   });
 
-  it('registers mainHullMat in hullGlowMaterials and updates uEmissive / uEmissiveIntensity cleanly', () => {
+  it('registers mainHullMat in hullGlowMaterials and updates emissive / emissiveIntensity cleanly', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
     const mesh = renderer.createShipMesh3D('corvette', 'alpha');
     const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
     expect(hull).toBeDefined();
+    expect(hull.material.isMeshStandardMaterial).toBe(true);
     expect(hull.material.isRocinanteShader).toBe(true);
 
     const glowMats = mesh.userData.hullGlowMaterials;
@@ -134,8 +181,8 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
 
     hull.material.emissive.setHex(0xf59e0b);
     hull.material.emissiveIntensity = 0.9;
-    expect(hull.material.uniforms.uEmissive.value.getHex()).toBe(0xf59e0b);
-    expect(hull.material.uniforms.uEmissiveIntensity.value).toBeCloseTo(0.9, 5);
+    expect(hull.material.emissive.getHex()).toBe(0xf59e0b);
+    expect(hull.material.emissiveIntensity).toBeCloseTo(0.9, 5);
 
     renderer.syncShips3D({
       alpha: {
@@ -149,8 +196,8 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
         dampeningFactor: 1,
       },
     });
-    expect(hull.material.uniforms.uEmissive.value.getHex()).toBe(0xf59e0b);
-    expect(hull.material.uniforms.uEmissiveIntensity.value).toBeGreaterThan(0.5);
+    expect(hull.material.emissive.getHex()).toBe(0xf59e0b);
+    expect(hull.material.emissiveIntensity).toBeGreaterThan(0.5);
   });
 
   it('builds 6 PDC turret groups matching CORVETTE_PDC_MOUNTS, tracks an incoming torpedo, and flashes on flak_burst', () => {

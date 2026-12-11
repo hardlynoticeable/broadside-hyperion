@@ -3,7 +3,7 @@
  *
  * Silhouette-faithful MCRN Rocinante geometry built in the Three.js ship-local frame
  * (+X bow, +Y PORT, +Z dorsal, metres) with `aRegion` vertex attributes for the
- * zero-texture procedural shader (`public/js/rocinante-shader.js`).
+ * zero-texture MeshStandardMaterial + onBeforeCompile shader (`public/js/rocinante-shader.js`).
  *
  * Headless safe (no DOM, no WebGL). Shared geometries are cached at module level;
  * never dispose cached geometries.

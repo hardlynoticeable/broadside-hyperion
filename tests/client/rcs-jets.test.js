@@ -6,7 +6,6 @@ import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { SpaceRenderer, RCS_JET_SPECS } from '../../public/js/renderer.js';
 import { getRcsGasJetBitmap } from '../../public/js/textures.js';
-import { getShipHullProfile, sampleShipHull } from '../../public/js/ship-hull.js';
 import { getYamatoHullGeometry } from '../../public/js/yamato-mesh.js';
 import { getRocinanteHullGeometry } from '../../public/js/rocinante-mesh.js';
 import { getNebulonHullGeometry } from '../../public/js/nebulon-mesh.js';
