@@ -1321,10 +1321,17 @@ export class BroadsideClient {
       }
     });
 
-    // 2. Sync AI Bots toggle
+    // 2. Sync AI Bots & Friendly Fire toggles
     const toggleBots = document.getElementById('toggle-ai-bots');
     if (toggleBots && document.activeElement !== toggleBots) {
       toggleBots.checked = snapshot.aiEnabled !== false;
+    }
+    const toggleFf = document.getElementById('toggle-friendly-fire');
+    if (toggleFf) {
+      if (document.activeElement !== toggleFf) {
+        toggleFf.checked = snapshot.friendlyFire !== false;
+      }
+      toggleFf.disabled = snapshot.state !== 'lobby';
     }
 
     // 2b. Sync Arena Preset & Match Mode selectors
@@ -2760,6 +2767,17 @@ export class BroadsideClient {
         this.send({
           type: 'toggle_bots',
           enabled: toggleBots.checked,
+        });
+      });
+    }
+
+    const toggleFf = document.getElementById('toggle-friendly-fire');
+    if (toggleFf) {
+      toggleFf.addEventListener('change', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({
+          type: 'set_friendly_fire',
+          enabled: toggleFf.checked,
         });
       });
     }

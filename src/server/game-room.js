@@ -592,6 +592,7 @@ export class GameRoom {
     this.delayedFireElapsed = 0;
     this.winner = null;
     this.aiEnabled = options.aiEnabled !== undefined ? Boolean(options.aiEnabled) : true;
+    this.friendlyFire = options.friendlyFire !== undefined ? Boolean(options.friendlyFire) : true;
 
     // Players collection: playerId -> { id, name, team, station, isSpectator }
     this.players = new Map();
@@ -1847,6 +1848,12 @@ export class GameRoom {
       case 'toggle_bots': {
         this.aiEnabled = Boolean(msg.enabled);
         return this.aiEnabled;
+      }
+
+      case 'set_friendly_fire': {
+        if (this.state !== 'lobby') return false;
+        this.friendlyFire = Boolean(msg.enabled);
+        return this.friendlyFire;
       }
 
       case 'set_match_mode': {
@@ -4423,6 +4430,12 @@ export class GameRoom {
 
       for (const target of shipList) {
         if (target.destroyed || p.shooterId === target.id || isShipIntangible(target)) continue;
+        if (!this.friendlyFire && p.shooterId) {
+          const shooter = this.ships?.[p.shooterId];
+          if (shooter && (shooter.alliance || shooter.team || shooter.id) === (target.alliance || target.team || target.id)) {
+            continue;
+          }
+        }
 
         const projRadius = p.radius || 6;
         if (shipPointHit(target.body, p.pos, projRadius, { hullOnly: false })) {
@@ -5995,6 +6008,7 @@ export class GameRoom {
       slowMoTimer: this.slowMoTimer,
       winner: this.winner,
       aiEnabled: this.aiEnabled,
+      friendlyFire: this.friendlyFire,
       players: Array.from(this.players.values()),
       drydock: this.drydock,
       ships: serializedShips,

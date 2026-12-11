@@ -105,4 +105,61 @@ describe('Slice 9 — Multi-Ship Core (2-6 Ships) & Target Coupling', () => {
     // Non-nebula hostile omega_2 stays visible
     expect(scoped.ships.omega_2.pos).not.toBeNull();
   });
+
+  it('allows friendly fire by default, supports toggling it off, and never auto-targets allies', () => {
+    const room = new GameRoom({ id: 'ff-test', matchMode: '2v2', aiEnabled: false });
+    expect(room.friendlyFire).toBe(true);
+    room.startMatch(123);
+
+    const a1 = room.ships.alpha_1;
+    const a2 = room.ships.alpha_2;
+    a1.body.pos = { x: 0, y: 0, z: 0 };
+    a2.body.pos = { x: 400, y: 0, z: 0 };
+
+    // Allies are never auto-targeted by Helm, Gunnery, or resolveTargetRef
+    room.updateShipSensorFlags(a1);
+    expect(a1.visibleHostileIds).not.toContain('alpha_2');
+    expect(room.resolveTargetRef(a1, null, { type: 'enemy', id: 'alpha_2' })).toBeNull();
+
+    // Friendly fire enabled (default): stray laser from alpha_1 hits alpha_2
+    const shieldBefore = a2.shields.getEffectiveHp('aft');
+    room.projectiles.push({
+      id: 'ff_shot_1',
+      type: 'laser',
+      shooterId: 'alpha_1',
+      pos: { x: 400, y: 0, z: 0 },
+      vel: { x: 100, y: 0, z: 0 },
+      damage: 40,
+      radius: 10,
+      lifetime: 2,
+    });
+    room.step(1 / 60);
+    expect(a2.shields.getEffectiveHp('aft')).toBeLessThan(shieldBefore);
+
+    // Friendly fire disabled: stray laser from alpha_1 passes through alpha_2 harmlessly
+    const roomSafe = new GameRoom({ id: 'ff-off', matchMode: '2v2', aiEnabled: false, friendlyFire: false });
+    roomSafe.handleClientMessage('p1', { type: 'set_friendly_fire', enabled: false });
+    expect(roomSafe.friendlyFire).toBe(false);
+    roomSafe.startMatch(123);
+    const s1 = roomSafe.ships.alpha_1;
+    const s2 = roomSafe.ships.alpha_2;
+    s1.body.pos = { x: 0, y: 0, z: 0 };
+    s2.body.pos = { x: 400, y: 0, z: 0 };
+    const safeShieldBefore = s2.shields.getEffectiveHp('aft');
+    const safeHullBefore = s2.hullHp;
+    roomSafe.projectiles.push({
+      id: 'ff_shot_2',
+      type: 'laser',
+      shooterId: 'alpha_1',
+      pos: { x: 400, y: 0, z: 0 },
+      vel: { x: 100, y: 0, z: 0 },
+      damage: 40,
+      radius: 10,
+      lifetime: 2,
+    });
+    roomSafe.step(1 / 60);
+    expect(Boolean(roomSafe.projectiles[0]?.destroyed)).toBe(false);
+    expect(s2.shields.getEffectiveHp('aft')).toBeGreaterThan(safeShieldBefore - 1);
+    expect(s2.hullHp).toBe(safeHullBefore);
+  });
 });

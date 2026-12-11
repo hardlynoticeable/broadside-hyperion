@@ -2452,7 +2452,8 @@ export class AIWeapons {
         : (!weapons.overheated && weapons.heat < 90);
       const laserHeatOk = hasCoolTurret || targetDist <= 700 || (weapons.overheated && laserCoolant <= 0);
 
-      const alliedShips = typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
+      const ffOn = roomState?.friendlyFire !== false;
+      const alliedShips = ffOn && typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
       const laserClearOfAllies = alliedShips.length === 0 || isLineOfFireClearOfAllies(
         ship,
         body.pos,
@@ -2526,7 +2527,8 @@ export class AIWeapons {
       }
       ship.aiMainGunReady = false;
     } else {
-      const alliedShipsRg = typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
+      const ffOnRg = roomState?.friendlyFire !== false;
+      const alliedShipsRg = ffOnRg && typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
       const railgunClearOfAllies = alliedShipsRg.length === 0 || isLineOfFireClearOfAllies(
         ship,
         body.pos,
