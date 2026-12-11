@@ -5469,6 +5469,12 @@ export class GameRoom {
         cooldown: roundOpt(ship.weapons.cooldown, 3),
         railgunCooldown: roundOpt(ship.weapons.railgunCooldown, 3),
         torpedoCooldown: roundOpt(ship.weapons.torpedoCooldown, 3),
+        ...(Array.isArray(ship.weapons.torpedoTubeCooldowns)
+          ? {
+              torpedoTubeCooldowns: ship.weapons.torpedoTubeCooldowns.map((c) => roundN(c, 2)),
+              torpedoTubesReady: ship.weapons.torpedoTubeCooldowns.filter((c) => c <= 0).length,
+            }
+          : {}),
         flakCooldown: roundOpt(ship.weapons.flakCooldown, 3),
         targetedSubsystem: ship.weapons.targetedSubsystem,
         railgunAngle: roundOpt(ship.weapons.railgunAngle, 4),

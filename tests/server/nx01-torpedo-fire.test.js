@@ -33,16 +33,60 @@ function launchEvents(room, sink) {
 }
 
 describe('NX-01 torpedoes from the Gunnery target box', () => {
-  it('sustained target-box fire (one press every 0.7 s for 60 s) keeps launching', () => {
+  it('fires 6 tubes in rapid succession, then blocks until a tube completes its 10s reload', () => {
+    const room = makeRoom();
+    placeAhead(room);
+    const nx = room.ships.alpha;
+    expect(nx.weapons.torpedoTubes).toHaveLength(6);
+    expect(nx.weapons.torpedoTubeCooldowns).toHaveLength(6);
+
+    // Fire 6 tubes back-to-back (0s inter-tube delay)
+    for (let i = 0; i < 6; i++) {
+      room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+      room.step(DT);
+    }
+    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 6);
+    expect(nx.weapons.torpedoThermal.failed).toBe(false);
+
+    // 7th press immediately is blocked because all 6 tubes are reloading
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 6);
+
+    // Advance 15 seconds (covers 10s reload even at 70% default grid power) -> tubes reload and fire again
+    for (let tick = 0; tick < 60 * 15; tick++) {
+      placeAhead(room);
+      room.step(DT);
+      room.projectiles.length = 0;
+    }
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 7);
+  });
+
+  it('starts each tube 10s reload immediately upon firing independently', () => {
+    const room = makeRoom();
+    placeAhead(room);
+    const nx = room.ships.alpha;
+
+    // Fire tube 0 at t=0
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    expect(nx.weapons.torpedoTubeCooldowns[0]).toBe(10);
+    expect(nx.weapons.torpedoTubeCooldowns[1]).toBe(0);
+
+    // Step 2s -> tube 0 has ticked down while tube 1 is still 0; firing tube 1 starts its own 10s timer
+    for (let i = 0; i < 120; i++) room.step(DT);
+    room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
+    expect(nx.weapons.torpedoTubeCooldowns[0]).toBeLessThan(9.0);
+    expect(nx.weapons.torpedoTubeCooldowns[1]).toBe(10);
+  });
+
+  it('sustained target-box fire over 60s launches 24+ torpedoes without overheating', () => {
     const room = makeRoom();
     placeAhead(room);
     const nx = room.ships.alpha;
     let launched = 0;
-    let presses = 0;
     for (let tick = 0; tick < 60 * 60; tick++) {
       placeAhead(room);
       if (tick % 42 === 0) {
-        presses++;
         const before = nx.weapons.magazine;
         room.handleClientMessage('w', {
           type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega',
@@ -55,24 +99,12 @@ describe('NX-01 torpedoes from the Gunnery target box', () => {
     }
     expect(nx.weapons.torpedoThermal.failed).toBe(false);
     expect(nx.weapons.torpedoThermal.overheated).toBe(false);
-    expect(launched).toBe(presses);
-  });
-
-  it('a burst of 10 presses does not lock the tubes out', () => {
-    const room = makeRoom();
-    placeAhead(room);
-    const nx = room.ships.alpha;
-    for (let i = 0; i < 10; i++) {
-      room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
-      room.step(DT);
-    }
-    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 10);
-    expect(nx.weapons.torpedoThermal.failed).toBe(false);
+    expect(launched).toBeGreaterThanOrEqual(24);
   });
 });
 
 describe('NX-01 torpedo heat', () => {
-  it('one launch every 0.6 s for 60 s never overheats the tubes', () => {
+  it('repeated salvoes over 60 s never overheat the tubes', () => {
     const room = makeRoom();
     const nx = room.ships.alpha;
     let peak = 0;
@@ -89,7 +121,7 @@ describe('NX-01 torpedo heat', () => {
       peak = Math.max(peak, nx.weapons.torpedoThermal.heat);
       expect(nx.weapons.torpedoThermal.overheated).toBe(false);
     }
-    expect(launched).toBeGreaterThan(90);
+    expect(launched).toBeGreaterThanOrEqual(24);
     expect(peak).toBeLessThan(100);
   });
 });

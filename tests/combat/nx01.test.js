@@ -192,7 +192,8 @@ describe('NX-01 weapons', () => {
     expect(NX01_TORPEDO_MAX).toBe(125);
     expect(w.magazine).toBe(125);
     expect(w.torpedoCooldownSec).toBe(0);
-    expect(w.torpedoTubes).toHaveLength(2);
+    expect(w.torpedoTubes).toHaveLength(6);
+    expect(w.torpedoTubeCooldowns).toHaveLength(6);
     expect(w.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 9);
 
     const corvette = new WeaponSystem('corvette', 'heavy_torpedoes');

@@ -181,12 +181,17 @@ export const NX01_TORPEDO_MAX = 125;
 /** Half of the Rocinante (corvette) yield: standard 400 -> 200. */
 export const NX01_TORPEDO_DAMAGE_MULT = 0.5;
 export const NX01_TORPEDO_COOLDOWN_SEC = 0;
+export const NX01_TORPEDO_TUBE_RELOAD_SEC = 10;
 
 export const NX01_TORPEDO_TUBES = Object.freeze({
   coneHalfAngle: 45 * DEG,
   tubes: Object.freeze([
-    Object.freeze({ id: 'torp_port', x: 111.6, y: -5, z: 0.5 }),
-    Object.freeze({ id: 'torp_stbd', x: 111.6, y: 5, z: 0.5 }),
+    Object.freeze({ id: 'torp_port_1', x: 111.6, y: -9, z: 0.5 }),
+    Object.freeze({ id: 'torp_stbd_1', x: 111.6, y: 9, z: 0.5 }),
+    Object.freeze({ id: 'torp_port_2', x: 111.6, y: -6, z: 0.5 }),
+    Object.freeze({ id: 'torp_stbd_2', x: 111.6, y: 6, z: 0.5 }),
+    Object.freeze({ id: 'torp_port_3', x: 111.6, y: -3, z: 0.5 }),
+    Object.freeze({ id: 'torp_stbd_3', x: 111.6, y: 3, z: 0.5 }),
   ]),
 });
 
@@ -199,6 +204,7 @@ export const NX01_ARMAMENT = Object.freeze({
   torpedoMax: NX01_TORPEDO_MAX,
   torpedoDamageMultiplier: NX01_TORPEDO_DAMAGE_MULT,
   torpedoCooldownSec: NX01_TORPEDO_COOLDOWN_SEC,
+  torpedoTubeReloadSec: NX01_TORPEDO_TUBE_RELOAD_SEC,
   torpedoConeHalfAngle: NX01_TORPEDO_TUBES.coneHalfAngle,
   torpedoTubes: NX01_TORPEDO_TUBES.tubes,
 });

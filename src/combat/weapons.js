@@ -416,6 +416,10 @@ export class WeaponSystem {
             ? DREADNOUGHT_TORPEDO_COOLDOWN_SEC
             : (this.hullClass === 'frigate' ? FRIGATE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC)))
     );
+    this.torpedoTubeReloadSec = hull.torpedoTubeReloadSec ?? armament?.torpedoTubeReloadSec ?? 0;
+    this.torpedoTubeCooldowns = (this.torpedoTubeReloadSec > 0 && Array.isArray(this.torpedoTubes) && this.torpedoTubes.length > 0)
+      ? new Array(this.torpedoTubes.length).fill(0)
+      : null;
     this.lockProgress = 0;
     this.lockedTargetId = null;
     this.torpedoThermal = createThermalState();
@@ -1366,14 +1370,17 @@ export class WeaponSystem {
    * @param {object} body - { pos, angle, pitch, rollAngle }
    * @returns {{ x: number, y: number, z: number }}
    */
-  getActiveTorpedoMuzzleWorld(body) {
+  getActiveTorpedoMuzzleWorld(body, tubeIdxOverride = null) {
     const bx = body?.pos?.x ?? 0;
     const by = body?.pos?.y ?? 0;
     const bz = body?.pos?.z ?? 0;
     if (!this.torpedoTubes || this.torpedoTubes.length === 0) {
       return { x: bx, y: by, z: bz };
     }
-    const tube = this.torpedoTubes[this._nextTorpTube % this.torpedoTubes.length];
+    const idx = tubeIdxOverride !== null
+      ? (tubeIdxOverride % this.torpedoTubes.length)
+      : (this._nextTorpTube % this.torpedoTubes.length);
+    const tube = this.torpedoTubes[idx];
     const pose = { angle: body?.angle ?? 0, pitch: body?.pitch ?? 0, rollAngle: body?.rollAngle ?? 0 };
     const offset = bodyToWorld(tube, pose);
     return { x: bx + offset.x, y: by + offset.y, z: bz + offset.z };
@@ -1419,13 +1426,32 @@ export class WeaponSystem {
       }
     }
 
-    this.magazine--;
-    this.torpedoCooldown = this.torpedoCooldownSec;
-
-    const spawnPos = this.getActiveTorpedoMuzzleWorld(ship);
-    if (this.torpedoTubes && this.torpedoTubes.length > 0) {
-      this._nextTorpTube++;
+    let firedTubeIdx = null;
+    if (this.torpedoTubeCooldowns) {
+      const n = this.torpedoTubeCooldowns.length;
+      for (let off = 0; off < n; off++) {
+        const idx = (this._nextTorpTube + off) % n;
+        if (this.torpedoTubeCooldowns[idx] <= 0) {
+          firedTubeIdx = idx;
+          break;
+        }
+      }
+      if (firedTubeIdx === null) return null;
     }
+
+    this.magazine--;
+    if (this.torpedoTubeCooldowns && firedTubeIdx !== null) {
+      this.torpedoTubeCooldowns[firedTubeIdx] = this.torpedoTubeReloadSec;
+      this._nextTorpTube = (firedTubeIdx + 1) % this.torpedoTubeCooldowns.length;
+      this.torpedoCooldown = Math.min(...this.torpedoTubeCooldowns);
+    } else {
+      this.torpedoCooldown = this.torpedoCooldownSec;
+      if (this.torpedoTubes && this.torpedoTubes.length > 0) {
+        this._nextTorpTube++;
+      }
+    }
+
+    const spawnPos = this.getActiveTorpedoMuzzleWorld(ship, firedTubeIdx);
 
     let damage = 400;
     let turnRate = 2.5;
@@ -2281,10 +2307,17 @@ export class WeaponSystem {
       ? (0.5 + 0.5 * Math.min(1.0, torpPower))
       : 0;
     const torpHealthFactor = torpHealth > 0 ? (0.5 + 0.5 * (torpHealth / 100)) : 0;
-    this.torpedoCooldown = Math.max(
-      0,
-      this.torpedoCooldown - dt * torpPowerFactor * torpHealthFactor * torpThermalEff * torpOverheatMult
-    );
+    const torpStep = dt * torpPowerFactor * torpHealthFactor * torpThermalEff * torpOverheatMult;
+    if (this.torpedoTubeCooldowns) {
+      let minCd = Infinity;
+      for (let i = 0; i < this.torpedoTubeCooldowns.length; i++) {
+        this.torpedoTubeCooldowns[i] = Math.max(0, this.torpedoTubeCooldowns[i] - torpStep);
+        if (this.torpedoTubeCooldowns[i] < minCd) minCd = this.torpedoTubeCooldowns[i];
+      }
+      this.torpedoCooldown = Number.isFinite(minCd) ? minCd : 0;
+    } else {
+      this.torpedoCooldown = Math.max(0, this.torpedoCooldown - torpStep);
+    }
 
     if (!this.dualFlak || !this.flakSides) {
       const flakOverheatMult = this.flakOverheated ? 0.30 : 1.0;
