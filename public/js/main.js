@@ -4744,6 +4744,15 @@ export class BroadsideClient {
       toggleBots.checked = snapshot.aiEnabled !== false;
     }
 
+    // 2b. Sync Arena Preset selector
+    const arenaPresetSelect = document.getElementById('arena-preset-select');
+    if (arenaPresetSelect) {
+      if (snapshot.arenaPreset && document.activeElement !== arenaPresetSelect) {
+        arenaPresetSelect.value = snapshot.arenaPreset;
+      }
+      arenaPresetSelect.disabled = snapshot.state !== 'lobby';
+    }
+
     // 3. Sync Drydock dropdowns
     if (snapshot.drydock) {
       for (const team of ['alpha', 'omega']) {
@@ -6062,6 +6071,17 @@ export class BroadsideClient {
         this.send({
           type: 'toggle_bots',
           enabled: toggleBots.checked,
+        });
+      });
+    }
+
+    const arenaPresetSelect = document.getElementById('arena-preset-select');
+    if (arenaPresetSelect) {
+      arenaPresetSelect.addEventListener('change', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({
+          type: 'set_arena_preset',
+          preset: arenaPresetSelect.value,
         });
       });
     }

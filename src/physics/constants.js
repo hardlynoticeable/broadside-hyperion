@@ -83,6 +83,37 @@ export const MAX_GIMBAL_RAD = (20 * Math.PI) / 180;
 export const SECTOR_Z_HALF_EXTENT = 2250;
 export const DEFAULT_SPAWN_OFFSET_X = 3300;
 
+export const DEFAULT_ARENA_PRESET = 'fleet';
+export const ARENA_PRESETS = Object.freeze({
+  duel: Object.freeze({
+    key: 'duel',
+    label: 'DUEL (5.6 KM)',
+    arenaRadius: 5600,
+    spawnOffsetX: 2000,
+  }),
+  fleet: Object.freeze({
+    key: 'fleet',
+    label: 'FLEET (7.9 KM)',
+    arenaRadius: 7875,
+    spawnOffsetX: 3300,
+  }),
+});
+
+/**
+ * Resolves an arena preset key to its immutable configuration, falling back to DEFAULT_ARENA_PRESET.
+ *
+ * @param {string} [presetKey]
+ * @returns {{ key: string, label: string, arenaRadius: number, spawnOffsetX: number }}
+ */
+export function resolveArenaPreset(presetKey) {
+  if (typeof presetKey === 'string' && Object.prototype.hasOwnProperty.call(ARENA_PRESETS, presetKey)) {
+    return ARENA_PRESETS[presetKey];
+  }
+  return ARENA_PRESETS[DEFAULT_ARENA_PRESET];
+}
+
+export const CRUISE_GOVERNOR_COEFF = 0.004;
+
 export const SHIP_PACING_SCALE = 0.60;
 export const MAX_SPIN_RATE = Math.PI; // 1 revolution every 2 seconds (~3.14159 rad/s)
 export const DAMPENING_FIELD_WIDTH = 1125; // outer 1125m spherical shell inside ARENA_RADIUS (6750m..7875m)
@@ -139,6 +170,7 @@ export const HULL_CLASSES = {
     maxHullHp: 600,
     rcsThrust: 30000,
     mainThrust: 150000,
+    cruiseSpeed: 520,
     maxReactorPower: getHullDescriptor('corvette').grid.poolCap,
     maxTorpedoes: getHullDescriptor('corvette').weapons.torpedoMax,
     rollMomentOfInertia: CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
@@ -159,6 +191,7 @@ export const HULL_CLASSES = {
     maxHullHp: 1200,
     rcsThrust: 42000,
     mainThrust: 210000,
+    cruiseSpeed: 420,
     maxReactorPower: getHullDescriptor('frigate').grid.poolCap,
     maxTorpedoes: getHullDescriptor('frigate').weapons.torpedoMax,
     rollMomentOfInertia: FRIGATE_SCALE * 240000,
@@ -192,6 +225,7 @@ export const HULL_CLASSES = {
     maxHullHp: 2400,
     rcsThrust: 72000,
     mainThrust: 288000,
+    cruiseSpeed: 360,
     maxReactorPower: getHullDescriptor('dreadnought').grid.poolCap,
     maxTorpedoes: getHullDescriptor('dreadnought').weapons.torpedoMax,
     rollMomentOfInertia: DREADNOUGHT_SCALE * 860000, // explicit override (Yamato roll inertia), read by RigidBody
@@ -218,6 +252,7 @@ export const HULL_CLASSES = {
     maxHullHp: 4200,
     rcsThrust: 56000,
     mainThrust: 330000,
+    cruiseSpeed: 350,
     maxReactorPower: getHullDescriptor('battlestar').grid.poolCap,
     maxTorpedoes: getHullDescriptor('battlestar').weapons.torpedoMax,
     torpedoCooldownSec: getHullDescriptor('battlestar').weapons.torpedoCooldownSec,
@@ -264,6 +299,7 @@ export const HULL_CLASSES = {
     maxHullHp: 1800,
     rcsThrust: 72000,
     mainThrust: 288000,
+    cruiseSpeed: 400,
     maxReactorPower: getHullDescriptor('nx01').grid.poolCap,
     maxTorpedoes: getHullDescriptor('nx01').weapons.torpedoMax,
     torpedoCooldownSec: getHullDescriptor('nx01').weapons.torpedoCooldownSec,

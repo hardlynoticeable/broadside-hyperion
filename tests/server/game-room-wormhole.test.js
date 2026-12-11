@@ -112,6 +112,7 @@ describe('GameRoom — wormhole transit (Phase 25)', () => {
     room.ships.omega.body.pos = { x: 0, y: 4000, z: 0 };
     alpha.body.pos = { x: w0.pos.x - 300, y: w0.pos.y + 5, z: w0.pos.z || 0 };
     alpha.body.vel = { x: 18000, y: 0, z: 0 }; // 300 m per tick
+    alpha.body.cruiseSpeed = 0;
     room.step(DT);
     expect(alpha.wormhole.state).toBe('transit');
   });

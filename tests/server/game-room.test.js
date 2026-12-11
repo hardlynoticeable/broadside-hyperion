@@ -2068,8 +2068,8 @@ describe('AI Auto-Crew Automation', () => {
       let maxOmegaDistFromCenter = 0;
       let combatOccurred = false;
 
-      // Run up to 2500 ticks (~41.7 seconds, reflecting 0.60x cruise pacing)
-      for (let i = 0; i < 2500; i++) {
+      // Run up to 2800 ticks (~46.7 seconds, reflecting 0.60x cruise pacing and cruise governor from ±3300m)
+      for (let i = 0; i < 2800; i++) {
         room.step(1 / 60);
 
         const dAlpha = Math.hypot(alpha.body.pos.x, alpha.body.pos.y, alpha.body.pos.z || 0);

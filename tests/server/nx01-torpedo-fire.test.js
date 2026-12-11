@@ -1,10 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
 
 const DT = 1 / 60;
 
 function makeRoom({ aiEnabled = false, omegaHull = 'frigate', seed = 4242 } = {}) {
-  const room = new GameRoom({ id: 'nx_torp', seed, aiEnabled, randomizeGrid: true });
+  const room = new GameRoom({ id: 'nx_torp', seed, gridSeed: seed, arenaPreset: 'duel', aiEnabled, randomizeGrid: true });
   room.configureDrydock('alpha', { hullClass: 'nx01' });
   room.configureDrydock('omega', { hullClass: omegaHull });
   room.startMatch(seed);
@@ -116,18 +116,29 @@ describe('NX-01 torpedo lead vs. launch cone', () => {
 
 describe('NX-01 AI gunner torpedoes', () => {
   it('launches torpedoes steadily over a 90 s duel (not just a few then silence)', () => {
-    const room = makeRoom({ aiEnabled: true });
-    const nx = room.ships.alpha;
-    const ticks = [];
-    for (let tick = 0; tick < 60 * 90; tick++) {
-      room.step(DT);
-      const sink = [];
-      for (const e of room.events || []) if (e.type === 'torpedo_launched' && e.shipId === 'alpha') sink.push(e);
-      for (let i = 0; i < sink.length; i++) ticks.push(tick);
-      if (room.state !== 'playing') break;
+    let s = 4242 >>> 0;
+    vi.spyOn(Math, 'random').mockImplementation(() => {
+      s = (s + 0x6D2B79F5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    });
+    try {
+      const room = makeRoom({ aiEnabled: true });
+      const nx = room.ships.alpha;
+      const ticks = [];
+      for (let tick = 0; tick < 60 * 90; tick++) {
+        room.step(DT);
+        const sink = [];
+        for (const e of room.events || []) if (e.type === 'torpedo_launched' && e.shipId === 'alpha') sink.push(e);
+        for (let i = 0; i < sink.length; i++) ticks.push(tick);
+        if (room.state !== 'playing') break;
+      }
+      // eslint-disable-next-line no-console
+      console.log('AI nx01 launches', ticks.length, 'state', room.state, 'heat', nx.weapons.torpedoThermal.heat, 'failed', nx.weapons.torpedoThermal.failed, 'hw', nx.weapons.torpedoHardware.health);
+      expect(ticks.length).toBeGreaterThan(5);
+    } finally {
+      vi.restoreAllMocks();
     }
-    // eslint-disable-next-line no-console
-    console.log('AI nx01 launches', ticks.length, 'state', room.state, 'heat', nx.weapons.torpedoThermal.heat, 'failed', nx.weapons.torpedoThermal.failed, 'hw', nx.weapons.torpedoHardware.health);
-    expect(ticks.length).toBeGreaterThan(5);
   });
 });

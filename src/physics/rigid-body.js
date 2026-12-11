@@ -14,6 +14,7 @@ import {
   MAX_GIMBAL_RAD,
   SHIP_PACING_SCALE,
   MAX_SPIN_RATE,
+  CRUISE_GOVERNOR_COEFF,
   clampAngularVelocity,
 } from './constants.js';
 import { shipHitNormal } from './hull-shape.js';
@@ -101,6 +102,7 @@ export class RigidBody {
     this.width = options.width ?? this.hull.width;
     this.rcsThrust = options.rcsThrust ?? this.hull.rcsThrust;
     this.mainThrust = options.mainThrust ?? this.hull.mainThrust;
+    this.cruiseSpeed = options.cruiseSpeed ?? this.hull?.cruiseSpeed ?? 420;
     this.armor = options.armor ?? this.hull.armor;
     this.maxHullHp = options.maxHullHp ?? this.hull.maxHullHp;
     this.hullHp = options.hullHp ?? this.maxHullHp;
@@ -1457,6 +1459,19 @@ export class RigidBody {
     this.vel.x += ax * dt;
     this.vel.y += ay * dt;
     this.vel.z = (this.vel.z || 0) + az * dt;
+
+    // Soft quadratic cruise-speed governor above nominal cruiseSpeed
+    if (this.cruiseSpeed > 0 && dt > 0) {
+      const speed = Math.hypot(this.vel.x, this.vel.y, this.vel.z || 0);
+      if (speed > this.cruiseSpeed) {
+        const excess = speed - this.cruiseSpeed;
+        const decel = Math.min(excess, CRUISE_GOVERNOR_COEFF * excess * excess * dt);
+        const scale = (speed - decel) / speed;
+        this.vel.x *= scale;
+        this.vel.y *= scale;
+        this.vel.z *= scale;
+      }
+    }
 
     this.pos.x += this.vel.x * dt;
     this.pos.y += this.vel.y * dt;

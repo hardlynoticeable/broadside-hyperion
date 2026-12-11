@@ -11,6 +11,7 @@ import {
   ARENA_RADIUS,
   SECTOR_Z_HALF_EXTENT,
   DEFAULT_SPAWN_OFFSET_X,
+  resolveArenaPreset,
 } from '../physics/constants.js';
 import { applyGravity } from '../physics/gravity.js';
 import { G as GRAVITY_G } from '../physics/constants.js';
@@ -117,7 +118,7 @@ export function isClearOfSpawns(pos, entityRadius = 0, extraMargin = 0, spawnPoi
  * @param {number} [zHalfExtent=0] - half-extent in Z
  * @returns {{x: number, y: number, z: number}}
  */
-export function sampleSafePosition(rng, minR, maxR, entityRadius, extraMargin = 0, maxAttempts = 40, zHalfExtent = 0) {
+export function sampleSafePosition(rng, minR, maxR, entityRadius, extraMargin = 0, maxAttempts = 40, zHalfExtent = 0, spawnPoints = SHIP_SPAWN_POINTS) {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const angle = rng() * Math.PI * 2;
     const dist = minR + rng() * (maxR - minR);
@@ -127,7 +128,7 @@ export function sampleSafePosition(rng, minR, maxR, entityRadius, extraMargin = 
       y: Math.sin(angle) * dist,
       z,
     };
-    if (isClearOfSpawns(candidate, entityRadius, extraMargin)) {
+    if (isClearOfSpawns(candidate, entityRadius, extraMargin, spawnPoints)) {
       return candidate;
     }
   }
@@ -165,8 +166,8 @@ export function createSeededRng(seed = 12345) {
  * @param {number} radius - scaled nebula radius
  * @returns {{x: number, y: number, z: number}} pos
  */
-function keepNebulaClearOfSpawns(pos, radius) {
-  if (isClearOfSpawns(pos, radius)) return pos;
+function keepNebulaClearOfSpawns(pos, radius, spawnPoints = SHIP_SPAWN_POINTS) {
+  if (isClearOfSpawns(pos, radius, 0, spawnPoints)) return pos;
   const dist = Math.hypot(pos.x, pos.y);
   const baseAngle = Math.atan2(pos.y, pos.x);
   const step = Math.PI / 128;
@@ -174,7 +175,7 @@ function keepNebulaClearOfSpawns(pos, radius) {
     for (const sign of [1, -1]) {
       const a = baseAngle + sign * k * step;
       const candidate = { x: Math.cos(a) * dist, y: Math.sin(a) * dist, z: pos.z };
-      if (isClearOfSpawns(candidate, radius)) {
+      if (isClearOfSpawns(candidate, radius, 0, spawnPoints)) {
         pos.x = candidate.x;
         pos.y = candidate.y;
         return pos;
@@ -189,12 +190,18 @@ function keepNebulaClearOfSpawns(pos, radius) {
  * hazards, debris fields, and derelicts.
  *
  * @param {number} [seed=12345] - PRNG seed
- * @param {object} [options={}] - optional overrides { arenaRadius }
+ * @param {object} [options={}] - optional overrides { arenaPreset, arenaRadius, spawnOffsetX }
  * @returns {object} sector state
  */
 export function generateSector(seed = 12345, options = {}) {
   const rng = createSeededRng(seed);
-  const arenaRadius = options.arenaRadius || ARENA_RADIUS || 7875;
+  const preset = resolveArenaPreset(options.arenaPreset);
+  const arenaRadius = options.arenaRadius ?? preset.arenaRadius ?? ARENA_RADIUS ?? 7875;
+  const spawnOffsetX = Number.isFinite(options.spawnOffsetX) ? options.spawnOffsetX : preset.spawnOffsetX;
+  const spawnPoints = [
+    { x: -spawnOffsetX, y: 0, z: 0 },
+    { x: spawnOffsetX, y: 0, z: 0 },
+  ];
 
   // 1. Procedural Asteroids (14–18 craggy asteroids)
   const numAsteroids = 14 + Math.floor(rng() * 5); // 14 to 18
@@ -227,7 +234,7 @@ export function generateSector(seed = 12345, options = {}) {
       const overlaps = asteroids.some(
         a => Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
       );
-      if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0)) {
+      if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, spawnPoints)) {
         pos = candidate;
         break;
       }
@@ -242,7 +249,7 @@ export function generateSector(seed = 12345, options = {}) {
         const overlaps = asteroids.some(
           a => Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
         );
-        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0)) {
+        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, spawnPoints)) {
           pos = candidate;
           break;
         }
@@ -306,7 +313,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   for (let f = 0; f < numFields; f++) {
     const fieldRadius = 280 + rng() * 120; // 280..400m
-    const fieldPos = sampleSafePosition(rng, 1687.5, arenaRadius * 0.72, fieldRadius, 50, 40, 1125);
+    const fieldPos = sampleSafePosition(rng, 1687.5, arenaRadius * 0.72, fieldRadius, 50, 40, 1125, spawnPoints);
 
     // 12–25 drifting rigid-body debris chunks
     const numChunks = 12 + Math.floor(rng() * 14);
@@ -321,7 +328,7 @@ export function generateSector(seed = 12345, options = {}) {
         z: (fieldPos.z ?? 0) + (rng() - 0.5) * (fieldRadius * 0.4),
       };
       const chunkRadius = 6 + rng() * 16;
-      if (!isClearOfSpawns(pos, chunkRadius, 10)) {
+      if (!isClearOfSpawns(pos, chunkRadius, 10, spawnPoints)) {
         pos = { x: fieldPos.x, y: fieldPos.y, z: fieldPos.z ?? 0 };
       }
       const mass = 80 + rng() * 160; // 80..240 kg
@@ -365,16 +372,16 @@ export function generateSector(seed = 12345, options = {}) {
     const wellZ = (w % 2 === 0 ? 1 : -1) * (405 + rng() * 720);
     let pos;
     if (w === 0) {
-      pos = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 40, 0);
+      pos = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 40, 0, spawnPoints);
       pos.z = wellZ;
     } else {
       const w0 = gravityWells[0].pos;
       let pos1 = null;
       for (let attempt = 0; attempt < 40; attempt++) {
-        const candidate = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 1, 0);
+        const candidate = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 1, 0, spawnPoints);
         candidate.z = wellZ;
         const distToW0 = Math.hypot(candidate.x - w0.x, candidate.y - w0.y, candidate.z - w0.z);
-        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 600, 0)) {
+        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 600, 0, spawnPoints)) {
           pos1 = candidate;
           break;
         }
@@ -399,7 +406,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 3b. Asteroid relocation (PLAN.md A2): asteroids inside a well's pull zone (+ margin) are moved
   // with a per-asteroid PRNG so the main rng stream (and every other entity) is untouched.
-  if (!options.skipWellRelocation) relocateAsteroidsFromWells(asteroids, gravityWells, seed, arenaRadius, options.relocationStats);
+  if (!options.skipWellRelocation) relocateAsteroidsFromWells(asteroids, gravityWells, seed, arenaRadius, options.relocationStats, spawnPoints);
 
   // 4. Ion Storm Nebulae (1–3 clouds)
   const numNebulae = 1 + Math.floor(rng() * 3);
@@ -410,9 +417,9 @@ export function generateSector(seed = 12345, options = {}) {
     const baseRadius = 380 + rng() * 180;
     const radius = baseRadius * NEBULA_RADIUS_SCALE; // 665..980m
     const nebZ = (n % 2 === 0 ? 1 : -1) * (360 + rng() * 720);
-    const pos = sampleSafePosition(rng, 1575, arenaRadius * 0.68, baseRadius, 0, 40, 0);
+    const pos = sampleSafePosition(rng, 1575, arenaRadius * 0.68, baseRadius, 0, 40, 0, spawnPoints);
     pos.z = nebZ;
-    keepNebulaClearOfSpawns(pos, radius);
+    keepNebulaClearOfSpawns(pos, radius, spawnPoints);
     const id = 'nebula_' + n;
     ionNebulae.push({
       id,
@@ -429,7 +436,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 5. Orbital Munitions Derelict (1 supply hulk)
   // Anchored on orbital plane (z = 0) with 3D velocity drift for resupply compatibility
-  const dPos = sampleSafePosition(rng, 1012.5, 2700, 87.5, 0, 40, 0);
+  const dPos = sampleSafePosition(rng, 1012.5, 2700, 87.5, 0, 40, 0, spawnPoints);
   dPos.z = 0;
   const velZ = (rng() - 0.5) * 2;
   const munitionsDerelict = {
@@ -455,7 +462,9 @@ export function generateSector(seed = 12345, options = {}) {
 
   return {
     seed,
+    arenaPreset: preset.key,
     arenaRadius,
+    spawnPoints,
     asteroids,
     debrisFields,
     gravityWells,
@@ -493,7 +502,7 @@ function wellClearanceOf(pos, radius, wells) {
  * (xy plane, z kept) to clearance + 1 m; if that spot fails, sweep the same horizontal radius around the
  * well at +-10 deg steps. Deterministic, consumes no RNG. Returns true when the asteroid was moved.
  */
-function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
+function tryMinimalWellPush(asteroids, i, wells, arenaRadius, spawnPoints = SHIP_SPAWN_POINTS) {
   const ast = asteroids[i];
   const radius = ast.radius;
   let well = null;
@@ -517,7 +526,7 @@ function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
     const o = Math.hypot(c.x, c.y);
     if (o < 1237.5 || o > arenaRadius * 0.78) return false;
     if (asteroids.some((a, j) => j !== i && Math.hypot(c.x - a.pos.x, c.y - a.pos.y, c.z - a.pos.z) < a.radius + radius)) return false;
-    return isClearOfSpawns(c, radius * 1.2, 0);
+    return isClearOfSpawns(c, radius * 1.2, 0, spawnPoints);
   };
   const offsets = [0];
   for (let k = 1; k <= 18; k++) offsets.push(k * 10, -k * 10);
@@ -533,14 +542,14 @@ function tryMinimalWellPush(asteroids, i, wells, arenaRadius) {
   return false;
 }
 
-function relocateAsteroidsFromWells(asteroids, wells, seed, arenaRadius, stats) {
+function relocateAsteroidsFromWells(asteroids, wells, seed, arenaRadius, stats, spawnPoints = SHIP_SPAWN_POINTS) {
   if (!wells || wells.length === 0) return;
   for (let i = 0; i < asteroids.length; i++) {
     const ast = asteroids[i];
     if (wellClearanceOf(ast.pos, ast.radius, wells) >= 0) continue;
     const prng = createPrng(hashStr(seed + ':asteroid_relocate_' + i));
     const radius = ast.radius;
-    if (tryMinimalWellPush(asteroids, i, wells, arenaRadius)) continue;
+    if (tryMinimalWellPush(asteroids, i, wells, arenaRadius, spawnPoints)) continue;
     if (stats) stats.fallbacks = (stats.fallbacks || 0) + 1;
     let best = null;
     let bestClear = -Infinity;
@@ -554,7 +563,7 @@ function relocateAsteroidsFromWells(asteroids, wells, seed, arenaRadius, stats) 
         const overlaps = asteroids.some(
           (a, j) => j !== i && Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
         );
-        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0)) {
+        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, spawnPoints)) {
           if (clear >= 0) return candidate;
           if (clear > bestClear) { bestClear = clear; best = candidate; }
         }
@@ -996,6 +1005,9 @@ function syncAsteroidVertices(ast) {
   last.x = ast.pos.x; last.y = ast.pos.y; last.z = ast.pos.z || 0;
 }
 
+export const ROCK_SLEEP_SPEED = 0.3;
+export const ROCK_SLEEP_ANG_SPEED = 0.02;
+
 /**
  * Integrates awake intact asteroids (PLAN.md A6/A12): drift, gravity restricted to each well's
  * pull radius (full inside 0.7R, smoothstep taper to 0 at R), spinQ integration, arena removal.
@@ -1015,6 +1027,7 @@ export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = AR
     ast.pos.x += vel.x * dt;
     ast.pos.y += vel.y * dt;
     ast.pos.z = (ast.pos.z || 0) + (vel.z || 0) * dt;
+    let wellAccel = 0;
     if (wells) {
       for (let w = 0; w < wells.length; w++) {
         const well = wells[w];
@@ -1033,6 +1046,7 @@ export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = AR
         }
         const eps = well.epsilon ?? 62.5;
         const f = k * (GRAVITY_G * (well.mass ?? 1000.0)) / Math.pow(distSq + eps * eps, 1.5);
+        wellAccel += f * d;
         vel.x += f * rx * dt;
         vel.y += f * ry * dt;
         vel.z = (vel.z || 0) + f * rz * dt;
@@ -1045,6 +1059,26 @@ export function updateAsteroidBodies(asteroids, dt, wells = [], arenaRadius = AR
       ast.destroyed = true;
       ast.destroyCause = 'out_of_bounds';
       removed.push(ast.id);
+      continue;
+    }
+    const speed = Math.hypot(vel.x, vel.y, vel.z || 0);
+    const angSpeed = av ? Math.hypot(av.x || 0, av.y || 0, av.z || 0) : 0;
+    if (speed < ROCK_SLEEP_SPEED && angSpeed < ROCK_SLEEP_ANG_SPEED && wellAccel < 0.05) {
+      ast._sleepTimer = (ast._sleepTimer || 0) + dt;
+      if (ast._sleepTimer >= 0.5) {
+        ast.awake = false;
+        ast._sleepTimer = 0;
+        vel.x = 0;
+        vel.y = 0;
+        vel.z = 0;
+        if (av) {
+          av.x = 0;
+          av.y = 0;
+          av.z = 0;
+        }
+      }
+    } else {
+      ast._sleepTimer = 0;
     }
   }
   return removed;

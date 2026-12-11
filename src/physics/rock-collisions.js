@@ -12,6 +12,113 @@ export const FRAGMENT_SIBLING_GRACE_SEC = 4.0;
 export const ASTEROID_MAX_SPIN = 1.5;
 export const TORPEDO_ASTEROID_MASS = 1600;
 export const ASTEROID_DENSITY = 2.0;
+export const SPATIAL_HASH_CELL_SIZE = 500;
+
+const CELL_MIN = -512;
+const CELL_MAX = 511;
+const CELL_OFFSET = 512;
+
+function clampCellIndex(idx) {
+  if (idx < CELL_MIN) return CELL_MIN;
+  if (idx > CELL_MAX) return CELL_MAX;
+  return idx;
+}
+
+/**
+ * 3D uniform spatial hash grid for broadphase rock-vs-rock collision detection.
+ * Uses 30-bit signed-offset integer cell keys (10 bits per axis, clamped to [-512, 511])
+ * and a monotonic pairStamp array to deduplicate multi-cell candidates without string allocations.
+ */
+export class SpatialHash3D {
+  constructor(cellSize = SPATIAL_HASH_CELL_SIZE) {
+    this.cellSize = cellSize > 0 ? cellSize : SPATIAL_HASH_CELL_SIZE;
+    this.invCellSize = 1 / this.cellSize;
+    this.cells = new Map();
+    this._itemBuckets = [];
+    this.pairStamp = new Int32Array(64);
+    this.stamp = 0;
+  }
+
+  clear() {
+    this.cells.clear();
+    this._itemBuckets.length = 0;
+  }
+
+  _cellKey(ix, iy, iz) {
+    const bx = clampCellIndex(ix) + CELL_OFFSET;
+    const by = clampCellIndex(iy) + CELL_OFFSET;
+    const bz = clampCellIndex(iz) + CELL_OFFSET;
+    return (bx << 20) | (by << 10) | bz;
+  }
+
+  insert(idx, pos, radius = 0) {
+    if (!pos) return;
+    const px = Number.isFinite(pos.x) ? pos.x : 0;
+    const py = Number.isFinite(pos.y) ? pos.y : 0;
+    const pz = Number.isFinite(pos.z) ? pos.z : 0;
+    const r = Number.isFinite(radius) && radius > 0 ? radius : 0;
+    const inv = this.invCellSize;
+
+    const minX = clampCellIndex(Math.floor((px - r) * inv));
+    const maxX = clampCellIndex(Math.floor((px + r) * inv));
+    const minY = clampCellIndex(Math.floor((py - r) * inv));
+    const maxY = clampCellIndex(Math.floor((py + r) * inv));
+    const minZ = clampCellIndex(Math.floor((pz - r) * inv));
+    const maxZ = clampCellIndex(Math.floor((pz + r) * inv));
+
+    let list = this._itemBuckets[idx];
+    if (!list) {
+      list = [];
+      this._itemBuckets[idx] = list;
+    }
+
+    for (let ix = minX; ix <= maxX; ix++) {
+      for (let iy = minY; iy <= maxY; iy++) {
+        for (let iz = minZ; iz <= maxZ; iz++) {
+          const key = this._cellKey(ix, iy, iz);
+          let bucket = this.cells.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.cells.set(key, bucket);
+          }
+          bucket.push(idx);
+          list.push(bucket);
+        }
+      }
+    }
+  }
+
+  queryPairs(items, onCandidate) {
+    if (!Array.isArray(items) || typeof onCandidate !== 'function') return;
+    const n = items.length;
+    if (n < 2) return;
+    if (this.pairStamp.length < n) {
+      this.pairStamp = new Int32Array(n);
+      this.stamp = 0;
+    }
+
+    for (let i = 0; i < n; i++) {
+      const buckets = this._itemBuckets[i];
+      if (!buckets || buckets.length === 0) continue;
+      if (this.stamp >= 0x7fffffff) {
+        this.pairStamp.fill(0);
+        this.stamp = 0;
+      }
+      const s = ++this.stamp;
+
+      for (let b = 0; b < buckets.length; b++) {
+        const bucket = buckets[b];
+        for (let k = 0; k < bucket.length; k++) {
+          const j = bucket[k];
+          if (j <= i || j >= n) continue;
+          if (this.pairStamp[j] === s) continue;
+          this.pairStamp[j] = s;
+          onCandidate(items[i], items[j], i, j);
+        }
+      }
+    }
+  }
+}
 
 const FRAGMENT_DENSITY = 2.0;
 const DEBRIS_DEFAULT_MASS = 300;
@@ -208,6 +315,8 @@ function pair(a, aKind, b, bKind, out) {
   }
 }
 
+const _rockBroadphaseHash = new SpatialHash3D(SPATIAL_HASH_CELL_SIZE);
+
 export function collideRocks({ asteroids = [], fragments = [], debris = [] } = {}) {
   const out = [];
   const ast = [];
@@ -237,38 +346,34 @@ export function collideRocks({ asteroids = [], fragments = [], debris = [] } = {
     return dx * dx + dy * dy + dz * dz < rs * rs;
   };
 
-  for (let i = 0; i < ast.length; i++) {
-    for (let j = i + 1; j < ast.length; j++) {
-      const a = ast[i], b = ast[j];
-      if (!a.awake && !b.awake) continue;
-      if (!near(a.pos, b.pos, a.radius, b.radius)) continue;
-      pair(a, 'asteroid', b, 'asteroid', out);
-    }
+  // Order debris -> fragment -> asteroid so i < j preserves legacy (aKind, bKind) ordering.
+  const nDbs = dbs.length;
+  const nDbsFrs = nDbs + frs.length;
+  const items = [...dbs, ...frs, ...ast];
+  if (items.length < 2) return out;
+
+  _rockBroadphaseHash.clear();
+  for (let i = 0; i < items.length; i++) {
+    _rockBroadphaseHash.insert(i, items[i].pos, items[i].radius);
   }
-  for (const f of frs) {
-    for (const a of ast) {
-      if (!near(f.pos, a.pos, f.radius, a.radius)) continue;
-      pair(f, 'fragment', a, 'asteroid', out);
+
+  _rockBroadphaseHash.queryPairs(items, (a, b, i, j) => {
+    const aKind = i < nDbs ? 'debris' : (i < nDbsFrs ? 'fragment' : 'asteroid');
+    const bKind = j < nDbs ? 'debris' : (j < nDbsFrs ? 'fragment' : 'asteroid');
+    if (aKind === 'debris' && bKind === 'debris') return;
+    if (aKind === 'asteroid' && bKind === 'asteroid' && !a.awake && !b.awake) return;
+    if (
+      aKind === 'fragment' &&
+      bKind === 'fragment' &&
+      a.parentId != null &&
+      a.parentId === b.parentId &&
+      ((a.age ?? Infinity) < FRAGMENT_SIBLING_GRACE_SEC || (b.age ?? Infinity) < FRAGMENT_SIBLING_GRACE_SEC)
+    ) {
+      return;
     }
-  }
-  for (let i = 0; i < frs.length; i++) {
-    for (let j = i + 1; j < frs.length; j++) {
-      const a = frs[i], b = frs[j];
-      if (a.parentId != null && a.parentId === b.parentId
-        && ((a.age ?? Infinity) < FRAGMENT_SIBLING_GRACE_SEC || (b.age ?? Infinity) < FRAGMENT_SIBLING_GRACE_SEC)) continue;
-      if (!near(a.pos, b.pos, a.radius, b.radius)) continue;
-      pair(a, 'fragment', b, 'fragment', out);
-    }
-  }
-  for (const c of dbs) {
-    for (const a of ast) {
-      if (!near(c.pos, a.pos, c.radius, a.radius)) continue;
-      pair(c, 'debris', a, 'asteroid', out);
-    }
-    for (const f of frs) {
-      if (!near(c.pos, f.pos, c.radius, f.radius)) continue;
-      pair(c, 'debris', f, 'fragment', out);
-    }
-  }
+    if (!near(a.pos, b.pos, a.radius, b.radius)) return;
+    pair(a, aKind, b, bKind, out);
+  });
+
   return out;
 }

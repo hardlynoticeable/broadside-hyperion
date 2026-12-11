@@ -2788,6 +2788,19 @@ export class WeaponsController {
     );
   }
 
+  /**
+   * Returns the effective DPR for `#weapons-target-canvas`, clamped to [1, cap]
+   * where cap comes from `renderer.qualityPixelRatioCap` (or `renderer.dpr`), defaulting to `1.5`.
+   */
+  _getTargetCanvasDpr() {
+    const rawCap = this.renderer?.qualityPixelRatioCap ?? this.renderer?.dpr;
+    const maxDpr = (Number.isFinite(rawCap) && rawCap > 0) ? rawCap : 1.5;
+    const rawDpr = (typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0)
+      ? window.devicePixelRatio
+      : 1;
+    return Math.max(1, Math.min(maxDpr, rawDpr));
+  }
+
   /** Resolves the overlay canvas 2D context, sizing it to the viewport (same rules as the pentagon pass). */
   _getOverlayContext() {
     if (typeof document === 'undefined') return null;
@@ -2800,7 +2813,7 @@ export class WeaponsController {
       const r = canvas.getBoundingClientRect();
       if ((r.width || 0) > 0 && (r.height || 0) > 0) rect = r;
     }
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+    const dpr = this._getTargetCanvasDpr();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
     const pw = Math.round(w * dpr);
@@ -4502,7 +4515,7 @@ export class WeaponsController {
     if (targetCanvas && typeof targetCanvas.getContext === 'function') {
       const ctx = targetCanvas.getContext('2d');
       if (ctx) {
-        const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(2, window.devicePixelRatio) : 1;
+        const dpr = this._getTargetCanvasDpr();
         const w = Math.max(1, Math.round(viewportRect.width));
         const h = Math.max(1, Math.round(viewportRect.height));
         const pw = Math.round(w * dpr);

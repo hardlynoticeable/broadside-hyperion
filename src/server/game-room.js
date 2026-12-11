@@ -25,6 +25,7 @@ import {
   DAMPENING_FIELD_MAX_RATE,
   SHIP_EXPLOSION_SPECS,
   RCS_THRUSTER_KEYS,
+  resolveArenaPreset,
   clampAngularVelocity,
   computeDampeningFieldStrength,
 } from '../physics/constants.js';
@@ -465,31 +466,18 @@ export class GameRoom {
 
     this.seed = options.seed || 12345;
     this.matchId = 1;
-    this._manifestCache = null;
-    this._manifestSector = null;
+    this.arenaPreset = resolveArenaPreset(options.arenaPreset).key;
+    this._debrisTransitSeq = 0;
     // Per-match random Engineering matrix (Gotcha #88). Off by default so tests keep the hand-drawn layout.
     this.randomizeGrid = options.randomizeGrid === true;
     this.gridSeed = options.gridSeed ?? Date.now();
-    this.sector = generateSector(this.seed);
-    this.debrisWormholeTransits = [];
-    this._debrisWormholeCooldowns = new WeakMap();
-    this._debrisTransitSeq = 0;
-    this._initSectorDebrisState();
-    this.sector.time = 0;
-    this.sector.asteroidFragments = [];
-    if (this.sector.gravityWells) {
-      for (const w of this.sector.gravityWells) {
-        if (w.pos) {
-          w.x = w.pos.x;
-          w.y = w.pos.y;
-        }
-      }
-    }
+    this._initSector(this.seed);
 
     // Ship entities for alpha and omega (CCW tangents: Alpha faces South, Omega faces North)
+    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
     this.ships = {
-      alpha: this.createShip('alpha', this.drydock.alpha, SHIP_SPAWN_POINTS[0], SHIP_SPAWN_ANGLES[0]),
-      omega: this.createShip('omega', this.drydock.omega, SHIP_SPAWN_POINTS[1], SHIP_SPAWN_ANGLES[1]),
+      alpha: this.createShip('alpha', this.drydock.alpha, spawnPoints[0], SHIP_SPAWN_ANGLES[0]),
+      omega: this.createShip('omega', this.drydock.omega, spawnPoints[1], SHIP_SPAWN_ANGLES[1]),
     };
 
     this.projectiles = [];
@@ -539,7 +527,8 @@ export class GameRoom {
       engineer: 'standard_drones',
     };
 
-    const defaultPos = team === 'alpha' ? SHIP_SPAWN_POINTS[0] : SHIP_SPAWN_POINTS[1];
+    const spawnPoints = this.sector?.spawnPoints || SHIP_SPAWN_POINTS;
+    const defaultPos = team === 'alpha' ? spawnPoints[0] : spawnPoints[1];
     const defaultAngle = team === 'alpha' ? SHIP_SPAWN_ANGLES[0] : SHIP_SPAWN_ANGLES[1];
     const pos = spawnPos || defaultPos;
     const angle = spawnAngle != null ? spawnAngle : defaultAngle;
@@ -1057,20 +1046,14 @@ export class GameRoom {
   }
 
   /**
-   * Initializes a new match with sector procedural generation and initial spawns.
+   * Generates a sector for the active arenaPreset and initializes hazard/debris runtime state.
+   * @private
    */
-  startMatch(seed = Date.now()) {
-    const wasLobby = this.state === 'lobby';
-    const prevAlpha = this.ships?.alpha;
-    const prevOmega = this.ships?.omega;
-
-    this.seed = seed;
-    this.matchId += 1;
+  _initSector(seed) {
     this._manifestCache = null;
     this._manifestSector = null;
-    // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
-    if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
-    this.sector = generateSector(this.seed);
+    this._asteroidWireAnchors = new WeakMap();
+    this.sector = generateSector(seed, { arenaPreset: this.arenaPreset });
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();
     this._initSectorDebrisState();
@@ -1084,11 +1067,27 @@ export class GameRoom {
         }
       }
     }
+  }
 
-    // Alpha spawns at SHIP_SPAWN_POINTS[0] facing South (+PI/2, CCW tangent)
-    this.ships.alpha = this.createShip('alpha', this.drydock.alpha, SHIP_SPAWN_POINTS[0], SHIP_SPAWN_ANGLES[0]);
-    // Omega spawns at SHIP_SPAWN_POINTS[1] facing North (-PI/2, CCW tangent)
-    this.ships.omega = this.createShip('omega', this.drydock.omega, SHIP_SPAWN_POINTS[1], SHIP_SPAWN_ANGLES[1]);
+  /**
+   * Initializes a new match with sector procedural generation and initial spawns.
+   */
+  startMatch(seed = Date.now()) {
+    const wasLobby = this.state === 'lobby';
+    const prevAlpha = this.ships?.alpha;
+    const prevOmega = this.ships?.omega;
+
+    this.seed = seed;
+    this.matchId += 1;
+    // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
+    if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
+    this._initSector(this.seed);
+
+    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
+    // Alpha spawns at spawnPoints[0] facing South (+PI/2, CCW tangent)
+    this.ships.alpha = this.createShip('alpha', this.drydock.alpha, spawnPoints[0], SHIP_SPAWN_ANGLES[0]);
+    // Omega spawns at spawnPoints[1] facing North (-PI/2, CCW tangent)
+    this.ships.omega = this.createShip('omega', this.drydock.omega, spawnPoints[1], SHIP_SPAWN_ANGLES[1]);
 
     // If transitioning from lobby, preserve pre-game grid configuration, target subsystem, SAS, and auto-orient
     if (wasLobby) {
@@ -1503,6 +1502,28 @@ export class GameRoom {
       case 'toggle_bots': {
         this.aiEnabled = Boolean(msg.enabled);
         return this.aiEnabled;
+      }
+
+      case 'set_arena_preset': {
+        if (this.state !== 'lobby') return false;
+        const nextPreset = resolveArenaPreset(msg.preset).key;
+        if (nextPreset === this.arenaPreset && this.sector?.arenaPreset === nextPreset) {
+          return true;
+        }
+        this.arenaPreset = nextPreset;
+        this._initSector(this.seed);
+        const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
+        if (this.ships?.alpha) {
+          this.ships.alpha.pos = { ...spawnPoints[0] };
+          this.ships.alpha.vel = { x: 0, y: 0, z: 0 };
+          this.ships.alpha.angle = SHIP_SPAWN_ANGLES[0];
+        }
+        if (this.ships?.omega) {
+          this.ships.omega.pos = { ...spawnPoints[1] };
+          this.ships.omega.vel = { x: 0, y: 0, z: 0 };
+          this.ships.omega.angle = SHIP_SPAWN_ANGLES[1];
+        }
+        return true;
       }
 
       case 'start_match': {
@@ -5346,6 +5367,7 @@ export class GameRoom {
       id: this.id,
       state: this.state,
       tick: this.tick,
+      arenaPreset: this.arenaPreset,
       slowMoActive: this.slowMoActive,
       delayedFireActive: Boolean(this.delayedFireActive),
       slowMoTimer: this.slowMoTimer,

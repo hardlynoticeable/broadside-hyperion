@@ -66,7 +66,9 @@ describe('asteroid collisions (server integration)', () => {
     const frag = makeFragment('frag_t1', { x: -(r + 60), y: 0, z: 0 }, { x: 30, y: 0, z: 0 }, 25);
     isolate(room, { asteroids: [ast], fragments: [frag] });
     const hp0 = ast.hp ?? ast.maxHp ?? Math.round(r * 2.5);
-    stepN(room, 120);
+    for (let i = 0; i < 120 && !events.some((e) => e.type === 'asteroid_collision'); i++) {
+      room.step(DT);
+    }
     const ev = events.find((e) => e.type === 'asteroid_collision');
     expect(ev).toBeTruthy();
     expect(ev.damage).toBeGreaterThan(0);

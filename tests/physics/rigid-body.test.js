@@ -842,6 +842,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(ship.mainDrive.overheated).toBe(true);
 
       // In overheated state, continues thrusting at reduced 0.30x output (not locked to 0)
+      ship.vel.x = 0;
       const prevVx = ship.vel.x;
       ship.update(dt, 1, 1, 1, zeroCoolantCtx);
       const overheatedDv = ship.vel.x - prevVx;

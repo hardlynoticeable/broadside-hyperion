@@ -2720,6 +2720,9 @@ export class SpaceRenderer {
     this.camera3d = new THREE.PerspectiveCamera(45, this.width / Math.max(1, this.height), 10, 60000);
     this.shipMeshes = new Map();
     this.asteroidMeshes = new Map();
+    this._fractureCellsCache = new Map();
+    this._fracturePreSliceQueue = [];
+    this._fracturePreSliceQueuedKeys = new Set();
     this.wellMeshes = new Map();
     this.nebulaMeshes = new Map();
     this.nebulaBoltStrikes = 0;
@@ -2763,7 +2766,7 @@ export class SpaceRenderer {
     this.initStarfield3D();
     this.initCosmicBackdrop3D();
     this.initWarpStreaks3D();
-    this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 40000);
+    this.pipCamera = new THREE.PerspectiveCamera(44, 1, 4.0, 40000);
 
     // 2. Dual-Mode WebGL / 2D Canvas Fallback
     this.webglRenderer = null;
@@ -5282,7 +5285,7 @@ export class SpaceRenderer {
     if (!this.camera3d || !myShip) return;
 
     this.camera3d.fov = 62;
-    this.camera3d.near = 2;
+    this.camera3d.near = 4.0;
     this.camera3d.aspect = this.width / Math.max(1, this.height);
     this.camera3d.updateProjectionMatrix();
 
@@ -5343,7 +5346,7 @@ export class SpaceRenderer {
     const halfBaseRad = (62 * Math.PI) / 360;
     const fovDeg = (2 * Math.atan(Math.tan(halfBaseRad) / safeZoom) * 180) / Math.PI;
     this.camera3d.fov = Math.max(12, Math.min(95, fovDeg));
-    this.camera3d.near = 2;
+    this.camera3d.near = 4.0;
     this.camera3d.aspect = this.width / Math.max(1, this.height);
     this.camera3d.updateProjectionMatrix();
 
@@ -5468,7 +5471,7 @@ export class SpaceRenderer {
       state.initialized = true;
 
       this.camera3d.fov = 48;
-      this.camera3d.near = 2;
+      this.camera3d.near = 4.0;
       this.camera3d.aspect = this.width / Math.max(1, this.height);
       this.camera3d.updateProjectionMatrix();
       this.camera3d.position.set(0, -300, 80);
@@ -6167,7 +6170,7 @@ export class SpaceRenderer {
     const finalFov = Math.max(15, Math.min(75, safeNum(state.fov, 50)));
 
     this.camera3d.fov = finalFov;
-    this.camera3d.near = 2;
+    this.camera3d.near = 4.0;
     this.camera3d.aspect = this.width / Math.max(1, this.height);
     this.camera3d.updateProjectionMatrix();
 
@@ -6491,6 +6494,10 @@ export class SpaceRenderer {
 
         this.asteroidMeshes.set(id, mesh);
         this.scene.add(mesh);
+
+        if (!this._fractureCellsCache?.has(shapeKey)) {
+          this._enqueueFracturePreSlice(shapeSeed, r, shapeKey);
+        }
       }
 
       // Position in 3D: (x, -y, z)
@@ -6537,6 +6544,35 @@ export class SpaceRenderer {
         this.asteroidMeshes.delete(id);
       }
     }
+  }
+
+  /**
+   * Queues an uncached asteroid shapeKey for lazy Voronoi pre-slicing (deduplicated).
+   */
+  _enqueueFracturePreSlice(shapeSeed, radius, shapeKey) {
+    if (!shapeKey) return;
+    if (!this._fracturePreSliceQueue) this._fracturePreSliceQueue = [];
+    if (!this._fracturePreSliceQueuedKeys) this._fracturePreSliceQueuedKeys = new Set();
+    if (this._fractureCellsCache?.has(shapeKey) || this._fracturePreSliceQueuedKeys.has(shapeKey)) return;
+    this._fracturePreSliceQueuedKeys.add(shapeKey);
+    this._fracturePreSliceQueue.push({ shapeSeed, radius, shapeKey });
+  }
+
+  /**
+   * Computes Voronoi fracture cells for at most one queued asteroid per frame.
+   */
+  _drainFracturePreSliceQueue() {
+    if (!this._fracturePreSliceQueue || this._fracturePreSliceQueue.length === 0) return false;
+    if (!this._fractureCellsCache) this._fractureCellsCache = new Map();
+    while (this._fracturePreSliceQueue.length > 0) {
+      const item = this._fracturePreSliceQueue.shift();
+      if (!item || !item.shapeKey) continue;
+      this._fracturePreSliceQueuedKeys?.delete(item.shapeKey);
+      if (this._fractureCellsCache.has(item.shapeKey)) continue;
+      this._fractureCellsCache.set(item.shapeKey, computeFractureCells(item.shapeSeed, item.radius));
+      return true;
+    }
+    return false;
   }
 
   /** Lazily caches one shared ore-crystal MeshStandardMaterial per ore type. */
@@ -9709,6 +9745,7 @@ export class SpaceRenderer {
     this.syncArena3D(sector.arenaRadius || 7875);
     this.syncAsteroids3D(sector.asteroids, dt, sector.time);
     this.syncAsteroidFragments3D(sector.asteroidFragments || []);
+    this._drainFracturePreSliceQueue();
     this.syncGravityWells3D(sector.gravityWells, dt);
     this.syncNebulae3D(sector.ionNebulae, dt);
     this.syncDebrisAndMines3D(sector, snapshot.ships, dt);
@@ -11834,7 +11871,7 @@ export class SpaceRenderer {
     }
 
     if (!this.pipCamera) {
-      this.pipCamera = new THREE.PerspectiveCamera(44, 1, 1, 40000);
+      this.pipCamera = new THREE.PerspectiveCamera(44, 1, 4.0, 40000);
     }
 
     const shipX = myShip.pos?.x || 0;
@@ -11868,6 +11905,7 @@ export class SpaceRenderer {
     };
 
     const positionPipCamera = (view, aspect) => {
+      this.pipCamera.near = 4.0;
       this.pipCamera.aspect = aspect;
       this.pipCamera.updateProjectionMatrix();
       if (view === 'dorsal') {

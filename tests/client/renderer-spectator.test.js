@@ -1611,7 +1611,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       renderer.render(snapshot, { cameraMode: 'helm_pov', myShipTeam: 'alpha' });
     }).not.toThrow();
     expect(renderer.camera3d.fov).toBe(62);
-    expect(renderer.camera3d.near).toBe(2);
+    expect(renderer.camera3d.near).toBe(4);
 
     // 2. Weapons POV
     expect(() => {
@@ -2440,7 +2440,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(renderer.camera3d.position.y).toBe(-300);
       expect(renderer.camera3d.position.z).toBe(80);
       expect(renderer.camera3d.fov).toBe(48);
-      expect(renderer.camera3d.near).toBe(2);
+      expect(renderer.camera3d.near).toBe(4);
       expect(renderer.bsgReplayCam.initialized).toBe(true);
     });
 
