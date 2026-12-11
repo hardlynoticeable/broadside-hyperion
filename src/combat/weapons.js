@@ -28,10 +28,18 @@ import {
   createAsteroidFragments,
   DERELICT_MAX_HP,
   DYNAMIC_DEBRIS_MAX,
+  FRAGMENT_ROCHE_RADIUS,
+  ROCHE_LIMIT_RADIUS,
   STAGE1_BITS,
   STAGE1_BIT_SPEED,
   STAGE2_BITS,
 } from '../world/sector-generator.js';
+import {
+  applyMatrix3,
+  physicsToThree,
+  quatToMatrix3,
+  threeToPhysics,
+} from '../../public/js/asteroid-fracture.js';
 import {
   getQuadrantForAngle,
   DEFAULT_QUADRANT_SUBSYSTEMS,
@@ -3161,10 +3169,49 @@ export function damageAsteroid(asteroid, damage, impactPos, opts = {}) {
     asteroid.hp = asteroid.maxHp;
   }
 
+  let oreCleave = null;
+  let effectiveDamage = damage;
+
+  if (opts.pinpointThermal === true && impactPos && Array.isArray(asteroid.oreVeins) && asteroid.oreVeins.length > 0 && asteroid.pos) {
+    const dx = (impactPos.x ?? 0) - (asteroid.pos.x ?? 0);
+    const dy = (impactPos.y ?? 0) - (asteroid.pos.y ?? 0);
+    const dz = (impactPos.z ?? 0) - (asteroid.pos.z ?? 0);
+    let localDir = { x: dx, y: dy, z: dz };
+    if (asteroid.spinQ && typeof asteroid.spinQ.w === 'number') {
+      const q = asteroid.spinQ;
+      const len = Math.hypot(q.x || 0, q.y || 0, q.z || 0, q.w || 0);
+      if (len > 1e-9) {
+        const qConj = { x: -(q.x || 0) / len, y: -(q.y || 0) / len, z: -(q.z || 0) / len, w: q.w / len };
+        const threeWorld = physicsToThree(localDir);
+        const threeLocal = applyMatrix3(quatToMatrix3(qConj), threeWorld);
+        localDir = threeToPhysics(threeLocal);
+      }
+    }
+    if (Math.hypot(localDir.x, localDir.y) > 1e-6) {
+      const impactAngle = Math.atan2(localDir.y, localDir.x);
+      let matchedVein = null;
+      let bestErr = Infinity;
+      for (const vein of asteroid.oreVeins) {
+        if (!vein || typeof vein.angle !== 'number') continue;
+        const e1 = Math.abs(normalizeAngle(impactAngle - vein.angle));
+        const e2 = Math.abs(normalizeAngle(impactAngle - (vein.angle + Math.PI)));
+        const err = Math.min(e1, e2);
+        if (err <= 0.35 && err < bestErr) {
+          bestErr = err;
+          matchedVein = vein;
+        }
+      }
+      if (matchedVein) {
+        effectiveDamage = damage * 2.5;
+        oreCleave = { hit: true, veinType: matchedVein.type, angle: matchedVein.angle };
+      }
+    }
+  }
+
   if (opts.shatter) {
     asteroid.hp = 0;
   } else {
-    asteroid.hp = Math.max(0, asteroid.hp - damage);
+    asteroid.hp = Math.max(0, asteroid.hp - effectiveDamage);
   }
 
   const rng = opts.rng || Math.random;
@@ -3183,7 +3230,7 @@ export function damageAsteroid(asteroid, damage, impactPos, opts = {}) {
     spawnedChunks = createAsteroidDebrisChunks(asteroid, impactPos, count, rng);
   }
 
-  return {
+  const result = {
     hit: true,
     hp: asteroid.hp,
     maxHp: asteroid.maxHp,
@@ -3191,6 +3238,10 @@ export function damageAsteroid(asteroid, damage, impactPos, opts = {}) {
     spawnedChunks,
     spawnedFragments,
   };
+  if (oreCleave) {
+    result.oreCleave = oreCleave;
+  }
+  return result;
 }
 
 /**
@@ -3215,7 +3266,81 @@ export function damageAsteroidFragment(frag, damage, impactPos, opts = {}) {
       radiusMin: 5, radiusMax: 11, speedMin: 20, speedMax: 55, inheritVel: frag.vel,
     });
   }
-  return { hit: true, destroyed: Boolean(frag.destroyed), hp: frag.hp, spawnedChunks };
+  return { hit: true, hp: Boolean(frag.destroyed) ? 0 : frag.hp, destroyed: Boolean(frag.destroyed), spawnedChunks };
+}
+
+/**
+ * Shatters live asteroids and mature fragments that drift inside a singularity's Roche limit.
+ *
+ * @param {{ asteroids?: Array<object>, fragments?: Array<object>, wells?: Array<object>, sectorTime?: number, rng?: function }} params
+ * @returns {{ shatteredAsteroids: Array<object>, shatteredFragments: Array<object>, spawnedFragments: Array<object>, spawnedChunks: Array<object> }}
+ */
+export function applyRocheTidalShatter({ asteroids = [], fragments = [], wells = [], sectorTime = 0, rng = Math.random } = {}) {
+  const shatteredAsteroids = [];
+  const shatteredFragments = [];
+  const spawnedFragments = [];
+  const spawnedChunks = [];
+
+  if (!Array.isArray(wells) || wells.length === 0) {
+    return { shatteredAsteroids, shatteredFragments, spawnedFragments, spawnedChunks };
+  }
+
+  if (Array.isArray(fragments)) {
+    for (const frag of fragments) {
+      if (!frag || frag.destroyed || !frag.pos || (frag.age || 0) < 0.25) continue;
+      for (const well of wells) {
+        const wellPos = well?.pos || well;
+        if (!wellPos) continue;
+        const fragRoche = well.fragmentRocheRadius ?? FRAGMENT_ROCHE_RADIUS;
+        if (dist3D(frag.pos, wellPos) <= fragRoche) {
+          const res = damageAsteroidFragment(frag, 0, wellPos, { shatter: true, rng });
+          if (res.destroyed) {
+            frag.destroyCause = 'roche_tidal';
+            shatteredFragments.push({
+              fragmentId: frag.id,
+              wellId: well.id,
+              pos: { ...frag.pos },
+              spawnedChunks: res.spawnedChunks,
+            });
+            for (const c of res.spawnedChunks) spawnedChunks.push(c);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(asteroids)) {
+    for (const ast of asteroids) {
+      if (!ast || ast.destroyed || !ast.pos) continue;
+      for (const well of wells) {
+        const wellPos = well?.pos || well;
+        if (!wellPos) continue;
+        const rocheLimit = (well.rocheRadius ?? ROCHE_LIMIT_RADIUS) + (ast.radius || 0) * 0.5;
+        if (dist3D(ast.pos, wellPos) <= rocheLimit) {
+          const res = damageAsteroid(ast, 0, wellPos, { shatter: true, sectorTime, rng });
+          if (res.destroyed) {
+            ast.destroyCause = 'roche_tidal';
+            shatteredAsteroids.push({
+              asteroidId: ast.id,
+              wellId: well.id,
+              pos: { ...ast.pos },
+              spawnedFragments: res.spawnedFragments,
+              spawnedChunks: res.spawnedChunks,
+            });
+            for (const f of res.spawnedFragments) {
+              spawnedFragments.push(f);
+              if (Array.isArray(fragments)) fragments.push(f);
+            }
+            for (const c of res.spawnedChunks) spawnedChunks.push(c);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return { shatteredAsteroids, shatteredFragments, spawnedFragments, spawnedChunks };
 }
 
 /**

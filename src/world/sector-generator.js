@@ -63,6 +63,8 @@ export const FRAGMENT_COUNT = [4, 6]; // informational: actual count comes from 
 export const STAGE1_BITS = [4, 6];
 export const STAGE2_BITS = [6, 8];
 export const WORMHOLE_RING_RADIUS = 100;
+export const ROCHE_LIMIT_RADIUS = 260;
+export const FRAGMENT_ROCHE_RADIUS = 150;
 export const ASTEROID_WELL_SPAWN_MARGIN = 225; // extra clearance beyond well pull radius + asteroid radius (PLAN.md A2)
 export const MIN_WORMHOLE_PAIR_SEPARATION = 2400;
 // Ion storm nebulae (PLAN.md WI-4)
@@ -396,6 +398,8 @@ export function generateSector(seed = 12345, options = {}) {
       id: 'singularity_' + w,
       pairId: 'singularity_' + (w === 0 ? 1 : 0),
       wormholeRadius: WORMHOLE_RING_RADIUS,
+      rocheRadius: ROCHE_LIMIT_RADIUS,
+      fragmentRocheRadius: FRAGMENT_ROCHE_RADIUS,
       pos,
       mass: (350 + rng() * 250) * 2.5,
       eventHorizonRadius: 87.5,

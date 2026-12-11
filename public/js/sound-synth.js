@@ -3422,6 +3422,93 @@ export class SoundSynth {
   }
 
   /**
+   * Metallic hull-groan & friction-grind synth for oblique scraping collisions.
+   *
+   * @param {number} [intensity=0.7] - Normalized scrape intensity (0..1)
+   * @returns {boolean}
+   */
+  playHullScrape(intensity = 0.7) {
+    if (this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+    const ctx = this.initContext();
+    if (!ctx) return false;
+
+    try {
+      const now = ctx.currentTime || 0;
+      const level = Math.max(0.15, Math.min(1, Number(intensity) || 0.7));
+      const dur = 1.0;
+      const dest = this.dest(ctx);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      master.gain.linearRampToValueAtTime(0.28 * level, now + 0.06);
+      master.gain.exponentialRampToValueAtTime(0.18 * level, now + 0.55);
+      master.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+      master.connect(dest);
+
+      // Slow LFO pitch warp across the metallic groan oscillators
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(2.6, now);
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.setValueAtTime(6.5, now);
+      lfo.connect(lfoGain);
+
+      const groanFilter = ctx.createBiquadFilter();
+      groanFilter.type = 'lowpass';
+      groanFilter.frequency.setValueAtTime(420 + 260 * level, now);
+      groanFilter.frequency.exponentialRampToValueAtTime(160, now + dur);
+      groanFilter.Q.setValueAtTime(3.2, now);
+      groanFilter.connect(master);
+
+      const oscSpecs = [
+        { type: 'sawtooth', f0: 62, f1: 55, gain: 0.38 },
+        { type: 'triangle', f0: 93, f1: 81, gain: 0.34 },
+        { type: 'sawtooth', f0: 136, f1: 112, gain: 0.24 },
+      ];
+      for (const spec of oscSpecs) {
+        const osc = ctx.createOscillator();
+        osc.type = spec.type;
+        osc.frequency.setValueAtTime(spec.f0, now);
+        osc.frequency.exponentialRampToValueAtTime(spec.f1, now + dur);
+        lfoGain.connect(osc.frequency);
+        const og = ctx.createGain();
+        og.gain.setValueAtTime(spec.gain, now);
+        osc.connect(og);
+        og.connect(groanFilter);
+        osc.start(now);
+        osc.stop(now + dur + 0.04);
+      }
+      lfo.start(now);
+      lfo.stop(now + dur + 0.04);
+
+      // Bandpass-filtered noise grind (300-1200 Hz)
+      const noise = ctx.createBufferSource();
+      noise.buffer = typeof this.getNoiseBuffer === 'function'
+        ? this.getNoiseBuffer('white')
+        : this.createNoiseBuffer(dur);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(360 + 720 * level, now);
+      bp.frequency.exponentialRampToValueAtTime(320, now + dur);
+      bp.Q.setValueAtTime(2.4, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(0.45 * level, now + 0.04);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.92);
+      noise.connect(bp);
+      bp.connect(ng);
+      ng.connect(master);
+      noise.start(now);
+      noise.stop(now + dur);
+
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
    * Stops all active continuous sound loops (railgun charge, claxxon, engine, warp charge, warp transit).
    */
   stopAllLoops() {

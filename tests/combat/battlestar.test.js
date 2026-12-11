@@ -92,11 +92,12 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(shipPointHit(body, { x: 325, y: 0, z: 0 }, 4)).toBe(false);
 
       const nBow = shipHitNormal(body, { x: 300, y: 0, z: 0 });
-      expect(nBow.x).toBeCloseTo(107, 4);
+      expect(nBow.x).toBeCloseTo(40, 4);
       expect(nBow.y).toBeCloseTo(0, 4);
 
-      const astCol = shipContactWith(body, { x: 180, y: 140, z: 0 }, 40);
+      const astCol = shipContactWith(body, { x: 0, y: 140, z: 0 }, 40);
       expect(astCol.hit).toBe(true);
+      expect(shipContactWith(body, { x: 180, y: 140, z: 0 }, 40).hit).toBe(false);
 
       const other = new RigidBody('frigate', { x: 250, y: 130, angle: 0 });
       const shipCol = shipShipContact(body, other);

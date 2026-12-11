@@ -9223,6 +9223,7 @@ export class SpaceRenderer {
           'derelict_hit',
           'flak_burst',
           'collision',
+          'hull_scrape',
         ];
 
         // Dreadnought flak: mount flashes and sparks are added on top of the generic burst below
@@ -9265,16 +9266,16 @@ export class SpaceRenderer {
             minLife = 0.3;
             maxLife = 0.6;
           } else if (ev.type === 'asteroid_hit') {
-            count = 6;
-            colors = [0x94a3b8, 0x64748b];
+            count = ev.oreCleave?.hit ? 10 : 6;
+            colors = ev.oreCleave?.hit ? [0xfbbf24, 0x38bdf8, 0xffffff] : [0x94a3b8, 0x64748b];
             minSpd = 40;
             maxSpd = 120;
-            particleType = 'chunk';
+            particleType = ev.oreCleave?.hit ? 'spark' : 'chunk';
             minLife = 0.4;
             maxLife = 0.8;
           } else if (ev.type === 'asteroid_destroyed') {
             count = 14;
-            colors = [0x94a3b8, 0x64748b, 0xd97706];
+            colors = ev.oreCleave?.hit ? [0xfbbf24, 0x38bdf8, 0xffffff] : [0x94a3b8, 0x64748b, 0xd97706];
             minSpd = 60;
             maxSpd = 240;
             particleType = 'chunk';
@@ -9303,12 +9304,40 @@ export class SpaceRenderer {
             maxSpd = 160;
             minLife = 0.4;
             maxLife = 0.8;
+          } else if (ev.type === 'hull_scrape') {
+            count = 8;
+            colors = [0xfef08a, 0xf97316, 0xffffff];
+            minSpd = 70;
+            maxSpd = Math.min(260, 110 + (ev.speed || 40) * 1.2);
+            minLife = 0.25;
+            maxLife = 0.55;
           }
 
           count = this._fxCount(count, 2);
           const px = ev.pos?.x ?? 0;
           const py = -(ev.pos?.y ?? 0);
           const pz = ev.pos?.z ?? 0;
+
+          let biasX = 0;
+          let biasY = 0;
+          let biasZ = 0;
+          if (ev.type === 'hull_scrape') {
+            const tx = ev.tangentVel?.x ?? 0;
+            const ty = -(ev.tangentVel?.y ?? 0);
+            const tz = ev.tangentVel?.z ?? 0;
+            const nx = ev.normal?.x ?? 0;
+            const ny = -(ev.normal?.y ?? 0);
+            const nz = ev.normal?.z ?? 0;
+            const bx = tx * 0.85 + nx * 0.45;
+            const by = ty * 0.85 + ny * 0.45;
+            const bz = tz * 0.85 + nz * 0.45;
+            const bMag = Math.hypot(bx, by, bz);
+            if (bMag > 1e-6) {
+              biasX = bx / bMag;
+              biasY = by / bMag;
+              biasZ = bz / bMag;
+            }
+          }
 
           for (let p = 0; p < count; p++) {
             const color = colors[p % colors.length];
@@ -9317,13 +9346,25 @@ export class SpaceRenderer {
             const theta = Math.random() * Math.PI * 2;
             const phi = (Math.random() - 0.5) * Math.PI;
             const pLife = minLife + Math.random() * (maxLife - minLife);
+            let vx = spd * Math.cos(phi) * Math.cos(theta);
+            let vy = spd * Math.cos(phi) * Math.sin(theta);
+            let vz = spd * Math.sin(phi);
+            if (ev.type === 'hull_scrape' && (biasX !== 0 || biasY !== 0 || biasZ !== 0)) {
+              const dx = vx * 0.35 + biasX * spd * 0.85;
+              const dy = vy * 0.35 + biasY * spd * 0.85;
+              const dz = vz * 0.35 + biasZ * spd * 0.85;
+              const dMag = Math.hypot(dx, dy, dz) || 1;
+              vx = (dx / dMag) * spd;
+              vy = (dy / dMag) * spd;
+              vz = (dz / dMag) * spd;
+            }
             this._spawnSparkParticle(
               px,
               py,
               pz,
-              spd * Math.cos(phi) * Math.cos(theta),
-              spd * Math.cos(phi) * Math.sin(theta),
-              spd * Math.sin(phi),
+              vx,
+              vy,
+              vz,
               (Math.random() - 0.5) * 8,
               (Math.random() - 0.5) * 8,
               (Math.random() - 0.5) * 8,

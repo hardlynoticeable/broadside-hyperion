@@ -37,6 +37,7 @@ import {
   calculateLeadTarget,
   damageAsteroid,
   damageAsteroidFragment,
+  applyRocheTidalShatter,
   applyShipExplosionBlast,
   applyDerelictExplosionBlast,
   damageDerelict,
@@ -69,7 +70,7 @@ import {
   SHIP_SPAWN_POINTS,
   SHIP_SPAWN_ANGLES,
 } from '../world/sector-generator.js';
-import { resolveImpulse } from '../physics/collisions.js';
+import { resolveImpulse, apply3DRotationalImpulse, getBodyAngularVelocityWorld } from '../physics/collisions.js';
 import { applyGravity } from '../physics/gravity.js';
 import {
   ensureAsteroidBody,
@@ -232,7 +233,45 @@ export const REPLAY_EVENT_TYPES = new Set([
   'derelict_destroyed',
   'derelict_explosion_hit',
   'system_failed',
+  'hull_scrape',
 ]);
+
+function computeContactTangentVelocity(bodyA, bodyB, contactPoint, normal) {
+  const cz = contactPoint?.z ?? 0;
+  const rA = {
+    x: (contactPoint?.x ?? 0) - (bodyA?.pos?.x ?? 0),
+    y: (contactPoint?.y ?? 0) - (bodyA?.pos?.y ?? 0),
+    z: cz - (bodyA?.pos?.z ?? 0),
+  };
+  const rB = {
+    x: (contactPoint?.x ?? 0) - (bodyB?.pos?.x ?? 0),
+    y: (contactPoint?.y ?? 0) - (bodyB?.pos?.y ?? 0),
+    z: cz - (bodyB?.pos?.z ?? 0),
+  };
+  const wA = getBodyAngularVelocityWorld(bodyA);
+  const wB = getBodyAngularVelocityWorld(bodyB);
+  const uAx = (bodyA?.vel?.x || 0) + (wA.y * rA.z - wA.z * rA.y);
+  const uAy = (bodyA?.vel?.y || 0) + (wA.z * rA.x - wA.x * rA.z);
+  const uAz = (bodyA?.vel?.z || 0) + (wA.x * rA.y - wA.y * rA.x);
+  const uBx = (bodyB?.vel?.x || 0) + (wB.y * rB.z - wB.z * rB.y);
+  const uBy = (bodyB?.vel?.y || 0) + (wB.z * rB.x - wB.x * rB.z);
+  const uBz = (bodyB?.vel?.z || 0) + (wB.x * rB.y - wB.y * rB.x);
+  const wx = uAx - uBx;
+  const wy = uAy - uBy;
+  const wz = uAz - uBz;
+  const nx = normal?.x || 0;
+  const ny = normal?.y || 0;
+  const nz = normal?.z || 0;
+  const wn = wx * nx + wy * ny + wz * nz;
+  const vtx = wx - wn * nx;
+  const vty = wy - wn * ny;
+  const vtz = wz - wn * nz;
+  const vtMag = Math.hypot(vtx, vty, vtz);
+  const vtDir = vtMag > 1e-6
+    ? { x: vtx / vtMag, y: vty / vtMag, z: vtz / vtMag }
+    : { x: 0, y: 0, z: 0 };
+  return { vtMag, vtDir };
+}
 
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
 const roundVec2 = (v) => ({ x: round2(v?.x), y: round2(v?.y), z: round2(v?.z) });
@@ -508,6 +547,36 @@ export class GameRoom {
     if (REPLAY_EVENT_TYPES.has(ev.type) && !this._replayPendingEvents.includes(ev)) {
       this._replayPendingEvents.push(ev);
     }
+  }
+
+  /**
+   * Emits a `hull_scrape` event when tangential scraping speed exceeds 15 m/s and the
+   * per-pair spark cooldown (0.25s) has elapsed, gating `playGroan` on a 1.2s cooldown.
+   */
+  _maybeEmitHullScrape(pairKey, shipIds, contactPoint, normal, vtDir, vtMag) {
+    if (!(vtMag > 15) || !contactPoint || !normal) return;
+    if (!this._scrapeSparkCooldowns) this._scrapeSparkCooldowns = new Map();
+    if (!this._scrapeGroanCooldowns) this._scrapeGroanCooldowns = new Map();
+    const now = this.sector?.time || 0;
+    const lastSpark = this._scrapeSparkCooldowns.get(pairKey);
+    if (lastSpark !== undefined && (now - lastSpark) < 0.25) return;
+    this._scrapeSparkCooldowns.set(pairKey, now);
+
+    const lastGroan = this._scrapeGroanCooldowns.get(pairKey);
+    const groanCooldownElapsed = lastGroan === undefined || (now - lastGroan) >= 1.2;
+    if (groanCooldownElapsed) {
+      this._scrapeGroanCooldowns.set(pairKey, now);
+    }
+
+    this.emitEvent({
+      type: 'hull_scrape',
+      shipIds,
+      pos: { x: contactPoint.x, y: contactPoint.y, z: contactPoint.z ?? 0 },
+      normal: { x: normal.x || 0, y: normal.y || 0, z: normal.z ?? 0 },
+      tangentVel: vtDir ? { x: vtDir.x || 0, y: vtDir.y || 0, z: vtDir.z || 0 } : { x: 0, y: 0, z: 0 },
+      speed: vtMag,
+      playGroan: groanCooldownElapsed,
+    });
   }
 
   /**
@@ -1056,6 +1125,8 @@ export class GameRoom {
     this.sector = generateSector(seed, { arenaPreset: this.arenaPreset });
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();
+    this._scrapeSparkCooldowns = new Map();
+    this._scrapeGroanCooldowns = new Map();
     this._initSectorDebrisState();
     this.sector.time = 0;
     this.sector.asteroidFragments = [];
@@ -3691,9 +3762,45 @@ export class GameRoom {
         : null;
     }
 
-    // 3c. Sector clock, asteroid fragment drift and rock-bit lifetime
+    // 3c. Sector clock, Roche tidal shatter, asteroid fragment drift and rock-bit lifetime
     this.sector.time = (this.sector.time || 0) + simDt;
     if (!this.sector.asteroidFragments) this.sector.asteroidFragments = [];
+    const rocheRes = applyRocheTidalShatter({
+      asteroids: this.sector.asteroids,
+      fragments: this.sector.asteroidFragments,
+      wells: this.sector.gravityWells,
+      sectorTime: this.sector.time || 0,
+      rng: this.rng || Math.random,
+    });
+    if (rocheRes.spawnedChunks && rocheRes.spawnedChunks.length > 0) {
+      this.pushDynamicChunks(rocheRes.spawnedChunks);
+    }
+    for (const astInfo of rocheRes.shatteredAsteroids || []) {
+      const astObj = (this.sector.asteroids || []).find((a) => a.id === astInfo.asteroidId);
+      this.emitEvent({
+        type: 'asteroid_destroyed',
+        asteroidId: astInfo.asteroidId,
+        wellId: astInfo.wellId,
+        pos: astInfo.pos,
+        radius: astObj?.radius,
+        debrisCount: astInfo.spawnedChunks?.length || 0,
+        fragmentIds: (astInfo.spawnedFragments || []).map((f) => f.id),
+        cause: 'roche_tidal',
+      });
+    }
+    for (const fragInfo of rocheRes.shatteredFragments || []) {
+      const fragObj = (this.sector.asteroidFragments || []).find((f) => f.id === fragInfo.fragmentId);
+      this.emitEvent({
+        type: 'asteroid_fragment_destroyed',
+        fragmentId: fragInfo.fragmentId,
+        parentId: fragObj?.parentId,
+        wellId: fragInfo.wellId,
+        pos: fragInfo.pos,
+        radius: fragObj?.radius,
+        debrisCount: fragInfo.spawnedChunks?.length || 0,
+        cause: 'roche_tidal',
+      });
+    }
     this.updateDebrisWormholes(simDt);
     updateAsteroidFragments(this.sector.asteroidFragments, simDt, this.sector.gravityWells, this.sector.arenaRadius || ARENA_RADIUS);
     updateAsteroidBodies(this.sector.asteroids, simDt, this.sector.gravityWells, this.sector.arenaRadius || ARENA_RADIUS);
@@ -3752,6 +3859,7 @@ export class GameRoom {
             const res = damageAsteroid(ast, damage, impactPos, {
               chipDebris: p.type === 'torpedo',
               shatter: p.type === 'railgun',
+              pinpointThermal: p.type === 'laser' || p.type === 'railgun',
               sectorTime: this.sector.time || 0,
               rng: this.rng || Math.random,
             });
@@ -3771,16 +3879,18 @@ export class GameRoom {
                 for (const frag of res.spawnedFragments) this.sector.asteroidFragments.push(frag);
               }
 
-              this.emitEvent({
+              const hitEv = {
                 type: 'asteroid_hit',
                 asteroidId: ast.id,
                 pos: impactPos,
                 hp: ast.hp,
                 maxHp: ast.maxHp,
-              });
+              };
+              if (res.oreCleave?.hit) hitEv.oreCleave = res.oreCleave;
+              this.emitEvent(hitEv);
 
               if (res.destroyed) {
-                this.emitEvent({
+                const destroyEv = {
                   type: 'asteroid_destroyed',
                   asteroidId: ast.id,
                   pos: { ...ast.pos },
@@ -3788,7 +3898,9 @@ export class GameRoom {
                   debrisCount: res.spawnedChunks.length,
                   fragmentIds: (res.spawnedFragments || []).map((f) => f.id),
                   cause: p.type,
-                });
+                };
+                if (res.oreCleave?.hit) destroyEv.oreCleave = res.oreCleave;
+                this.emitEvent(destroyEv);
               }
             }
             break;
@@ -3873,7 +3985,30 @@ export class GameRoom {
       for (const target of shipList) {
         if (target.destroyed || p.shooterId === target.id || isShipIntangible(target)) continue;
 
-        if (shipPointHit(target.body, p.pos, p.radius || 6)) {
+        const projRadius = p.radius || 6;
+        if (shipPointHit(target.body, p.pos, projRadius, { hullOnly: false })) {
+          const hasShields = target.hull?.hasShields !== false && target.shields?.hasShields !== false;
+          let shieldHit = false;
+          if (hasShields && target.shields) {
+            const shieldVec = isCapsuleHull(target.body)
+              ? shipHitNormal(target.body, p.pos, { hullOnly: false })
+              : {
+                x: p.pos.x - target.body.pos.x,
+                y: p.pos.y - target.body.pos.y,
+                z: (p.pos.z ?? 0) - (target.body.pos.z ?? 0),
+              };
+            const shieldAngle = Math.atan2(shieldVec.y, shieldVec.x);
+            const quad = typeof target.body?.getEffectiveQuadrant === 'function'
+              ? target.body.getEffectiveQuadrant(shieldVec)
+              : target.shields.getQuadrantForAngle?.(shieldAngle, target.body.angle, target.body.rollState);
+            const quadHp = typeof target.shields.getEffectiveHp === 'function'
+              ? target.shields.getEffectiveHp(quad)
+              : (target.shields.systemOnline ? Math.max(0, target.shields.hp?.[quad] ?? 0) : 0);
+            shieldHit = quadHp > 0;
+          }
+          if (!shieldHit && !shipPointHit(target.body, p.pos, projRadius, { hullOnly: true })) {
+            continue;
+          }
           p.destroyed = true;
 
           if (p.type === 'laser') {
@@ -3986,6 +4121,13 @@ export class GameRoom {
           impulse: res.impulseScalar,
           pos: col.contactPoint,
         });
+
+        const scrape = res.impulseScalar > 0
+          ? { vtMag: res.tangentialSpeed, vtDir: res.tangentDir }
+          : computeContactTangentVelocity(shipAlpha.body, shipOmega.body, col.contactPoint, col.normal);
+        if (scrape.vtMag > 15) {
+          this._maybeEmitHullScrape('ship:alpha:omega', ['alpha', 'omega'], col.contactPoint, col.normal, scrape.vtDir, scrape.vtMag);
+        }
       }
     }
 
@@ -3998,63 +4140,73 @@ export class GameRoom {
         if (col.hit) {
           // Two-body elastic impulse: the asteroid is movable (wakes on contact)
           ensureAsteroidBody(ast);
+          const cz = col.contactPoint.z ?? 0;
           const rAx = col.contactPoint.x - ship.body.pos.x;
           const rAy = col.contactPoint.y - ship.body.pos.y;
-          const uAx = ship.body.vel.x - (ship.body.omega || 0) * rAy - ast.vel.x;
-          const uAy = ship.body.vel.y + (ship.body.omega || 0) * rAx - ast.vel.y;
-          const uAz = (ship.body.vel.z || 0) - ast.vel.z;
+          const rAz = cz - (ship.body.pos.z ?? 0);
+          const aRx = col.contactPoint.x - ast.pos.x;
+          const aRy = col.contactPoint.y - ast.pos.y;
+          const aRz = cz - (ast.pos.z || 0);
+          const wShip = getBodyAngularVelocityWorld(ship.body);
+          const aw0 = ast.angVel;
+          const uAx = (ship.body.vel.x || 0) + (wShip.y * rAz - wShip.z * rAy);
+          const uAy = (ship.body.vel.y || 0) + (wShip.z * rAx - wShip.x * rAz);
+          const uAz = (ship.body.vel.z || 0) + (wShip.x * rAy - wShip.y * rAx);
+          const uBx = (ast.vel.x || 0) + (aw0.y * aRz - aw0.z * aRy);
+          const uBy = (ast.vel.y || 0) + (aw0.z * aRx - aw0.x * aRz);
+          const uBz = (ast.vel.z || 0) + (aw0.x * aRy - aw0.y * aRx);
           const nx = col.normal.x;
           const ny = col.normal.y;
           const nz = col.normal.z || 0;
-          const vClosing = uAx * nx + uAy * ny + uAz * nz;
+          const vClosing = (uAx - uBx) * nx + (uAy - uBy) * ny + (uAz - uBz) * nz;
 
+          let scrapeVel = null;
           if (vClosing > 0) {
             const invMass = 1 / ship.body.mass;
-            const rAxN = rAx * ny - rAy * nx;
-            const aRx = col.contactPoint.x - ast.pos.x;
-            const aRy = col.contactPoint.y - ast.pos.y;
-            const aRz = (col.contactPoint.z || 0) - (ast.pos.z || 0);
+            const rAxN_x = rAy * nz - rAz * ny;
+            const rAxN_y = rAz * nx - rAx * nz;
+            const rAxN_z = rAx * ny - rAy * nx;
             const aCx = aRy * nz - aRz * ny;
             const aCy = aRz * nx - aRx * nz;
             const aCz = aRx * ny - aRy * nx;
-            const invEffMass = invMass + (rAxN * rAxN) / ship.body.inertia
+            const invEffMass = invMass
+              + (rAxN_x * rAxN_x + rAxN_y * rAxN_y + rAxN_z * rAxN_z) / ship.body.inertia
               + 1 / ast.mass + (aCx * aCx + aCy * aCy + aCz * aCz) / ast.inertia;
             const J = (1 + 0.65) * vClosing / invEffMass;
 
-            ship.body.vel.x -= J * nx * invMass;
-            ship.body.vel.y -= J * ny * invMass;
-            ship.body.vel.z = (ship.body.vel.z || 0) - J * nz * invMass;
-            ship.body.omega = (ship.body.omega || 0) - J * rAxN / ship.body.inertia;
-            clampAngularVelocity(ship.body);
+            const jnShip = { x: -J * nx, y: -J * ny, z: -J * nz };
+            ship.body.vel.x += jnShip.x * invMass;
+            ship.body.vel.y += jnShip.y * invMass;
+            ship.body.vel.z = (ship.body.vel.z || 0) + jnShip.z * invMass;
+            apply3DRotationalImpulse(ship.body, jnShip, col.contactPoint);
 
             applyImpulseToAsteroid(ast, { x: J * nx, y: J * ny, z: J * nz }, col.contactPoint);
 
             // Friction from the tangential relative velocity at the contact (post normal impulse)
-            const wx = (ship.body.vel.x - (ship.body.omega || 0) * rAy) - ast.vel.x;
-            const wy = (ship.body.vel.y + (ship.body.omega || 0) * rAx) - ast.vel.y;
-            const wz = (ship.body.vel.z || 0) - ast.vel.z;
-            const aw = ast.angVel;
-            const vtx0 = wx - (aw.y * aRz - aw.z * aRy);
-            const vty0 = wy - (aw.z * aRx - aw.x * aRz);
-            const vtz0 = wz - (aw.x * aRy - aw.y * aRx);
-            const vnn = vtx0 * nx + vty0 * ny + vtz0 * nz;
-            const tx0 = vtx0 - vnn * nx, ty0 = vty0 - vnn * ny, tz0 = vtz0 - vnn * nz;
-            const vtMag = Math.hypot(tx0, ty0, tz0);
-            if (vtMag > 1e-6) {
-              const tx = tx0 / vtMag, ty = ty0 / vtMag, tz = tz0 / vtMag;
-              const cx = aRy * tz - aRz * ty, cy = aRz * tx - aRx * tz, cz = aRx * ty - aRy * tx;
-              const kt = invMass + 1 / ast.mass + (cx * cx + cy * cy + cz * cz) / ast.inertia;
-              const jt = Math.min(ROCK_FRICTION * J, vtMag / kt);
+            scrapeVel = computeContactTangentVelocity(ship.body, ast, col.contactPoint, col.normal);
+            if (scrapeVel.vtMag > 1e-6) {
+              const { x: tx, y: ty, z: tz } = scrapeVel.vtDir;
+              const cx = aRy * tz - aRz * ty, cy = aRz * tx - aRx * tz, czT = aRx * ty - aRy * tx;
+              const kt = invMass + 1 / ast.mass + (cx * cx + cy * cy + czT * czT) / ast.inertia;
+              const jt = Math.min(ROCK_FRICTION * J, scrapeVel.vtMag / kt);
               if (jt > 0) {
-                ship.body.vel.x -= jt * tx * invMass;
-                ship.body.vel.y -= jt * ty * invMass;
-                ship.body.vel.z = (ship.body.vel.z || 0) - jt * tz * invMass;
+                const jtShip = { x: -jt * tx, y: -jt * ty, z: -jt * tz };
+                ship.body.vel.x += jtShip.x * invMass;
+                ship.body.vel.y += jtShip.y * invMass;
+                ship.body.vel.z = (ship.body.vel.z || 0) + jtShip.z * invMass;
+                apply3DRotationalImpulse(ship.body, jtShip, col.contactPoint);
                 applyImpulseToAsteroid(ast, { x: jt * tx, y: jt * ty, z: jt * tz }, col.contactPoint);
               }
             }
 
             const rawDamage = Math.max(0, vClosing * 1.6);
             this.applyCollisionDamage(ship, col.contactPoint, rawDamage, 160);
+          } else {
+            scrapeVel = computeContactTangentVelocity(ship.body, ast, col.contactPoint, col.normal);
+          }
+
+          if (scrapeVel && scrapeVel.vtMag > 15) {
+            this._maybeEmitHullScrape(`ast:${ship.id}:${ast.id}`, [ship.id], col.contactPoint, col.normal, scrapeVel.vtDir, scrapeVel.vtMag);
           }
 
           // Push ship out
@@ -4088,13 +4240,20 @@ export class GameRoom {
         const relClosing = rvx * col.normal.x + rvy * col.normal.y + rvz * (col.normal.z || 0);
 
         const prevShipHp = ship.hullHp;
-        resolveImpulse(ship.body, fragBody, col.contactPoint, col.normal);
+        const res = resolveImpulse(ship.body, fragBody, col.contactPoint, col.normal);
         ship.hullHp = prevShipHp;
         ship.body.hullHp = prevShipHp;
         frag.vel = fragBody.vel;
 
         if (relClosing > 0) {
           this.applyCollisionDamage(ship, col.contactPoint, relClosing * 1.6, 140);
+        }
+
+        const scrape = res.impulseScalar > 0
+          ? { vtMag: res.tangentialSpeed, vtDir: res.tangentDir }
+          : computeContactTangentVelocity(ship.body, fragBody, col.contactPoint, col.normal);
+        if (scrape.vtMag > 15) {
+          this._maybeEmitHullScrape(`frag:${ship.id}:${frag.id}`, [ship.id], col.contactPoint, col.normal, scrape.vtDir, scrape.vtMag);
         }
 
         ship.body.pos.x -= col.normal.x * col.depth * 0.5;

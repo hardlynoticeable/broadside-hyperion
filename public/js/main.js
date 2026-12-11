@@ -2009,6 +2009,32 @@ export class BroadsideClient {
     };
     if (this.playIonOrDerelictEventSound(ev)) return;
 
+    if (ev.type === 'hull_scrape') {
+      if (!ev.playGroan) return;
+      let vol = 0;
+      if (Array.isArray(ev.shipIds) && ev.shipIds.includes(this.team)) {
+        vol = 1.0;
+      } else {
+        const myPos = this._getMyShipPos();
+        if (myPos && ev.pos) {
+          const d = Math.hypot(
+            (ev.pos.x || 0) - myPos.x,
+            (ev.pos.y || 0) - myPos.y,
+            (ev.pos.z || 0) - (myPos.z || 0)
+          );
+          if (d <= 1500) vol = 0.35;
+        }
+      }
+      if (vol <= 0) return;
+      const intensity = Math.min(1, (ev.speed || 40) / 160);
+      if (typeof this.sound.playAtVolume === 'function') {
+        this.sound.playAtVolume(vol, () => this.sound.playHullScrape?.(intensity));
+      } else {
+        this.sound.playHullScrape?.(intensity);
+      }
+      return;
+    }
+
     if (ev.type === 'system_failed') {
       if (ev.shipId === this.team) {
         if (typeof this.sound.playSystemFailedAlert === 'function') {

@@ -242,7 +242,8 @@ describe('asteroid collisions (server integration)', () => {
   });
 
   it('an awake asteroid entering a paired well transits and returns ejected', () => {
-    const wells = room.sector.gravityWells;
+    // Isolate wormhole transit from Roche tidal shattering (ROCHE_LIMIT_RADIUS=260 > wormholeRadius=100).
+    const wells = room.sector.gravityWells.map((w) => ({ ...w, rocheRadius: -1e6 }));
     const well = wells.find((w) => w.pairId);
     expect(well).toBeTruthy();
     const wp = well.pos;
@@ -264,7 +265,8 @@ describe('asteroid collisions (server integration)', () => {
   });
 
   it('an asteroid exits a wormhole slowly (<= 20 m/s), outside the exit pull radius, and stays slow', () => {
-    const wells = room.sector.gravityWells;
+    // Isolate wormhole transit from Roche tidal shattering (ROCHE_LIMIT_RADIUS=260 > wormholeRadius=100).
+    const wells = room.sector.gravityWells.map((w) => ({ ...w, rocheRadius: -1e6 }));
     const well = wells.find((w) => w.pairId);
     const exitWell = wells.find((w) => w.id === well.pairId);
     const wp = well.pos;
