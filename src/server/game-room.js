@@ -1339,6 +1339,119 @@ export class GameRoom {
   }
 
   /**
+   * Dynamically adds a ship to the lobby (up to 6 ships total; up to 3 hero ships in wave_raid)
+   * while preserving existing ships, drydock loadouts, and seated players.
+   */
+  addShipToLobby({ alliance = null, hullClass = 'frigate' } = {}) {
+    if (this.state !== 'lobby') return false;
+    const maxShips = this.matchMode === 'wave_raid' ? 3 : 6;
+    if (this.shipOrder.length >= maxShips) return false;
+
+    const targetAlliance = this.matchMode === 'wave_raid'
+      ? 'alpha'
+      : (this.matchMode === 'ffa' ? 'ffa' : (alliance === 'omega' ? 'omega' : 'alpha'));
+
+    let nextId = null;
+    if (targetAlliance === 'ffa') {
+      for (let i = 1; i <= 6; i++) {
+        const cand = `ship_${i}`;
+        if (!this.shipOrder.includes(cand)) { nextId = cand; break; }
+      }
+    } else {
+      const prefix = targetAlliance === 'omega' ? 'omega' : 'alpha';
+      for (let i = 1; i <= 6; i++) {
+        const cand = i === 1 ? prefix : `${prefix}_${i}`;
+        if (!this.shipOrder.includes(cand) && !(i === 1 && this.shipOrder.includes(`${prefix}_1`))) {
+          nextId = cand;
+          break;
+        }
+      }
+    }
+    if (!nextId) return false;
+
+    const resolvedAlliance = targetAlliance === 'ffa' ? nextId : targetAlliance;
+    this.shipOrder.push(nextId);
+    this.shipAlliances[nextId] = resolvedAlliance;
+    this.shipNames[nextId] = DEFAULT_SHIP_NAMES[nextId]
+      || (resolvedAlliance === 'alpha' ? `UNS WING-${this.shipOrder.length}` : (resolvedAlliance === 'omega' ? `KRS RAIDER-${this.shipOrder.length}` : `VANGUARD-${this.shipOrder.length}`));
+    this.drydock[nextId] = {
+      hullClass: HULL_CLASSES[hullClass] ? hullClass : 'frigate',
+      modules: {
+        helm: 'overdrive_rcs',
+        weapons: 'heavy_torpedoes',
+        engineer: 'standard_drones',
+      },
+      alliance: resolvedAlliance,
+      name: this.shipNames[nextId],
+    };
+
+    this.matchId += 1;
+    this._initSector(this.seed);
+    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
+    const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
+    this.ships[nextId] = this.createShip(
+      nextId,
+      this.drydock[nextId],
+      spawnPoints[this.shipOrder.length - 1] || spawnPoints[0],
+      spawnAngles[this.shipOrder.length - 1] ?? SHIP_SPAWN_ANGLES[0]
+    );
+    this.shipOrder.forEach((sid, idx) => {
+      const s = this.ships[sid];
+      if (!s) return;
+      const p = spawnPoints[idx % spawnPoints.length];
+      s.body.pos.x = p.x;
+      s.body.pos.y = p.y;
+      s.body.pos.z = p.z || 0;
+      s.body.angle = spawnAngles[idx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0];
+    });
+    return nextId;
+  }
+
+  /**
+   * Removes a ship from the lobby (keeping at least 2 ships, or 1 in wave_raid) and unseats its crew.
+   */
+  removeShipFromLobby(shipId) {
+    if (this.state !== 'lobby' || !shipId || !this.shipOrder.includes(shipId)) return false;
+    const minShips = this.matchMode === 'wave_raid' ? 1 : 2;
+    if (this.shipOrder.length <= minShips) return false;
+
+    const alliance = this.shipAlliances[shipId];
+    if (this.matchMode !== 'ffa' && this.matchMode !== 'wave_raid') {
+      const sameAllianceCount = this.shipOrder.filter((id) => this.shipAlliances[id] === alliance).length;
+      if (sameAllianceCount <= 1) return false;
+    }
+
+    this.shipOrder = this.shipOrder.filter((id) => id !== shipId);
+    delete this.shipAlliances[shipId];
+    delete this.shipNames[shipId];
+    delete this.drydock[shipId];
+    delete this.ships[shipId];
+
+    for (const player of this.players.values()) {
+      if ((player.shipId || player.team) === shipId) {
+        player.team = null;
+        player.shipId = null;
+        player.station = null;
+      }
+    }
+    this.pruneStationRequests();
+    this.matchId += 1;
+    this._initSector(this.seed);
+    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
+    const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
+    this.shipOrder.forEach((sid, idx) => {
+      const s = this.ships[sid];
+      if (!s) return;
+      const p = spawnPoints[idx % spawnPoints.length];
+      s.body.pos.x = p.x;
+      s.body.pos.y = p.y;
+      s.body.pos.z = p.z || 0;
+      s.body.angle = spawnAngles[idx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0];
+    });
+    return true;
+  }
+
+  /**
    * Initializes a new match with sector procedural generation and initial spawns.
    */
   startMatch(seed = Date.now()) {
@@ -1817,13 +1930,14 @@ export class GameRoom {
 
       case 'join_station': {
         if (!player) return false;
-        const status = this.requestStation(playerId, msg.team, msg.station, msg.name);
+        const targetShip = msg.shipId || msg.team;
+        const status = this.requestStation(playerId, targetShip, msg.station, msg.name);
         return status === 'seated' || status === 'noop' || status === 'pending';
       }
 
       case 'switch_station': {
         if (!player) return false;
-        const team = msg.team || player.team || 'alpha';
+        const team = msg.shipId || msg.team || player.shipId || player.team || 'alpha';
         const status = this.requestStation(playerId, team, msg.station, msg.name);
         return status === 'seated' || status === 'noop' || status === 'pending';
       }
@@ -1837,7 +1951,7 @@ export class GameRoom {
       }
 
       case 'drydock_loadout': {
-        const team = msg.team || player?.team;
+        const team = msg.shipId || msg.team || player?.shipId || player?.team;
         if (!team) return false;
         return this.configureDrydock(team, {
           hullClass: msg.hullClass,
@@ -1858,6 +1972,14 @@ export class GameRoom {
 
       case 'set_match_mode': {
         return this.setMatchMode(msg.mode || msg.matchMode, msg.shipCount ?? null);
+      }
+
+      case 'add_ship': {
+        return Boolean(this.addShipToLobby({ alliance: msg.alliance || null, hullClass: msg.hullClass || 'frigate' }));
+      }
+
+      case 'remove_ship': {
+        return this.removeShipFromLobby(msg.shipId || msg.team);
       }
 
       case 'trigger_bridge_combo': {

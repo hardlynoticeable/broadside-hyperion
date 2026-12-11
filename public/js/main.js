@@ -1351,10 +1351,29 @@ export class BroadsideClient {
       arenaPresetSelect.disabled = snapshot.state !== 'lobby';
     }
 
-    // 2c. Multi-ship dynamic roster (2v2 / 3v3 / FFA / Co-Op)
+    // 2c. Multi-ship dynamic roster (2v2 / 3v3 / FFA / Co-Op / Wave Raid / Custom Fleet)
+    const shipOrder = Array.isArray(snapshot.shipOrder) ? snapshot.shipOrder : Object.keys(snapshot.ships || {});
+    const isWaveRaid = snapshot.matchMode === 'wave_raid';
+    const maxShips = isWaveRaid ? 3 : 6;
+    const isLobby = snapshot.state === 'lobby';
+
+    const countEl = document.getElementById('drydock-ship-count');
+    if (countEl) {
+      countEl.textContent = `${shipOrder.length} / ${maxShips} SHIPS`;
+    }
+    const btnAddAlpha = document.getElementById('btn-add-ship-alpha');
+    if (btnAddAlpha) {
+      btnAddAlpha.disabled = !isLobby || shipOrder.length >= maxShips;
+      btnAddAlpha.textContent = snapshot.matchMode === 'ffa' ? '+ ADD SHIP' : '+ ADD ALPHA SHIP';
+    }
+    const btnAddOmega = document.getElementById('btn-add-ship-omega');
+    if (btnAddOmega) {
+      btnAddOmega.classList?.toggle('hidden', isWaveRaid || snapshot.matchMode === 'ffa');
+      btnAddOmega.disabled = !isLobby || shipOrder.length >= maxShips || isWaveRaid || snapshot.matchMode === 'ffa';
+    }
+
     const multiRoster = document.getElementById('multi-ship-roster');
     const dualContainer = typeof document.querySelector === 'function' ? document.querySelector('.teams-container') : null;
-    const shipOrder = Array.isArray(snapshot.shipOrder) ? snapshot.shipOrder : Object.keys(snapshot.ships || {});
     if (multiRoster && dualContainer) {
       const isMulti = shipOrder.length > 2 || (snapshot.matchMode && snapshot.matchMode !== '1v1');
       multiRoster.classList.toggle('hidden', !isMulti);
@@ -1371,12 +1390,29 @@ export class BroadsideClient {
               <div class="multi-ship-card ${isOmega ? 'is-omega' : ''}" data-ship-id="${shipId}">
                 <div class="multi-ship-card-head">
                   <span>${title}</span>
-                  <select class="select-box multi-hull-select" data-ship-id="${shipId}">
-                    <option value="corvette">CORVETTE</option>
-                    <option value="frigate">FRIGATE</option>
-                    <option value="dreadnought">DREADNOUGHT</option>
-                    <option value="battlestar">BATTLESTAR</option>
-                    <option value="nx01">NX-01</option>
+                  <div class="multi-ship-head-actions">
+                    <select class="select-box multi-hull-select" data-ship-id="${shipId}">
+                      <option value="corvette">CORVETTE</option>
+                      <option value="frigate">FRIGATE</option>
+                      <option value="dreadnought">DREADNOUGHT</option>
+                      <option value="battlestar">BATTLESTAR</option>
+                      <option value="nx01">NX-01</option>
+                    </select>
+                    <button class="multi-ship-remove-btn" data-remove-ship="${shipId}" type="button">REMOVE</button>
+                  </div>
+                </div>
+                <div class="multi-ship-modules">
+                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="helm">
+                    <option value="overdrive_rcs">OVERDRIVE RCS</option>
+                    <option value="armored_thrusters">ARMORED RCS</option>
+                  </select>
+                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="weapons">
+                    <option value="heavy_torpedoes">HEAVY TORPS</option>
+                    <option value="rapid_flak">RAPID FLAK</option>
+                  </select>
+                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="engineer">
+                    <option value="standard_drones">STD DRONES</option>
+                    <option value="heavy_drone">HEAVY DRONE</option>
                   </select>
                 </div>
                 <div class="multi-ship-stations">
@@ -1389,21 +1425,55 @@ export class BroadsideClient {
           }).join('');
           multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
             sel.addEventListener('change', () => {
-              this.send({ type: 'drydock_loadout', team: sel.dataset.shipId, hullClass: sel.value });
+              this.send({ type: 'drydock_loadout', team: sel.dataset.shipId, shipId: sel.dataset.shipId, hullClass: sel.value });
+            });
+          });
+          multiRoster.querySelectorAll('.multi-mod-select').forEach((sel) => {
+            sel.addEventListener('change', () => {
+              this.send({
+                type: 'drydock_loadout',
+                team: sel.dataset.shipId,
+                shipId: sel.dataset.shipId,
+                modules: { [sel.dataset.modRole]: sel.value },
+              });
+            });
+          });
+          multiRoster.querySelectorAll('.multi-ship-remove-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              this.sound?.playLcarsChirp?.('select');
+              this.send({ type: 'remove_ship', shipId: btn.dataset.removeShip });
             });
           });
           multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
             btn.addEventListener('click', () => {
-              const nameInput = document.getElementById('player-name-input');
-              const name = nameInput?.value?.trim() || undefined;
-              this.send({ type: 'join_station', team: btn.dataset.team, shipId: btn.dataset.team, station: btn.dataset.station, name });
+              if (typeof this.triggerStationJoin === 'function') {
+                this.triggerStationJoin(btn, btn.dataset.team, btn.dataset.station);
+              } else {
+                const nameInput = document.getElementById('player-name-input');
+                const name = nameInput?.value?.trim() || undefined;
+                this.send({ type: 'join_station', team: btn.dataset.team, shipId: btn.dataset.team, station: btn.dataset.station, name });
+              }
             });
           });
         }
         multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
           const cfg = snapshot.drydock?.[sel.dataset.shipId];
           if (cfg?.hullClass && document.activeElement !== sel) sel.value = cfg.hullClass;
-          sel.disabled = snapshot.state !== 'lobby';
+          sel.disabled = !isLobby;
+        });
+        multiRoster.querySelectorAll('.multi-mod-select').forEach((sel) => {
+          const cfg = snapshot.drydock?.[sel.dataset.shipId];
+          const val = cfg?.modules?.[sel.dataset.modRole];
+          if (val && document.activeElement !== sel) sel.value = val;
+          sel.disabled = !isLobby;
+        });
+        multiRoster.querySelectorAll('.multi-ship-remove-btn').forEach((btn) => {
+          const sid = btn.dataset.removeShip;
+          const minShips = isWaveRaid ? 1 : 2;
+          const alliance = snapshot.drydock?.[sid]?.alliance || sid;
+          const sameAlliance = shipOrder.filter((id) => (snapshot.drydock?.[id]?.alliance || id) === alliance).length;
+          const blocked = !isLobby || shipOrder.length <= minShips || (snapshot.matchMode !== 'ffa' && !isWaveRaid && sameAlliance <= 1);
+          btn.disabled = blocked;
         });
         multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
           const occ = players.find((p) => (p.shipId || p.team) === btn.dataset.team && p.station === btn.dataset.station && !p.isSpectator);
@@ -2779,6 +2849,21 @@ export class BroadsideClient {
           type: 'set_friendly_fire',
           enabled: toggleFf.checked,
         });
+      });
+    }
+
+    const btnAddAlpha = document.getElementById('btn-add-ship-alpha');
+    if (btnAddAlpha) {
+      btnAddAlpha.addEventListener('click', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({ type: 'add_ship', alliance: 'alpha' });
+      });
+    }
+    const btnAddOmega = document.getElementById('btn-add-ship-omega');
+    if (btnAddOmega) {
+      btnAddOmega.addEventListener('click', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({ type: 'add_ship', alliance: 'omega' });
       });
     }
 

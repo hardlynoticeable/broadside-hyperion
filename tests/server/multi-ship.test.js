@@ -162,4 +162,31 @@ describe('Slice 9 — Multi-Ship Core (2-6 Ships) & Target Coupling', () => {
     expect(s2.shields.getEffectiveHp('aft')).toBeGreaterThan(safeShieldBefore - 1);
     expect(s2.hullHp).toBe(safeHullBefore);
   });
+
+  it('allows adding ships in Drydock lobby, joining and configuring them, and removing added ships', () => {
+    const room = new GameRoom({ id: 'drydock-add-ship', aiEnabled: false });
+    room.addPlayer('p1', 'Alice');
+    room.addPlayer('p2', 'Bob');
+    expect(room.handleClientMessage('p1', { type: 'join_station', team: 'alpha', station: 'helm' })).toBe(true);
+
+    // Add an extra Alpha wing ship and an extra Omega ship
+    expect(room.handleClientMessage('p1', { type: 'add_ship', alliance: 'alpha', hullClass: 'corvette' })).toBe(true);
+    expect(room.handleClientMessage('p2', { type: 'add_ship', alliance: 'omega', hullClass: 'dreadnought' })).toBe(true);
+    expect(room.shipOrder).toEqual(['alpha', 'omega', 'alpha_2', 'omega_2']);
+
+    // Existing player on alpha stays seated!
+    expect(room.players.get('p1').team).toBe('alpha');
+    expect(room.players.get('p1').station).toBe('helm');
+
+    // New player joins the added ship and configures its loadout
+    expect(room.handleClientMessage('p2', { type: 'join_station', shipId: 'alpha_2', station: 'weapons' })).toBe(true);
+    expect(room.players.get('p2').shipId).toBe('alpha_2');
+    expect(room.handleClientMessage('p2', { type: 'drydock_loadout', shipId: 'alpha_2', hullClass: 'nx01' })).toBe(true);
+    expect(room.ships.alpha_2.hullClass).toBe('nx01');
+
+    // Removing alpha_2 unseats p2 and leaves remaining ships intact
+    expect(room.handleClientMessage('p1', { type: 'remove_ship', shipId: 'alpha_2' })).toBe(true);
+    expect(room.shipOrder).toEqual(['alpha', 'omega', 'omega_2']);
+    expect(room.players.get('p2').station).toBeNull();
+  });
 });
