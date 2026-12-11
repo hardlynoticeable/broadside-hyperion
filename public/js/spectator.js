@@ -515,9 +515,16 @@ class SpectatorApp {
           if (msg.musicOwnerId !== undefined && this.playerId) {
             this.setMusicOwnership(msg.musicOwnerId === this.playerId);
           }
+          if (msg.manifest && !msg.snapshot) {
+            this.getSnapshotDecoder().acceptManifest(msg.manifest);
+          }
           if (msg.snapshot) {
-            this.getSnapshotDecoder().acceptWelcome(msg.snapshot);
+            this.getSnapshotDecoder().acceptWelcome(msg.snapshot, msg.manifest);
             this.handleSnapshot(msg.snapshot);
+          }
+        } else if (msg.type === 'match_init') {
+          if (msg.manifest) {
+            this.getSnapshotDecoder().acceptManifest(msg.manifest);
           }
         } else if (msg.type === 'music_status') {
           const isOwner = Boolean(msg.isMusicOwner ?? (this.playerId && msg.musicOwnerId === this.playerId));

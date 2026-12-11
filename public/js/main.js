@@ -3808,9 +3808,19 @@ export class BroadsideClient {
         this.player = msg.player;
         if (msg.player?.team) this.team = msg.player.team;
         if (msg.player?.station) this.switchStation(msg.player.station, false);
+        if (msg.manifest && !msg.snapshot) {
+          this.snapshotDecoder.acceptManifest(msg.manifest);
+        }
         if (msg.snapshot) {
-          this.snapshotDecoder.acceptWelcome(msg.snapshot);
+          this.snapshotDecoder.acceptWelcome(msg.snapshot, msg.manifest);
           this.handleSnapshot(msg.snapshot);
+        }
+        break;
+      }
+
+      case 'match_init': {
+        if (msg.manifest) {
+          this.snapshotDecoder.acceptManifest(msg.manifest);
         }
         break;
       }

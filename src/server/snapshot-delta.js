@@ -117,18 +117,88 @@ export function resolveAudienceKey(player) {
 }
 
 /**
+ * Pack a serialized turret object into a compact 4-element (healthy/idle) or 7-element tuple.
+ * `[id, yawQ, elevQ, flags (, health, heatC, cooldownMs)]`
+ */
+export function packTurretTuple(t) {
+  if (Array.isArray(t)) return t;
+  const yawQ = Math.round((t.yaw || 0) * 2000);
+  const elevQ = Math.round((t.elev || 0) * 2000);
+  const powered = t.powered !== undefined ? Boolean(t.powered) : true;
+  const flags =
+    (t.inArc ? 1 : 0) |
+    (t.onTarget ? 2 : 0) |
+    (t.firing ? 4 : 0) |
+    (t.disabled ? 8 : 0) |
+    (powered ? 16 : 0) |
+    (t.overheated ? 32 : 0) |
+    (t.failed ? 64 : 0);
+  const health = t.health ?? 100;
+  const heat = t.heat ?? 0;
+  const cooldown = t.cooldown ?? 0;
+  if (health === 100 && !heat && !cooldown) {
+    return [t.id, yawQ, elevQ, flags];
+  }
+  return [
+    t.id,
+    yawQ,
+    elevQ,
+    flags,
+    Math.round(health),
+    Math.round(heat * 100),
+    Math.round(cooldown * 1000),
+  ];
+}
+
+/**
+ * Pack a serialized projectile object into a compact tuple, trimming trailing default 0/null
+ * entries after index 12 (lifetime).
+ */
+export function packProjectileTuple(p) {
+  if (Array.isArray(p)) return p;
+  const tuple = [
+    p.id,
+    p.type,
+    p.shooterId,
+    Math.round(p.pos.x * 10),
+    Math.round(p.pos.y * 10),
+    Math.round((p.pos.z || 0) * 10),
+    Math.round(p.vel.x * 10),
+    Math.round(p.vel.y * 10),
+    Math.round((p.vel.z || 0) * 10),
+    p.aimAngle != null ? Math.round(p.aimAngle * 2000) : null,
+    Math.round((p.aimPitch || 0) * 2000),
+    p.radius,
+    p.lifetime != null ? Math.round(p.lifetime * 100) : null,
+    p.mainGun ? 1 : 0,
+    p.torpedoType ?? null,
+    p.turretId ?? null,
+  ];
+  while (tuple.length > 13) {
+    const last = tuple[tuple.length - 1];
+    if (last === 0 || last === null || last === undefined) {
+      tuple.pop();
+    } else {
+      break;
+    }
+  }
+  return tuple;
+}
+
+/**
  * Produces a shallow-cloned snapshot tailored for a specific broadcast audience.
  * Never mutates `fullSnapshot`.
  * @param {object} fullSnapshot
  * @param {string} audienceKey
- * @param {{ room?: object }} [options]
+ * @param {{ room?: object, wireCompact?: boolean }} [options]
  * @returns {object}
  */
-export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {}) {
+export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, wireCompact = true } = {}) {
   if (!fullSnapshot || typeof fullSnapshot !== 'object' || !fullSnapshot.ships) {
     return fullSnapshot;
   }
 
+  const compact = Boolean(wireCompact && room?.getMatchManifest);
   const key = typeof audienceKey === 'string' && audienceKey ? audienceKey : 'public';
   const isPublic = key === 'public' || !key.includes(':');
   const [ownTeam, role] = isPublic ? [null, null] : key.split(':');
@@ -140,6 +210,15 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {
     const shipSnap = ships[team];
     if (!shipSnap) continue;
     const extras = getShipWireExtras(shipSnap);
+    const weaponsOverride =
+      compact && Array.isArray(shipSnap.weapons?.turrets)
+        ? {
+            weapons: {
+              ...shipSnap.weapons,
+              turrets: shipSnap.weapons.turrets.map(packTurretTuple),
+            },
+          }
+        : null;
 
     if (!isPublic && isEngineer && team === ownTeam) {
       let gridNoCharge = extras?.gridNoCharge;
@@ -156,6 +235,7 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {
         ...(gridNoCharge !== undefined ? { grid: gridNoCharge } : {}),
         capacitorStates: capacitorStates !== undefined ? capacitorStates : (shipSnap.capacitorStates ?? null),
         powerMap,
+        ...(weaponsOverride || {}),
       };
     } else {
       let strippedPowerMap = extras?.powerMapNoPaths;
@@ -167,6 +247,7 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {
         grid: null,
         capacitorStates: null,
         powerMap: strippedPowerMap,
+        ...(weaponsOverride || {}),
       };
     }
   }
@@ -199,9 +280,71 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room } = {
     }
   }
 
+  if (!compact) {
+    return {
+      ...fullSnapshot,
+      ships,
+    };
+  }
+
+  let sector = fullSnapshot.sector;
+  if (sector && typeof sector === 'object') {
+    const nextSector = { ...sector };
+    delete nextSector.gravityWells;
+    delete nextSector.debrisFields;
+    delete nextSector.debrisChunks;
+    if (Array.isArray(sector.asteroids)) {
+      nextSector.asteroids = sector.asteroids.map((a) => ({
+        id: a.id,
+        pos: a.pos,
+        hp: a.hp,
+        ...(a.destroyed ? { destroyed: true } : {}),
+        ...(a.spinQ ? { spinQ: a.spinQ } : {}),
+      }));
+    }
+    sector = nextSector;
+  }
+
+  const projectiles = Array.isArray(fullSnapshot.projectiles)
+    ? fullSnapshot.projectiles.map(packProjectileTuple)
+    : fullSnapshot.projectiles;
+
+  let replayFrame = fullSnapshot.replayFrame;
+  if (replayFrame && typeof replayFrame === 'object') {
+    let rfShips = replayFrame.ships;
+    if (rfShips && typeof rfShips === 'object') {
+      let changed = false;
+      const nextRfShips = { ...rfShips };
+      for (const team of Object.keys(nextRfShips)) {
+        const rs = nextRfShips[team];
+        if (rs?.weapons && Array.isArray(rs.weapons.turrets)) {
+          nextRfShips[team] = {
+            ...rs,
+            weapons: {
+              ...rs.weapons,
+              turrets: rs.weapons.turrets.map(packTurretTuple),
+            },
+          };
+          changed = true;
+        }
+      }
+      if (changed) rfShips = nextRfShips;
+    }
+    replayFrame = {
+      ...replayFrame,
+      ...(Array.isArray(replayFrame.projectiles)
+        ? { projectiles: replayFrame.projectiles.map(packProjectileTuple) }
+        : {}),
+      ships: rfShips,
+    };
+  }
+
   return {
     ...fullSnapshot,
     ships,
+    projectiles,
+    sector,
+    replayFrame,
   };
 }
 

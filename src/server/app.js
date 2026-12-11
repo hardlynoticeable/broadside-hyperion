@@ -189,13 +189,18 @@ export function createAppServer(options = {}) {
     const audienceKey = resolveAudienceKey(player);
     ws.audienceKey = audienceKey;
 
-    // Send welcome payload with assigned playerId and initial scoped snapshot
+    const manifest = room.getMatchManifest();
+    ws.manifestMatchId = null;
+
+    // Send welcome payload with assigned playerId, match manifest, and initial scoped snapshot
     if (ws.readyState === WebSocket.OPEN) {
+      ws.manifestMatchId = manifest.matchId;
       ws.send(JSON.stringify({
         type: 'welcome',
         playerId,
         player,
         musicOwnerId: room.musicOwnerId,
+        manifest,
         snapshot: scopeSnapshotForAudience(room.getSnapshot({ drainEvents: false }), audienceKey, { room }),
       }));
     }
@@ -231,6 +236,7 @@ export function createAppServer(options = {}) {
 
   // Audience-scoped delta snapshot broadcast with per-client backpressure (see snapshot-delta.js)
   const audienceEncoders = new Map();
+  let lastBroadcastMatchId = null;
   const getAudienceEncoder = (audienceKey) => {
     let enc = audienceEncoders.get(audienceKey);
     if (!enc) {
@@ -252,8 +258,14 @@ export function createAppServer(options = {}) {
   const broadcastSnapshot = () => {
     if (wss.clients.size === 0) return;
     broadcastStats.broadcasts++;
+    const manifest = room.getMatchManifest();
+    if (lastBroadcastMatchId !== manifest.matchId) {
+      audienceEncoders.clear();
+      lastBroadcastMatchId = manifest.matchId;
+    }
     const fullSnapshot = room.getSnapshot();
     const clientsByAudience = new Map();
+    let matchInitJson = null;
 
     for (const client of wss.clients) {
       if (client.readyState !== WebSocket.OPEN) continue;
@@ -262,6 +274,14 @@ export function createAppServer(options = {}) {
         client.snapshotSeq = null;
         broadcastStats.skipped++;
         continue;
+      }
+      if (client.manifestMatchId !== manifest.matchId) {
+        if (matchInitJson === null) {
+          matchInitJson = JSON.stringify({ type: 'match_init', manifest });
+        }
+        client.send(matchInitJson);
+        client.manifestMatchId = manifest.matchId;
+        client.snapshotSeq = null;
       }
       const player = room.players.get(client.playerId);
       const audienceKey = resolveAudienceKey(player);

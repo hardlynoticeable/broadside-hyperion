@@ -3620,6 +3620,7 @@ export function applyBlastToDebris(debrisFields, dynamicDebrisChunks, blastPos, 
       chunk.vel.z = (chunk.vel.z || 0) + cuz * dv;
       const spinKick = (rng() - 0.5) * 4.0 * falloff;
       chunk.omega = (chunk.omega || 0) + spinKick;
+      chunk.perturbed = true;
       pushed++;
     }
   }

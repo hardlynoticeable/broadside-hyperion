@@ -250,6 +250,13 @@ const roundField = (obj, key, d) => {
   return obj;
 };
 
+/** Rounds `n` to the nearest multiple of `step` (leaves non-numbers untouched). */
+const roundStep = (n, step) => {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return n;
+  const inv = Math.round(1 / step);
+  return Math.abs(inv * step - 1) < 1e-9 ? Math.round(n * inv) / inv : Math.round(n / step) * step;
+};
+
 /**
  * Railgun charge fraction to 3 dp, floored so a value just below 1 never serializes as 1
  * (the client treats chargeProgress >= 1.0 as "charged").
@@ -457,6 +464,9 @@ export class GameRoom {
     };
 
     this.seed = options.seed || 12345;
+    this.matchId = 1;
+    this._manifestCache = null;
+    this._manifestSector = null;
     // Per-match random Engineering matrix (Gotcha #88). Off by default so tests keep the hand-drawn layout.
     this.randomizeGrid = options.randomizeGrid === true;
     this.gridSeed = options.gridSeed ?? Date.now();
@@ -464,9 +474,7 @@ export class GameRoom {
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();
     this._debrisTransitSeq = 0;
-    if (!this.sector.dynamicDebrisChunks) {
-      this.sector.dynamicDebrisChunks = [];
-    }
+    this._initSectorDebrisState();
     this.sector.time = 0;
     this.sector.asteroidFragments = [];
     if (this.sector.gravityWells) {
@@ -1057,12 +1065,15 @@ export class GameRoom {
     const prevOmega = this.ships?.omega;
 
     this.seed = seed;
+    this.matchId += 1;
+    this._manifestCache = null;
+    this._manifestSector = null;
     // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
     if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
     this.sector = generateSector(this.seed);
     this.debrisWormholeTransits = [];
     this._debrisWormholeCooldowns = new WeakMap();
-    this.sector.dynamicDebrisChunks = [];
+    this._initSectorDebrisState();
     this.sector.time = 0;
     this.sector.asteroidFragments = [];
     if (this.sector.gravityWells) {
@@ -2347,6 +2358,7 @@ export class GameRoom {
     }
 
     this.emitBlastAsteroidEvents(res, 'ship_explosion');
+    this.promotePerturbedFieldDebris();
 
     // A ship explosion that destroyed the derelict detonates it (guarded: exactly once)
     this.resolveDerelictDetonation();
@@ -2628,6 +2640,7 @@ export class GameRoom {
       cause: d.destroyCause,
       killerId: d.destroyedBy,
     });
+    this.promotePerturbedFieldDebris();
 
     for (const hit of res.damagedShips) {
       const ship = this.ships?.[hit.shipId];
@@ -2707,6 +2720,9 @@ export class GameRoom {
     }
 
     const wasPlaying = this.state === 'playing';
+    if (!this._manifestCache || this._manifestCache.matchId !== this.matchId || this._manifestSector !== this.sector) {
+      this.getMatchManifest();
+    }
 
     // Collect any events emitted prior to step() into replay buffer before clearing
     if (this.events && this.events.length > 0) {
@@ -4070,12 +4086,15 @@ export class GameRoom {
     }
 
     // Ship-vs-Debris & Debris Kinematics
-    const debrisChunkSources = [
-      ...(this.sector.debrisFields?.map(f => f.debrisChunks) || []),
-      this.sector.dynamicDebrisChunks || [],
-    ];
-    for (const chunkList of debrisChunkSources) {
-      for (const chunk of chunkList) {
+    this.promotePerturbedFieldDebris();
+    const sectorTime = this.sector.time || 0;
+    const stepDebrisChunk = (chunk, isFieldChunk) => {
+      if (isFieldChunk && !chunk.perturbed && chunk.pos0 && chunk.vel0) {
+        chunk.pos.x = chunk.pos0.x + chunk.vel0.x * sectorTime;
+        chunk.pos.y = chunk.pos0.y + chunk.vel0.y * sectorTime;
+        chunk.pos.z = (chunk.pos0.z || 0) + (chunk.vel0.z || 0) * sectorTime;
+        chunk.angle = (chunk.angle0 || 0) + (chunk.omega0 || 0) * sectorTime;
+      } else {
         // Integrate chunk position
         chunk.pos.x += chunk.vel.x * simDt;
         chunk.pos.y += chunk.vel.y * simDt;
@@ -4086,44 +4105,55 @@ export class GameRoom {
         if (this.sector.gravityWells && this.sector.gravityWells.length > 0) {
           applyGravity(chunk, this.sector.gravityWells, simDt);
         }
+      }
 
-        // Check collision against ships
-        for (const ship of shipList) {
-          if (ship.destroyed || isShipIntangible(ship)) continue;
-          const col = shipContactWith(ship.body, chunk.pos, chunk.radius || 15);
-          if (col.hit) {
-            const chunkBody = {
-              pos: chunk.pos,
-              vel: chunk.vel,
-              omega: chunk.omega || 0,
-              mass: chunk.mass || 300,
-              inertia: 0.5 * (chunk.mass || 300) * (chunk.radius || 15) * (chunk.radius || 15),
-              armor: 10,
-              hullHp: 100,
-              isDebris: true,
-            };
+      // Check collision against ships
+      for (const ship of shipList) {
+        if (ship.destroyed || isShipIntangible(ship)) continue;
+        const col = shipContactWith(ship.body, chunk.pos, chunk.radius || 15);
+        if (col.hit) {
+          const chunkBody = {
+            pos: chunk.pos,
+            vel: chunk.vel,
+            omega: chunk.omega || 0,
+            mass: chunk.mass || 300,
+            inertia: 0.5 * (chunk.mass || 300) * (chunk.radius || 15) * (chunk.radius || 15),
+            armor: 10,
+            hullHp: 100,
+            isDebris: true,
+          };
 
-            const prevShipHp = ship.hullHp;
-            const res = resolveImpulse(ship.body, chunkBody, col.contactPoint, col.normal);
-            ship.hullHp = prevShipHp;
-            ship.body.hullHp = prevShipHp;
+          const prevShipHp = ship.hullHp;
+          const res = resolveImpulse(ship.body, chunkBody, col.contactPoint, col.normal);
+          ship.hullHp = prevShipHp;
+          ship.body.hullHp = prevShipHp;
 
-            this.applyCollisionDamage(ship, col.contactPoint, res.impulseScalar * 0.003, 25);
+          this.applyCollisionDamage(ship, col.contactPoint, res.impulseScalar * 0.003, 25);
 
-            chunk.vel = chunkBody.vel;
-            chunk.omega = chunkBody.omega;
+          chunk.vel = chunkBody.vel;
+          chunk.omega = chunkBody.omega;
+          if (isFieldChunk) chunk.perturbed = true;
 
-            // Separate
-            ship.body.pos.x -= col.normal.x * col.depth * 0.5;
-            ship.body.pos.y -= col.normal.y * col.depth * 0.5;
-            ship.body.pos.z = (ship.body.pos.z || 0) - (col.normal.z || 0) * col.depth * 0.5;
-            chunk.pos.x += col.normal.x * col.depth * 0.5;
-            chunk.pos.y += col.normal.y * col.depth * 0.5;
-            chunk.pos.z = (chunk.pos.z || 0) + (col.normal.z || 0) * col.depth * 0.5;
-          }
+          // Separate
+          ship.body.pos.x -= col.normal.x * col.depth * 0.5;
+          ship.body.pos.y -= col.normal.y * col.depth * 0.5;
+          ship.body.pos.z = (ship.body.pos.z || 0) - (col.normal.z || 0) * col.depth * 0.5;
+          chunk.pos.x += col.normal.x * col.depth * 0.5;
+          chunk.pos.y += col.normal.y * col.depth * 0.5;
+          chunk.pos.z = (chunk.pos.z || 0) + (col.normal.z || 0) * col.depth * 0.5;
         }
       }
+    };
+
+    for (const df of this.sector.debrisFields || []) {
+      for (const chunk of df?.debrisChunks || []) {
+        stepDebrisChunk(chunk, true);
+      }
     }
+    for (const chunk of this.sector.dynamicDebrisChunks || []) {
+      stepDebrisChunk(chunk, false);
+    }
+    this.promotePerturbedFieldDebris();
 
     // Rock-vs-rock collisions (asteroids, fragments, rock bits), after all positions are current
     if (this.state === 'playing') this.applyRockCollisions();
@@ -4537,14 +4567,14 @@ export class GameRoom {
       ...(ship.weapons?.hasRailgun === false ? { hasRailgun: false } : {}),
       ...(ship.weapons?.hasFlak === false ? { hasFlak: false } : {}),
       ...(ship.hull?.hasHyperspace === false ? { hasHyperspace: false } : {}),
-      pos: { x: ship.body.pos.x, y: ship.body.pos.y, z: ship.body.pos.z || 0 },
-      vel: { x: ship.body.vel.x, y: ship.body.vel.y, z: ship.body.vel.z || 0 },
-      angle: ship.body.angle,
-      omega: ship.body.omega,
-      pitch: ship.body.pitch || 0,
-      pitchOmega: ship.body.pitchOmega || 0,
-      rollAngle: ship.body.rollAngle,
-      rollOmega: ship.body.rollOmega,
+      pos: roundPos(ship.body.pos, 1),
+      vel: roundPos(ship.body.vel, 1),
+      angle: roundStep(ship.body.angle, 0.0005),
+      omega: roundStep(ship.body.omega, 0.0005),
+      pitch: roundStep(ship.body.pitch || 0, 0.0005),
+      pitchOmega: roundStep(ship.body.pitchOmega || 0, 0.0005),
+      rollAngle: roundStep(ship.body.rollAngle, 0.0005),
+      rollOmega: roundStep(ship.body.rollOmega, 0.0005),
       rollState: ship.body.rollState,
       stopRollActive: ship.body.stopRollActive,
       autoOrientMode: ship.body.autoOrientMode,
@@ -4739,8 +4769,8 @@ export class GameRoom {
           gap: roundN(ship.resupplyStatus.gap, 0),
         }
         : null,
-      turretAngle: ship.turretAngle,
-      turretPitch: ship.weapons.turretPitch || 0,
+      turretAngle: roundStep(ship.turretAngle, 0.0005),
+      turretPitch: roundStep(ship.weapons.turretPitch || 0, 0.0005),
     };
     attachShipWireExtras(shipSnap, {
       gridNoCharge: this.serializeGridWireNoCharge(ship.grid),
@@ -5194,6 +5224,111 @@ export class GameRoom {
   }
 
   /**
+   * Initializes deterministic t=0 drift origins on sector debris-field chunks and ensures
+   * perturbedDebrisIds / dynamicDebrisChunks are present.
+   */
+  _initSectorDebrisState() {
+    if (!this.sector) return;
+    this.sector.perturbedDebrisIds = markWireImmutable([]);
+    if (!this.sector.dynamicDebrisChunks) {
+      this.sector.dynamicDebrisChunks = [];
+    }
+    for (const df of this.sector.debrisFields || []) {
+      for (const c of df?.debrisChunks || []) {
+        c.pos0 = { x: c.pos?.x || 0, y: c.pos?.y || 0, z: c.pos?.z || 0 };
+        c.vel0 = { x: c.vel?.x || 0, y: c.vel?.y || 0, z: c.vel?.z || 0 };
+        c.angle0 = c.angle || 0;
+        c.omega0 = c.omega || 0;
+        c.perturbed = false;
+      }
+    }
+  }
+
+  /**
+   * Promotes any debris-field chunks marked `perturbed` into `sector.dynamicDebrisChunks`
+   * and records their IDs in `sector.perturbedDebrisIds`.
+   */
+  promotePerturbedFieldDebris() {
+    const fields = this.sector?.debrisFields;
+    if (!Array.isArray(fields) || fields.length === 0) return;
+    if (!this.sector.dynamicDebrisChunks) this.sector.dynamicDebrisChunks = [];
+    let addedIds = null;
+    const existingIds = new Set(this.sector.perturbedDebrisIds || []);
+    for (const df of fields) {
+      const list = df?.debrisChunks;
+      if (!Array.isArray(list) || list.length === 0) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const chunk = list[i];
+        if (!chunk || !chunk.perturbed) continue;
+        list.splice(i, 1);
+        this.sector.dynamicDebrisChunks.push(chunk);
+        if (chunk.id !== undefined && !existingIds.has(chunk.id)) {
+          existingIds.add(chunk.id);
+          if (!addedIds) addedIds = [...(this.sector.perturbedDebrisIds || [])];
+          addedIds.push(chunk.id);
+        }
+      }
+    }
+    if (addedIds) {
+      while (this.sector.dynamicDebrisChunks.length > DYNAMIC_DEBRIS_MAX) {
+        this.sector.dynamicDebrisChunks.shift();
+      }
+      this.sector.perturbedDebrisIds = markWireImmutable(addedIds);
+    }
+  }
+
+  /**
+   * Returns the static/initial sector manifest for the current `matchId`, cached and
+   * marked wire-immutable so it is only sent once per match (`welcome` / `match_init`).
+   */
+  getMatchManifest() {
+    if (
+      this._manifestCache &&
+      this._manifestCache.matchId === this.matchId &&
+      this._manifestSector === this.sector
+    ) {
+      return this._manifestCache;
+    }
+    const asteroids = (this.sector?.asteroids || []).map((a) => ({
+      id: a.id,
+      shapeSeed: a.shapeSeed,
+      radius: roundN(a.radius, 1),
+      maxHp: a.maxHp,
+      spinAxis: a.spinAxis,
+      spinRate: a.spinRate,
+      initialPos: roundPos(a.pos, 1),
+      ...(a.spinQ ? { initialSpinQ: roundQuat(a.spinQ) } : {}),
+      vertices: a.vertices?.map((v) => roundPos(v, 1)),
+      oreVeins: a.oreVeins,
+    }));
+    const debrisFields = (this.sector?.debrisFields || []).map((f) => ({
+      id: f.id,
+      pos: roundPos(f.pos, 1),
+      radius: roundN(f.radius, 1),
+      chunks: (f.debrisChunks || []).map((c) => ({
+        id: c.id,
+        pos: roundPos(c.pos0 || c.pos, 1),
+        vel: roundPos(c.vel0 || c.vel, 2),
+        angle: roundN(c.angle0 ?? c.angle, 3),
+        omega: roundN(c.omega0 ?? c.omega, 3),
+        radius: roundN(c.radius, 1),
+      })),
+    }));
+    const manifest = markWireImmutable({
+      matchId: this.matchId,
+      seed: this.seed,
+      arenaRadius: this.sector?.arenaRadius,
+      backdrop: this.sector?.backdrop || 'black_hole',
+      asteroids,
+      gravityWells: this.sector?.gravityWells || [],
+      debrisFields,
+    });
+    this._manifestCache = manifest;
+    this._manifestSector = this.sector;
+    return manifest;
+  }
+
+  /**
    * Returns a complete JSON-serializable snapshot of game room state.
    */
   getSnapshot(options = {}) {
@@ -5232,6 +5367,7 @@ export class GameRoom {
         debrisFields: (this.sector.debrisFields || []).map(serializeDebrisField),
         debrisChunks: fieldDebrisChunks.map(serializeDebrisChunk),
         dynamicDebrisChunks: (this.sector.dynamicDebrisChunks || []).map(serializeDebrisChunk),
+        perturbedDebrisIds: this.sector.perturbedDebrisIds || [],
         gravityWells: this.sector.gravityWells,
         ionNebulae: this.sector.ionNebulae,
         munitionsDerelict: this.sector.munitionsDerelict,
