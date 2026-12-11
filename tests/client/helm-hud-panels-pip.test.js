@@ -270,7 +270,7 @@ describe('SpaceRenderer.copyPipToMirror', () => {
     expect(dark.mctx.drawImage).not.toHaveBeenCalled();
   });
 
-  it('renderMultiAnglePips3D mirrors only the expanded slot', () => {
+  it('renderMultiAnglePips3D renders dorsal and side slots via WebGL without 2D canvas readback', () => {
     const expanded = makeSlot(true);
     const plain = makeSlot(false);
     for (const s of [expanded, plain]) {
@@ -299,8 +299,7 @@ describe('SpaceRenderer.copyPipToMirror', () => {
       { el: ignoredStern.el, view: 'stern' },
     ], { team: 'alpha', pos: { x: 0, y: 0, z: 0 } });
     expect(gl.render).toHaveBeenCalledTimes(2);
-    expect(expanded.mctx.drawImage).toHaveBeenCalledTimes(1);
-    expect(expanded.mctx.drawImage.mock.calls[0][2]).toBe(720 - 610 - 90);
+    expect(expanded.mctx.drawImage).not.toHaveBeenCalled();
     expect(plain.mctx.drawImage).not.toHaveBeenCalled();
     expect(ignoredStern.mctx.drawImage).not.toHaveBeenCalled();
   });

@@ -7,6 +7,12 @@
  */
 
 import { HULL_CLASSES } from '../physics/constants.js';
+import {
+  getHullDescriptor,
+  isKnownHullKey,
+  hullHasHyperspace,
+  toWireHullKey,
+} from '../../shared/hulls/hull-registry.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const QUADRANT_KEYS = ['fore', 'aft', 'port', 'starboard'];
@@ -77,21 +83,17 @@ export class ShieldSystem {
   constructor(maxPerQuadrant = 100) {
     let baseHp = 100;
     let foreOverride = null;
-    this.hullClass = null;
-    this.hullConfig = typeof maxPerQuadrant === 'string' ? (HULL_CLASSES[maxPerQuadrant] || null) : null;
+    const isHullString = typeof maxPerQuadrant === 'string' && isKnownHullKey(maxPerQuadrant);
+    const hullDesc = isHullString ? getHullDescriptor(maxPerQuadrant) : null;
+    const wireKey = hullDesc ? hullDesc.wireKey : null;
+    this.hullClass = wireKey;
+    this.hullConfig = wireKey ? (HULL_CLASSES[wireKey] || null) : null;
     this.hasShields =
+      (hullDesc ? hullDesc.shields.enabled : true) &&
       this.hullConfig?.hasShields !== false &&
       !(typeof maxPerQuadrant === 'object' && maxPerQuadrant?.hasShields === false);
     if (typeof maxPerQuadrant === 'number') {
       baseHp = maxPerQuadrant;
-    } else if (typeof maxPerQuadrant === 'string' && HULL_CLASSES[maxPerQuadrant]) {
-      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260, Battlestar 0, NX-01 0 (no shields)
-      this.hullClass = maxPerQuadrant;
-      const hullScale = { corvette: 160, frigate: 200, dreadnought: 260, battlestar: 0, nx01: 0 };
-      baseHp = hullScale[maxPerQuadrant] ?? 100;
-      if (maxPerQuadrant === 'frigate') {
-        foreOverride = 300;
-      }
     }
 
     if (!this.hasShields) {
@@ -101,6 +103,13 @@ export class ShieldSystem {
       this.systemOnline = false;
       this.power = { fore: 0, aft: 0, port: 0, starboard: 0 };
       this.coolant = { fore: 0, aft: 0, port: 0, starboard: 0 };
+    } else if (hullDesc) {
+      this.maxHp = { ...hullDesc.shields.maxHpByQuad };
+      this.hp = { ...this.maxHp };
+      this.emitterHealth = { fore: 100, aft: 100, port: 100, starboard: 100 };
+      this.systemOnline = true;
+      this.power = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
+      this.coolant = { fore: 1.0, aft: 1.0, port: 1.0, starboard: 1.0 };
     } else {
       this.maxHp = {
         fore: typeof maxPerQuadrant === 'object' && maxPerQuadrant?.fore != null ? maxPerQuadrant.fore : (foreOverride ?? baseHp),
@@ -527,15 +536,16 @@ export class ShieldSystem {
 
     let damagedSubsystem = null;
     if (overflow > 0 || shieldDepleted) {
-      const subsysMap = this.hullClass === 'dreadnought'
+      const wireHull = this.hullClass ? toWireHullKey(this.hullClass) : null;
+      const subsysMap = wireHull === 'dreadnought'
         ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
-        : (this.hullClass === 'battlestar'
+        : (wireHull === 'battlestar'
           ? BATTLESTAR_QUADRANT_SUBSYSTEMS
-          : (this.hullClass === 'nx01'
+          : (wireHull === 'nx01'
             ? NX01_QUADRANT_SUBSYSTEMS
             : DEFAULT_QUADRANT_SUBSYSTEMS));
       let candidates = subsysMap[quadrant];
-      if (Array.isArray(candidates) && (this.hullConfig?.hasHyperspace === false || this.hullClass === 'corvette')) {
+      if (Array.isArray(candidates) && (this.hullConfig?.hasHyperspace === false || (this.hullClass && !hullHasHyperspace(this.hullClass)))) {
         candidates = candidates.filter(c => c !== 'hyperspace');
       }
       damagedSubsystem = (candidates && candidates.length > 0)

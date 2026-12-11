@@ -51,7 +51,7 @@ describe('renderMultiAnglePips3D viewport units at dpr 2', () => {
   }
 
   for (const blackout of [false, true]) {
-    it(`passes CSS px to three.js and 2x px to the mirror (${blackout ? 'blackout' : 'normal'})`, () => {
+    it(`passes CSS px to three.js without calling copyPipToMirror (${blackout ? 'blackout' : 'normal'})`, () => {
       const { gl, el, fake } = makeFake(blackout);
       const spy = vi.spyOn(SpaceRenderer, 'copyPipToMirror').mockImplementation(() => {});
       SpaceRenderer.prototype.renderMultiAnglePips3D.call(fake, [{ el, view: 'dorsal' }],
@@ -59,8 +59,7 @@ describe('renderMultiAnglePips3D viewport units at dpr 2', () => {
       // y = 720 - 110 = 610 (WebGL y is bottom-up)
       expect(gl.setViewport.mock.calls[0]).toEqual([100, 610, 140, 90]);
       expect(gl.setScissor.mock.calls[0]).toEqual([100, 610, 140, 90]);
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect(spy.mock.calls[0].slice(2, 6)).toEqual([200, 1220, 280, 180]);
+      expect(spy).not.toHaveBeenCalled();
       expect(gl.setViewport.mock.calls.at(-1)).toEqual([0, 0, 1280, 720]);
       expect(gl.setScissorTest.mock.calls.at(-1)).toEqual([false]);
     });

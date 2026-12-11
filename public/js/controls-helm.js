@@ -9,6 +9,14 @@
 import { formatMainGunError } from './controls-weapons.js';
 import { evaluateRailgunThreat } from './threat-warning.js';
 import { getSafeControlFraction } from './thermal-safety.js';
+import {
+  getHullDescriptor,
+  hullHasHyperspace,
+  hullHasShields,
+  hullHasRailgun,
+  getHullFtlLabel,
+  toWireHullKey,
+} from '../../shared/hulls/hull-registry.js';
 
 function isTextEntryElement(el) {
   if (!el) return false;
@@ -41,7 +49,8 @@ function _setText(el, text) {
  * @returns {boolean}
  */
 export function hasShipHyperspace(ship) {
-  return !(ship?.hasHyperspace === false || ship?.hyperspace?.hasHyperspace === false || ship?.hullClass === 'corvette');
+  if (ship?.hasHyperspace === false || ship?.hyperspace?.hasHyperspace === false) return false;
+  return ship?.hullClass ? hullHasHyperspace(ship.hullClass) : true;
 }
 
 /**
@@ -51,15 +60,17 @@ export function hasShipHyperspace(ship) {
  * @returns {boolean}
  */
 export function usesWarpWording(ship) {
-  return ship?.hullClass === 'nx01' || ship?.hyperspace?.label === 'GO TO WARP';
+  return (ship?.hullClass ? getHullFtlLabel(ship.hullClass) === 'GO TO WARP' : false) || ship?.hyperspace?.label === 'GO TO WARP';
 }
 
 function getHyperspaceRebootTimings(ship) {
   const hs = ship?.hyperspace || {};
-  const isBattlestarJump = ship?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge';
+  const rebootScale = (ship?.hullClass && hs.rebootCause !== 'ion_surge')
+    ? getHullDescriptor(ship.hullClass).ftl.rebootScale
+    : 1.0;
   return {
-    stage1Sec: hs.stage1Sec ?? (isBattlestarJump ? 2.0 : 4.0),
-    rebootDuration: hs.rebootDuration ?? (isBattlestarJump ? 3.5 : 7.0),
+    stage1Sec: hs.stage1Sec ?? (4.0 * rebootScale),
+    rebootDuration: hs.rebootDuration ?? (7.0 * rebootScale),
   };
 }
 
@@ -2210,7 +2221,9 @@ export class HelmController {
 
     // 3b. Shield outline (cyan when overcharged, green -> yellow -> red per quadrant, dashed red when offline/failed; hidden when unshielded)
     if (!this._shieldArcSig) this._shieldArcSig = new Map();
-    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01';
+    const hasShields = ship.hasShields !== false &&
+      ship.shields?.hasShields !== false &&
+      (!ship.hullClass || hullHasShields(ship.hullClass));
     const rcsPanelEl = typeof document.querySelector === 'function' ? document.querySelector('.rcs-panel') : null;
     const helmDiagramEl = document.getElementById('rcs-ship-diagram');
     const helmShieldStatusEl = document.getElementById('helm-shield-status');
@@ -2618,10 +2631,13 @@ export class HelmController {
     const gun = ship?.weapons?.mainGun;
     const state = this.latestSnapshot?.state;
     const stateAllowed = !state || state === 'playing' || state === 'lobby';
-    const isDreadnought = ship?.hullClass === 'dreadnought';
-    const isCorvette = ship?.hullClass === 'corvette';
-    const isFrigate = ship?.hullClass === 'frigate';
-    const hasRailgun = ship?.hasRailgun !== false && ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar';
+    const wireHull = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
+    const isDreadnought = wireHull === 'dreadnought';
+    const isCorvette = wireHull === 'corvette';
+    const isFrigate = wireHull === 'frigate';
+    const hasRailgun = ship?.hasRailgun !== false &&
+      ship?.weapons?.hasRailgun !== false &&
+      (!ship?.hullClass || hullHasRailgun(ship.hullClass));
     const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || gun?.fixed));
     const eligible = isFixedBow && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();

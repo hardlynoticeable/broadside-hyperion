@@ -22,20 +22,36 @@ import { getHyperspaceRebootDurations, getHyperspaceJumpDistanceBand, shipHasHyp
 import { worldToBody, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
+import {
+  getHullDescriptor,
+  hullHasLasers,
+  hullHasRailgun,
+  hullHasShields,
+  hullHasFlak,
+  toWireHullKey,
+} from '../../shared/hulls/hull-registry.js';
 
 const DEG = Math.PI / 180;
 const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
 
 function shipHasLasers(ship) {
-  return ship?.weapons?.hasLasers !== false && ship?.hullClass !== 'corvette';
+  if (ship?.weapons?.hasLasers === false) return false;
+  return ship?.hullClass ? hullHasLasers(ship.hullClass) : true;
 }
 
 function shipHasRailgun(ship) {
-  return ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar' && ship?.hullClass !== 'nx01';
+  if (ship?.hasRailgun === false || ship?.weapons?.hasRailgun === false) return false;
+  return ship?.hullClass ? hullHasRailgun(ship.hullClass) : true;
 }
 
 function shipHasShields(ship) {
-  return ship?.shields?.hasShields !== false && ship?.hullClass !== 'battlestar' && ship?.hullClass !== 'nx01';
+  if (ship?.hasShields === false || ship?.shields?.hasShields === false) return false;
+  return ship?.hullClass ? hullHasShields(ship.hullClass) : true;
+}
+
+function shipHasFlak(ship) {
+  if (ship?.hasFlak === false || ship?.weapons?.hasFlak === false) return false;
+  return ship?.hullClass ? hullHasFlak(ship.hullClass) : true;
 }
 
 export { shipHasHyperspace };
@@ -236,9 +252,9 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
  * @returns {object}
  */
 export function getHullFlightDoctrine(ship) {
-  const hullClass = ship?.hullClass;
-  if (hullClass && Object.hasOwn(HULL_FLIGHT_DOCTRINES, hullClass)) {
-    return HULL_FLIGHT_DOCTRINES[hullClass];
+  const wireKey = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
+  if (wireKey && Object.hasOwn(HULL_FLIGHT_DOCTRINES, wireKey)) {
+    return HULL_FLIGHT_DOCTRINES[wireKey];
   }
   return HULL_FLIGHT_DOCTRINES.frigate;
 }
@@ -797,7 +813,7 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     const stbdHp = enemyShip.weapons.flakSides.starboard?.hardware?.health ?? 100;
     return portHp >= stbdHp ? 'weapons_flak_port' : 'weapons_flak_starboard';
   }
-  if (enemyShip.weapons?.hasFlak === false || enemyShip.hullClass === 'nx01') return 'weapons_torpedo';
+  if (!shipHasFlak(enemyShip)) return 'weapons_torpedo';
   return 'weapons_flak';
 }
 
@@ -1030,9 +1046,10 @@ function commitStance(state, desired, urgent) {
 function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
   const desired = determineDesiredStance(tactical, ship, enemyShip);
   const committed = commitStance(state, desired, urgent);
-  const band = (ship?.hullClass === 'battlestar' && committed !== 'evasive_regen')
+  const wireHull = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
+  const band = (wireHull === 'battlestar' && committed !== 'evasive_regen')
     ? [700, 1200]
-    : (ship?.hullClass === 'nx01' && committed !== 'evasive_regen')
+    : (wireHull === 'nx01' && committed !== 'evasive_regen')
     ? [700, 1300]
     : (AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler);
   tactical.stance = committed;
@@ -1371,7 +1388,8 @@ function getEnemyBlastRetreat(ship, enemyShip, state) {
     state.blastRetreat = false;
     return null;
   }
-  const spec = SHIP_EXPLOSION_SPECS[enemyShip.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
+  const wireEnemyHull = enemyShip?.hullClass ? toWireHullKey(enemyShip.hullClass) : null;
+  const spec = (wireEnemyHull && SHIP_EXPLOSION_SPECS[wireEnemyHull]) || SHIP_EXPLOSION_SPECS.frigate;
   let maxRatio = 0;
   for (const q of ['fore', 'aft', 'port', 'starboard']) {
     const maxQ = ship.shields?.maxHp?.[q] || 100;

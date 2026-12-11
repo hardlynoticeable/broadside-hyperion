@@ -16,6 +16,7 @@ import {
   ASTEROID_DETECT_RANGE,
   MAX_VISIBLE_ASTEROIDS,
   makeTargetKey,
+  hasShipLasers,
   hasShipRailgun,
   hasShipFlak,
   getAllowedWeaponsForTarget,
@@ -37,6 +38,10 @@ import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
 import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
 import { NX01_TURRETS } from './nx01-spec.js';
+import {
+  getHullDescriptor,
+  hullHasShields,
+} from '../../shared/hulls/hull-registry.js';
 import {
   MANUAL_AIM_HEARTBEAT_SEC,
   MANUAL_RAILGUN_LONG_PRESS_SEC,
@@ -1105,7 +1110,10 @@ export class WeaponsController {
     const hs = ship.hyperspace;
     if (hs) {
       if (hs.state === 'jumping') return false;
-      const totalSec = hs.rebootDuration ?? ((ship.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge') ? 3.5 : 7.0);
+      const rebootScale = (ship.hullClass && hs.rebootCause !== 'ion_surge')
+        ? getHullDescriptor(ship.hullClass).ftl.rebootScale
+        : 1.0;
+      const totalSec = hs.rebootDuration ?? (7.0 * rebootScale);
       if (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < totalSec) return false;
     }
     return true;
@@ -1120,7 +1128,7 @@ export class WeaponsController {
    * @returns {boolean}
    */
   canFireLaser(ship = this._lastShip) {
-    if (ship?.hullClass === 'corvette' || ship?.weapons?.hasLasers === false) return false;
+    if (!hasShipLasers(ship)) return false;
     if (!this.areWeaponsPermitted(ship)) return false;
     const turrets = Array.isArray(ship?.weapons?.turrets) ? ship.weapons.turrets : null;
     if (turrets && turrets.length > 0) {
@@ -2174,7 +2182,7 @@ export class WeaponsController {
           return;
         }
       }
-      const noLasers = this._lastShip?.hullClass === 'corvette' || this._lastShip?.weapons?.hasLasers === false;
+      const noLasers = !hasShipLasers(this._lastShip);
       const fallback = (noLasers ? ['railgun', 'torpedo', 'flak'] : ['laser', 'railgun', 'torpedo', 'flak'])[idx];
       if (fallback) this.selectWeapon(fallback);
       return;
@@ -2699,7 +2707,7 @@ export class WeaponsController {
     }
     if (!manual) return;
 
-    const hasLasers = ship.hullClass !== 'corvette' && weapons.hasLasers !== false;
+    const hasLasers = hasShipLasers(ship);
     const hasRailgun = hasShipRailgun(ship);
     const laserGroup = document.getElementById('weapons-manual-laser-group');
     const railBtn = document.getElementById('btn-manual-railgun');
@@ -3288,7 +3296,7 @@ export class WeaponsController {
     const heatText = document.getElementById('laser-heat-text');
     const btnLaser = document.getElementById('btn-fire-laser');
 
-    const hasLasers = ship.hullClass !== 'corvette' && weapons.hasLasers !== false;
+    const hasLasers = hasShipLasers(ship);
     if (!hasLasers && this.selectedWeapon === 'laser') {
       this.selectedWeapon = 'railgun';
     }
@@ -5516,7 +5524,9 @@ export class WeaponsController {
         hullOutlineEl.style.stroke = report.hullPct > 66 ? '' : (report.hullPct > 33 ? '#f59e0b' : '#ef4444');
       }
 
-      const enemyHasShields = enemy?.hasShields !== false && enemy?.shields?.hasShields !== false && enemy?.hullClass !== 'battlestar' && enemy?.hullClass !== 'nx01';
+      const enemyHasShields = enemy?.hasShields !== false &&
+        enemy?.shields?.hasShields !== false &&
+        (!enemy?.hullClass || hullHasShields(enemy.hullClass));
       svg?.classList?.toggle?.('no-shields', !enemyHasShields);
       if (enemyShieldStatusEl) {
         if (!enemyHasShields) {
@@ -5560,7 +5570,7 @@ export class WeaponsController {
 
       const reactorDown = enemy?.reactorOnline === false || enemy?.powerMap?.reactorOnline === false;
       const hs = enemy?.hyperspace || {};
-      const stage1Sec = hs.stage1Sec ?? ((enemy?.hullClass === 'battlestar' && hs.rebootCause !== 'ion_surge') ? 2.0 : 4.0);
+      const stage1Sec = hs.stage1Sec ?? (4.0 * ((enemy?.hullClass && hs.rebootCause !== 'ion_surge') ? getHullDescriptor(enemy.hullClass).ftl.rebootScale : 1.0));
       const rcsRestricted = hs.state === 'jumping' ||
         (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1Sec) ||
         enemy?.wormhole?.state === 'transit';
@@ -5577,7 +5587,7 @@ export class WeaponsController {
         setSvgLightState(light, status, firing);
       }
 
-      const isCorvetteEnemy = enemy?.hullClass === 'corvette' || enemy?.weapons?.hasLasers === false;
+      const isCorvetteEnemy = !hasShipLasers(enemy);
       const enemyHasRailgun = hasShipRailgun(enemy);
       for (const wKey of ENEMY_WEAPON_KEYS) {
         const wEl = document.getElementById(`enemy-wpn-${wKey}`);
@@ -5741,7 +5751,7 @@ export function getEnemyWeaponStatus(weaponKey, enemy) {
   const thermal = enemy.thermal || {};
 
   if (weaponKey === 'laser') {
-    if (enemy.hullClass === 'corvette' || w.hasLasers === false) return 'unequipped';
+    if (!hasShipLasers(enemy)) return 'unequipped';
     const turrets = Array.isArray(w.turrets) && w.turrets.length > 0 ? w.turrets : null;
     const hasPerTurretPwr = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     if (turrets || hasPerTurretPwr) {
@@ -5845,7 +5855,7 @@ export function isEnemyWeaponActive(weaponKey, enemy) {
   if (!enemy || !enemy.weapons) return false;
   const w = enemy.weapons;
   if (weaponKey === 'laser') {
-    if (enemy.hullClass === 'corvette' || w.hasLasers === false) return false;
+    if (!hasShipLasers(enemy)) return false;
     return (w.cooldown ?? 0) > 0 || (Array.isArray(w.turrets) && w.turrets.some((t) => Boolean(t?.firing)));
   }
   if (weaponKey === 'railgun') {
@@ -6004,7 +6014,9 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   if (!enemy) return empty;
 
   const pct = (v, max) => (max > 0 ? Math.max(0, Math.min(100, Math.round((v / max) * 100))) : 0);
-  const enemyHasShields = enemy.hasShields !== false && enemy.shields?.hasShields !== false && enemy.hullClass !== 'battlestar' && enemy.hullClass !== 'nx01';
+  const enemyHasShields = enemy.hasShields !== false &&
+    enemy.shields?.hasShields !== false &&
+    (!enemy.hullClass || hullHasShields(enemy.hullClass));
   const enemyHasRailgun = hasShipRailgun(enemy);
   const shields = {};
   for (const key of ENEMY_SHIELD_KEYS) {
@@ -6692,7 +6704,7 @@ export function computeGunneryMarkers({ ship, renderer, width, height, manual = 
   };
   const { prow, stern } = getBowSternDirs(pose);
   const out = { prow: resolve(prow), stern: resolve(stern), crosshair: null, bearing: null };
-  const hasLasers = ship.hullClass !== 'corvette' && ship.weapons?.hasLasers !== false;
+  const hasLasers = hasShipLasers(ship);
   if (manual && aim && hasLasers) {
     const dir = aimToDir(aim.yaw, aim.pitch);
     const bearing = getLaserBearing(ship.hullClass, pose, dir, ship.weapons?.turrets, {

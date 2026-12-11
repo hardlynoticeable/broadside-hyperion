@@ -24,6 +24,7 @@ import { createSnapshotDeltaEncoder, resolveAudienceKey, scopeSnapshotForAudienc
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const defaultPublicDir = path.resolve(__dirname, '../../public');
+const sharedDir = path.resolve(__dirname, '../../shared');
 const threeBuildDir = path.resolve(__dirname, '../../node_modules/three/build');
 
 /**
@@ -78,6 +79,11 @@ export function createAppServer(options = {}) {
   // Serve Three.js vendor library locally
   if (fs.existsSync(threeBuildDir)) {
     app.use('/vendor', express.static(threeBuildDir));
+  }
+
+  // Serve shared ES modules (hull registry, etc.) to browser consoles
+  if (fs.existsSync(sharedDir)) {
+    app.use('/shared', express.static(sharedDir));
   }
 
   // Static assets from public/

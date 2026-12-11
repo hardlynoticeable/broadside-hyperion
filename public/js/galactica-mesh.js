@@ -304,18 +304,61 @@ export function buildMountQuaternion(mount) {
 // 36 Articulated Twin-Barrel Laser Turrets
 // ---------------------------------------------------------------------------
 
+const _galScratchMatA = new THREE.Matrix4();
+const _galScratchMatB = new THREE.Matrix4();
+
+function _syncGalacticaInstancedMatrices(turrets, dirtyIds = null) {
+  const records = turrets && turrets._instancedRecords;
+  const meshes = turrets && turrets._instancedMeshes;
+  if (!records || !meshes) return;
+
+  const updatedKinds = new Set();
+  for (const id of (dirtyIds || Object.keys(records))) {
+    const rec = records[id];
+    if (!rec) continue;
+    const t = turrets[id];
+    if (!t) continue;
+    const az = t.azimuthGroup || t.yawGroup;
+    t.mountGroup.updateMatrix();
+    az.updateMatrix();
+    t.elevGroup.updateMatrix();
+
+    // House transform in hullRollGroup space = mountGroup * azimuthGroup
+    _galScratchMatA.multiplyMatrices(t.mountGroup.matrix, az.matrix);
+    // Barrel/muzzle transform in hullRollGroup space = house * elevGroup
+    _galScratchMatB.multiplyMatrices(_galScratchMatA, t.elevGroup.matrix);
+
+    const bucket = meshes[rec.kind];
+    if (!bucket) continue;
+    if (bucket.house) bucket.house.setMatrixAt(rec.index, _galScratchMatA);
+    if (bucket.barrel) bucket.barrel.setMatrixAt(rec.index, _galScratchMatB);
+    if (bucket.muzzle) bucket.muzzle.setMatrixAt(rec.index, _galScratchMatB);
+    updatedKinds.add(rec.kind);
+  }
+
+  for (const kind of updatedKinds) {
+    const bucket = meshes[kind];
+    if (!bucket) continue;
+    if (bucket.house) bucket.house.instanceMatrix.needsUpdate = true;
+    if (bucket.barrel) bucket.barrel.instanceMatrix.needsUpdate = true;
+    if (bucket.muzzle) bucket.muzzle.instanceMatrix.needsUpdate = true;
+  }
+}
+
 /**
  * Builds the 36 Battlestar Galactica laser turrets matching `BATTLESTAR_TURRETS`.
+ * When `opts.instanced === true`, turret nodes are lightweight THREE.Groups (0 Mesh children)
+ * and shared InstancedMeshes (up to 6 total across house/barrel/muzzle for both kinds) are
+ * attached to non-enumerable `turrets._instancedGroup`.
  * Returns `{ [id]: { group, mountGroup, azimuthGroup, yawGroup, elevGroup, kind, def, mount } }`.
  */
-export function buildGalacticaTurrets(houseMat, barrelMat, muzzleMat = null) {
+export function buildGalacticaTurrets(houseMat, barrelMat, muzzleMat = null, opts = {}) {
+  const instanced = Boolean(opts && opts.instanced);
   const turrets = {};
+  const byKind = { broadside_pd: [], fore_heavy: [] };
 
   for (const def of BATTLESTAR_TURRETS) {
     const kind = def.kind === 'fore_heavy' ? 'fore_heavy' : 'broadside_pd';
-    const houseGeo = getGalacticaTurretHouseGeometry(kind);
-    const barrelGeo = getGalacticaTurretBarrelGeometry(kind);
-    const muzzleGeo = muzzleMat ? getGalacticaTurretMuzzleGeometry(kind) : null;
     const trunnion = BATTLESTAR_TURRET_TRUNNION[kind];
 
     const mountGroup = new THREE.Group();
@@ -328,30 +371,36 @@ export function buildGalacticaTurrets(houseMat, barrelMat, muzzleMat = null) {
     azimuthGroup.rotation.order = 'ZYX';
     azimuthGroup.rotation.z = -(def.restYaw ?? 0);
 
-    const house = new THREE.Mesh(houseGeo, houseMat);
-    house.name = `galacticaHouse_${def.id}`;
-    azimuthGroup.add(house);
-
     const elevGroup = new THREE.Group();
     elevGroup.name = `galacticaElev_${def.id}`;
     elevGroup.rotation.order = 'ZYX';
     elevGroup.position.set(trunnion[0], trunnion[1], trunnion[2]);
     elevGroup.rotation.y = -(def.restElev ?? 0);
 
-    const barrels = new THREE.Mesh(barrelGeo, barrelMat);
-    barrels.name = `galacticaBarrels_${def.id}`;
-    elevGroup.add(barrels);
+    if (!instanced) {
+      const houseGeo = getGalacticaTurretHouseGeometry(kind);
+      const barrelGeo = getGalacticaTurretBarrelGeometry(kind);
+      const muzzleGeo = muzzleMat ? getGalacticaTurretMuzzleGeometry(kind) : null;
 
-    if (muzzleMat && muzzleGeo) {
-      const muzzles = new THREE.Mesh(muzzleGeo, muzzleMat);
-      muzzles.name = `galacticaMuzzles_${def.id}`;
-      elevGroup.add(muzzles);
+      const house = new THREE.Mesh(houseGeo, houseMat);
+      house.name = `galacticaHouse_${def.id}`;
+      azimuthGroup.add(house);
+
+      const barrels = new THREE.Mesh(barrelGeo, barrelMat);
+      barrels.name = `galacticaBarrels_${def.id}`;
+      elevGroup.add(barrels);
+
+      if (muzzleMat && muzzleGeo) {
+        const muzzles = new THREE.Mesh(muzzleGeo, muzzleMat);
+        muzzles.name = `galacticaMuzzles_${def.id}`;
+        elevGroup.add(muzzles);
+      }
     }
 
     azimuthGroup.add(elevGroup);
     mountGroup.add(azimuthGroup);
 
-    turrets[def.id] = {
+    const entry = {
       group: mountGroup,
       mountGroup,
       azimuthGroup,
@@ -361,22 +410,85 @@ export function buildGalacticaTurrets(houseMat, barrelMat, muzzleMat = null) {
       def,
       mount: def,
     };
+    turrets[def.id] = entry;
+    byKind[kind].push(entry);
   }
+
+  if (instanced) {
+    const instancedGroup = new THREE.Group();
+    instancedGroup.name = 'galacticaTurretsInstanced';
+    const instancedMeshes = {};
+    const instancedRecords = {};
+
+    for (const kind of ['broadside_pd', 'fore_heavy']) {
+      const list = byKind[kind];
+      if (!list.length) continue;
+
+      const houseGeo = getGalacticaTurretHouseGeometry(kind);
+      const barrelGeo = getGalacticaTurretBarrelGeometry(kind);
+      const muzzleGeo = muzzleMat ? getGalacticaTurretMuzzleGeometry(kind) : null;
+
+      const houseInst = new THREE.InstancedMesh(houseGeo, houseMat, list.length);
+      houseInst.name = `galacticaHouseInstanced_${kind}`;
+      houseInst.count = list.length;
+      houseInst.frustumCulled = false;
+      instancedGroup.add(houseInst);
+
+      const barrelInst = new THREE.InstancedMesh(barrelGeo, barrelMat, list.length);
+      barrelInst.name = `galacticaBarrelInstanced_${kind}`;
+      barrelInst.count = list.length;
+      barrelInst.frustumCulled = false;
+      instancedGroup.add(barrelInst);
+
+      let muzzleInst = null;
+      if (muzzleMat && muzzleGeo) {
+        muzzleInst = new THREE.InstancedMesh(muzzleGeo, muzzleMat, list.length);
+        muzzleInst.name = `galacticaMuzzleInstanced_${kind}`;
+        muzzleInst.count = list.length;
+        muzzleInst.frustumCulled = false;
+        instancedGroup.add(muzzleInst);
+      }
+
+      instancedMeshes[kind] = { house: houseInst, barrel: barrelInst, muzzle: muzzleInst };
+      for (let i = 0; i < list.length; i++) {
+        instancedRecords[list[i].def.id] = { kind, index: i };
+      }
+    }
+
+    // Non-enumerable so Object.keys(turrets) remains strictly the 36 turret ids.
+    Object.defineProperty(turrets, '_instancedGroup', { value: instancedGroup, enumerable: false, configurable: true });
+    Object.defineProperty(turrets, '_instancedMeshes', { value: instancedMeshes, enumerable: false, configurable: true });
+    Object.defineProperty(turrets, '_instancedRecords', { value: instancedRecords, enumerable: false, configurable: true });
+    _syncGalacticaInstancedMatrices(turrets);
+  }
+
   return turrets;
 }
 
 /**
  * Applies `ship.weapons.turrets` poses (`yaw`, `elev` in mount-local physics frame)
- * to the Battlestar Galactica turret groups.
+ * to the Battlestar Galactica turret groups (and syncs InstancedMesh matrices if instanced).
  */
 export function applyGalacticaTurretPoses(turrets, turretStates) {
   if (!turrets || !Array.isArray(turretStates)) return;
+  const dirtyIds = turrets._instancedRecords ? [] : null;
   for (const p of turretStates) {
     const t = p && turrets[p.id];
     if (!t) continue;
     const az = t.azimuthGroup || t.yawGroup;
-    if (az && Number.isFinite(p.yaw)) az.rotation.z = -p.yaw;
-    if (t.elevGroup && Number.isFinite(p.elev)) t.elevGroup.rotation.y = -p.elev;
+    let changed = false;
+    if (az && Number.isFinite(p.yaw) && az.rotation.z !== -p.yaw) {
+      az.rotation.z = -p.yaw;
+      changed = true;
+    }
+    if (t.elevGroup && Number.isFinite(p.elev) && t.elevGroup.rotation.y !== -p.elev) {
+      t.elevGroup.rotation.y = -p.elev;
+      changed = true;
+    }
+    if (dirtyIds && changed) dirtyIds.push(p.id);
+  }
+  if (dirtyIds && dirtyIds.length > 0) {
+    _syncGalacticaInstancedMatrices(turrets, dirtyIds);
   }
 }
 

@@ -9,6 +9,7 @@
  */
 
 import { getSafeControlFraction } from './thermal-safety.js';
+import { getHullDescriptor, toWireHullKey } from '../../shared/hulls/hull-registry.js';
 
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 820;
@@ -972,13 +973,15 @@ export class EngineerController {
    * standard 14x10 hulls and the 21x11 dual joined matrices (Yamato Dreadnought and Battlestar Galactica).
    */
   _syncGridGeometry(gridData) {
+    const hullClass = gridData?.hullClass || this.ship?.hullClass || '';
+    const hullDesc = hullClass ? getHullDescriptor(hullClass) : null;
     const isDual = Boolean(
       gridData?.isDualGrid ||
-      (gridData?.cols === DREADNOUGHT_GRID_COLS && gridData?.rows === DREADNOUGHT_GRID_ROWS)
+      (gridData?.cols === DREADNOUGHT_GRID_COLS && gridData?.rows === DREADNOUGHT_GRID_ROWS) ||
+      hullDesc?.grid?.isDualGrid
     );
-    const targetRows = isDual ? DREADNOUGHT_GRID_ROWS : (gridData?.rows || GRID_ROWS);
-    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : (gridData?.cols || GRID_COLS);
-    const hullClass = gridData?.hullClass || this.ship?.hullClass || '';
+    const targetRows = isDual ? DREADNOUGHT_GRID_ROWS : (gridData?.rows || hullDesc?.grid?.rows || GRID_ROWS);
+    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : (gridData?.cols || hullDesc?.grid?.cols || GRID_COLS);
     const rawExternal = Array.isArray(gridData?.externalSystems) && gridData.externalSystems.length > 0
       ? gridData.externalSystems
       : null;
@@ -1027,15 +1030,16 @@ export class EngineerController {
       this.droneBoxW = 204;
     }
 
+    const wireHull = hullClass ? toWireHullKey(hullClass) : '';
     if (rawExternal) {
       this.externalSystems = rawExternal.map((sys) => ({
         ...sys,
         label: sys.label || SUBSYSTEM_LABELS[sys.key] || sys.key,
         short: sys.short || SUBSYSTEM_SHORT_LABELS[sys.key] || sys.label || sys.key,
       }));
-    } else if (hullClass === 'battlestar') {
+    } else if (wireHull === 'battlestar') {
       this.externalSystems = BATTLESTAR_EXTERNAL_SYSTEMS;
-    } else if (hullClass === 'nx01' && !isDual) {
+    } else if (wireHull === 'nx01' && !isDual) {
       this.externalSystems = NX01_EXTERNAL_SYSTEMS;
     } else if (isDual) {
       this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
@@ -1056,7 +1060,7 @@ export class EngineerController {
       const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
       if (titleEl) {
         titleEl.textContent = isDual
-          ? (hullClass === 'battlestar' ? 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX' : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
+          ? (wireHull === 'battlestar' ? 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX' : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
           : '14x10 POWER CONDUIT MATRIX';
       }
     }
@@ -1748,11 +1752,14 @@ export class EngineerController {
     const ds = this.grid?.disabledSystems ?? this.ship?.grid?.disabledSystems;
     if (ds instanceof Set && ds.has(subsystemKey)) return true;
     if (Array.isArray(ds) && ds.includes(subsystemKey)) return true;
-    if (
-      (this.ship?.hullClass === 'corvette' || this.grid?.hullClass === 'corvette') &&
-      (subsystemKey === 'weapons_laser' || subsystemKey === 'hyperspace')
-    ) {
-      return true;
+    const rawHull = this.ship?.hullClass || this.grid?.hullClass;
+    if (rawHull) {
+      const desc = getHullDescriptor(rawHull);
+      if (subsystemKey === 'weapons_laser' && !desc.weapons.hasLasers) return true;
+      if (subsystemKey === 'hyperspace' && !desc.ftl.enabled) return true;
+      if (subsystemKey === 'weapons_flak' && !desc.weapons.hasFlak) return true;
+      if (subsystemKey === 'weapons_railgun' && !desc.weapons.hasRailgun) return true;
+      if (subsystemKey.startsWith('shields_') && !desc.shields.enabled) return true;
     }
     return false;
   }
@@ -1915,7 +1922,7 @@ export class EngineerController {
         this._syncPill('output', outputEl, 'PWR POOL: OFFLINE', ['alert'], removeOutput);
       } else {
         const used = this.powerMap?.reactorOutputUsed ?? this.powerMap?.totalPower ?? 0;
-        const cap = this.powerMap?.reactorPoolCap ?? (this.isDualGrid && (this.ship?.hullClass || 'dreadnought') !== 'battlestar' ? 12.8 : 8.8);
+        const cap = this.powerMap?.reactorPoolCap ?? getHullDescriptor(this.ship?.hullClass || this.grid?.hullClass || (this.isDualGrid ? 'dreadnought' : 'frigate')).grid.poolCap;
         const usedPct = Math.round(used * 100);
         const capPct = Math.round(cap * 100);
         const statusCls = Boolean(this.powerMap?.poolLimited) ? 'warning' : 'nominal';

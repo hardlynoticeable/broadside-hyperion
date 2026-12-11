@@ -21,6 +21,13 @@ import {
   QualityController, detectTabletDevice, getDefaultQualityStorage, loadQualityPrefs, saveQualityPrefs,
   parseQualityUrlOverride, frameCapMinIntervalMs, shouldRenderFrame, FrameCapGate,
 } from './quality-manager.js';
+import {
+  getHullDescriptor,
+  hullHasHyperspace,
+  hullHasRailgun,
+  hullHasShields,
+  toWireHullKey,
+} from '../../shared/hulls/hull-registry.js';
 
 /**
  * Procedural Web Audio API Sound Synthesizer.
@@ -4481,9 +4488,11 @@ export class BroadsideClient {
     if (rf.ships) {
       for (const [id, s] of Object.entries(rf.ships)) {
         if (!s) continue;
-        const isBattlestarJump = s.hullClass === 'battlestar' && s.hyperspace?.rebootCause !== 'ion_surge';
-        const rebootDuration = s.hyperspace?.rebootDuration ?? (isBattlestarJump ? 3.5 : 7.0);
-        const stage1Sec = s.hyperspace?.stage1Sec ?? (isBattlestarJump ? 2.0 : 4.0);
+        const rebootScale = (s.hullClass && s.hyperspace?.rebootCause !== 'ion_surge')
+          ? getHullDescriptor(s.hullClass).ftl.rebootScale
+          : 1.0;
+        const rebootDuration = s.hyperspace?.rebootDuration ?? (7.0 * rebootScale);
+        const stage1Sec = s.hyperspace?.stage1Sec ?? (4.0 * rebootScale);
         replayShips[id] = {
           ...s,
           hyperspace: {
@@ -4844,10 +4853,12 @@ export class BroadsideClient {
 
     const hs = myShip?.hyperspace;
     const isPlaying = gamePhase === 'playing';
-    const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || myShip?.hullClass === 'corvette');
-    const isBattlestarJump = myShip?.hullClass === 'battlestar' && hs?.rebootCause !== 'ion_surge';
-    const stage1 = hs?.stage1Sec || (isBattlestarJump ? 2.0 : 4.0);
-    const total = hs?.rebootDuration || (isBattlestarJump ? 3.5 : 7.0);
+    const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || (myShip?.hullClass && !hullHasHyperspace(myShip.hullClass)));
+    const rebootScale = (myShip?.hullClass && hs?.rebootCause !== 'ion_surge')
+      ? getHullDescriptor(myShip.hullClass).ftl.rebootScale
+      : 1.0;
+    const stage1 = hs?.stage1Sec || (4.0 * rebootScale);
+    const total = hs?.rebootDuration || (7.0 * rebootScale);
 
     if (bannerEl) {
       if (!isPlaying || !hs || hs.state === 'ready' || myShip?.destroyed || (!hasHyperspace && (hs.state === 'charging' || hs.state === 'jumping'))) {
@@ -4877,7 +4888,7 @@ export class BroadsideClient {
           } else if (t < stage1) {
             bannerTextEl.textContent = `${usesWarpWording(myShip) ? 'WARP EXIT' : 'HYPERSPACE EXIT'} — SHIP REBOOTING (VIEWS/ENGINES ${(stage1 - t).toFixed(1)}s · ALL ${(total - t).toFixed(1)}s)`;
           } else {
-            const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar' && myShip?.hullClass !== 'nx01';
+            const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && (!myShip?.hullClass || hullHasShields(myShip.hullClass));
             bannerTextEl.textContent = hasShields
               ? `VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (${(total - t).toFixed(1)}s)`
               : `VIEWS & DRIVE ONLINE — REBOOTING WPN / TGT (${(total - t).toFixed(1)}s)`;
@@ -4932,7 +4943,7 @@ export class BroadsideClient {
     if (isPlaying && this._ionSurgeHitUntil && now < this._ionSurgeHitUntil) {
       bannerEl.classList.remove('hidden');
       bannerEl.classList.add('ion-surge-banner-hit');
-      const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar' && myShip?.hullClass !== 'nx01';
+      const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && (!myShip?.hullClass || hullHasShields(myShip.hullClass));
       if (textEl) {
         textEl.textContent = hasShields
           ? 'ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING'
@@ -5619,12 +5630,17 @@ export class BroadsideClient {
       // Dreadnought: the Wave Motion Gun charge has its own whine; suppress the generic railgun charge hum.
       // Corvette fixed bow railgun uses the standard railgun charge hum (waveMotion is false).
       // Battlestar carries no railgun at all: suppress both railgun and main-gun charge audio.
-      const hasRailgun = Boolean(myShip && myShip.hasRailgun !== false && myShip.weapons?.hasRailgun !== false && myShip.hullClass !== 'battlestar');
+      const hasRailgun = Boolean(
+        myShip &&
+        myShip.hasRailgun !== false &&
+        myShip.weapons?.hasRailgun !== false &&
+        (!myShip.hullClass || hullHasRailgun(myShip.hullClass))
+      );
       this.sound.railgunDisabled = Boolean(myShip && !hasRailgun);
       if (!hasRailgun) {
         this.sound.stopRailgunCharge?.(true);
       }
-      const isMainGunShip = Boolean(myShip && hasRailgun && myShip.hullClass === 'dreadnought');
+      const isMainGunShip = Boolean(myShip && hasRailgun && getHullDescriptor(myShip.hullClass).weapons.isWaveMotionGun);
       this.sound.mainGunShip = isMainGunShip;
       // Stays on through full charge (the ready tone) until the gun fires or charging is cancelled.
       const mainGunCharged = (myShip?.weapons?.chargeProgress ?? 0) >= 1.0;
@@ -5645,9 +5661,9 @@ export class BroadsideClient {
       }
       this._wasMainGunCharging = mainGunCharging;
       const hs = myShip?.hyperspace;
-      const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || myShip?.hullClass === 'corvette');
+      const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || (myShip?.hullClass && !hullHasHyperspace(myShip.hullClass)));
       const isCharging = Boolean(live && hasHyperspace && hs?.state === 'charging');
-      const nx01Warp = myShip?.hullClass === 'nx01';
+      const nx01Warp = myShip?.hullClass ? toWireHullKey(myShip.hullClass) === 'nx01' : false;
       if (nx01Warp && typeof this.sound.updateNx01WarpCharge === 'function') {
         this.sound.updateWarpChargeSound?.(false, 0);
         this.sound.updateNx01WarpCharge(isCharging, isCharging ? (hs?.charge || 0) : 0);
@@ -5752,7 +5768,9 @@ export class BroadsideClient {
     }
 
     // 4-quadrant shields summary mini grid (or heavy armor readout for unshielded hulls)
-    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01';
+    const hasShields = ship.hasShields !== false &&
+      ship.shields?.hasShields !== false &&
+      (!ship.hullClass || hullHasShields(ship.hullClass));
     const shieldsSummary = document.getElementById('hud-shields-summary');
     const armorBadge = document.getElementById('hud-armor-badge');
     if (shieldsSummary) {

@@ -2119,11 +2119,15 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       { type: 'collision', pos: { x: 150, y: 160, z: 0 } },
     ];
 
-    // 1. Spawning hit events adds 3D particles to particles3D and scene
+    // 1. Spawning hit events adds 3D particles to particles3D and syncs _sparkInstancedMesh on scene
     renderer.syncParticles3D(hitEvents, 0.016);
     expect(renderer.particles3D.length).toBeGreaterThan(30);
+    expect(renderer._sparkInstancedMesh?.isInstancedMesh).toBe(true);
+    expect(renderer.scene.children).toContain(renderer._sparkInstancedMesh);
+    expect(renderer._sparkInstancedMesh.count).toBe(renderer.particles3D.length);
     for (const p of renderer.particles3D) {
-      expect(renderer.scene.children).toContain(p.mesh);
+      expect(p.mesh.isObject3D).toBe(true);
+      expect(renderer.scene.children).not.toContain(p.mesh);
     }
 
     // 2. Cap at 150 active particles
@@ -2295,11 +2299,12 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     const maxD = Math.max(...distances);
     expect(maxD - minD).toBeGreaterThan(5); // Non-uniform deviation
 
-    // Surface outcrops & ore crystal cluster attached as children of mesh
-    expect(mesh.children.length).toBeGreaterThanOrEqual(4); // 3-6 boulder outcrops + ore cluster
-    const cluster = mesh.children.find(c => c.name === 'oreCluster');
-    expect(cluster).toBeDefined();
-    expect(cluster.children.length).toBeGreaterThanOrEqual(3); // 2-3 crystals + fissure accent
+    // Surface boulders merged into root mesh; ore crystals & fissure accents merged as <= 3 child meshes
+    const crystalMesh = mesh.children.find((c) => c.name === 'oreCrystals_plasma_crystal');
+    const fissureMesh = mesh.children.find((c) => c.name === 'oreFissures');
+    expect(crystalMesh).toBeDefined();
+    expect(fissureMesh).toBeDefined();
+    expect(mesh.children.length).toBeLessThanOrEqual(3);
 
     // Preserves material emissiveIntensity damage glow
     ast.hp = 40;
@@ -2320,7 +2325,10 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     const debrisGroup = renderer.debrisMeshes.get('chunk_alpha_1');
     expect(debrisGroup).toBeDefined();
     expect(debrisGroup.isGroup).toBe(true);
-    expect(debrisGroup.children.length).toBeGreaterThanOrEqual(3);
+    expect(debrisGroup.userData.partMatrices).toBeDefined();
+    expect(renderer._debrisGirderInstanced.count).toBe(1);
+    expect(renderer._debrisArmorInstanced.count).toBe(1);
+    expect(renderer._debrisStrutInstanced.count).toBe(1);
 
     // 2. Munitions Derelict with multi-section hull, rotating ring, canister racks, and solar paddles
     const derelict = { pos: { x: 300, y: -150, z: 20 } };
@@ -3941,22 +3949,17 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     expect(maxD).toBeLessThanOrEqual(radius * 1.22);
     expect(maxD - minD).toBeGreaterThan(10);
 
-    // Child boulders, ore crystals, fissure accents & mineral studs must also be skinned
-    const boulders = mesh.children.filter(c => c.isMesh && c.geometry?.type === 'DodecahedronGeometry');
-    expect(boulders.length).toBeGreaterThanOrEqual(3);
-    for (const b of boulders) {
-      expect(b.geometry.attributes.uv).toBeDefined();
-      expect(b.material.map?.isDataTexture).toBe(true);
-      expect(b.material.bumpMap?.isDataTexture).toBe(true);
-    }
-
-    const oreClusters = mesh.children.filter(c => c.name === 'oreCluster');
-    expect(oreClusters.length).toBe(2);
-    for (const cluster of oreClusters) {
-      for (const part of cluster.children) {
-        expect(part.material.map?.isDataTexture).toBe(true);
-        expect(part.material.emissiveMap?.isDataTexture).toBe(true);
-      }
+    // Boulders merged into root geometry; ore crystals (per type) & fissure accents merged and skinned
+    const goldMesh = mesh.children.find((c) => c.name === 'oreCrystals_gold');
+    const plasmaMesh = mesh.children.find((c) => c.name === 'oreCrystals_plasma_crystal');
+    const fissureMesh = mesh.children.find((c) => c.name === 'oreFissures');
+    expect(goldMesh).toBeDefined();
+    expect(plasmaMesh).toBeDefined();
+    expect(fissureMesh).toBeDefined();
+    for (const part of [goldMesh, plasmaMesh, fissureMesh]) {
+      expect(part.geometry.attributes.uv).toBeDefined();
+      expect(part.material.map?.isDataTexture).toBe(true);
+      expect(part.material.emissiveMap?.isDataTexture).toBe(true);
     }
 
     // 2D fallback draws crater circles and fissure crack lines cleanly
@@ -4031,9 +4034,11 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       0.016
     );
     const debGroup = renderer.debrisMeshes.get('deb1');
-    for (const part of debGroup.children) {
-      expect(part.material.map?.isDataTexture).toBe(true);
-      expect(part.material.bumpMap?.isDataTexture).toBe(true);
+    expect(debGroup).toBeDefined();
+    for (const inst of [renderer._debrisGirderInstanced, renderer._debrisArmorInstanced, renderer._debrisStrutInstanced]) {
+      expect(inst.isInstancedMesh).toBe(true);
+      expect(inst.material.map?.isDataTexture).toBe(true);
+      expect(inst.material.bumpMap?.isDataTexture).toBe(true);
     }
     // 6. Munitions Derelict
     renderer.syncDerelict3D({ id: 'derelict_0', pos: { x: 0, y: 500, z: 0 }, active: true }, {}, 0.016);

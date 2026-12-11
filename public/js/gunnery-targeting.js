@@ -28,6 +28,13 @@ import {
   BATTLESTAR_PDC_MOUNTS,
 } from './galactica-spec.js';
 import { NX01_TORPEDO_TUBES } from './nx01-spec.js';
+import {
+  getHullDescriptor,
+  isKnownHullKey,
+  hullHasLasers,
+  hullHasRailgun,
+  hullHasFlak,
+} from '../../shared/hulls/hull-registry.js';
 
 export const MAX_AIM_PITCH_RAD = (80 * Math.PI) / 180;
 
@@ -111,36 +118,36 @@ const WEAPON_COMPATIBILITY_NO_LASER_NO_RAILGUN = Object.freeze(
  */
 export function hasShipLasers(ship = null) {
   if (!ship) return true;
-  if (ship.hullClass === 'corvette' || ship.weapons?.hasLasers === false) return false;
-  return true;
+  if (ship.weapons?.hasLasers === false) return false;
+  return ship.hullClass ? hullHasLasers(ship.hullClass) : true;
 }
 
 /**
  * Returns true if the given ship snapshot carries a railgun or main gun.
- * Battlestars carry no railgun (`hullClass === 'battlestar'`, `hasRailgun === false`, or `weapons.hasRailgun === false`).
+ * Battlestars and NX-01 carry no railgun.
  *
  * @param {object|null} [ship=null]
  * @returns {boolean}
  */
 export function hasShipRailgun(ship = null) {
   if (!ship) return true;
-  if (ship.hasRailgun === false || ship.weapons?.hasRailgun === false || ship.hullClass === 'battlestar' || ship.hullClass === 'nx01') {
+  if (ship.hasRailgun === false || ship.weapons?.hasRailgun === false) {
     return false;
   }
-  return true;
+  return ship.hullClass ? hullHasRailgun(ship.hullClass) : true;
 }
 
 /**
  * Returns true if the given ship snapshot carries point-defense flak.
- * The Enterprise NX-01 carries none (`hasFlak === false`, `weapons.hasFlak === false`, or `hullClass === 'nx01'`).
+ * The Enterprise NX-01 carries none.
  *
  * @param {object|null} [ship=null]
  * @returns {boolean}
  */
 export function hasShipFlak(ship = null) {
   if (!ship) return true;
-  if (ship.hasFlak === false || ship.weapons?.hasFlak === false || ship.hullClass === 'nx01') return false;
-  return true;
+  if (ship.hasFlak === false || ship.weapons?.hasFlak === false) return false;
+  return ship.hullClass ? hullHasFlak(ship.hullClass) : true;
 }
 
 /**
@@ -150,7 +157,7 @@ export function hasShipFlak(ship = null) {
  * @returns {boolean}
  */
 export function isMainGunShip(ship = null) {
-  return ship?.hullClass === 'dreadnought';
+  return Boolean(ship?.hullClass && isKnownHullKey(ship.hullClass) && getHullDescriptor(ship.hullClass).weapons.isWaveMotionGun);
 }
 
 /**
@@ -162,10 +169,9 @@ export function isMainGunShip(ship = null) {
 export function getTargetBoundingRadius(target = null) {
   if (!target) return 25;
   if (Number.isFinite(target.radius) && target.radius > 0) return target.radius;
-  if (target.hullClass === 'battlestar') return 195;
-  if (target.hullClass === 'dreadnought') return 176;
-  if (target.hullClass === 'nx01') return 112;
-  if (target.hullClass === 'frigate') return 162;
+  if (target.hullClass && isKnownHullKey(target.hullClass)) {
+    return getHullDescriptor(target.hullClass).ui.bsgRadius;
+  }
   return 25;
 }
 

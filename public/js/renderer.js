@@ -254,6 +254,14 @@ export function getPovEyeOffsets(hullClass) {
 export const MAX_RENDER_PIXEL_RATIO = 1.5;
 /** Floor for the quality-driven WebGL pixel ratio (the canvas is CSS-stretched below 1). */
 export const MIN_RENDER_PIXEL_RATIO = 0.5;
+/** 20 Hz refresh interval (ms) for PiP WebGLRenderTargets. */
+export const PIP_REFRESH_INTERVAL_MS = 50;
+export const PIP_TARGET_WIDTH = 256;
+export const PIP_TARGET_HEIGHT = 192;
+
+const ROCK_BIT_INSTANCED_CAPACITY = 128;
+const DEBRIS_INSTANCED_CAPACITY = 64;
+const SPARK_INSTANCED_CAPACITY = 160;
 
 export const BSG_HULL_RADII = { corvette: 46, frigate: 300, dreadnought: Math.round(90 * DREADNOUGHT_SCALE), battlestar: 360, nx01: 130 };
 
@@ -1032,6 +1040,66 @@ const WARP_GLOW_WHITE = new THREE.Color(0xeaf6ff);
 const WARP_GLOW_AMBER = new THREE.Color(0xffd27a);
 const EXPLOSION_LIGHT_HOT = new THREE.Color(0xfff1b8);
 const EXPLOSION_LIGHT_COOL = new THREE.Color(0xea580c);
+
+/**
+ * Merges multiple BufferGeometries (matching position, normal, uv, and optional vertex color)
+ * into a single non-indexed BufferGeometry and disposes the temporary input geometries.
+ */
+function mergeAsteroidGeometries(geos, vertexColorsHex = null) {
+  if (!geos || geos.length === 0) return null;
+  const normalized = [];
+  let totalVerts = 0;
+  const needColor = Array.isArray(vertexColorsHex);
+
+  for (let i = 0; i < geos.length; i++) {
+    const src = geos[i];
+    if (!src || !src.attributes?.position) continue;
+    const g = src.index ? src.toNonIndexed() : src;
+    if (g !== src && typeof src.dispose === 'function') src.dispose();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    normalized.push({ g, hex: needColor ? vertexColorsHex[i] : null });
+    totalVerts += g.attributes.position.count;
+  }
+  if (totalVerts === 0) return null;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = needColor ? new Float32Array(totalVerts * 3) : null;
+  const tmpColor = needColor ? new THREE.Color() : null;
+
+  let offset = 0;
+  for (const { g, hex } of normalized) {
+    const pos = g.attributes.position;
+    const nrm = g.attributes.normal;
+    const uv = g.attributes.uv;
+    const count = pos.count;
+
+    positions.set(pos.array.subarray(0, count * 3), offset * 3);
+    if (nrm) normals.set(nrm.array.subarray(0, count * 3), offset * 3);
+    if (uv) uvs.set(uv.array.subarray(0, count * 2), offset * 2);
+    if (colors) {
+      tmpColor.setHex(hex ?? 0xffffff);
+      for (let v = 0; v < count; v++) {
+        const ci = (offset + v) * 3;
+        colors[ci] = tmpColor.r;
+        colors[ci + 1] = tmpColor.g;
+        colors[ci + 2] = tmpColor.b;
+      }
+    }
+    offset += count;
+    if (typeof g.dispose === 'function') g.dispose();
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (colors) out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
 
 /**
  * Builds the base displaced (non-indexed, 320 triangle) asteroid icosahedron and
@@ -1842,8 +1910,9 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     const galacticaMuzzleMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(teamColorHex).lerp(new THREE.Color(0xffffff), 0.72),
     });
-    const galacticaTurrets = buildGalacticaTurrets(galacticaTurretHouseMat, darkNozzleMat, galacticaMuzzleMat);
+    const galacticaTurrets = buildGalacticaTurrets(galacticaTurretHouseMat, darkNozzleMat, galacticaMuzzleMat, { instanced: true });
     for (const t of Object.values(galacticaTurrets)) hullRollGroup.add(t.group);
+    if (galacticaTurrets._instancedGroup) hullRollGroup.add(galacticaTurrets._instancedGroup);
     shipGroup.galacticaTurrets = galacticaTurrets;
     hullRollGroup.galacticaTurrets = galacticaTurrets;
 
@@ -2831,6 +2900,24 @@ export class SpaceRenderer {
       this._disposeParticle(p);
     }
     this.particles3D = [];
+    if (this._sparkInstancedMesh) {
+      this._sparkInstancedMesh.count = 0;
+    }
+    if (this._rockBitInstancedMesh) {
+      this._rockBitInstancedMesh.count = 0;
+    }
+    if (this._debrisGirderInstanced) {
+      this._debrisGirderInstanced.count = 0;
+    }
+    if (this._debrisArmorInstanced) {
+      this._debrisArmorInstanced.count = 0;
+    }
+    if (this._debrisStrutInstanced) {
+      this._debrisStrutInstanced.count = 0;
+    }
+    if (this.debrisMeshes) {
+      this.debrisMeshes.clear();
+    }
 
     if (Array.isArray(this.warpFlashes)) {
       for (const flash of this.warpFlashes) {
@@ -4339,32 +4426,24 @@ export class SpaceRenderer {
     for (const o of origins) {
       for (let s = 0; s < FLAK_MOUNT_SPARKS_EACH; s++) {
         const size = 0.6 + Math.random() * 0.6;
-        const mat = new THREE.MeshBasicMaterial({
-          color: s % 2 === 0 ? 0xfbbf24 : 0xf43f5e,
-          transparent: true,
-          opacity: 0.95,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const pMesh = new THREE.Mesh(this._getSparkGeometries().octa, mat);
-        pMesh.scale.setScalar(size);
-        pMesh.position.set(o.x, o.y, o.z);
         const spd = 60 + Math.random() * 120;
         const theta = Math.random() * Math.PI * 2;
         const phi = (Math.random() - 0.5) * Math.PI;
-        this.scene.add(pMesh);
-        this.particles3D.push({
-          mesh: pMesh,
-          vx: spd * Math.cos(phi) * Math.cos(theta),
-          vy: spd * Math.cos(phi) * Math.sin(theta),
-          vz: spd * Math.sin(phi),
-          rx: (Math.random() - 0.5) * 8,
-          ry: (Math.random() - 0.5) * 8,
-          rz: (Math.random() - 0.5) * 8,
-          life: 0,
-          maxLife: 0.35 + Math.random() * 0.25,
-          baseOpacity: mat.opacity,
-        });
+        this._spawnSparkParticle(
+          o.x,
+          o.y,
+          o.z,
+          spd * Math.cos(phi) * Math.cos(theta),
+          spd * Math.cos(phi) * Math.sin(theta),
+          spd * Math.sin(phi),
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8,
+          size,
+          s % 2 === 0 ? 0xfbbf24 : 0xf43f5e,
+          0.35 + Math.random() * 0.25,
+          0.95
+        );
       }
     }
   }
@@ -5054,6 +5133,53 @@ export class SpaceRenderer {
     if (this.scene) this.scene.environment = null;
     this.clearEffects3D();
     this.waveMotionFx?.dispose?.();
+
+    if (this._sparkInstancedMesh) {
+      this.scene?.remove(this._sparkInstancedMesh);
+      this._sparkInstancedMesh.material?.dispose?.();
+      this._sparkInstancedMesh = null;
+    }
+    this._sparkGeoOcta?.dispose?.();
+    this._sparkGeoOcta = null;
+    this._sparkGeoBox?.dispose?.();
+    this._sparkGeoBox = null;
+
+    if (this._rockBitInstancedMesh) {
+      this.scene?.remove(this._rockBitInstancedMesh);
+      this._rockBitInstancedMesh.geometry?.dispose?.();
+      this._rockBitInstancedMesh.material?.dispose?.();
+      this._rockBitInstancedMesh = null;
+    }
+    for (const instKey of ['_debrisGirderInstanced', '_debrisArmorInstanced', '_debrisStrutInstanced']) {
+      const inst = this[instKey];
+      if (inst) {
+        this.scene?.remove(inst);
+        inst.geometry?.dispose?.();
+        this[instKey] = null;
+      }
+    }
+    this._debrisGirderMat?.dispose?.();
+    this._debrisGirderMat = null;
+    this._debrisArmorMat?.dispose?.();
+    this._debrisArmorMat = null;
+
+    if (this._asteroidOreCrystalMats) {
+      for (const m of this._asteroidOreCrystalMats.values()) m?.dispose?.();
+      this._asteroidOreCrystalMats.clear();
+    }
+    this._asteroidOreVertexMat?.dispose?.();
+    this._asteroidOreVertexMat = null;
+    this._asteroidFissureMat?.dispose?.();
+    this._asteroidFissureMat = null;
+
+    if (this._pipTargets) {
+      for (const entry of this._pipTargets.values()) entry?.rt?.dispose?.();
+      this._pipTargets.clear();
+    }
+    this._pipBlitGeo?.dispose?.();
+    this._pipBlitGeo = null;
+    this._pipBlitMat?.dispose?.();
+    this._pipBlitMat = null;
   }
 
   /**
@@ -6190,7 +6316,7 @@ export class SpaceRenderer {
       if (ast.destroyed) {
         const existing = this.asteroidMeshes.get(id);
         if (existing) {
-          this.scene.remove(existing);
+          this._disposeAsteroidMesh(existing);
           this.asteroidMeshes.delete(id);
         }
         continue;
@@ -6202,14 +6328,13 @@ export class SpaceRenderer {
       const shapeSeed = (typeof ast.shapeSeed === 'number') ? ast.shapeSeed : hashStr(String(id));
       const shapeKey = `${shapeSeed}:${r}`;
       if (mesh && mesh.userData.shapeKey !== shapeKey) {
-        this.scene.remove(mesh);
+        this._disposeAsteroidMesh(mesh);
         this.asteroidMeshes.delete(id);
         mesh = null;
       }
 
       if (!mesh) {
         const base = buildAsteroidBase(shapeSeed, r);
-        const geo = base.geo;
         const aRng = base.shape.rng;
         const astSkin = getAsteroidSkinBitmaps(base.shape.skinVariant);
 
@@ -6223,12 +6348,15 @@ export class SpaceRenderer {
           metalness: 0.15,
           flatShading: false,
         });
-        mesh = new THREE.Mesh(geo, mat);
-        mesh.userData.id = id;
-        mesh.userData.shapeKey = shapeKey;
-        mesh.userData.shapeSeed = shapeSeed;
 
-        // 3-6 seeded rocky surface boulder outcrops (DodecahedronGeometry)
+        const rockGeos = [base.geo];
+        const tmpPos = new THREE.Vector3();
+        const tmpEuler = new THREE.Euler();
+        const tmpQuat = new THREE.Quaternion();
+        const tmpScale = new THREE.Vector3(1, 1, 1);
+        const tmpMat4 = new THREE.Matrix4();
+
+        // 3-6 seeded rocky surface boulder outcrops merged directly into the asteroid geometry
         const numOutcrops = 3 + Math.floor(aRng() * 4);
         for (let b = 0; b < numOutcrops; b++) {
           const theta = aRng() * Math.PI * 2;
@@ -6239,100 +6367,65 @@ export class SpaceRenderer {
           const bRadius = r * (0.08 + aRng() * 0.08);
           const bGeo = new THREE.DodecahedronGeometry(bRadius, 0);
           applySphericalUVs(bGeo);
-          const bMat = new THREE.MeshStandardMaterial({
-            color: 0xe2e8f0,
-            map: astSkin.map,
-            bumpMap: astSkin.bumpMap,
-            bumpScale: 1.3,
-            roughnessMap: astSkin.roughnessMap,
-            roughness: 0.92,
-            metalness: 0.15,
-            flatShading: false,
-          });
-          const boulder = new THREE.Mesh(bGeo, bMat);
-          boulder.position.set(bx * r * 0.92, by * r * 0.92, bz * r * 0.92);
-          boulder.rotation.set(aRng() * Math.PI, aRng() * Math.PI, aRng() * Math.PI);
-          mesh.add(boulder);
+          tmpPos.set(bx * r * 0.92, by * r * 0.92, bz * r * 0.92);
+          tmpEuler.set(aRng() * Math.PI, aRng() * Math.PI, aRng() * Math.PI);
+          tmpQuat.setFromEuler(tmpEuler);
+          tmpMat4.compose(tmpPos, tmpQuat, tmpScale);
+          bGeo.applyMatrix4(tmpMat4);
+          rockGeos.push(bGeo);
         }
 
-        // Glowing 3D Crystal Ore Clusters (2-3 crystals + glowing fissure accents)
+        // Glowing 3D Crystal Ore Clusters & fissure accents (merged per distinct ore type / 1 fissure mesh)
+        const crystalsByType = new Map();
+        const allCrystals = [];
+        const allCrystalColors = [];
+        const fissureGeos = [];
+        const fissureColors = [];
+
         if (ast.oreVeins) {
           for (const vein of ast.oreVeins) {
-            let vColor = 0xfbbf24;
-            if (vein.type === 'plasma_crystal') vColor = 0xc084fc;
-            else if (vein.type === 'titanium') vColor = 0x7dd3fc;
-
-            const oreSkin = getOreCrystalSkinBitmaps(vein.type);
-            const clusterGroup = new THREE.Group();
-            clusterGroup.name = 'oreCluster';
-
-            const vMat = new THREE.MeshStandardMaterial({
-              color: 0xffffff,
-              map: oreSkin.map,
-              bumpMap: oreSkin.bumpMap,
-              bumpScale: 0.5,
-              emissive: vColor,
-              emissiveMap: oreSkin.emissiveMap,
-              emissiveIntensity: 1.4,
-              roughness: 0.25,
-              metalness: 0.8,
-            });
-
-            // 2-3 crystal cluster
-            const crystalCount = 2 + (Math.abs(hashStr(String(vein.type || 'ore'))) % 2);
-            for (let k = 0; k < crystalCount; k++) {
-              const vGeo = new THREE.OctahedronGeometry(r * (0.08 + k * 0.02));
-              const crystal = new THREE.Mesh(vGeo, vMat);
-              crystal.position.set((k - 0.5) * r * 0.06, (k % 2 === 0 ? 1 : -1) * r * 0.04, 0);
-              crystal.rotation.set(0.25 * (k + 1), 0.35 * (k - 1), 0.45 * k);
-              clusterGroup.add(crystal);
-            }
-
-            // Subtle glowing fissure accent
-            const fissureGeo = new THREE.BoxGeometry(r * 0.16, r * 0.04, r * 0.02);
-            const fissureMat = new THREE.MeshStandardMaterial({
-              color: 0xffffff,
-              map: oreSkin.map,
-              emissive: vColor,
-              emissiveMap: oreSkin.emissiveMap,
-              emissiveIntensity: 0.9,
-            });
-            const fissure = new THREE.Mesh(fissureGeo, fissureMat);
-            fissure.position.set(0, 0, -r * 0.02);
-            clusterGroup.add(fissure);
+            const oreType = vein.type === 'plasma_crystal'
+              ? 'plasma_crystal'
+              : (vein.type === 'titanium' ? 'titanium' : 'gold');
+            const vColor = oreType === 'plasma_crystal'
+              ? 0xc084fc
+              : (oreType === 'titanium' ? 0x7dd3fc : 0xfbbf24);
 
             const dist = r * (vein.depth || 0.6);
             const vAngle = vein.angle || 0;
-            clusterGroup.position.set(Math.cos(vAngle) * dist, Math.sin(vAngle) * dist, r * 0.3);
-            mesh.add(clusterGroup);
+            const vx = Math.cos(vAngle) * dist;
+            const vy = Math.sin(vAngle) * dist;
+            const vz = r * 0.3;
+
+            let bucket = crystalsByType.get(oreType);
+            if (!bucket) {
+              bucket = [];
+              crystalsByType.set(oreType, bucket);
+            }
+
+            const crystalCount = 2 + (Math.abs(hashStr(String(vein.type || 'ore'))) % 2);
+            for (let k = 0; k < crystalCount; k++) {
+              const vGeo = new THREE.OctahedronGeometry(r * (0.08 + k * 0.02));
+              tmpPos.set(vx + (k - 0.5) * r * 0.06, vy + (k % 2 === 0 ? 1 : -1) * r * 0.04, vz);
+              tmpEuler.set(0.25 * (k + 1), 0.35 * (k - 1), 0.45 * k);
+              tmpQuat.setFromEuler(tmpEuler);
+              tmpMat4.compose(tmpPos, tmpQuat, tmpScale);
+              vGeo.applyMatrix4(tmpMat4);
+              bucket.push(vGeo);
+              allCrystals.push(vGeo);
+              allCrystalColors.push(vColor);
+            }
+
+            const fissureGeo = new THREE.BoxGeometry(r * 0.16, r * 0.04, r * 0.02);
+            fissureGeo.translate(vx, vy, vz - r * 0.02);
+            fissureGeos.push(fissureGeo);
+            fissureColors.push(vColor);
           }
         }
 
-        // Subtle mineral crystal & ridge studs on large asteroids
+        // Subtle mineral crystal & ridge studs on large asteroids (merged into rock or titanium crystal bucket)
         if (r >= 50) {
           const numStuds = 3 + Math.floor(aRng() * 3);
-          const studMat = new THREE.MeshStandardMaterial({
-            color: 0xd8e2ee,
-            map: astSkin.map,
-            bumpMap: astSkin.bumpMap,
-            bumpScale: 1.0,
-            roughnessMap: astSkin.roughnessMap,
-            roughness: 0.78,
-            metalness: 0.35,
-            flatShading: false,
-          });
-          const tiSkin = getOreCrystalSkinBitmaps('titanium');
-          const studCrystalMat = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            map: tiSkin.map,
-            bumpMap: tiSkin.bumpMap,
-            bumpScale: 0.4,
-            emissive: 0x0ea5e9,
-            emissiveMap: tiSkin.emissiveMap,
-            emissiveIntensity: 0.6,
-            roughness: 0.25,
-            metalness: 0.8,
-          });
           for (let s = 0; s < numStuds; s++) {
             const sTheta = aRng() * Math.PI * 2;
             const sPhi = Math.acos(2 * aRng() - 1);
@@ -6342,10 +6435,57 @@ export class SpaceRenderer {
             const sGeo = (s % 2 === 0)
               ? new THREE.ConeGeometry(r * 0.05, r * 0.12, 5)
               : new THREE.BoxGeometry(r * 0.08, r * 0.04, r * 0.06);
-            const sMesh = new THREE.Mesh(sGeo, (s % 3 === 0) ? studCrystalMat : studMat);
-            sMesh.position.set(sx * r * 0.95, sy * r * 0.95, sz * r * 0.95);
-            sMesh.rotation.set(aRng() * Math.PI, aRng() * Math.PI, aRng() * Math.PI);
-            mesh.add(sMesh);
+            tmpPos.set(sx * r * 0.95, sy * r * 0.95, sz * r * 0.95);
+            tmpEuler.set(aRng() * Math.PI, aRng() * Math.PI, aRng() * Math.PI);
+            tmpQuat.setFromEuler(tmpEuler);
+            tmpMat4.compose(tmpPos, tmpQuat, tmpScale);
+            sGeo.applyMatrix4(tmpMat4);
+
+            if (s % 3 === 0 && (crystalsByType.has('titanium') || crystalsByType.size < 2)) {
+              let tiBucket = crystalsByType.get('titanium');
+              if (!tiBucket) {
+                tiBucket = [];
+                crystalsByType.set('titanium', tiBucket);
+              }
+              tiBucket.push(sGeo);
+              allCrystals.push(sGeo);
+              allCrystalColors.push(0x0ea5e9);
+            } else {
+              applySphericalUVs(sGeo);
+              rockGeos.push(sGeo);
+            }
+          }
+        }
+
+        const mergedRockGeo = mergeAsteroidGeometries(rockGeos) || base.geo;
+        mesh = new THREE.Mesh(mergedRockGeo, mat);
+        mesh.userData.id = id;
+        mesh.userData.shapeKey = shapeKey;
+        mesh.userData.shapeSeed = shapeSeed;
+
+        if (crystalsByType.size > 2 && allCrystals.length > 0) {
+          const mergedCrystalGeo = mergeAsteroidGeometries(allCrystals, allCrystalColors);
+          if (mergedCrystalGeo) {
+            const cMesh = new THREE.Mesh(mergedCrystalGeo, this._getAsteroidOreVertexMaterial());
+            cMesh.name = 'oreCrystals_merged';
+            mesh.add(cMesh);
+          }
+        } else {
+          for (const [oreType, geos] of crystalsByType.entries()) {
+            const cGeo = mergeAsteroidGeometries(geos);
+            if (!cGeo) continue;
+            const cMesh = new THREE.Mesh(cGeo, this._getAsteroidOreCrystalMaterial(oreType));
+            cMesh.name = `oreCrystals_${oreType}`;
+            mesh.add(cMesh);
+          }
+        }
+
+        if (fissureGeos.length > 0) {
+          const fGeo = mergeAsteroidGeometries(fissureGeos, fissureColors);
+          if (fGeo) {
+            const fMesh = new THREE.Mesh(fGeo, this._getAsteroidFissureMaterial());
+            fMesh.name = 'oreFissures';
+            mesh.add(fMesh);
           }
         }
 
@@ -6393,8 +6533,77 @@ export class SpaceRenderer {
     // Prune stale asteroid meshes
     for (const [id, mesh] of this.asteroidMeshes.entries()) {
       if (!activeIds.has(id)) {
-        this.scene.remove(mesh);
+        this._disposeAsteroidMesh(mesh);
         this.asteroidMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Lazily caches one shared ore-crystal MeshStandardMaterial per ore type. */
+  _getAsteroidOreCrystalMaterial(oreType) {
+    if (!this._asteroidOreCrystalMats) this._asteroidOreCrystalMats = new Map();
+    const key = oreType === 'plasma_crystal' ? 'plasma_crystal' : (oreType === 'titanium' ? 'titanium' : 'gold');
+    if (this._asteroidOreCrystalMats.has(key)) return this._asteroidOreCrystalMats.get(key);
+    const oreSkin = getOreCrystalSkinBitmaps(key);
+    const vColor = key === 'plasma_crystal' ? 0xc084fc : (key === 'titanium' ? 0x7dd3fc : 0xfbbf24);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: oreSkin.map,
+      bumpMap: oreSkin.bumpMap,
+      bumpScale: 0.5,
+      emissive: vColor,
+      emissiveMap: oreSkin.emissiveMap,
+      emissiveIntensity: 1.4,
+      roughness: 0.25,
+      metalness: 0.8,
+    });
+    this._asteroidOreCrystalMats.set(key, mat);
+    return mat;
+  }
+
+  /** Lazily caches a vertex-colored crystal material used when an asteroid carries >2 ore types. */
+  _getAsteroidOreVertexMaterial() {
+    if (this._asteroidOreVertexMat) return this._asteroidOreVertexMat;
+    const oreSkin = getOreCrystalSkinBitmaps('titanium');
+    this._asteroidOreVertexMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: oreSkin.map,
+      bumpMap: oreSkin.bumpMap,
+      bumpScale: 0.5,
+      emissive: 0xe2e8f0,
+      emissiveMap: oreSkin.emissiveMap,
+      emissiveIntensity: 1.1,
+      roughness: 0.25,
+      metalness: 0.8,
+    });
+    return this._asteroidOreVertexMat;
+  }
+
+  /** Lazily caches the shared glowing fissure material for all asteroid ore veins. */
+  _getAsteroidFissureMaterial() {
+    if (this._asteroidFissureMat) return this._asteroidFissureMat;
+    const oreSkin = getOreCrystalSkinBitmaps('gold');
+    this._asteroidFissureMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: oreSkin.map,
+      emissive: 0xfbbf24,
+      emissiveMap: oreSkin.emissiveMap,
+      emissiveIntensity: 0.9,
+    });
+    return this._asteroidFissureMat;
+  }
+
+  /** Removes an asteroid mesh and disposes its per-asteroid geometries and root material (shared crystal/fissure materials stay cached). */
+  _disposeAsteroidMesh(mesh) {
+    if (!mesh) return;
+    this.scene?.remove(mesh);
+    mesh.geometry?.dispose?.();
+    mesh.material?.dispose?.();
+    if (Array.isArray(mesh.children)) {
+      for (const child of mesh.children) {
+        child.geometry?.dispose?.();
       }
     }
   }
@@ -7078,82 +7287,240 @@ export class SpaceRenderer {
       ? sector
       : [...(sector.debrisChunks || []), ...(sector.dynamicDebrisChunks || [])];
 
-    // 1. Debris Chunks
+    let hasRockChunk = false;
+    let hasFieldChunk = false;
+    for (let c = 0; c < chunks.length; c++) {
+      if (chunks[c]?.kind === 'rock') hasRockChunk = true;
+      else hasFieldChunk = true;
+      if (hasRockChunk && hasFieldChunk) break;
+    }
+    const rockInst = (this._rockBitInstancedMesh || hasRockChunk) ? this._ensureRockBitInstancedMesh() : null;
+    const { girderInst, armorInst, strutInst } = (this._debrisGirderInstanced || hasFieldChunk)
+      ? this._ensureDebrisInstancedMeshes()
+      : { girderInst: null, armorInst: null, strutInst: null };
+
+    if (!this._debrisScratchPos) this._debrisScratchPos = new THREE.Vector3();
+    if (!this._debrisScratchQuat) this._debrisScratchQuat = new THREE.Quaternion();
+    if (!this._debrisScratchScale) this._debrisScratchScale = new THREE.Vector3();
+    if (!this._debrisScratchMatA) this._debrisScratchMatA = new THREE.Matrix4();
+    if (!this._debrisScratchMatB) this._debrisScratchMatB = new THREE.Matrix4();
+    if (!this._debrisScratchColor) this._debrisScratchColor = new THREE.Color();
+
     const activeChunkIds = new Set();
+    let rockIdx = 0;
+    let debIdx = 0;
+
     for (let c = 0; c < chunks.length; c++) {
       const chunk = chunks[c];
       const id = chunk.id || (chunk.pos ? `chunk_${chunk.pos.x}_${chunk.pos.y}` : `chunk_${c}`);
       activeChunkIds.add(id);
-      let mesh = this.debrisMeshes.get(id);
+      let carrier = this.debrisMeshes.get(id);
 
       if (chunk.kind === 'rock') {
-        if (!mesh) {
-          mesh = this.buildRockBitMesh(id, chunk.radius || 10);
-          this.debrisMeshes.set(id, mesh);
-          this.scene.add(mesh);
+        const radius = chunk.radius || 10;
+        if (!carrier) {
+          const seed = hashStr(String(id));
+          const rng = createPrng(seed);
+          carrier = new THREE.Object3D();
+          carrier.userData.rock = true;
+          carrier.userData.id = id;
+          carrier.userData.radius = radius;
+          const shade = 0.8 + rng() * 0.2;
+          carrier.userData.shade = shade;
+          carrier.userData.ttlFade = 1;
+          carrier.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+          this.debrisMeshes.set(id, carrier);
         }
-        mesh.position.set(chunk.pos?.x ?? chunk.x ?? 0, -(chunk.pos?.y ?? chunk.y ?? 0), chunk.pos?.z ?? chunk.z ?? 0);
-        mesh.rotation.x += dt * 0.5;
-        mesh.rotation.y += dt * 0.3;
-        if (typeof chunk.omega === 'number') mesh.rotation.z += dt * chunk.omega;
-        this._applyRockBitTtlFade(mesh, chunk.ttl);
+        carrier.userData.radius = radius;
+        carrier.position.set(chunk.pos?.x ?? chunk.x ?? 0, -(chunk.pos?.y ?? chunk.y ?? 0), chunk.pos?.z ?? chunk.z ?? 0);
+        carrier.rotation.x += dt * 0.5;
+        carrier.rotation.y += dt * 0.3;
+        if (typeof chunk.omega === 'number') carrier.rotation.z += dt * chunk.omega;
+
+        let ttlFade = 1;
+        let scaleFactor = 1;
+        if (typeof chunk.ttl === 'number' && chunk.ttl <= ROCK_BIT_FADE_SEC) {
+          ttlFade = Math.max(0, chunk.ttl / ROCK_BIT_FADE_SEC);
+          scaleFactor = Math.max(0.05, ttlFade);
+        }
+        carrier.scale.setScalar(scaleFactor);
+        carrier.userData.ttlFade = ttlFade;
+
+        if (rockInst && rockIdx < ROCK_BIT_INSTANCED_CAPACITY) {
+          this._debrisScratchQuat.setFromEuler(carrier.rotation);
+          this._debrisScratchScale.setScalar(radius * scaleFactor);
+          this._debrisScratchMatA.compose(carrier.position, this._debrisScratchQuat, this._debrisScratchScale);
+          rockInst.setMatrixAt(rockIdx, this._debrisScratchMatA);
+          const tone = (carrier.userData.shade ?? 0.9) * (0.35 + 0.65 * ttlFade);
+          this._debrisScratchColor.setRGB(tone * 0.89, tone * 0.91, tone * 0.94);
+          rockInst.setColorAt(rockIdx, this._debrisScratchColor);
+          rockIdx++;
+        }
         continue;
       }
 
-      if (!mesh) {
+      if (!carrier) {
         const cr = chunk.radius || 10;
         const group = new THREE.Group();
         group.name = `debris_${id}`;
 
         const dSeed = hashStr(String(id));
         const dRng = createPrng(dSeed);
+        const eul = new THREE.Euler();
+        const quat = new THREE.Quaternion();
+        const pos = new THREE.Vector3();
+        const scl = new THREE.Vector3();
 
-        // 1. Twisted structural girder/hull plate
-        // Girder and armor materials are shared by every field chunk (never disposed per chunk).
-        const { girderMat, armorMat } = this._getDebrisChunkMaterials();
-        const girder = new THREE.Mesh(new THREE.BoxGeometry(cr * 1.6, cr * 0.45, cr * 0.25), girderMat);
-        girder.rotation.set((dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6);
-        group.add(girder);
+        // 1. Twisted structural girder/hull plate (unit BoxGeometry scaled to cr * (1.6, 0.45, 0.25))
+        pos.set(0, 0, 0);
+        eul.set((dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6, (dRng() - 0.5) * 0.6);
+        quat.setFromEuler(eul);
+        scl.set(cr * 1.6, cr * 0.45, cr * 0.25);
+        const girderMat4 = new THREE.Matrix4().compose(pos, quat, scl);
 
-        // 2. Angled armor fragment
-        const fragment = new THREE.Mesh(new THREE.BoxGeometry(cr * 1.0, cr * 0.8, cr * 0.35), armorMat);
-        fragment.position.set((dRng() - 0.5) * cr * 0.4, (dRng() - 0.5) * cr * 0.4, cr * 0.2);
-        fragment.rotation.set(dRng() * 0.8, dRng() * 0.8, dRng() * 0.8);
-        group.add(fragment);
+        // 2. Angled armor fragment (unit BoxGeometry scaled to cr * (1.0, 0.8, 0.35))
+        pos.set((dRng() - 0.5) * cr * 0.4, (dRng() - 0.5) * cr * 0.4, cr * 0.2);
+        eul.set(dRng() * 0.8, dRng() * 0.8, dRng() * 0.8);
+        quat.setFromEuler(eul);
+        scl.set(cr * 1.0, cr * 0.8, cr * 0.35);
+        const armorMat4 = new THREE.Matrix4().compose(pos, quat, scl);
 
-        // 3. Snapped spar / pipe strut
-        const strutGeo = new THREE.CylinderGeometry(cr * 0.1, cr * 0.12, cr * 1.4, 6);
-        const strut = new THREE.Mesh(strutGeo, girderMat);
-        strut.rotation.set(Math.PI / 3 + dRng() * 0.4, 0, dRng() * Math.PI);
-        strut.position.set(0, 0, -cr * 0.1);
-        group.add(strut);
+        // 3. Snapped spar / pipe strut (unit CylinderGeometry(0.1, 0.12, 1, 6) scaled by (cr, cr*1.4, cr))
+        eul.set(Math.PI / 3 + dRng() * 0.4, 0, dRng() * Math.PI);
+        quat.setFromEuler(eul);
+        pos.set(0, 0, -cr * 0.1);
+        scl.set(cr, cr * 1.4, cr);
+        const strutMat4 = new THREE.Matrix4().compose(pos, quat, scl);
 
-        mesh = group;
-        this.debrisMeshes.set(id, mesh);
-        this.scene.add(mesh);
+        group.userData.partMatrices = {
+          girder: girderMat4,
+          armor: armorMat4,
+          strut: strutMat4,
+        };
+        carrier = group;
+        this.debrisMeshes.set(id, carrier);
       }
 
-      mesh.position.set(chunk.pos?.x ?? chunk.x ?? 0, -(chunk.pos?.y ?? chunk.y ?? 0), chunk.pos?.z ?? chunk.z ?? 0);
-      mesh.rotation.x += dt * 0.5;
-      mesh.rotation.y += dt * 0.3;
+      carrier.position.set(chunk.pos?.x ?? chunk.x ?? 0, -(chunk.pos?.y ?? chunk.y ?? 0), chunk.pos?.z ?? chunk.z ?? 0);
+      carrier.rotation.x += dt * 0.5;
+      carrier.rotation.y += dt * 0.3;
+
+      if (girderInst && armorInst && strutInst && debIdx < DEBRIS_INSTANCED_CAPACITY) {
+        carrier.updateMatrix();
+        const pm = carrier.userData.partMatrices;
+        this._debrisScratchMatB.multiplyMatrices(carrier.matrix, pm.girder);
+        girderInst.setMatrixAt(debIdx, this._debrisScratchMatB);
+        this._debrisScratchMatB.multiplyMatrices(carrier.matrix, pm.armor);
+        armorInst.setMatrixAt(debIdx, this._debrisScratchMatB);
+        this._debrisScratchMatB.multiplyMatrices(carrier.matrix, pm.strut);
+        strutInst.setMatrixAt(debIdx, this._debrisScratchMatB);
+        debIdx++;
+      }
     }
 
-    // Prune stale debris meshes (e.g. FIFO shift when dynamicDebrisChunks caps at 60)
-    for (const [id, mesh] of this.debrisMeshes.entries()) {
+    if (rockInst) {
+      rockInst.count = rockIdx;
+      if (rockIdx > 0) {
+        rockInst.instanceMatrix.needsUpdate = true;
+        if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+      }
+    }
+    if (girderInst && armorInst && strutInst) {
+      girderInst.count = debIdx;
+      armorInst.count = debIdx;
+      strutInst.count = debIdx;
+      if (debIdx > 0) {
+        girderInst.instanceMatrix.needsUpdate = true;
+        armorInst.instanceMatrix.needsUpdate = true;
+        strutInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // Prune stale debris carriers
+    for (const id of this.debrisMeshes.keys()) {
       if (!activeChunkIds.has(id)) {
-        this.scene.remove(mesh);
         this.debrisMeshes.delete(id);
-        if (mesh.userData?.rock) {
-          mesh.geometry?.dispose();
-          mesh.material?.dispose();
-        } else {
-          // Field chunks own their geometries (sized per chunk); their materials are shared.
-          mesh.traverse((child) => {
-            if (child.isMesh) child.geometry?.dispose?.();
-          });
-        }
       }
     }
+  }
+
+  /** Lazily creates the shared InstancedMesh for rock-bit debris (capacity 128). */
+  _ensureRockBitInstancedMesh() {
+    if (this._rockBitInstancedMesh) return this._rockBitInstancedMesh;
+    if (!this.scene) return null;
+    const rng = createPrng(1337);
+    const geo = new THREE.DodecahedronGeometry(1, 0);
+    const scaleByKey = new Map();
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const key = `${x.toFixed(3)},${y.toFixed(3)},${z.toFixed(3)}`;
+      let s = scaleByKey.get(key);
+      if (s === undefined) {
+        s = 0.75 + rng() * 0.45;
+        scaleByKey.set(key, s);
+      }
+      pos.setXYZ(i, x * s, y * s, z * s);
+    }
+    applySphericalUVs(geo);
+    geo.computeVertexNormals();
+
+    const skin = getAsteroidSkinBitmaps(0);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: skin.map,
+      bumpMap: skin.bumpMap,
+      bumpScale: 1.3,
+      roughnessMap: skin.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.15,
+      flatShading: false,
+    });
+    const inst = new THREE.InstancedMesh(geo, mat, ROCK_BIT_INSTANCED_CAPACITY);
+    inst.name = 'rockBitsInstanced';
+    inst.count = 0;
+    inst.frustumCulled = false;
+    this.scene.add(inst);
+    this._rockBitInstancedMesh = inst;
+    return inst;
+  }
+
+  /** Lazily creates the 3 shared InstancedMeshes for field debris chunks (capacity 64 each). */
+  _ensureDebrisInstancedMeshes() {
+    if (this._debrisGirderInstanced) {
+      return {
+        girderInst: this._debrisGirderInstanced,
+        armorInst: this._debrisArmorInstanced,
+        strutInst: this._debrisStrutInstanced,
+      };
+    }
+    if (!this.scene) return { girderInst: null, armorInst: null, strutInst: null };
+    const { girderMat, armorMat } = this._getDebrisChunkMaterials();
+
+    const girderInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), girderMat, DEBRIS_INSTANCED_CAPACITY);
+    girderInst.name = 'debrisGirdersInstanced';
+    girderInst.count = 0;
+    girderInst.frustumCulled = false;
+    this.scene.add(girderInst);
+
+    const armorInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), armorMat, DEBRIS_INSTANCED_CAPACITY);
+    armorInst.name = 'debrisArmorInstanced';
+    armorInst.count = 0;
+    armorInst.frustumCulled = false;
+    this.scene.add(armorInst);
+
+    const strutInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.12, 1, 6), girderMat, DEBRIS_INSTANCED_CAPACITY);
+    strutInst.name = 'debrisStrutsInstanced';
+    strutInst.count = 0;
+    strutInst.frustumCulled = false;
+    this.scene.add(strutInst);
+
+    this._debrisGirderInstanced = girderInst;
+    this._debrisArmorInstanced = armorInst;
+    this._debrisStrutInstanced = strutInst;
+    return { girderInst, armorInst, strutInst };
   }
 
   /** Lazily builds the girder and armor materials shared by every debris-field chunk. */
@@ -9007,48 +9374,25 @@ export class SpaceRenderer {
           for (let p = 0; p < count; p++) {
             const color = colors[p % colors.length];
             const size = 1.0 + Math.random() * 2.0;
-            // Shared unit geometry scaled to size (the same visual size as a per-particle geometry).
-            // Only the material is per particle, because its opacity fades.
-            const sparkGeos = this._getSparkGeometries();
-            let geo;
-            let mat;
-            if (particleType === 'chunk') {
-              geo = sparkGeos.box;
-              mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 });
-            } else {
-              geo = sparkGeos.octa;
-              mat = new THREE.MeshBasicMaterial({
-                color,
-                transparent: true,
-                opacity: 0.95,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-              });
-            }
-            const pMesh = new THREE.Mesh(geo, mat);
-            pMesh.scale.setScalar(size);
-            pMesh.position.set(px, py, pz);
-
             const spd = minSpd + Math.random() * (maxSpd - minSpd);
             const theta = Math.random() * Math.PI * 2;
             const phi = (Math.random() - 0.5) * Math.PI;
-            const vx = spd * Math.cos(phi) * Math.cos(theta);
-            const vy = spd * Math.cos(phi) * Math.sin(theta);
-            const vz = spd * Math.sin(phi);
-            const rx = (Math.random() - 0.5) * 8;
-            const ry = (Math.random() - 0.5) * 8;
-            const rz = (Math.random() - 0.5) * 8;
             const pLife = minLife + Math.random() * (maxLife - minLife);
-
-            this.scene.add(pMesh);
-            this.particles3D.push({
-              mesh: pMesh,
-              vx, vy, vz,
-              rx, ry, rz,
-              life: 0,
-              maxLife: pLife,
-              baseOpacity: mat.opacity,
-            });
+            this._spawnSparkParticle(
+              px,
+              py,
+              pz,
+              spd * Math.cos(phi) * Math.cos(theta),
+              spd * Math.cos(phi) * Math.sin(theta),
+              spd * Math.sin(phi),
+              (Math.random() - 0.5) * 8,
+              (Math.random() - 0.5) * 8,
+              (Math.random() - 0.5) * 8,
+              size,
+              color,
+              pLife,
+              particleType === 'chunk' ? 0.9 : 0.95
+            );
           }
 
           // Cap active 3D particles at 150
@@ -9091,29 +9435,15 @@ export class SpaceRenderer {
               const ny = dy / dist;
               const nz = dz / dist;
               const spd = Math.min(1400, Math.max(450, dist / 0.2));
-              const mat = new THREE.MeshBasicMaterial({
-                color: 0xfbbf24,
-                transparent: true,
-                opacity: 0.95,
-                blending: THREE.AdditiveBlending,
-                depthWrite: false,
-              });
-              const pMesh = new THREE.Mesh(this._getSparkGeometries().octa, mat);
-              pMesh.scale.setScalar(0.8);
-              pMesh.position.set(ox, oy, oz);
-              this.scene.add(pMesh);
-              this.particles3D.push({
-                mesh: pMesh,
-                vx: nx * spd,
-                vy: ny * spd,
-                vz: nz * spd,
-                rx: 0,
-                ry: 0,
-                rz: 0,
-                life: 0,
-                maxLife: 0.18,
-                baseOpacity: mat.opacity,
-              });
+              this._spawnSparkParticle(
+                ox, oy, oz,
+                nx * spd, ny * spd, nz * spd,
+                0, 0, 0,
+                0.8,
+                0xfbbf24,
+                0.18,
+                0.95
+              );
             }
             while (this.particles3D.length > this._fxCount(150, 30)) {
               const oldest = this.particles3D.shift();
@@ -9145,7 +9475,7 @@ export class SpaceRenderer {
     // 3b. Advance pooled dreadnought muzzle flashes (real dt)
     this._updateMuzzleFlashes(dt);
 
-    // 4. Advance active 3D particles
+    // 4. Advance active 3D particles & sync to _sparkInstancedMesh
     const activeParticles = [];
     for (const p of this.particles3D) {
       p.life += effDt;
@@ -9166,11 +9496,79 @@ export class SpaceRenderer {
       activeParticles.push(p);
     }
     this.particles3D = activeParticles;
+
+    const sparkInst = (this._sparkInstancedMesh || activeParticles.length > 0)
+      ? this._ensureSparkInstancedMesh()
+      : null;
+    if (sparkInst) {
+      if (!this._sparkScratchQuat) this._sparkScratchQuat = new THREE.Quaternion();
+      if (!this._sparkScratchMat4) this._sparkScratchMat4 = new THREE.Matrix4();
+      if (!this._sparkScratchColor) this._sparkScratchColor = new THREE.Color();
+      const count = Math.min(SPARK_INSTANCED_CAPACITY, activeParticles.length);
+      for (let i = 0; i < count; i++) {
+        const p = activeParticles[i];
+        this._sparkScratchQuat.setFromEuler(p.mesh.rotation);
+        this._sparkScratchMat4.compose(p.mesh.position, this._sparkScratchQuat, p.mesh.scale);
+        sparkInst.setMatrixAt(i, this._sparkScratchMat4);
+        const fade = Math.max(0, 1.0 - (p.life / (p.maxLife || 1)));
+        const baseColor = p.mesh.material?.color;
+        if (baseColor) {
+          this._sparkScratchColor.copy(baseColor).multiplyScalar(fade);
+        } else {
+          this._sparkScratchColor.setRGB(fade, fade, fade);
+        }
+        sparkInst.setColorAt(i, this._sparkScratchColor);
+      }
+      sparkInst.count = count;
+      if (count > 0) {
+        sparkInst.instanceMatrix.needsUpdate = true;
+        if (sparkInst.instanceColor) sparkInst.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  /** Lazily creates the shared additive InstancedMesh for spark particles (capacity 160). */
+  _ensureSparkInstancedMesh() {
+    if (this._sparkInstancedMesh) return this._sparkInstancedMesh;
+    if (!this.scene) return null;
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const inst = new THREE.InstancedMesh(this._getSparkGeometries().octa, mat, SPARK_INSTANCED_CAPACITY);
+    inst.name = 'sparkParticlesInstanced';
+    inst.count = 0;
+    inst.frustumCulled = false;
+    this.scene.add(inst);
+    this._sparkInstancedMesh = inst;
+    return inst;
+  }
+
+  /** Spawns a lightweight Object3D spark particle entry synced into _sparkInstancedMesh. */
+  _spawnSparkParticle(px, py, pz, vx, vy, vz, rx, ry, rz, size, colorHex, maxLife, baseOpacity = 0.95) {
+    const pObj = new THREE.Object3D();
+    pObj.position.set(px, py, pz);
+    pObj.scale.setScalar(size);
+    pObj.material = {
+      color: new THREE.Color(colorHex),
+      opacity: baseOpacity,
+      transparent: true,
+    };
+    this.particles3D.push({
+      mesh: pObj,
+      vx, vy, vz,
+      rx, ry, rz,
+      life: 0,
+      maxLife,
+      baseOpacity,
+    });
   }
 
   /**
-   * Lazily builds the shared unit spark geometries (scaled per particle). Never disposed:
-   * particles dispose only their own material.
+   * Lazily builds the shared unit spark geometries (scaled per particle).
    */
   _getSparkGeometries() {
     if (!this._sparkGeoOcta) {
@@ -9180,12 +9578,8 @@ export class SpaceRenderer {
     return { octa: this._sparkGeoOcta, box: this._sparkGeoBox };
   }
 
-  /** Removes a 3D particle from the scene and disposes its own material (shared geometry is kept). */
-  _disposeParticle(p) {
-    if (!p || !p.mesh) return;
-    this.scene.remove(p.mesh);
-    p.mesh.material?.dispose?.();
-  }
+  /** No-op cleanup hook for lightweight instanced particle entries. */
+  _disposeParticle(_p) {}
 
   /**
    * Wave Motion Gun FX (dreadnought main gun charge, beam and impact). Created lazily the first time a
@@ -11326,21 +11720,92 @@ export class SpaceRenderer {
   }
 
   /**
-   * Single-context multi-angle ship PiP rendering using WebGL scissor test.
+   * Composites a PiP WebGLRenderTarget texture onto a screen viewport rect using a lightweight
+   * fullscreen quad pass (with optional horizontal `mirror` UV flip).
    *
-   * @param {Array<{ el: HTMLElement, view: 'dorsal'|'side' }>} pipSlots
+   * @param {THREE.Texture} texture
+   * @param {number} vx - CSS px x
+   * @param {number} vy - CSS px y (bottom-up)
+   * @param {number} vw - CSS px width
+   * @param {number} vh - CSS px height
+   * @param {{ mirror?: boolean }} [opts]
+   */
+  _blitPipTarget3D(texture, vx, vy, vw, vh, opts = {}) {
+    const r = this.webglRenderer;
+    if (!r || !texture) return;
+    if (!this._pipBlitScene) {
+      this._pipBlitCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      this._pipBlitGeo = new THREE.PlaneGeometry(2, 2);
+      this._pipBlitMat = new THREE.ShaderMaterial({
+        uniforms: {
+          tDiffuse: { value: null },
+          uMirror: { value: 0.0 },
+        },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = vec4(position.xy, 0.0, 1.0);
+          }
+        `,
+        fragmentShader: `
+          precision highp float;
+          uniform sampler2D tDiffuse;
+          uniform float uMirror;
+          varying vec2 vUv;
+          void main() {
+            vec2 uv = vUv;
+            if (uMirror > 0.5) uv.x = 1.0 - uv.x;
+            gl_FragColor = texture2D(tDiffuse, uv);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+        depthTest: false,
+        depthWrite: false,
+        transparent: false,
+      });
+      this._pipBlitMesh = new THREE.Mesh(this._pipBlitGeo, this._pipBlitMat);
+      this._pipBlitMesh.frustumCulled = false;
+      this._pipBlitScene = new THREE.Scene();
+      this._pipBlitScene.add(this._pipBlitMesh);
+    }
+
+    this._pipBlitMat.uniforms.tDiffuse.value = texture;
+    this._pipBlitMat.uniforms.uMirror.value = opts && opts.mirror ? 1.0 : 0.0;
+
+    r.setViewport(vx, vy, vw, vh);
+    r.setScissor(vx, vy, vw, vh);
+    r.setScissorTest(true);
+    const prevAutoClear = r.autoClear;
+    r.autoClear = false;
+    try {
+      r.render(this._pipBlitScene, this._pipBlitCamera);
+    } finally {
+      r.autoClear = prevAutoClear;
+    }
+  }
+
+  /**
+   * Single-context multi-angle ship PiP rendering using 256x192 WebGLRenderTargets refreshed at
+   * 20 Hz (PIP_REFRESH_INTERVAL_MS = 50) and composited onto the PiP viewport rects.
+   *
+   * @param {Array<{ el: HTMLElement, view: 'dorsal'|'side', mirror?: boolean }>} pipSlots
    * @param {object} myShip
    */
   renderMultiAnglePips3D(pipSlots = [], myShip) {
     if (!this.webglRenderer || !pipSlots || !pipSlots.length || !myShip) return;
     if (!this.canvas || !this.canvas.getBoundingClientRect) return;
 
+    const r = this.webglRenderer;
     const canvasRect = this.canvas.getBoundingClientRect();
-    const dpr = this.dpr || 1;
 
-    // External View < 4.0s Reboot Blackout: clear active PiP canvases to #02040a and skip scene rendering
+    // External View < 4.0s Reboot Blackout: clear active PiP viewports to #02040a and skip scene rendering
     if (this.isExternalBlackoutActive(myShip, 'pip')) {
-      this.webglRenderer.setScissorTest(true);
+      if (this._pipTargets) {
+        for (const entry of this._pipTargets.values()) entry.lastRefreshMs = -Infinity;
+      }
+      r.setScissorTest(true);
       try {
         for (const slot of pipSlots) {
           if (!slot || !slot.el || !slot.el.getBoundingClientRect) continue;
@@ -11348,16 +11813,11 @@ export class SpaceRenderer {
           if (rect.width <= 4 || rect.height <= 4) continue;
           const x = rect.left - canvasRect.left;
           const y = canvasRect.height - (rect.bottom - canvasRect.top);
-          const vx = Math.round(x * dpr);
-          const vy = Math.round(y * dpr);
-          const vw = Math.round(rect.width * dpr);
-          const vh = Math.round(rect.height * dpr);
           // three.js multiplies viewport/scissor by the pixel ratio itself: pass CSS px.
-          this.webglRenderer.setViewport(x, y, rect.width, rect.height);
-          this.webglRenderer.setScissor(x, y, rect.width, rect.height);
-          this.webglRenderer.setClearColor(0x02040a, 1.0);
-          this.webglRenderer.clear();
-          SpaceRenderer.copyPipToMirror(this.canvas, slot.el, vx, vy, vw, vh, { blackout: true });
+          r.setViewport(x, y, rect.width, rect.height);
+          r.setScissor(x, y, rect.width, rect.height);
+          r.setClearColor(0x02040a, 1.0);
+          r.clear();
           if (typeof slot.el.getContext === 'function') {
             const pipCtx = slot.el.getContext('2d');
             if (pipCtx) {
@@ -11367,8 +11827,8 @@ export class SpaceRenderer {
           }
         }
       } finally {
-        this.webglRenderer.setScissorTest(false);
-        this.webglRenderer.setViewport(0, 0, this.width, this.height);
+        r.setScissorTest(false);
+        r.setViewport(0, 0, this.width, this.height);
       }
       return;
     }
@@ -11391,74 +11851,150 @@ export class SpaceRenderer {
       : (myShip.hullClass === 'dreadnought' ? 4.0 : (myShip.hullClass === 'frigate' ? 3.8 : (myShip.hullClass === 'nx01' ? 2.9 : 1.15)));
     const myTeam = myShip.team || 'alpha';
     const myMesh = this.shipMeshes ? this.shipMeshes.get(myTeam) : null;
-    const savedVisibility = myMesh && myMesh.hullRollGroup ? myMesh.hullRollGroup.children.map((c) => ({ child: c, visible: c.visible })) : null;
     const myAura = myMesh ? (myMesh.dampeningAuraMesh || myMesh.hullRollGroup?.dampeningAuraMesh) : null;
-    const savedAura = myAura && myAura.material ? { side: myAura.material.side, opacity: myAura.material.opacity } : null;
 
-    if (savedVisibility) {
-      for (const entry of savedVisibility) {
-        entry.child.visible = true;
+    let savedVisibility = null;
+    let savedAura = null;
+    const revealOwnShipForPip = () => {
+      if (savedVisibility === null && myMesh && myMesh.hullRollGroup) {
+        savedVisibility = myMesh.hullRollGroup.children.map((c) => ({ child: c, visible: c.visible }));
+        for (const entry of savedVisibility) entry.child.visible = true;
       }
-    }
-    if (savedAura && myAura && myAura.material && myAura.visible) {
-      myAura.material.side = THREE.FrontSide;
-      myAura.material.opacity = myAura.userData?.externalOpacity ?? (savedAura.side === THREE.BackSide ? savedAura.opacity * 2.8 : savedAura.opacity);
-    }
+      if (savedAura === null && myAura && myAura.material && myAura.visible) {
+        savedAura = { side: myAura.material.side, opacity: myAura.material.opacity };
+        myAura.material.side = THREE.FrontSide;
+        myAura.material.opacity = myAura.userData?.externalOpacity ?? (savedAura.side === THREE.BackSide ? savedAura.opacity * 2.8 : savedAura.opacity);
+      }
+    };
 
-    const prevBackdropMode = this.cosmicBackdrop ? this.cosmicBackdrop.viewMode : null;
-    if (this.cosmicBackdrop) {
-      this.cosmicBackdrop.setViewMode('horizon');
-    }
+    const positionPipCamera = (view, aspect) => {
+      this.pipCamera.aspect = aspect;
+      this.pipCamera.updateProjectionMatrix();
+      if (view === 'dorsal') {
+        this.pipCamera.position.set(shipX, shipY, shipZ + 180 * pipScale);
+        this.pipCamera.up.set(cosA, -sinA, 0);
+        this.pipCamera.lookAt(shipX, shipY, shipZ);
+      } else {
+        this.pipCamera.position.set(shipX - sinA * 120 * pipScale, shipY - cosA * 120 * pipScale, shipZ + 20 * pipScale);
+        this.pipCamera.up.set(0, 0, 1);
+        this.pipCamera.lookAt(shipX, shipY, shipZ);
+      }
+      this.pipCamera.updateMatrixWorld();
+    };
 
-    this.webglRenderer.setScissorTest(true);
+    const useRenderTarget = typeof r.setRenderTarget === 'function' && typeof THREE.WebGLRenderTarget === 'function';
+    const blitFn = this._blitPipTarget3D || SpaceRenderer.prototype._blitPipTarget3D;
+
     try {
-      for (const slot of pipSlots) {
-        if (!slot || !slot.el || !slot.el.getBoundingClientRect) continue;
-        if (slot.view !== 'dorsal' && slot.view !== 'side') continue;
-        const rect = slot.el.getBoundingClientRect();
-        if (rect.width <= 4 || rect.height <= 4) continue;
+      if (useRenderTarget) {
+        if (!this._pipTargets) this._pipTargets = new Map();
+        const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+          ? performance.now()
+          : Date.now();
 
-        const x = rect.left - canvasRect.left;
-        const y = canvasRect.height - (rect.bottom - canvasRect.top);
-        const aspect = rect.width / rect.height;
+        for (const slot of pipSlots) {
+          if (!slot || !slot.el || !slot.el.getBoundingClientRect) continue;
+          if (slot.view !== 'dorsal' && slot.view !== 'side') continue;
+          const rect = slot.el.getBoundingClientRect();
+          if (rect.width <= 4 || rect.height <= 4) continue;
 
-        this.pipCamera.aspect = aspect;
-        this.pipCamera.updateProjectionMatrix();
+          const x = rect.left - canvasRect.left;
+          const y = canvasRect.height - (rect.bottom - canvasRect.top);
+          const aspect = rect.width / rect.height;
 
-        if (slot.view === 'dorsal') {
-          // Overhead looking down, ship heading pointing up on screen
-          this.pipCamera.position.set(shipX, shipY, shipZ + 180 * pipScale);
-          this.pipCamera.up.set(cosA, -sinA, 0);
-          this.pipCamera.lookAt(shipX, shipY, shipZ);
-        } else {
-          // 'side': Port lateral profile looking across hull
-          this.pipCamera.position.set(shipX - sinA * 120 * pipScale, shipY - cosA * 120 * pipScale, shipZ + 20 * pipScale);
-          this.pipCamera.up.set(0, 0, 1);
-          this.pipCamera.lookAt(shipX, shipY, shipZ);
+          let entry = this._pipTargets.get(slot.view);
+          if (!entry) {
+            const rt = new THREE.WebGLRenderTarget(PIP_TARGET_WIDTH, PIP_TARGET_HEIGHT, {
+              minFilter: THREE.LinearFilter,
+              magFilter: THREE.LinearFilter,
+              format: THREE.RGBAFormat,
+              depthBuffer: true,
+              stencilBuffer: false,
+            });
+            entry = { rt, lastRefreshMs: -Infinity };
+            this._pipTargets.set(slot.view, entry);
+          }
+
+          if ((nowMs - entry.lastRefreshMs) >= PIP_REFRESH_INTERVAL_MS) {
+            revealOwnShipForPip();
+            positionPipCamera(slot.view, aspect);
+
+            const prevTarget = typeof r.getRenderTarget === 'function' ? r.getRenderTarget() : null;
+            r.setScissorTest(false);
+            r.setRenderTarget(entry.rt);
+            try {
+              const skyCubeTex = (this.cosmicBackdrop?.visible && this.qualityBackdropEnabled !== false)
+                ? this.cosmicBackdrop._skyCubeRT?.texture
+                : null;
+              if (skyCubeTex && this.scene) {
+                const prevBg = this.scene.background;
+                const prevStarVis = this.starfield3d ? this.starfield3d.visible : false;
+                this.scene.background = skyCubeTex;
+                if (this.starfield3d) this.starfield3d.visible = false;
+                try {
+                  r.render(this.scene, this.pipCamera);
+                } finally {
+                  this.scene.background = prevBg;
+                  if (this.starfield3d) this.starfield3d.visible = prevStarVis;
+                }
+              } else {
+                const prevBackdropMode = this.cosmicBackdrop ? this.cosmicBackdrop.viewMode : null;
+                if (this.cosmicBackdrop) this.cosmicBackdrop.setViewMode('horizon');
+                try {
+                  if (typeof this.renderSceneWithBackdrop3D === 'function') {
+                    this.renderSceneWithBackdrop3D(this.pipCamera);
+                  } else {
+                    r.render(this.scene, this.pipCamera);
+                  }
+                } finally {
+                  if (this.cosmicBackdrop && prevBackdropMode) {
+                    this.cosmicBackdrop.setViewMode(prevBackdropMode);
+                  }
+                }
+              }
+              entry.lastRefreshMs = nowMs;
+            } finally {
+              r.setRenderTarget(prevTarget);
+            }
+          }
+
+          blitFn.call(this, entry.rt.texture, x, y, rect.width, rect.height, { mirror: Boolean(slot.mirror) });
         }
+      } else {
+        // Legacy fallback for minimal test mock renderers lacking setRenderTarget
+        revealOwnShipForPip();
+        const prevBackdropMode = this.cosmicBackdrop ? this.cosmicBackdrop.viewMode : null;
+        if (this.cosmicBackdrop) this.cosmicBackdrop.setViewMode('horizon');
+        r.setScissorTest(true);
+        try {
+          for (const slot of pipSlots) {
+            if (!slot || !slot.el || !slot.el.getBoundingClientRect) continue;
+            if (slot.view !== 'dorsal' && slot.view !== 'side') continue;
+            const rect = slot.el.getBoundingClientRect();
+            if (rect.width <= 4 || rect.height <= 4) continue;
 
-        this.pipCamera.updateMatrixWorld();
+            const x = rect.left - canvasRect.left;
+            const y = canvasRect.height - (rect.bottom - canvasRect.top);
+            const aspect = rect.width / rect.height;
 
-        const vx = Math.round(x * dpr);
-        const vy = Math.round(y * dpr);
-        const vw = Math.round(rect.width * dpr);
-        const vh = Math.round(rect.height * dpr);
-
-        this.webglRenderer.setViewport(x, y, rect.width, rect.height);
-        this.webglRenderer.setScissor(x, y, rect.width, rect.height);
-        if (typeof this.renderSceneWithBackdrop3D === 'function') {
-          this.renderSceneWithBackdrop3D(this.pipCamera);
-        } else {
-          this.webglRenderer.render(this.scene, this.pipCamera);
+            positionPipCamera(slot.view, aspect);
+            r.setViewport(x, y, rect.width, rect.height);
+            r.setScissor(x, y, rect.width, rect.height);
+            if (typeof this.renderSceneWithBackdrop3D === 'function') {
+              this.renderSceneWithBackdrop3D(this.pipCamera);
+            } else {
+              r.render(this.scene, this.pipCamera);
+            }
+          }
+        } finally {
+          if (this.cosmicBackdrop && prevBackdropMode) {
+            this.cosmicBackdrop.setViewMode(prevBackdropMode);
+          }
         }
-        SpaceRenderer.copyPipToMirror(this.canvas, slot.el, vx, vy, vw, vh);
       }
     } finally {
-      if (this.cosmicBackdrop && prevBackdropMode) {
-        this.cosmicBackdrop.setViewMode(prevBackdropMode);
-      }
-      this.webglRenderer.setScissorTest(false);
-      this.webglRenderer.setViewport(0, 0, this.width, this.height);
+      r.setScissorTest(false);
+      r.setViewport(0, 0, this.width, this.height);
       if (savedVisibility) {
         for (const entry of savedVisibility) {
           entry.child.visible = entry.visible;

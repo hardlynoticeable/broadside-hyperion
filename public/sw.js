@@ -16,6 +16,8 @@ const APP_SHELL_ASSETS = [
   '/manifest.webmanifest',
   '/css/style.css',
   '/js/main.js',
+  '/shared/hulls/index.js',
+  '/shared/hulls/hull-registry.js',
   '/js/spectator.js',
   '/js/renderer.js',
   '/js/cosmic-backdrop.js',

@@ -48,67 +48,62 @@ describe('hit-spark dedupe (per event object)', () => {
   });
 });
 
-describe('shared spark geometry', () => {
-  it('gives every spark the same geometry and sizes it through mesh.scale', () => {
+describe('shared spark instancing', () => {
+  it('uses a single shared InstancedMesh with shared octa geometry and sizes particles through Object3D scale', () => {
     const renderer = makeRenderer();
     renderer.syncParticles3D([hit(10), hit(20)], 0);
 
     const sparks = renderer.particles3D.map((p) => p.mesh);
     expect(sparks.length).toBeGreaterThan(1);
-    for (const mesh of sparks) {
-      expect(mesh.geometry).toBe(sparks[0].geometry);
-      expect(mesh.scale.x).toBe(mesh.scale.y);
-      expect(mesh.scale.y).toBe(mesh.scale.z);
-      expect(mesh.scale.x).toBeGreaterThanOrEqual(1.0);
-      expect(mesh.scale.x).toBeLessThanOrEqual(3.0);
+    for (const obj of sparks) {
+      expect(obj.isObject3D).toBe(true);
+      expect(obj.scale.x).toBe(obj.scale.y);
+      expect(obj.scale.y).toBe(obj.scale.z);
+      expect(obj.scale.x).toBeGreaterThanOrEqual(1.0);
+      expect(obj.scale.x).toBeLessThanOrEqual(3.0);
+      expect(renderer.scene.children).not.toContain(obj);
     }
-    // One material per particle (opacity fades independently)
-    expect(sparks[0].material).not.toBe(sparks[1].material);
+    expect(renderer._sparkInstancedMesh.isInstancedMesh).toBe(true);
+    expect(renderer._sparkInstancedMesh.geometry).toBe(renderer._getSparkGeometries().octa);
+    expect(renderer._sparkInstancedMesh.count).toBe(sparks.length);
   });
 
-  it('disposes an expired spark material but never the shared geometry', () => {
+  it('zeros _sparkInstancedMesh.count when sparks expire without disposing the shared geometry', () => {
     const renderer = makeRenderer();
     renderer.syncParticles3D([hit(10)], 0);
-    const spark = renderer.particles3D[0].mesh;
-    const matDispose = vi.spyOn(spark.material, 'dispose');
-    const geoDispose = vi.spyOn(spark.geometry, 'dispose');
+    const geoDispose = vi.spyOn(renderer._getSparkGeometries().octa, 'dispose');
 
     renderer.syncParticles3D([], 10);
 
     expect(renderer.particles3D.length).toBe(0);
-    expect(matDispose).toHaveBeenCalled();
+    expect(renderer._sparkInstancedMesh.count).toBe(0);
     expect(geoDispose).not.toHaveBeenCalled();
-    expect(renderer.scene.children).not.toContain(spark);
   });
 
-  it('disposes the oldest spark material when the 150-particle cap shifts it out', () => {
+  it('caps active particles at 150 and syncs _sparkInstancedMesh.count', () => {
     const renderer = makeRenderer();
     renderer.syncParticles3D([hit(0)], 0);
-    const oldest = renderer.particles3D[0].mesh;
-    const matDispose = vi.spyOn(oldest.material, 'dispose');
+    const oldest = renderer.particles3D[0];
 
     const many = [];
     for (let i = 0; i < 30; i++) many.push(hit(i * 10));
     renderer.syncParticles3D(many, 0);
 
     expect(renderer.particles3D.length).toBeLessThanOrEqual(150);
-    expect(matDispose).toHaveBeenCalled();
-    expect(renderer.scene.children).not.toContain(oldest);
+    expect(renderer.particles3D).not.toContain(oldest);
+    expect(renderer._sparkInstancedMesh.count).toBe(renderer.particles3D.length);
   });
 
-  it('clearEffects3D removes sparks, disposes their materials and keeps the shared geometry', () => {
+  it('clearEffects3D resets particles3D and _sparkInstancedMesh.count while keeping shared geometry', () => {
     const renderer = makeRenderer();
     renderer.syncParticles3D([hit(10)], 0);
-    const spark = renderer.particles3D[0].mesh;
-    const geo = spark.geometry;
-    const matDispose = vi.spyOn(spark.material, 'dispose');
+    const geo = renderer._getSparkGeometries().octa;
     const geoDispose = vi.spyOn(geo, 'dispose');
 
     renderer.clearEffects3D();
 
     expect(renderer.particles3D.length).toBe(0);
-    expect(renderer.scene.children).not.toContain(spark);
-    expect(matDispose).toHaveBeenCalled();
+    expect(renderer._sparkInstancedMesh.count).toBe(0);
     expect(geoDispose).not.toHaveBeenCalled();
     expect(renderer._getSparkGeometries().octa).toBe(geo);
   });

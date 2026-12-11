@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { SpaceRenderer, MIN_RENDER_PIXEL_RATIO, MAX_RENDER_PIXEL_RATIO } from '../../public/js/renderer.js';
+import { SpaceRenderer, MIN_RENDER_PIXEL_RATIO, MAX_RENDER_PIXEL_RATIO, PIP_REFRESH_INTERVAL_MS } from '../../public/js/renderer.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -123,8 +123,14 @@ describe('S2: quality pixel-ratio cap', () => {
     expect(r.qualityBackdropEnabled).toBe(false);
   });
 
-  it('renderMultiAnglePips3D at dpr 0.75 keeps CSS px for three.js and rounds the mirror crop', () => {
+  it('renderMultiAnglePips3D at dpr 0.75 keeps CSS px for three.js, uses WebGLRenderTarget and throttles refreshes to 20 Hz', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(2000);
     const gl = makeFakeGl();
+    gl._rt = null;
+    gl.setRenderTarget = vi.fn((rt) => { gl._rt = rt; });
+    gl.getRenderTarget = vi.fn(() => gl._rt);
+
     const el = {
       getBoundingClientRect: () => ({ left: 100, right: 240, top: 20, bottom: 110, width: 140, height: 90 }),
       classList: { contains: () => true },
@@ -133,7 +139,7 @@ describe('S2: quality pixel-ratio cap', () => {
     const fake = {
       webglRenderer: gl,
       canvas: { width: 1920, height: 1080, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) },
-      dpr: 0.75, width: 1280, height: 720, scene: {},
+      dpr: 0.75, width: 1280, height: 720, scene: new THREE.Scene(),
       isExternalBlackoutActive: () => false,
       shipMeshes: new Map(),
       pipCamera: {
@@ -141,12 +147,31 @@ describe('S2: quality pixel-ratio cap', () => {
         updateProjectionMatrix() {}, lookAt() {}, updateMatrixWorld() {},
       },
     };
-    const spy = vi.spyOn(SpaceRenderer, 'copyPipToMirror').mockImplementation(() => {});
+    const copySpy = vi.spyOn(SpaceRenderer, 'copyPipToMirror');
+
+    // First call refreshes the 256x192 WebGLRenderTarget and blits in CSS px
     SpaceRenderer.prototype.renderMultiAnglePips3D.call(fake, [{ el, view: 'dorsal' }],
       { team: 'alpha', pos: { x: 0, y: 0, z: 0 } });
+    expect(copySpy).not.toHaveBeenCalled();
+    expect(fake._pipTargets.get('dorsal').rt.width).toBe(256);
+    expect(fake._pipTargets.get('dorsal').rt.height).toBe(192);
+    expect(gl.setRenderTarget).toHaveBeenCalledWith(fake._pipTargets.get('dorsal').rt);
     expect(gl.setViewport.mock.calls[0]).toEqual([100, 610, 140, 90]);
     expect(gl.setScissor.mock.calls[0]).toEqual([100, 610, 140, 90]);
-    expect(spy.mock.calls[0].slice(2, 6)).toEqual([75, 458, 105, 68]);
+    expect(gl.render).toHaveBeenCalledTimes(2); // 1 render into RT + 1 blit quad pass
+
+    // Second call within 50 ms skips RT re-render (20 Hz throttle) and only blits
+    vi.advanceTimersByTime(16);
+    SpaceRenderer.prototype.renderMultiAnglePips3D.call(fake, [{ el, view: 'dorsal' }],
+      { team: 'alpha', pos: { x: 0, y: 0, z: 0 } });
+    expect(gl.render).toHaveBeenCalledTimes(3); // +1 blit pass only
+
+    // After PIP_REFRESH_INTERVAL_MS (50 ms), RT refreshes again
+    vi.advanceTimersByTime(PIP_REFRESH_INTERVAL_MS);
+    SpaceRenderer.prototype.renderMultiAnglePips3D.call(fake, [{ el, view: 'dorsal' }],
+      { team: 'alpha', pos: { x: 0, y: 0, z: 0 } });
+    expect(gl.render).toHaveBeenCalledTimes(5); // +1 RT render + 1 blit pass
+    vi.useRealTimers();
   });
 });
 

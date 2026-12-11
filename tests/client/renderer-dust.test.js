@@ -158,7 +158,7 @@ describe('asteroid breakup dust clouds', () => {
 });
 
 describe('rock bits (kind: rock debris)', () => {
-  it('builds a dodecahedron-based mesh for kind rock and keeps the girder group for chunks without kind', () => {
+  it('renders kind rock via _rockBitInstancedMesh and metal chunks via debris InstancedMeshes', () => {
     const { renderer } = makeRenderer();
     renderer.syncDebrisAndMines3D({
       debrisChunks: [
@@ -168,24 +168,28 @@ describe('rock bits (kind: rock debris)', () => {
     }, {}, 0.016);
 
     const rock = renderer.debrisMeshes.get('rock_a');
-    expect(rock.isMesh).toBe(true);
-    expect(rock.geometry.type).toBe('DodecahedronGeometry');
-    expect(rock.material.opacity).toBe(1);
-    expect(rock.material.transparent).toBeFalsy();
+    expect(rock).toBeDefined();
+    expect(rock.userData.rock).toBe(true);
+    expect(rock.scale.x).toBe(1);
+    expect(renderer._rockBitInstancedMesh.isInstancedMesh).toBe(true);
+    expect(renderer._rockBitInstancedMesh.geometry.type).toBe('DodecahedronGeometry');
+    expect(renderer._rockBitInstancedMesh.count).toBe(1);
 
     const metal = renderer.debrisMeshes.get('metal_a');
     expect(metal.isGroup).toBe(true);
     expect(metal.isMesh).toBeFalsy();
+    expect(renderer._debrisGirderInstanced.count).toBe(1);
+    expect(renderer._debrisArmorInstanced.count).toBe(1);
+    expect(renderer._debrisStrutInstanced.count).toBe(1);
   });
 
-  it('fades a rock bit to ~0.5 opacity at ttl 0.75 and shrinks it', () => {
+  it('fades a rock bit to ~0.5 ttlFade at ttl 0.75 and shrinks it', () => {
     const { renderer } = makeRenderer();
     renderer.syncDebrisAndMines3D({
       debrisChunks: [{ id: 'rock_fade', kind: 'rock', pos: { x: 0, y: 0, z: 0 }, radius: 10, ttl: 0.75 }],
     }, {}, 0.016);
     const rock = renderer.debrisMeshes.get('rock_fade');
-    expect(rock.material.transparent).toBe(true);
-    expect(rock.material.opacity).toBeCloseTo(0.5, 5);
+    expect(rock.userData.ttlFade).toBeCloseTo(0.5, 5);
     expect(rock.scale.x).toBeCloseTo(0.5, 5);
   });
 });
