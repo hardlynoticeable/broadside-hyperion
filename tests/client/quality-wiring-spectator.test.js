@@ -136,7 +136,7 @@ describe('SpectatorApp quality frame cap', () => {
     const renderer = makeRenderer();
     const app = new SpectatorApp({ renderer, connectWebSocket: false, initPwa: false });
     app.applyQuality({ pixelRatio: 0.75, frameCap: 30, fxScale: 0.5, backdropEnabled: true });
-    expect(renderer.applyQualitySettings).toHaveBeenLastCalledWith({ pixelRatio: 0.75, fxScale: 0.5, backdropEnabled: true });
+    expect(renderer.applyQualitySettings).toHaveBeenLastCalledWith({ pixelRatio: 0.75, fxScale: 0.5, backdropEnabled: true, tier: undefined });
     expect(app._frameMinIntervalMs).toBeCloseTo(frameCapMinIntervalMs(30), 5);
     app.applyQuality({ pixelRatio: 1.5, frameCap: 0, fxScale: 1, backdropEnabled: true });
     expect(app._frameMinIntervalMs).toBe(0);
@@ -162,7 +162,7 @@ describe('SpectatorApp quality selects and key guard', () => {
     const [key, raw] = storage.setItem.mock.calls[storage.setItem.mock.calls.length - 1];
     expect(key).toBe(SPECTATE_QUALITY_PREFS_KEY);
     expect(JSON.parse(raw)).toEqual({ graphics: 'medium', frameRate: 'auto', pips: 'auto' });
-    expect(renderer.applyQualitySettings).toHaveBeenLastCalledWith({ pixelRatio: 1.0, fxScale: 0.75, backdropEnabled: true });
+    expect(renderer.applyQualitySettings).toHaveBeenLastCalledWith({ pixelRatio: 1.0, fxScale: 0.75, backdropEnabled: true, tier: 'medium' });
     expect(graphics.blur).toHaveBeenCalled();
 
     fps.value = '30';

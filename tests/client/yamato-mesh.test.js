@@ -316,7 +316,7 @@ describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', (
     expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(4);
     expect(mesh.nebulonPdcs).toHaveLength(4);
     expect(mesh.rcsPods.size).toBe(10);
-    expect(mesh.hullRollGroup.children.find((c) => c.isInstancedMesh)).toBeUndefined();
+    expect(mesh.hullRollGroup.children.find((c) => c.isInstancedMesh && c.name !== 'hullScarsInstanced')).toBeUndefined();
     const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
     expect(hull.material.map).toBeNull();
     expect(hull.material.vertexColors).toBe(true);

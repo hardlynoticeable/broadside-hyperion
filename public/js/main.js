@@ -2458,6 +2458,7 @@ export class BroadsideClient {
         pixelRatio: settings.pixelRatio,
         fxScale: settings.fxScale,
         backdropEnabled: settings.backdropEnabled,
+        tier: settings.tier,
       });
     } catch (e) { /* renderer hooks must never break the client */ }
     if (typeof document === 'undefined') return;

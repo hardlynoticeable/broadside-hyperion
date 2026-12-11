@@ -603,6 +603,7 @@ class SpectatorApp {
       pixelRatio: settings.pixelRatio,
       fxScale: settings.fxScale,
       backdropEnabled: settings.backdropEnabled,
+      tier: settings.tier,
     });
   }
 

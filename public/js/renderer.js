@@ -1228,6 +1228,168 @@ export function buildFragmentGeometry3D(shapeSeed, radius, cells, cellIndex) {
   return geo;
 }
 
+export const MAX_VELOCITY_MOTES = 180;
+export const MAX_HULL_SCARS_PER_SHIP = 16;
+
+let _hullScarMat = null;
+function getHullScarMaterial() {
+  if (_hullScarMat) return _hullScarMat;
+  _hullScarMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aBirthTime;
+      varying vec2 vUv;
+      varying float vBirthTime;
+      void main() {
+        vUv = uv;
+        vBirthTime = aBirthTime;
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vBirthTime;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float age = max(0.0, uTime - vBirthTime);
+        float ember = exp(-age * 0.45) * smoothstep(0.95, 0.15, r);
+        float charMask = smoothstep(1.0, 0.28, r);
+        vec3 charCol = vec3(0.05, 0.05, 0.06);
+        vec3 emberCol = mix(vec3(0.95, 0.25, 0.05), vec3(1.0, 0.78, 0.25), smoothstep(0.65, 0.0, r));
+        vec3 col = mix(charCol, emberCol, clamp(ember * 1.15, 0.0, 1.0));
+        float alpha = clamp(charMask * 0.88, 0.0, 1.0);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.DoubleSide,
+  });
+  return _hullScarMat;
+}
+
+/**
+ * Attaches analytic asteroid-eclipse shading to a MeshStandardMaterial without
+ * clobbering any existing onBeforeCompile or customProgramCacheKey (e.g. Rocinante).
+ *
+ * @param {THREE.Material} mat
+ * @param {{ value: number }} eclipseUniform
+ * @returns {THREE.Material}
+ */
+export function attachEclipseUniform(mat, eclipseUniform) {
+  if (!mat || !eclipseUniform) return mat;
+  mat.userData = mat.userData || {};
+  if (mat.userData._eclipseAttached) {
+    mat.userData.uEclipseFactor = eclipseUniform;
+    return mat;
+  }
+  mat.userData._eclipseAttached = true;
+  mat.userData.uEclipseFactor = eclipseUniform;
+
+  const prevOnBeforeCompile = typeof mat.onBeforeCompile === 'function' ? mat.onBeforeCompile : null;
+  const prevCacheKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey : null;
+
+  mat.customProgramCacheKey = function () {
+    const base = prevCacheKey ? String(prevCacheKey.call(this) || '') : '';
+    return `${base}|eclipse-v1`;
+  };
+
+  mat.onBeforeCompile = function (shader, renderer) {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile.call(this, shader, renderer);
+    }
+    shader.uniforms = shader.uniforms || {};
+    shader.uniforms.uEclipseFactor = eclipseUniform;
+    if (shader.fragmentShader && !shader.fragmentShader.includes('uEclipseFactor')) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uEclipseFactor;')
+        .replace(
+          '#include <lights_fragment_begin>',
+          '#include <lights_fragment_begin>\nreflectedLight.directDiffuse *= mix(0.28, 1.0, uEclipseFactor);\nreflectedLight.directSpecular *= mix(0.15, 1.0, uEclipseFactor);'
+        );
+    }
+  };
+
+  return mat;
+}
+
+/**
+ * Evaluates umbral/penumbral eclipse cones cast by asteroids along sunDir in 3D space.
+ *
+ * @param {{ x: number, y: number, z: number }} shipPos3D - Ship position in Three.js coordinates
+ * @param {Array<object>} asteroids - Asteroid entries (snapshot `{ pos, radius }` or Three.js `{ position, userData }`)
+ * @param {{ x: number, y: number, z: number }} sunDir - Normalized direction vector toward the sun in Three.js coordinates
+ * @returns {number} Factor in [0.08, 1.0]
+ */
+export function computeAsteroidEclipseFactor(shipPos3D, asteroids, sunDir) {
+  if (!shipPos3D || !Array.isArray(asteroids) || asteroids.length === 0 || !sunDir) return 1.0;
+
+  const sLen = Math.hypot(sunDir.x || 0, sunDir.y || 0, sunDir.z || 0);
+  if (sLen < 1e-6) return 1.0;
+  const dx = (sunDir.x || 0) / sLen;
+  const dy = (sunDir.y || 0) / sLen;
+  const dz = (sunDir.z || 0) / sLen;
+
+  const sx = shipPos3D.x || 0;
+  const sy = shipPos3D.y || 0;
+  const sz = shipPos3D.z || 0;
+
+  let minFactor = 1.0;
+  for (let i = 0; i < asteroids.length; i++) {
+    const ast = asteroids[i];
+    if (!ast || ast.destroyed) continue;
+    const r = Number(ast.radius ?? ast.userData?.radius);
+    if (!(r > 0)) continue;
+
+    let ax, ay, az;
+    if (ast.position) {
+      ax = ast.position.x || 0;
+      ay = ast.position.y || 0;
+      az = ast.position.z || 0;
+    } else if (ast.pos) {
+      ax = ast.pos.x || 0;
+      ay = -(ast.pos.y || 0);
+      az = ast.pos.z || 0;
+    } else {
+      ax = ast.x || 0;
+      ay = ast.y || 0;
+      az = ast.z || 0;
+    }
+
+    const rx = ax - sx;
+    const ry = ay - sy;
+    const rz = az - sz;
+    const t = rx * dx + ry * dy + rz * dz;
+    if (t <= 0) continue;
+
+    const lenSq = rx * rx + ry * ry + rz * rz;
+    const perpSq = Math.max(0, lenSq - t * t);
+    const penumbraR = r * 1.18 + Math.min(r * 1.2, t * 0.03);
+    if (perpSq >= penumbraR * penumbraR) continue;
+
+    const perp = Math.sqrt(perpSq);
+    const umbraR = Math.max(0, r * 0.78 - t * 0.008);
+    const span = Math.max(1e-4, penumbraR - umbraR);
+    const u = Math.max(0, Math.min(1, (perp - umbraR) / span));
+    const smooth = u * u * (3 - 2 * u);
+    const factor = 0.08 + 0.92 * smooth;
+    if (factor < minFactor) {
+      minFactor = factor;
+      if (minFactor <= 0.08) return 0.08;
+    }
+  }
+  return minFactor;
+}
+
 /**
  * Builds high-detail class-specific 3D starship mesh group.
  *
@@ -1258,6 +1420,18 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   const shipGroup = new THREE.Group();
   shipGroup.name = `ship_${hullClass}_${team}`;
   shipGroup.rotation.order = 'ZYX';
+
+  const eclipseUniform = { value: 1.0 };
+  shipGroup.userData.eclipseUniform = eclipseUniform;
+
+  const shieldImpacts = [
+    new THREE.Vector4(0, 0, 0, -1),
+    new THREE.Vector4(0, 0, 0, -1),
+    new THREE.Vector4(0, 0, 0, -1),
+    new THREE.Vector4(0, 0, 0, -1),
+  ];
+  shipGroup.userData.shieldImpacts = shieldImpacts;
+  shipGroup.userData.shieldImpactCursor = 0;
 
   const hullRollGroup = new THREE.Group();
   hullRollGroup.name = 'hullRollGroup';
@@ -1405,6 +1579,12 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     roughness: 0.75,
     metalness: 0.85,
   });
+
+  attachEclipseUniform(mainHullMat, eclipseUniform);
+  attachEclipseUniform(armorPlateMat, eclipseUniform);
+  attachEclipseUniform(teamAccentMat, eclipseUniform);
+  attachEclipseUniform(darkGreebleMat, eclipseUniform);
+  attachEclipseUniform(darkNozzleMat, eclipseUniform);
 
   // Glowing radiator material (colour and intensity ramp with heat)
   const radiatorMaterial = new THREE.MeshStandardMaterial({
@@ -2523,14 +2703,59 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
         segGeo.rotateZ(q.angle);
       }
 
-      const segMat = new THREE.MeshBasicMaterial({
-        color: teamColorHex,
-        map: shieldHexTex,
+      const segMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: shieldHexTex },
+          uColor: { value: new THREE.Color(teamColorHex) },
+          uOpacity: { value: 0.10 },
+          uTime: { value: 0 },
+          uImpacts: { value: shieldImpacts },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vLocalPos;
+          void main() {
+            vUv = uv;
+            vLocalPos = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uMap;
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform float uTime;
+          uniform vec4 uImpacts[4];
+          varying vec2 vUv;
+          varying vec3 vLocalPos;
+          void main() {
+            vec4 tex = texture2D(uMap, vUv);
+            float rippleBoost = 0.0;
+            for (int i = 0; i < 4; i++) {
+              vec4 imp = uImpacts[i];
+              if (imp.w >= 0.0) {
+                float age = uTime - imp.w;
+                if (age >= 0.0 && age < 0.75) {
+                  float dist = distance(vLocalPos, imp.xyz);
+                  float waveFront = age * 140.0;
+                  float ring = exp(-pow((dist - waveFront) * 0.09, 2.0));
+                  float core = exp(-dist * 0.05) * max(0.0, 1.0 - age * 2.5);
+                  float fade = 1.0 - (age / 0.75);
+                  rippleBoost += (ring * 0.9 + core * 0.6) * fade;
+                }
+              }
+            }
+            float alpha = clamp(uOpacity * tex.a + rippleBoost * 0.65, 0.0, 0.95);
+            vec3 col = mix(uColor * tex.rgb, vec3(0.85, 0.96, 1.0), clamp(rippleBoost * 0.7, 0.0, 1.0));
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
         transparent: true,
-        opacity: 0.10,
         side: THREE.FrontSide,
         depthWrite: false,
       });
+      segMat.map = shieldHexTex;
+      segMat.opacity = 0.10;
       const segMesh = new THREE.Mesh(segGeo, segMat);
       quadGroup.add(segMesh);
 
@@ -2591,6 +2816,59 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   shipGroup.dampeningAuraMesh = dampeningAuraMesh;
   hullRollGroup.dampeningAuraMesh = dampeningAuraMesh;
 
+  // Attach eclipse shading to class-specific turret/railgun/flak standard materials
+  for (const entry of shipGroup.userData.hullGlowMaterials) {
+    if (entry?.mat && entry.mat.isMeshStandardMaterial) {
+      attachEclipseUniform(entry.mat, eclipseUniform);
+    }
+  }
+  const excludedShadowRoots = new Set([shieldGroup, drivePlumeGroup]);
+  for (const pod of rcsPods.values()) {
+    if (pod?.group) excludedShadowRoots.add(pod.group);
+  }
+  const markShipShadows = (node) => {
+    if (!node || excludedShadowRoots.has(node)) return;
+    if (node.name === 'teamLights' || node.name === 'nx01Glow'
+        || node.name?.startsWith('navLight_') || node.name?.startsWith('strobe_')) {
+      return;
+    }
+    if (node.isMesh) {
+      const mat = node.material;
+      if (mat?.isMeshStandardMaterial) {
+        attachEclipseUniform(mat, eclipseUniform);
+      }
+      const isAdditiveOrBasic = mat && (mat.isMeshBasicMaterial || mat.blending === THREE.AdditiveBlending);
+      if (!isAdditiveOrBasic) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) markShipShadows(child);
+    }
+  };
+  markShipShadows(hullRollGroup);
+
+  // Pooled persistent hull impact scar decals (InstancedMesh on hullRollGroup)
+  const scarGeo = new THREE.PlaneGeometry(1, 1);
+  const scarBirths = new Float32Array(MAX_HULL_SCARS_PER_SHIP);
+  const scarBirthAttr = new THREE.InstancedBufferAttribute(scarBirths, 1);
+  scarGeo.setAttribute('aBirthTime', scarBirthAttr);
+  const scarInst = new THREE.InstancedMesh(scarGeo, getHullScarMaterial(), MAX_HULL_SCARS_PER_SHIP);
+  scarInst.name = 'hullScarsInstanced';
+  scarInst.count = 0;
+  scarInst.frustumCulled = false;
+  scarInst.castShadow = false;
+  scarInst.receiveShadow = false;
+  hullRollGroup.add(scarInst);
+  shipGroup.userData.hullScars = {
+    mesh: scarInst,
+    birthAttr: scarBirthAttr,
+    cursor: 0,
+    count: 0,
+    dims: { L, W, H },
+  };
+
   return shipGroup;
 }
 
@@ -2605,10 +2883,13 @@ export class SpaceRenderer {
     // Quality hooks (adaptive quality): optional pixel-ratio cap, FX budget scale, backdrop & bloom switches.
     this.qualityPixelRatioCap = null;
     this.dpr = this._computeRenderPixelRatio();
+    this.qualityTier = 'high';
     this.fxScale = 1;
+    this.qualityFxScale = 1;
     this.qualityBackdropEnabled = true;
     this.qualityBloomEnabled = true;
     this._postFx = null;
+    this._sunDir = new THREE.Vector3(1500, -2000, 3000).normalize();
 
     // Simulation & Animation Timers
     this.animTime = 0;
@@ -2669,6 +2950,7 @@ export class SpaceRenderer {
     this.initStarfield3D();
     this.initCosmicBackdrop3D();
     this.initWarpStreaks3D();
+    this.initVelocityMotes3D();
     this.pipCamera = new THREE.PerspectiveCamera(44, 1, 4.0, 40000);
 
     // 2. Dual-Mode WebGL / 2D Canvas Fallback
@@ -2709,6 +2991,8 @@ export class SpaceRenderer {
         : null;
     }
 
+    this.setShadowMapEnabled(this.qualityTier === 'high');
+
     // Parallax Stars & Dust Specks (for deep space background)
     this.initBackgroundStars();
 
@@ -2729,6 +3013,7 @@ export class SpaceRenderer {
     this.dirLight = new THREE.DirectionalLight(0xffffff, 2.4);
     this.dirLight.position.set(1500, -2000, 3000);
     this.scene.add(this.dirLight);
+    this.scene.add(this.dirLight.target);
 
     this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.4);
     this.rimLight.position.set(-2000, 1500, -1000);
@@ -2870,6 +3155,14 @@ export class SpaceRenderer {
 
     if (this.warpStreaks3d) {
       this.warpStreaks3d.visible = false;
+    }
+    if (this.velocityMotes3d) {
+      this.velocityMotes3d.visible = false;
+    }
+    if (this.shipMeshes) {
+      for (const mesh of this.shipMeshes.values()) {
+        this._resetShipVfx3D(mesh);
+      }
     }
     if (this.starfield3d) {
       this.starfield3d.visible = true;
@@ -4980,6 +5273,7 @@ export class SpaceRenderer {
   setFxScale(scale) {
     const s = Number.isFinite(scale) ? scale : 1;
     this.fxScale = Math.min(1, Math.max(0.1, s));
+    this.qualityFxScale = this.fxScale;
   }
 
   /**
@@ -5015,10 +5309,43 @@ export class SpaceRenderer {
   }
 
   /**
-   * Applies all quality settings in one call.
-   * @param {{ pixelRatio?: number|null, fxScale?: number, backdropEnabled?: boolean, bloomEnabled?: boolean }} settings
+   * Enables or disables WebGL shadow map rendering and key directional shadow casting.
+   * @param {boolean} enabled
    */
-  applyQualitySettings({ pixelRatio, fxScale, backdropEnabled, bloomEnabled } = {}) {
+  setShadowMapEnabled(enabled) {
+    const on = Boolean(enabled);
+    if (this.webglRenderer?.shadowMap) {
+      this.webglRenderer.shadowMap.enabled = on;
+      this.webglRenderer.shadowMap.autoUpdate = on;
+      this.webglRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+    if (this.dirLight) {
+      this.dirLight.castShadow = on;
+      if (on && this.dirLight.shadow) {
+        this.dirLight.shadow.mapSize.set(1024, 1024);
+        this.dirLight.shadow.bias = -0.0008;
+        this.dirLight.shadow.normalBias = 0.4;
+        if (this.dirLight.shadow.camera) {
+          this.dirLight.shadow.camera.near = 200;
+          this.dirLight.shadow.camera.far = 3000;
+          this.dirLight.shadow.camera.updateProjectionMatrix?.();
+        }
+      }
+    }
+  }
+
+  /**
+   * Applies all quality settings in one call.
+   * @param {{ pixelRatio?: number|null, fxScale?: number, backdropEnabled?: boolean, bloomEnabled?: boolean, tier?: string, shadowsEnabled?: boolean }} settings
+   */
+  applyQualitySettings({ pixelRatio, fxScale, backdropEnabled, bloomEnabled, tier, shadowsEnabled } = {}) {
+    if (tier === 'high' || tier === 'medium' || tier === 'low' || tier === 'minimal') {
+      this.qualityTier = tier;
+    } else if (Number.isFinite(fxScale)) {
+      this.qualityTier = fxScale >= 1.0
+        ? 'high'
+        : (fxScale >= 0.75 ? 'medium' : (fxScale >= 0.5 ? 'low' : 'minimal'));
+    }
     this.setQualityPixelRatio(pixelRatio);
     this.setFxScale(fxScale);
     this.setBackdropEnabled(backdropEnabled);
@@ -5027,6 +5354,428 @@ export class SpaceRenderer {
         ? bloomEnabled
         : (Number.isFinite(fxScale) ? fxScale >= 0.75 : this.qualityBloomEnabled),
     );
+    this.setShadowMapEnabled(
+      shadowsEnabled !== undefined ? Boolean(shadowsEnabled) : this.qualityTier === 'high',
+    );
+  }
+
+  /**
+   * Pre-allocates 3D star-dust velocity motes around the camera (LineSegments, 180 motes).
+   */
+  initVelocityMotes3D() {
+    if (!this.scene || typeof THREE === 'undefined' || this.velocityMotes3d) return;
+
+    const count = MAX_VELOCITY_MOTES;
+    const vertCount = count * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const endpoints = new Float32Array(vertCount);
+    const offsets = [];
+
+    for (let i = 0; i < count; i++) {
+      offsets.push({
+        ox: Math.random() * 200,
+        oy: Math.random() * 200,
+        oz: Math.random() * 200,
+      });
+      endpoints[i * 2] = 0.0;
+      endpoints[i * 2 + 1] = 1.0;
+    }
+    this._velocityMoteOffsets = offsets;
+
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('aEndpoint', new THREE.BufferAttribute(endpoints, 1));
+    geo.setDrawRange(0, 0);
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uOpacity: { value: 0.75 },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aEndpoint;
+        varying float vEndpoint;
+        void main() {
+          vEndpoint = aEndpoint;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uOpacity;
+        varying float vEndpoint;
+        void main() {
+          float alpha = mix(0.05, 0.85, vEndpoint) * uOpacity;
+          vec3 col = mix(vec3(0.42, 0.70, 0.98), vec3(0.92, 0.97, 1.0), vEndpoint);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.velocityMotes3d = new THREE.LineSegments(geo, mat);
+    this.velocityMotes3d.name = 'velocityMotes3d';
+    this.velocityMotes3d.frustumCulled = false;
+    this.velocityMotes3d.visible = false;
+    this.scene.add(this.velocityMotes3d);
+  }
+
+  /**
+   * Updates 3D star-dust velocity motes wrapped around the active camera and stretched opposite ship velocity.
+   * @param {object|null} ship
+   * @param {number} [dt=0.016]
+   * @param {string|null} [cameraMode=null]
+   */
+  updateVelocityMotes3D(ship, dt = 0.016, cameraMode = null) {
+    if (!this.velocityMotes3d) return;
+    const fxScale = Number.isFinite(this.qualityFxScale) ? this.qualityFxScale : (this.fxScale ?? 1);
+    const activeCount = (this.qualityTier === 'minimal' || fxScale <= 0.25)
+      ? 0
+      : Math.round(MAX_VELOCITY_MOTES * Math.max(0, Math.min(1, fxScale)));
+
+    const blackout = this.isExternalBlackoutActive(ship, cameraMode);
+    const jumping = ship?.hyperspace?.state === 'jumping';
+    if (activeCount === 0 || blackout || jumping || !ship?.pos || !this.camera3d) {
+      this.velocityMotes3d.visible = false;
+      return;
+    }
+
+    const vx = ship.vel?.x || 0;
+    const vy = -(ship.vel?.y || 0);
+    const vz = ship.vel?.z || 0;
+    const spd = Math.hypot(vx, vy, vz);
+    const tailLen = spd > 0.5 ? Math.min(18, spd * 0.06) : 0.25;
+    let tx = 0;
+    let ty = 0;
+    let tz = 0;
+    if (spd > 0.5) {
+      tx = -(vx / spd) * tailLen;
+      ty = -(vy / spd) * tailLen;
+      tz = -(vz / spd) * tailLen;
+    } else {
+      tx = -tailLen;
+    }
+
+    const cx = this.camera3d.position.x || 0;
+    const cy = this.camera3d.position.y || 0;
+    const cz = this.camera3d.position.z || 0;
+
+    const geo = this.velocityMotes3d.geometry;
+    const posAttr = geo.attributes.position;
+    const arr = posAttr.array;
+    const offsets = this._velocityMoteOffsets || [];
+
+    for (let i = 0; i < activeCount; i++) {
+      const off = offsets[i];
+      if (!off) break;
+      const hx = cx + ((((off.ox - cx) % 200) + 200) % 200) - 100;
+      const hy = cy + ((((off.oy - cy) % 200) + 200) % 200) - 100;
+      const hz = cz + ((((off.oz - cz) % 200) + 200) % 200) - 100;
+
+      const idx = i * 6;
+      arr[idx] = hx + tx;
+      arr[idx + 1] = hy + ty;
+      arr[idx + 2] = hz + tz;
+      arr[idx + 3] = hx;
+      arr[idx + 4] = hy;
+      arr[idx + 5] = hz;
+    }
+
+    posAttr.needsUpdate = true;
+    geo.setDrawRange(0, activeCount * 2);
+    if (this.velocityMotes3d.material?.uniforms?.uOpacity) {
+      this.velocityMotes3d.material.uniforms.uOpacity.value = 0.25 + 0.75 * Math.min(1, spd / 150);
+    }
+    this.velocityMotes3d.visible = true;
+  }
+
+  /**
+   * Triggers a shield impact ripple at a Three.js world-space contact position.
+   * @param {string} shipId
+   * @param {{ x: number, y: number, z: number }} worldPos3D
+   * @returns {boolean}
+   */
+  triggerShieldRipple3D(shipId, worldPos3D) {
+    if (!shipId || !worldPos3D) return false;
+    const mesh = this.shipMeshes?.get(shipId);
+    if (!mesh || mesh.hasShields === false || !Array.isArray(mesh.userData?.shieldImpacts)) return false;
+
+    const target = mesh.hullRollGroup || mesh;
+    target.updateWorldMatrix?.(true, false);
+    const localPos = new THREE.Vector3(worldPos3D.x || 0, worldPos3D.y || 0, worldPos3D.z || 0);
+    if (typeof target.worldToLocal === 'function') {
+      target.worldToLocal(localPos);
+    }
+
+    const impacts = mesh.userData.shieldImpacts;
+    const cursor = (mesh.userData.shieldImpactCursor || 0) % impacts.length;
+    impacts[cursor].set(localPos.x, localPos.y, localPos.z, this.animTime || 0);
+    mesh.userData.shieldImpactCursor = (cursor + 1) % impacts.length;
+    return true;
+  }
+
+  /**
+   * Spawns a persistent cooling-ember hull scar decal on the target ship's hullRollGroup.
+   * @param {string} shipId
+   * @param {{ x: number, y: number, z: number }} worldPos3D
+   * @param {string} [evType='laser_hit']
+   * @returns {boolean}
+   */
+  spawnHullScar3D(shipId, worldPos3D, evType = 'laser_hit') {
+    if (!shipId || !worldPos3D) return false;
+    const fxScale = Number.isFinite(this.qualityFxScale) ? this.qualityFxScale : (this.fxScale ?? 1);
+    const maxScars = (this.qualityTier === 'minimal' || fxScale <= 0)
+      ? 0
+      : Math.max(1, Math.min(MAX_HULL_SCARS_PER_SHIP, Math.round(MAX_HULL_SCARS_PER_SHIP * fxScale)));
+    if (maxScars <= 0) return false;
+
+    const mesh = this.shipMeshes?.get(shipId);
+    const scars = mesh?.userData?.hullScars;
+    if (!mesh || !scars || !scars.mesh) return false;
+
+    const target = mesh.hullRollGroup || mesh;
+    target.updateWorldMatrix?.(true, false);
+    const localPos = new THREE.Vector3(worldPos3D.x || 0, worldPos3D.y || 0, worldPos3D.z || 0);
+    if (typeof target.worldToLocal === 'function') {
+      target.worldToLocal(localPos);
+    }
+
+    const normal = localPos.clone();
+    if (normal.lengthSq() < 1e-6) {
+      normal.set(0, 0, 1);
+    } else {
+      normal.normalize();
+    }
+    localPos.addScaledVector(normal, 0.35);
+
+    const baseByType = evType === 'torpedo_hit'
+      ? 14
+      : (evType === 'railgun_hit' ? 12 : (evType === 'collision' ? 10 : (evType === 'hull_scrape' ? 9 : 7)));
+    const hullLen = scars.dims?.L || 150;
+    const hullScale = Math.max(0.55, Math.min(1.8, hullLen / 220));
+    const size = baseByType * hullScale;
+
+    if (!this._scarScratchQuat) this._scarScratchQuat = new THREE.Quaternion();
+    if (!this._scarScratchMat) this._scarScratchMat = new THREE.Matrix4();
+    if (!this._scarScratchScale) this._scarScratchScale = new THREE.Vector3();
+    if (!this._scarScratchZ) this._scarScratchZ = new THREE.Vector3(0, 0, 1);
+    if (!this._scarScratchRoll) this._scarScratchRoll = new THREE.Quaternion();
+
+    this._scarScratchQuat.setFromUnitVectors(this._scarScratchZ, normal);
+    this._scarScratchRoll.setFromAxisAngle(normal, Math.random() * Math.PI * 2);
+    this._scarScratchQuat.premultiply(this._scarScratchRoll);
+    this._scarScratchScale.set(size, size, 1);
+    this._scarScratchMat.compose(localPos, this._scarScratchQuat, this._scarScratchScale);
+
+    const idx = (scars.cursor || 0) % maxScars;
+    scars.mesh.setMatrixAt(idx, this._scarScratchMat);
+    scars.mesh.instanceMatrix.needsUpdate = true;
+
+    const birthTime = this.animTime || 0;
+    scars.birthAttr.setX(idx, birthTime);
+    scars.birthAttr.needsUpdate = true;
+
+    scars.count = Math.min(maxScars, (scars.count || 0) + 1);
+    scars.mesh.count = scars.count;
+    scars.cursor = (idx + 1) % maxScars;
+
+    if (scars.mesh.material?.uniforms?.uTime) {
+      scars.mesh.material.uniforms.uTime.value = birthTime;
+    }
+    return true;
+  }
+
+  /**
+   * Resolves ship id(s) associated with a hit event for shield ripples and hull scars.
+   * @param {object} ev
+   * @param {THREE.Vector3} worldPos3D
+   * @returns {string[]}
+   */
+  _resolveHitShipIds(ev, worldPos3D) {
+    const ids = [];
+    if (ev.targetId) ids.push(ev.targetId);
+    if (ev.shipId && ev.shipId !== ev.targetId) ids.push(ev.shipId);
+    if (Array.isArray(ev.shipIds)) {
+      for (const id of ev.shipIds) {
+        if (id && !ids.includes(id)) ids.push(id);
+      }
+    }
+    if (ids.length === 0 && ev.subType === 'ship_ship') {
+      for (const key of this.shipMeshes.keys()) ids.push(key);
+    }
+    if (ids.length === 0 && this.shipMeshes.size > 0) {
+      let bestId = null;
+      let bestDist = Infinity;
+      for (const [id, mesh] of this.shipMeshes.entries()) {
+        if (!mesh || !mesh.visible) continue;
+        const r = (BSG_HULL_RADII[mesh.userData?.hullClass] || 150) * 1.4;
+        const d = mesh.position.distanceTo(worldPos3D);
+        if (d <= r && d < bestDist) {
+          bestDist = d;
+          bestId = id;
+        }
+      }
+      if (bestId) ids.push(bestId);
+    }
+    return ids;
+  }
+
+  /**
+   * Resets pooled per-ship VFX (hull scars, shield impact ripples, and subsystem electrical arcs).
+   * @param {THREE.Group} mesh
+   */
+  _resetShipVfx3D(mesh) {
+    if (!mesh?.userData) return;
+    if (mesh.userData.hullScars) {
+      mesh.userData.hullScars.count = 0;
+      mesh.userData.hullScars.cursor = 0;
+      if (mesh.userData.hullScars.mesh) {
+        mesh.userData.hullScars.mesh.count = 0;
+      }
+    }
+    if (Array.isArray(mesh.userData.shieldImpacts)) {
+      for (const imp of mesh.userData.shieldImpacts) {
+        if (imp) imp.set(0, 0, 0, -1);
+      }
+      mesh.userData.shieldImpactCursor = 0;
+    }
+    if (mesh.userData.subsystemArcs) {
+      const { lines, geo } = mesh.userData.subsystemArcs;
+      if (lines) lines.visible = false;
+      if (geo) geo.setDrawRange(0, 0);
+      mesh.userData.subsystemArcs.timer = 0;
+      mesh.userData.subsystemArcs.lastActiveCount = 0;
+    }
+  }
+
+  /**
+   * Updates pooled jagged electrical arcs on failed subsystems for a ship mesh.
+   * @param {THREE.Group} mesh
+   * @param {object} ship
+   * @param {number} [dt=0.016]
+   */
+  updateSubsystemArcs3D(mesh, ship, dt = 0.016) {
+    if (!mesh || !mesh.hullRollGroup) return;
+    const fxScale = Number.isFinite(this.qualityFxScale) ? this.qualityFxScale : (this.fxScale ?? 1);
+    if (this.qualityTier === 'minimal' || fxScale <= 0.25 || !ship || ship.destroyed) {
+      if (mesh.userData?.subsystemArcs) {
+        mesh.userData.subsystemArcs.lines.visible = false;
+        mesh.userData.subsystemArcs.lines.geometry.setDrawRange(0, 0);
+      }
+      return;
+    }
+
+    const hc = ship.hullClass || mesh.userData?.hullClass || 'frigate';
+    let L = FRIGATE_DIMS.L, W = FRIGATE_DIMS.W, H = FRIGATE_DIMS.H;
+    if (hc === 'corvette') { L = CORVETTE_DIMS.L; W = CORVETTE_DIMS.W; H = CORVETTE_DIMS.H; }
+    else if (hc === 'dreadnought') { L = DREADNOUGHT_DIMS.L; W = DREADNOUGHT_DIMS.W; H = DREADNOUGHT_DIMS.H; }
+    else if (hc === 'battlestar') { L = BATTLESTAR_DIMS.L; W = BATTLESTAR_DIMS.W; H = BATTLESTAR_DIMS.H; }
+    else if (hc === 'nx01') { L = NX01_DIMS.L; W = NX01_DIMS.W; H = NX01_DIMS.H; }
+
+    const anchors = [];
+    if (ship.thermal?.mainDrive?.failed) anchors.push([-0.42 * L, 0, 0]);
+    if (ship.thermal?.rcs?.failed) anchors.push([0.28 * L, 0.25 * W, 0]);
+    if (ship.thermal?.laser?.failed) anchors.push([0.05 * L, 0, -0.25 * H]);
+    if (ship.thermal?.railgun?.failed) anchors.push([0.22 * L, 0, 0.22 * H]);
+    if (ship.thermal?.torpedo?.failed) anchors.push([0.36 * L, -0.15 * W, 0]);
+    if (ship.thermal?.flak?.failed) anchors.push([-0.10 * L, -0.32 * W, 0.15 * H]);
+    if (ship.hyperspace?.failed) anchors.push([-0.28 * L, 0.12 * W, 0.20 * H]);
+    if (ship.shields?.failed) anchors.push([0, 0, 0.35 * H]);
+    if (ship.sensorsOnline === false) anchors.push([-0.08 * L, 0, 0.42 * H]);
+
+    if (anchors.length === 0) {
+      if (mesh.userData?.subsystemArcs) {
+        mesh.userData.subsystemArcs.lines.visible = false;
+        mesh.userData.subsystemArcs.lines.geometry.setDrawRange(0, 0);
+        mesh.userData.subsystemArcs.lastActiveCount = 0;
+      }
+      return;
+    }
+
+    if (!mesh.userData.subsystemArcs) {
+      const arcSlots = 4;
+      const segsPerArc = 6;
+      const vertCount = arcSlots * segsPerArc * 2;
+      const positions = new Float32Array(vertCount * 3);
+      const geo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(positions, 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', posAttr);
+      geo.setDrawRange(0, 0);
+
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xbfefff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.name = 'subsystemArcs';
+      lines.frustumCulled = false;
+      mesh.hullRollGroup.add(lines);
+      mesh.userData.subsystemArcs = {
+        lines,
+        geo,
+        posAttr,
+        mat,
+        timer: 1,
+        stepCount: 0,
+        lastActiveCount: 0,
+      };
+    }
+
+    const arcState = mesh.userData.subsystemArcs;
+    const activeCount = Math.min(4, anchors.length);
+    const stepInterval = 1 / 14;
+    arcState.timer += Math.max(0, dt || 0);
+    const shouldRegen = arcState.timer >= stepInterval || arcState.lastActiveCount !== activeCount;
+    if (shouldRegen) {
+      arcState.timer = arcState.timer >= stepInterval ? (arcState.timer % stepInterval) : 0;
+      arcState.stepCount = (arcState.stepCount || 0) + 1;
+      arcState.lastActiveCount = activeCount;
+
+      const arr = arcState.posAttr.array;
+      const span = Math.max(4.5, Math.min(30, L * 0.08));
+      const jitter = span * 0.38;
+
+      for (let s = 0; s < activeCount; s++) {
+        const a = anchors[(s + arcState.stepCount) % anchors.length];
+        const sx = a[0] + (Math.random() - 0.5) * span * 0.35;
+        const sy = a[1] + (Math.random() - 0.5) * span * 0.35;
+        const sz = a[2] + (Math.random() - 0.5) * span * 0.35;
+        const ex = a[0] + (Math.random() - 0.5) * span * 1.4;
+        const ey = a[1] + (Math.random() - 0.5) * span * 1.4;
+        const ez = a[2] + (Math.random() - 0.5) * span * 1.4;
+
+        // 6 segments -> 7 vertices along displaced path
+        let px = sx, py = sy, pz = sz;
+        for (let seg = 0; seg < 6; seg++) {
+          const tNext = (seg + 1) / 6;
+          const isEnd = seg === 5;
+          const nx = isEnd ? ex : (sx + (ex - sx) * tNext + (Math.random() - 0.5) * jitter);
+          const ny = isEnd ? ey : (sy + (ey - sy) * tNext + (Math.random() - 0.5) * jitter);
+          const nz = isEnd ? ez : (sz + (ez - sz) * tNext + (Math.random() - 0.5) * jitter);
+
+          const base = (s * 12 + seg * 2) * 3;
+          arr[base] = px;
+          arr[base + 1] = py;
+          arr[base + 2] = pz;
+          arr[base + 3] = nx;
+          arr[base + 4] = ny;
+          arr[base + 5] = nz;
+          px = nx;
+          py = ny;
+          pz = nz;
+        }
+      }
+      arcState.posAttr.needsUpdate = true;
+      arcState.geo.setDrawRange(0, activeCount * 6 * 2);
+    }
+
+    arcState.lines.visible = true;
   }
 
   /**
@@ -5086,6 +5835,20 @@ export class SpaceRenderer {
     this._pipBlitGeo = null;
     this._pipBlitMat?.dispose?.();
     this._pipBlitMat = null;
+
+    if (this.velocityMotes3d) {
+      this.scene?.remove?.(this.velocityMotes3d);
+      this.velocityMotes3d.geometry?.dispose?.();
+      this.velocityMotes3d.material?.dispose?.();
+      this.velocityMotes3d = null;
+    }
+    if (this.shipMeshes) {
+      for (const mesh of this.shipMeshes.values()) {
+        mesh.userData?.hullScars?.mesh?.geometry?.dispose?.();
+        mesh.userData?.subsystemArcs?.geo?.dispose?.();
+        mesh.userData?.subsystemArcs?.mat?.dispose?.();
+      }
+    }
   }
 
   /**
@@ -6202,6 +6965,7 @@ export class SpaceRenderer {
    */
   syncAsteroids3D(asteroids = [], dt = 0.016, sectorTime) {
     if (!asteroids) return;
+    this._latestAsteroids = asteroids;
 
     // Smoothed local sector clock for deterministic, server-synced tumble.
     const useSectorClock = Number.isFinite(sectorTime);
@@ -7818,6 +8582,7 @@ export class SpaceRenderer {
       }
 
       if (ship.destroyed) {
+        this._resetShipVfx3D(mesh);
         const rollAngle = ship.rollAngle !== undefined
           ? ship.rollAngle
           : ((ship.rollState || 0) * Math.PI);
@@ -7863,6 +8628,9 @@ export class SpaceRenderer {
                 child.visible = !isOwnShipInPov;
               }
             }
+          }
+          if (mesh.userData?.subsystemArcs?.lines) {
+            mesh.userData.subsystemArcs.lines.visible = false;
           }
           if (mesh.shieldQuads) {
             for (const qObj of Object.values(mesh.shieldQuads)) {
@@ -8225,18 +8993,44 @@ export class SpaceRenderer {
           if (!isOnline || hp <= 0) {
             qObj.group.visible = false;
             qObj.surface.material.opacity = 0;
+            if (qObj.surface.material.uniforms?.uOpacity) qObj.surface.material.uniforms.uOpacity.value = 0;
             qObj.wire.material.opacity = 0;
           } else {
             qObj.group.visible = true;
             if (isOwnShipInPov) {
-              qObj.surface.material.opacity = hpRatio * 0.03;
+              const surfOp = hpRatio * 0.03;
+              qObj.surface.material.opacity = surfOp;
+              if (qObj.surface.material.uniforms?.uOpacity) qObj.surface.material.uniforms.uOpacity.value = surfOp;
               qObj.wire.material.opacity = hpRatio * 0.08;
             } else {
-              qObj.surface.material.opacity = hpRatio * 0.10;
+              const surfOp = hpRatio * 0.10;
+              qObj.surface.material.opacity = surfOp;
+              if (qObj.surface.material.uniforms?.uOpacity) qObj.surface.material.uniforms.uOpacity.value = surfOp;
               qObj.wire.material.opacity = hpRatio * 0.16;
             }
           }
+          if (qObj.surface.material.uniforms?.uTime) {
+            qObj.surface.material.uniforms.uTime.value = this.animTime || 0;
+          }
         }
+      }
+
+      // 7b. Analytic asteroid eclipse darkening (lerp smoothly toward cone factor)
+      if (mesh.userData?.eclipseUniform) {
+        const asteroids = options?.asteroids || this._latestAsteroids;
+        const targetEclipse = computeAsteroidEclipseFactor(mesh.position, asteroids, this._sunDir);
+        const curEclipse = mesh.userData.eclipseUniform.value;
+        const lerpAlpha = 1 - Math.exp(-Math.max(0, dt || 0) * 8);
+        mesh.userData.eclipseUniform.value = curEclipse + (targetEclipse - curEclipse) * lerpAlpha;
+      }
+
+      // 7c. Update shared hull scar cooling-ember clock & broken-subsystem electrical arcs
+      if (mesh.userData?.hullScars?.mesh?.material?.uniforms?.uTime) {
+        mesh.userData.hullScars.mesh.material.uniforms.uTime.value = this.animTime || 0;
+      }
+      this.updateSubsystemArcs3D(mesh, ship, dt);
+      if (isOwnShipInPov && mesh.userData?.subsystemArcs?.lines) {
+        mesh.userData.subsystemArcs.lines.visible = false;
       }
 
       // 8. Rotating Radar Dish & Nav Strobe Animations
@@ -9318,6 +10112,19 @@ export class SpaceRenderer {
           const py = -(ev.pos?.y ?? 0);
           const pz = ev.pos?.z ?? 0;
 
+          if (typeof this._resolveHitShipIds === 'function'
+              && (ev.type === 'laser_hit' || ev.type === 'railgun_hit' || ev.type === 'torpedo_hit'
+                  || ev.type === 'collision' || ev.type === 'hull_scrape')) {
+            if (!this._hitVfxScratchPos) this._hitVfxScratchPos = new THREE.Vector3();
+            this._hitVfxScratchPos.set(px, py, pz);
+            const hitShipIds = this._resolveHitShipIds(ev, this._hitVfxScratchPos);
+            for (let hi = 0; hi < hitShipIds.length; hi++) {
+              const sid = hitShipIds[hi];
+              this.triggerShieldRipple3D?.(sid, this._hitVfxScratchPos);
+              this.spawnHullScar3D?.(sid, this._hitVfxScratchPos, ev.type);
+            }
+          }
+
           let biasX = 0;
           let biasY = 0;
           let biasZ = 0;
@@ -9661,6 +10468,10 @@ export class SpaceRenderer {
 
     this.syncWarpFlashes3D(dt);
     this.updateWarpStreaks3D(myShip, cameraMode, dt);
+    const moteShip = (cameraMode === 'spectator' && (!myShip || myShip.destroyed))
+      ? (Object.values(snapshot.ships || {}).find((s) => s && !s.destroyed && s.pos) || myShip)
+      : myShip;
+    this.updateVelocityMotes3D(moteShip, dt, cameraMode);
     if (this.cosmicBackdrop) {
       this.cosmicBackdrop.setViewMode(cameraMode === 'spectator' ? 'spectator' : 'horizon');
       if (this.qualityBackdropEnabled !== false) {
@@ -9695,12 +10506,55 @@ export class SpaceRenderer {
     this.syncDebrisAndMines3D(sector, snapshot.ships, dt);
     this.syncDerelict3D(sector.munitionsDerelict, snapshot.ships, dt);
     this._latestProjectiles = snapshot.projectiles || [];
+    this._latestAsteroids = sector.asteroids || [];
     this.syncShips3D(snapshot.ships, options, dt);
     this.updateWormholeVortices3D(snapshot.ships, dt);
     this.syncProjectiles3D(snapshot.projectiles, dt);
     this.syncParticles3D(snapshot.events, dt, Boolean(snapshot.slowMoActive), sector);
     this.syncWaveMotionFx3D(snapshot, dt, myTeam, cameraMode);
     this.updateDustClouds3D(dt);
+
+    // Lock directional shadow map frustum tightly to the focal ship when shadows are enabled
+    if (this.dirLight?.castShadow && this.dirLight?.target) {
+      let focalShip = (cameraMode !== 'spectator' && myShip && myShip.pos && !myShip.destroyed) ? myShip : null;
+      if (!focalShip && snapshot.ships) {
+        let bestDistSq = Infinity;
+        const camPos = this.camera3d?.position;
+        for (const s of Object.values(snapshot.ships)) {
+          if (!s || !s.pos) continue;
+          if (focalShip && !focalShip.destroyed && s.destroyed) continue;
+          const dx = (s.pos.x || 0) - (camPos?.x || 0);
+          const dy = -(s.pos.y || 0) - (camPos?.y || 0);
+          const dz = (s.pos.z || 0) - (camPos?.z || 0);
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (!focalShip || (focalShip.destroyed && !s.destroyed) || dSq < bestDistSq) {
+            bestDistSq = dSq;
+            focalShip = s;
+          }
+        }
+      }
+      if (focalShip?.pos) {
+        const tx = focalShip.pos.x || 0;
+        const ty = -(focalShip.pos.y || 0);
+        const tz = focalShip.pos.z || 0;
+        const sunDir = this._sunDir || new THREE.Vector3(1500, -2000, 3000).normalize();
+        this.dirLight.target.position.set(tx, ty, tz);
+        this.dirLight.target.updateMatrixWorld?.();
+        this.dirLight.position.set(tx + sunDir.x * 1500, ty + sunDir.y * 1500, tz + sunDir.z * 1500);
+        const shipRadius = BSG_HULL_RADII[focalShip.hullClass] || focalShip.radius || 150;
+        const bound = Math.max(120, shipRadius * 1.4);
+        const sc = this.dirLight.shadow?.camera;
+        if (sc) {
+          sc.left = -bound;
+          sc.right = bound;
+          sc.top = bound;
+          sc.bottom = -bound;
+          sc.near = 200;
+          sc.far = 3000;
+          sc.updateProjectionMatrix?.();
+        }
+      }
+    }
 
     // 2. WebGL Mode: Real high-performance 3D rendering
     if (this.webglRenderer) {
