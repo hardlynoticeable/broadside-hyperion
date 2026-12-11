@@ -120,6 +120,7 @@
       <div class="edge-arrow-icon"></div>
       <span id="enemy-edge-dist" class="edge-dist-tag">0m</span>
     </div>
+    <div id="enemy-edge-indicators" class="enemy-edge-indicators" aria-hidden="true"></div>
 
     <!-- PRE-FLIGHT / STANDBY BRIDGE BANNER -->
     <div id="pregame-station-banner" class="pregame-station-banner">
@@ -747,6 +748,9 @@
             <button id="btn-dismiss-ios-hint" class="btn-dismiss-hint" type="button">DISMISS</button>
           </div>
 
+          <!-- Multi-Ship Dynamic Roster (2v2 / 3v3 / FFA / Co-Op) -->
+          <div id="multi-ship-roster" class="multi-ship-roster hidden"></div>
+
           <!-- Dual Team Stations & Drydock Cards -->
           <div class="teams-container">
             <!-- TEAM ALPHA CARD -->
@@ -955,6 +959,16 @@
             <span class="toggle-switch"></span>
             <span class="toggle-text">AI AUTO-CREW BOTS (MAN UNATTENDED STATIONS)</span>
           </label>
+          <div class="lcars-callsign-group">
+            <label for="match-mode-select" class="callsign-label">MODE:</label>
+            <select id="match-mode-select" class="select-box">
+              <option value="1v1" selected>1V1 DUEL</option>
+              <option value="2v2">2V2 SQUAD</option>
+              <option value="3v3">3V3 FLEET</option>
+              <option value="ffa">FFA (4 SHIPS)</option>
+              <option value="coop">CO-OP RAID</option>
+            </select>
+          </div>
           <div class="lcars-callsign-group">
             <label for="arena-preset-select" class="callsign-label">ARENA:</label>
             <select id="arena-preset-select" class="select-box">

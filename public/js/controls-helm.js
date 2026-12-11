@@ -1879,7 +1879,101 @@ export class HelmController {
    * @param {object} ship - Player's ship snapshot
    * @param {object} enemyShip - Opponent's ship snapshot
    */
-  updateEnemyVector(ship, enemyShip) {
+  resolveHelmEnemy(ship, snapshot) {
+    const ships = snapshot?.ships || {};
+    if (!ship) return { ship: null, mode: 'NONE' };
+    if (ship.resolvedHelmTargetId && ships[ship.resolvedHelmTargetId]) {
+      return {
+        ship: ships[ship.resolvedHelmTargetId],
+        mode: ship.resolvedHelmTargetMode || 'AUTO',
+      };
+    }
+    const myAlliance = ship.alliance || ship.team || ship.id;
+    const isVis = (t) => t && t.id !== ship.id && !t.destroyed && (t.hullHp === undefined || t.hullHp > 0)
+      && (t.alliance || t.team || t.id) !== myAlliance
+      && t.hyperspace?.state !== 'jumping'
+      && (!Array.isArray(ship.visibleHostileIds) || ship.visibleHostileIds.includes(t.id));
+
+    if (ship.designatedTargetId && isVis(ships[ship.designatedTargetId])) {
+      return { ship: ships[ship.designatedTargetId], mode: 'LOCK' };
+    }
+    let closest = null;
+    let bestDist = Infinity;
+    for (const s of Object.values(ships)) {
+      if (!isVis(s) || !s.pos || !ship.pos) continue;
+      const d = Math.hypot(s.pos.x - ship.pos.x, s.pos.y - ship.pos.y, (s.pos.z || 0) - (ship.pos.z || 0));
+      if (d < bestDist) {
+        bestDist = d;
+        closest = s;
+      }
+    }
+    if (closest) return { ship: closest, mode: 'AUTO' };
+    return { ship: null, mode: 'NONE' };
+  }
+
+  updateEdgeIndicators(myShip, snapshot, renderer, lobbyOpen = false) {
+    if (typeof document === 'undefined' || !renderer || typeof renderer.projectShipsToViewportEdges !== 'function') return;
+    const container = document.getElementById('enemy-edge-indicators');
+    if (!container) return;
+
+    const sensorsOffline = !myShip || myShip.sensorsOnline === false || myShip.hyperspace?.state === 'jumping';
+    if (lobbyOpen || sensorsOffline) {
+      container.innerHTML = '';
+      return;
+    }
+
+    const viewportRect = renderer.canvas?.getBoundingClientRect
+      ? renderer.canvas.getBoundingClientRect()
+      : { width: renderer.width || 1280, height: renderer.height || 720 };
+    const allShips = Object.values(snapshot?.ships || {});
+    const indicators = renderer.projectShipsToViewportEdges(
+      myShip,
+      allShips,
+      myShip.designatedTargetId || null,
+      viewportRect
+    ).filter((ind) => ind.visible && !ind.inFrustum);
+
+    if (!this._edgeIndicatorPool) this._edgeIndicatorPool = [];
+    while (this._edgeIndicatorPool.length < indicators.length) {
+      const el = document.createElement('div');
+      el.className = 'enemy-edge-indicator multi-edge-indicator';
+      el.innerHTML = '<div class="edge-arrow-icon"></div><span class="edge-dist-tag"></span><span class="edge-tgt-tag"></span>';
+      container.appendChild(el);
+      this._edgeIndicatorPool.push(el);
+    }
+    for (let i = 0; i < this._edgeIndicatorPool.length; i++) {
+      const el = this._edgeIndicatorPool[i];
+      const info = indicators[i];
+      if (!info) {
+        el.classList.add('hidden');
+        el.style.display = 'none';
+        continue;
+      }
+      el.classList.remove('hidden');
+      el.style.display = '';
+      el.classList.toggle('is-ally', Boolean(info.isAlly));
+      el.classList.toggle('is-designated', Boolean(info.isDesignated));
+      el.style.left = `${info.screenX}px`;
+      el.style.top = `${info.screenY}px`;
+      el.style.opacity = String(Number(info.opacity ?? 0.85).toFixed(2));
+      el.style.transform = `translate(-50%, -50%) scale(${Number(info.scale ?? 1).toFixed(2)})`;
+      el.style.setProperty('--edge-color', info.color || '#f43f5e');
+      const arrowEl = el.querySelector('.edge-arrow-icon');
+      if (arrowEl) {
+        arrowEl.style.transform = `rotate(${info.arrowAngleRad + Math.PI / 2}rad)`;
+        arrowEl.style.borderBottomColor = info.color || '#f43f5e';
+      }
+      const distEl = el.querySelector('.edge-dist-tag');
+      if (distEl) distEl.textContent = `${Math.round(info.distanceMeters || 0)}m`;
+      const tgtEl = el.querySelector('.edge-tgt-tag');
+      if (tgtEl) {
+        tgtEl.textContent = info.tag || '';
+        tgtEl.style.display = info.tag ? '' : 'none';
+      }
+    }
+  }
+
+  updateEnemyVector(ship, enemyShip, mode = null) {
     if (typeof document === 'undefined') return;
 
     const card = document.getElementById('helm-enemy-vector');
@@ -1906,13 +2000,25 @@ export class HelmController {
       enemyShip.destroyed === true ||
       !enemyShip.pos;
 
+    const setEnemyOrientDisabled = (disabled) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      const btns = document.querySelectorAll('.lcars-helm-orient-btn[data-orient="target"], .lcars-helm-orient-btn[data-orient="port_enemy"], .lcars-helm-orient-btn[data-orient="starboard_enemy"], .lcars-helm-orient-btn[data-orient="away"]');
+      btns.forEach((b) => {
+        b.disabled = Boolean(disabled);
+        b.classList?.toggle('is-disabled', Boolean(disabled));
+      });
+    };
+
     if (isObscured) {
       card.classList.add('obscured');
+      setEnemyOrientDisabled(true);
       let statusText = 'SIGNAL OBSCURED / NEBULA';
       if (isSensorsOffline) {
         statusText = 'SENSORS OFFLINE';
-      } else if (isEnemyInWarp || ship.targetAvailable === false) {
+      } else if (isEnemyInWarp) {
         statusText = 'NO TARGET LOCK';
+      } else if (!enemyShip || ship.targetAvailable === false) {
+        statusText = 'NO SIGNAL';
       } else if (enemyShip?.destroyed) {
         statusText = 'TARGET DESTROYED';
       }
@@ -1924,7 +2030,17 @@ export class HelmController {
     }
 
     card.classList.remove('obscured');
-    if (statusEl) statusEl.textContent = 'TRACKING';
+    setEnemyOrientDisabled(false);
+    const resolvedMode = mode ?? ship.resolvedHelmTargetMode ?? null;
+    if (statusEl) {
+      if (resolvedMode === 'LOCK') {
+        statusEl.textContent = `LOCK: ${enemyShip.name || enemyShip.id}`;
+      } else if (resolvedMode === 'AUTO') {
+        statusEl.textContent = 'AUTO: CLOSEST';
+      } else {
+        statusEl.textContent = 'TRACKING';
+      }
+    }
 
     const dx = enemyShip.pos.x - ship.pos.x;
     const dy = enemyShip.pos.y - ship.pos.y;
@@ -2610,8 +2726,12 @@ export class HelmController {
     this.updateMainGunAlignBanner(ship);
 
     // 9. Enemy Vector Overlay & Railgun Threat Cue
-    this.updateEnemyVector(ship, currentEnemyShip);
-    this.updateRailgunThreatUI(ship, currentEnemyShip);
+    const resolvedEnemy = this.latestSnapshot
+      ? this.resolveHelmEnemy(ship, this.latestSnapshot)
+      : { ship: currentEnemyShip, mode: ship?.resolvedHelmTargetMode ?? null };
+    const effectiveEnemy = resolvedEnemy.ship || currentEnemyShip;
+    this.updateEnemyVector(ship, effectiveEnemy, resolvedEnemy.mode);
+    this.updateRailgunThreatUI(ship, effectiveEnemy);
   }
 
   /**

@@ -12,21 +12,20 @@
  *   delta: { type: 'snapshot', seq, baseSeq, unchanged: [path, ...], snapshot }
  */
 
-const TEAMS = ['alpha', 'omega'];
 const SHIP_TRACKED_KEYS = ['grid', 'capacitorStates', 'powerMap', 'drones', 'modules', 'hyperspace', 'wormhole', 'thrusters'];
 
 /**
  * Dotted paths tracked by default. The `'sector.*'` entry is a wildcard that is
  * expanded at encode time to `sector.<key>` for every key present under
- * `snapshot.sector`. Everything not listed (events, replayFrame, projectiles,
- * scalar fields, ...) is always sent.
+ * `snapshot.sector`, and `'ships.*.<key>'` expands for every ship in `snapshot.ships`.
+ * Everything not listed (events, replayFrame, projectiles, scalar fields, ...) is always sent.
  * @type {readonly string[]}
  */
 export const DEFAULT_TRACKED_PATHS = Object.freeze([
   'players',
   'drydock',
   'sector.*',
-  ...TEAMS.flatMap((t) => SHIP_TRACKED_KEYS.map((k) => `ships.${t}.${k}`)),
+  ...SHIP_TRACKED_KEYS.map((k) => `ships.*.${k}`),
 ]);
 
 const wireImmutable = new WeakSet();
@@ -107,13 +106,14 @@ function stripPowerMapPaths(powerMap) {
  * @returns {string}
  */
 export function resolveAudienceKey(player) {
-  if (!player || player.isSpectator || !player.team || !player.station) {
+  const shipKey = player?.shipId || player?.team;
+  if (!player || player.isSpectator || !shipKey || !player.station) {
     return 'public';
   }
   if (player.station === 'engineer') {
-    return `${player.team}:engineer`;
+    return `${shipKey}:engineer`;
   }
-  return `${player.team}:crew`;
+  return `${shipKey}:crew`;
 }
 
 /**
@@ -203,7 +203,6 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, wire
   const isPublic = key === 'public' || !key.includes(':');
   const [ownTeam, role] = isPublic ? [null, null] : key.split(':');
   const isEngineer = !isPublic && role === 'engineer';
-  const enemyTeam = ownTeam === 'alpha' ? 'omega' : (ownTeam === 'omega' ? 'alpha' : null);
 
   const ships = { ...fullSnapshot.ships };
   for (const team of Object.keys(ships)) {
@@ -252,16 +251,24 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, wire
     }
   }
 
-  if (!isPublic && ownTeam && enemyTeam) {
+  if (!isPublic && ownTeam && ships[ownTeam]) {
     const ownShip = ships[ownTeam];
-    const enemyShip = ships[enemyTeam];
-    if (
-      ownShip &&
-      enemyShip &&
-      (ownShip.targetAvailable === false || ownShip.enemyHiddenInNebula === true || enemyShip.enemyHiddenInNebula === true)
-    ) {
-      ships[enemyTeam] = {
-        ...enemyShip,
+    const ownAlliance = ownShip.alliance || ownShip.team || ownTeam;
+    const hasVisibleList = Array.isArray(ownShip.visibleHostileIds);
+    for (const otherId of Object.keys(ships)) {
+      if (otherId === ownTeam) continue;
+      const otherShip = ships[otherId];
+      if (!otherShip) continue;
+      const otherAlliance = otherShip.alliance || otherShip.team || otherId;
+      if (otherAlliance === ownAlliance) continue; // Allies remain visible
+      const hidden = ownShip.sensorsOnline === false
+        || ownShip.targetAvailable === false
+        || ownShip.enemyHiddenInNebula === true
+        || otherShip.enemyHiddenInNebula === true
+        || (hasVisibleList && !ownShip.visibleHostileIds.includes(otherId));
+      if (!hidden) continue;
+      ships[otherId] = {
+        ...otherShip,
         pos: null,
         vel: null,
         angle: 0,
@@ -272,9 +279,9 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, wire
         rollOmega: 0,
         drones: null,
         activeOrders: null,
-        ...(enemyShip.weapons ? { weapons: { ...enemyShip.weapons, activeOrders: null } } : {}),
-        ...(enemyShip.hyperspace
-          ? { hyperspace: { ...enemyShip.hyperspace, originPos: null, destinationPos: null } }
+        ...(otherShip.weapons ? { weapons: { ...otherShip.weapons, activeOrders: null } } : {}),
+        ...(otherShip.hyperspace
+          ? { hyperspace: { ...otherShip.hyperspace, originPos: null, destinationPos: null } }
           : {}),
       };
     }
@@ -357,7 +364,13 @@ export function scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, wire
 function expandPaths(trackedPaths, snapshot) {
   const out = [];
   for (const path of trackedPaths) {
-    if (path.endsWith('.*')) {
+    if (path.startsWith('ships.*.')) {
+      const suffix = path.slice('ships.*.'.length);
+      const shipsObj = snapshot?.ships;
+      if (shipsObj && typeof shipsObj === 'object') {
+        for (const shipId of Object.keys(shipsObj)) out.push(`ships.${shipId}.${suffix}`);
+      }
+    } else if (path.endsWith('.*')) {
       const parentPath = path.slice(0, -2);
       const parent = resolve(snapshot, parentPath.split('.'));
       if (parent && typeof parent === 'object') {

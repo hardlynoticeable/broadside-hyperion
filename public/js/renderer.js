@@ -13048,8 +13048,57 @@ export class SpaceRenderer {
    * @param {{ width: number, height: number }} [viewportRect]
    * @returns {{ visible: boolean, screenX?: number, screenY?: number, arrowAngleRad?: number, inFrustum?: boolean, distanceMeters?: number }}
    */
+  projectShipsToViewportEdges(myShip, visibleShips = [], designatedTargetId = null, viewportRect = null) {
+    if (!myShip || !myShip.pos || myShip.sensorsOnline === false || myShip.hyperspace?.state === 'jumping') {
+      return [];
+    }
+    const list = Array.isArray(visibleShips) ? visibleShips : [];
+    const results = [];
+    const myAlliance = myShip.alliance || myShip.team || myShip.id;
+    for (const target of list) {
+      if (!target || !target.pos || target.destroyed || target.id === myShip.id) continue;
+      if (target.hyperspace?.state === 'jumping') continue;
+      const targetAlliance = target.alliance || target.team || target.id;
+      const isAlly = targetAlliance === myAlliance;
+      if (!isAlly && (myShip.targetAvailable === false || target.enemyHiddenInNebula === true)) continue;
+      if (!isAlly && Array.isArray(myShip.visibleHostileIds) && !myShip.visibleHostileIds.includes(target.id)) continue;
+
+      const proj = this._projectSingleShipEdge(myShip, target, viewportRect);
+      if (!proj.visible) continue;
+
+      const d = proj.distanceMeters || 0;
+      const t = Math.max(0, Math.min(1, (d - 1500) / (6500 - 1500)));
+      const scale = 1.35 - t * (1.35 - 0.65);
+      let opacity = 0.95 - t * (0.95 - 0.35);
+      const isDesignated = Boolean(designatedTargetId && target.id === designatedTargetId && !isAlly);
+      if (isDesignated) {
+        opacity = Math.max(opacity, 0.75);
+      }
+      const color = isDesignated ? '#fbbf24' : (isAlly ? '#38bdf8' : '#f43f5e');
+      results.push({
+        ...proj,
+        shipId: target.id,
+        name: target.name || target.id,
+        isAlly,
+        isDesignated,
+        tag: isDesignated ? 'TGT' : null,
+        color,
+        scale,
+        opacity,
+      });
+    }
+    return results;
+  }
+
   projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) {
     if (!myShip || !myShip.pos || !enemyShip || !enemyShip.pos || enemyShip.destroyed || myShip.targetAvailable === false) {
+      return { visible: false };
+    }
+    return this._projectSingleShipEdge(myShip, enemyShip, viewportRect);
+  }
+
+  _projectSingleShipEdge(myShip, enemyShip, viewportRect) {
+    if (!myShip || !myShip.pos || !enemyShip || !enemyShip.pos || enemyShip.destroyed) {
       return { visible: false };
     }
 
@@ -13463,35 +13512,68 @@ export class SpaceRenderer {
       }
     }
 
-    // Enemy Ship — ONLY WHEN myShip.targetAvailable IS TRUE AND ENEMY IS NOT JUMPING!
-    const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
-    const enemyShip = ships[enemyTeam];
-    const enemyJumping = enemyShip?.hyperspace?.state === 'jumping';
-    const canSeeEnemy = !enemyJumping && (myShip ? myShip.targetAvailable !== false : true);
+    // Other Ships (Allies & Visible Hostiles)
+    const myAlliance = myShip ? (myShip.alliance || myShip.team || myShip.id) : 'alpha';
+    const designatedId = myShip?.designatedTargetId || null;
+    const hasVisibleList = Array.isArray(myShip?.visibleHostileIds);
+    const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
 
-    if (enemyShip && enemyShip.pos && !enemyShip.destroyed && canSeeEnemy) {
-      const ep = project3D(enemyShip.pos);
-      const enemyColor = enemyTeam === 'alpha' ? '#38bdf8' : '#f43f5e';
+    for (const otherShip of Object.values(ships)) {
+      if (!otherShip || !otherShip.pos || otherShip.destroyed) continue;
+      if (myShip && otherShip.id === myShip.id) continue;
 
-      drawStem(ep, enemyColor);
+      const otherJumping = otherShip.hyperspace?.state === 'jumping';
+      if (otherJumping) continue;
+
+      const otherAlliance = otherShip.alliance || otherShip.team || otherShip.id;
+      const isAlly = !isSpectator && Boolean(myShip) && otherAlliance === myAlliance;
+      const canSee = isSpectator || isAlly || (
+        myShip
+          ? (myShip.targetAvailable !== false && (!hasVisibleList || myShip.visibleHostileIds.includes(otherShip.id)))
+          : true
+      );
+      if (!canSee) continue;
+
+      const ep = project3D(otherShip.pos);
+      const shipColor = isSpectator
+        ? (otherAlliance === 'alpha' ? '#38bdf8' : '#f43f5e')
+        : (isAlly ? '#38bdf8' : '#f43f5e');
+
+      drawStem(ep, shipColor);
 
       ctx.save();
       ctx.beginPath();
       ctx.arc(ep.ex, ep.ey, 3, 0, Math.PI * 2);
-      ctx.fillStyle = enemyColor;
+      ctx.fillStyle = shipColor;
       ctx.fill();
 
-      // Pulsing ring around enemy
+      // Ring around ship
       ctx.beginPath();
       ctx.arc(ep.ex, ep.ey, 5.5, 0, Math.PI * 2);
-      ctx.strokeStyle = enemyColor;
+      ctx.strokeStyle = shipColor;
       ctx.lineWidth = 1;
       ctx.stroke();
 
+      // Gunnery designated target rotating diamond + TGT tag
+      if (!isAlly && designatedId && otherShip.id === designatedId) {
+        ctx.save();
+        ctx.translate(ep.ex, ep.ey);
+        ctx.rotate((nowSec * 1.4) + Math.PI / 4);
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-6, -6, 12, 12);
+        ctx.restore();
+        if (typeof ctx.fillText === 'function') {
+          ctx.fillStyle = '#fbbf24';
+          ctx.font = 'bold 7px monospace';
+          ctx.fillText('TGT', ep.ex + 7, ep.ey + 7);
+        }
+      }
+
       // Relative delta Z readout
-      const dz = (enemyShip.pos?.z || 0) - (myShip?.pos?.z || 0);
+      const dz = (otherShip.pos?.z || 0) - (myShip?.pos?.z || 0);
       if (Math.abs(dz) > 20 && typeof ctx.fillText === 'function') {
-        ctx.fillStyle = enemyColor;
+        ctx.fillStyle = shipColor;
         ctx.font = '8px monospace';
         const dzSign = dz > 0 ? '+' : '';
         ctx.fillText(`ΔZ ${dzSign}${Math.round(dz)}m`, ep.ex + 7, ep.ey - 3);

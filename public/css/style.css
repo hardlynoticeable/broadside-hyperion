@@ -7748,3 +7748,90 @@ body.drydock-open #top-hud-bar {
     min-height: 46px;
   }
 }
+
+
+/* ==========================================================================
+   SLICE 9 — MULTI-SHIP EDGE INDICATORS, ORIENT DISABLE & ROSTER
+   ========================================================================== */
+
+.enemy-edge-indicators {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 26;
+}
+
+.multi-edge-indicator {
+  --edge-color: #f43f5e;
+  transform-origin: center center;
+}
+
+.multi-edge-indicator.is-ally .edge-dist-tag {
+  color: #38bdf8;
+}
+
+.multi-edge-indicator.is-designated {
+  padding: 4px 6px;
+  border: 2px solid #fbbf24;
+  border-radius: 6px;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+}
+
+.multi-edge-indicator.is-designated .edge-dist-tag {
+  color: #fbbf24;
+}
+
+.edge-tgt-tag {
+  display: block;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  text-align: center;
+}
+
+.lcars-helm-orient-btn.is-disabled,
+.lcars-helm-orient-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.multi-ship-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.multi-ship-roster.hidden {
+  display: none;
+}
+
+.multi-ship-card {
+  background: rgba(10, 15, 28, 0.92);
+  border: 1px solid rgba(102, 204, 255, 0.35);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.multi-ship-card.is-omega {
+  border-color: rgba(244, 63, 94, 0.45);
+}
+
+.multi-ship-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.multi-ship-stations {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}

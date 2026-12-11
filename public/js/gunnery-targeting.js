@@ -627,29 +627,34 @@ export function collectTargetCandidates(snapshot, myTeam = 'alpha') {
     });
   };
 
-  // 1. Enemy ship
-  const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
-  const enemy = snapshot?.ships?.[enemyTeam];
-  if (
-    enemy &&
-    !enemy.destroyed &&
-    (enemy.hullHp == null || enemy.hullHp > 0) &&
-    enemy.pos &&
-    enemy.hyperspace?.state !== 'jumping' &&
-    enemy.wormhole?.state !== 'transit' &&
-    myShip.targetAvailable !== false &&
-    (myShip.targetAvailable === true || (!myShip.inNebula && !enemy.inNebula))
-  ) {
-    pushCandidate(
-      'enemy',
-      enemy.id || enemyTeam,
-      enemy.name || 'ENEMY SHIP',
-      enemy.pos,
-      enemy.vel || { x: 0, y: 0, z: 0 },
-      getTargetBoundingRadius(enemy),
-      enemy.hullHp,
-      enemy.maxHullHp
-    );
+  // 1. Hostile ships (all visible enemies across 1v1, 2v2, 3v3, FFA, Co-Op)
+  const myAlliance = myShip.alliance || myShip.team || myShip.id;
+  const hasVisibleList = Array.isArray(myShip.visibleHostileIds);
+  for (const [shipId, enemy] of Object.entries(snapshot?.ships || {})) {
+    if (!enemy || shipId === myShip.id || shipId === myTeam) continue;
+    const enemyAlliance = enemy.alliance || enemy.team || enemy.id || shipId;
+    if (enemyAlliance === myAlliance) continue;
+    if (
+      !enemy.destroyed &&
+      (enemy.hullHp == null || enemy.hullHp > 0) &&
+      enemy.pos &&
+      enemy.hyperspace?.state !== 'jumping' &&
+      enemy.wormhole?.state !== 'transit' &&
+      myShip.targetAvailable !== false &&
+      (!hasVisibleList || myShip.visibleHostileIds.includes(enemy.id || shipId)) &&
+      (myShip.targetAvailable === true || (!myShip.inNebula && !enemy.inNebula))
+    ) {
+      pushCandidate(
+        'enemy',
+        enemy.id || shipId,
+        enemy.name || 'ENEMY SHIP',
+        enemy.pos,
+        enemy.vel || { x: 0, y: 0, z: 0 },
+        getTargetBoundingRadius(enemy),
+        enemy.hullHp,
+        enemy.maxHullHp
+      );
+    }
   }
 
   // 2. Enemy torpedoes

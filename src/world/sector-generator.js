@@ -33,6 +33,100 @@ export const SHIP_SPAWN_POINTS = [
 // Counter-clockwise orbital headings on the arena map:
 // Alpha at (-3300, 0) faces South (+PI/2); Omega at (+3300, 0) faces North (-PI/2).
 export const SHIP_SPAWN_ANGLES = [Math.PI / 2, -Math.PI / 2];
+
+/**
+ * Compute spawn positions and headings for 2-6 ships across match modes.
+ * Keeps 1v1 identical to SHIP_SPAWN_POINTS / SHIP_SPAWN_ANGLES.
+ * @param {number} [shipCount=2]
+ * @param {'1v1'|'2v2'|'3v3'|'ffa'|'coop'} [matchMode='1v1']
+ * @param {number} [arenaRadius=ARENA_RADIUS]
+ * @param {number} [spawnOffsetX=DEFAULT_SPAWN_OFFSET_X]
+ * @returns {{ spawnPoints: Array<{x: number, y: number, z: number}>, spawnAngles: number[] }}
+ */
+export function computeSpawnFormation(
+  shipCount = 2,
+  matchMode = '1v1',
+  arenaRadius = ARENA_RADIUS,
+  spawnOffsetX = DEFAULT_SPAWN_OFFSET_X
+) {
+  const mode = String(matchMode || '1v1').toLowerCase();
+  const r = Math.min(spawnOffsetX, Math.max(1200, arenaRadius * 0.65));
+
+  if (mode === '1v1') {
+    return {
+      spawnPoints: [
+        { x: -r, y: 0, z: 0 },
+        { x: r, y: 0, z: 0 },
+      ],
+      spawnAngles: [Math.PI / 2, -Math.PI / 2],
+    };
+  }
+
+  if (mode === '2v2') {
+    return {
+      spawnPoints: [
+        { x: -r, y: -600, z: -120 },
+        { x: -r, y: 600, z: 120 },
+        { x: r, y: -600, z: 120 },
+        { x: r, y: 600, z: -120 },
+      ],
+      spawnAngles: [Math.PI / 2, Math.PI / 2, -Math.PI / 2, -Math.PI / 2],
+    };
+  }
+
+  if (mode === '3v3') {
+    return {
+      spawnPoints: [
+        { x: -r, y: 0, z: 0 },
+        { x: -r, y: -750, z: 180 },
+        { x: -r, y: 750, z: -180 },
+        { x: r, y: 0, z: 0 },
+        { x: r, y: -750, z: -180 },
+        { x: r, y: 750, z: 180 },
+      ],
+      spawnAngles: [
+        Math.PI / 2, Math.PI / 2, Math.PI / 2,
+        -Math.PI / 2, -Math.PI / 2, -Math.PI / 2,
+      ],
+    };
+  }
+
+  if (mode === 'coop') {
+    const count = Math.max(2, Math.min(6, shipCount | 0));
+    const alphaCount = Math.max(1, Math.min(3, Math.floor(count / 2)));
+    const omegaCount = count - alphaCount;
+    const spawnPoints = [];
+    const spawnAngles = [];
+    for (let i = 0; i < alphaCount; i++) {
+      const offset = (i - (alphaCount - 1) / 2) * 700;
+      const z = alphaCount > 1 ? ((i % 2 === 0 ? -1 : 1) * 140) : 0;
+      spawnPoints.push({ x: -r, y: offset, z });
+      spawnAngles.push(Math.PI / 2);
+    }
+    for (let i = 0; i < omegaCount; i++) {
+      const offset = (i - (omegaCount - 1) / 2) * 700;
+      const z = omegaCount > 1 ? ((i % 2 === 0 ? 1 : -1) * 140) : 0;
+      spawnPoints.push({ x: r, y: offset, z });
+      spawnAngles.push(-Math.PI / 2);
+    }
+    return { spawnPoints, spawnAngles };
+  }
+
+  // 'ffa' or generic N-ship ring formation
+  const count = Math.max(2, Math.min(6, shipCount | 0));
+  const spawnPoints = [];
+  const spawnAngles = [];
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2;
+    spawnPoints.push({
+      x: Math.round(Math.cos(theta) * r * 10) / 10,
+      y: Math.round(Math.sin(theta) * r * 10) / 10,
+      z: count > 2 ? ((i % 2 === 0 ? 1 : -1) * 120) : 0,
+    });
+    spawnAngles.push(theta + Math.PI / 2);
+  }
+  return { spawnPoints, spawnAngles };
+}
 export const SPAWN_SAFE_RADIUS = 1125; // Minimum edge-to-spawn clearance (m)
 export const DERELICT_MAX_HP = 450;
 // Weapons depot resupply: surface gap (ship hull edge to depot hull edge) at or below this is in range
@@ -200,10 +294,21 @@ export function generateSector(seed = 12345, options = {}) {
   const preset = resolveArenaPreset(options.arenaPreset);
   const arenaRadius = options.arenaRadius ?? preset.arenaRadius ?? ARENA_RADIUS ?? 7875;
   const spawnOffsetX = Number.isFinite(options.spawnOffsetX) ? options.spawnOffsetX : preset.spawnOffsetX;
-  const spawnPoints = [
-    { x: -spawnOffsetX, y: 0, z: 0 },
-    { x: spawnOffsetX, y: 0, z: 0 },
-  ];
+  const formation = (options.matchMode || options.shipCount)
+    ? computeSpawnFormation(options.shipCount || 2, options.matchMode || '1v1', arenaRadius, spawnOffsetX)
+    : {
+        spawnPoints: [
+          { x: -spawnOffsetX, y: 0, z: 0 },
+          { x: spawnOffsetX, y: 0, z: 0 },
+        ],
+        spawnAngles: [Math.PI / 2, -Math.PI / 2],
+      };
+  const spawnPoints = Array.isArray(options.spawnPoints) && options.spawnPoints.length > 0
+    ? options.spawnPoints
+    : formation.spawnPoints;
+  const spawnAngles = Array.isArray(options.spawnAngles) && options.spawnAngles.length > 0
+    ? options.spawnAngles
+    : formation.spawnAngles;
 
   // 1. Procedural Asteroids (14–18 craggy asteroids)
   const numAsteroids = 14 + Math.floor(rng() * 5); // 14 to 18
@@ -469,6 +574,7 @@ export function generateSector(seed = 12345, options = {}) {
     arenaPreset: preset.key,
     arenaRadius,
     spawnPoints,
+    spawnAngles,
     asteroids,
     debrisFields,
     gravityWells,

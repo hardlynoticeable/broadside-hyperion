@@ -2452,12 +2452,25 @@ export class AIWeapons {
         : (!weapons.overheated && weapons.heat < 90);
       const laserHeatOk = hasCoolTurret || targetDist <= 700 || (weapons.overheated && laserCoolant <= 0);
 
+      const alliedShips = typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
+      const laserClearOfAllies = alliedShips.length === 0 || isLineOfFireClearOfAllies(
+        ship,
+        body.pos,
+        {
+          x: Math.cos(targetAimPitch) * Math.cos(targetAimAngle),
+          y: Math.cos(targetAimPitch) * Math.sin(targetAimAngle),
+          z: Math.sin(targetAimPitch),
+        },
+        targetDist,
+        alliedShips
+      );
+
       const laserEngaged = decide || sustainPlan.laser;
       const laserReady = weapons.turrets
         ? (typeof weapons.hasReadyLaserTurret === 'function' ? weapons.hasReadyLaserTurret(powerMap) : weapons.cooldown <= 0)
         : (weapons.cooldown <= 0);
 
-      if (laserEngaged && allowLaserRailgun && targetDist <= laserRange && laserPower > 0 && laserHeatOk && laserReady && derelictWeaponOk('laser')) {
+      if (laserEngaged && allowLaserRailgun && laserClearOfAllies && targetDist <= laserRange && laserPower > 0 && laserHeatOk && laserReady && derelictWeaponOk('laser')) {
         if (weapons.turrets) {
           // Turret volley: one laser_fired per volley carrying the turret list
           if (typeof roomState.fireLaserAndEmit === 'function' && ship.weaponsInput) {
@@ -2513,7 +2526,19 @@ export class AIWeapons {
       }
       ship.aiMainGunReady = false;
     } else {
-      const canFireRailgun = allowLaserRailgun && targetDist <= 2200 && derelictWeaponOk('railgun');
+      const alliedShipsRg = typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : [];
+      const railgunClearOfAllies = alliedShipsRg.length === 0 || isLineOfFireClearOfAllies(
+        ship,
+        body.pos,
+        {
+          x: Math.cos(targetAimPitch) * Math.cos(targetAimAngle),
+          y: Math.cos(targetAimPitch) * Math.sin(targetAimAngle),
+          z: Math.sin(targetAimPitch),
+        },
+        targetDist,
+        alliedShipsRg
+      );
+      const canFireRailgun = allowLaserRailgun && railgunClearOfAllies && targetDist <= 2200 && derelictWeaponOk('railgun');
 
       if (decide && canFireRailgun && railgunPower > 0 && weapons.chargeProgress < 1.0) {
         if (!weapons.charging && weapons.railgunCooldown <= 0) {
@@ -2647,7 +2672,18 @@ export class AIWeapons {
       torpConeOk &&
       torpedoPower > 0 &&
       weapons.magazine > 0 &&
-      weapons.torpedoCooldown <= 0
+      weapons.torpedoCooldown <= 0 &&
+      isLineOfFireClearOfAllies(
+        ship,
+        body.pos,
+        {
+          x: Math.cos(torpAimPitch) * Math.cos(torpAimAngle),
+          y: Math.cos(torpAimPitch) * Math.sin(torpAimAngle),
+          z: Math.sin(torpAimPitch),
+        },
+        distEnemy,
+        typeof roomState?.getAlliedShips === 'function' ? roomState.getAlliedShips(ship) : []
+      )
     ) {
       const torp = weapons.launchTorpedo(body, torpAimAngle, enemyShip.id, torpedoPower, torpAimPitch);
       if (torp) {
@@ -3396,9 +3432,92 @@ export class AIEngineer {
  * @param {number} dt - timestep in seconds
  * @param {object} [unmannedStations={ helm: true, weapons: true, engineer: true }]
  */
+/**
+ * Select the highest-priority visible hostile target for a ship.
+ * Scores by proximity, low hull/shield HP, and railgun threat.
+ * @param {object} ship
+ * @param {Array<object>|object} hostileOrEnemy
+ * @param {object} [roomState]
+ * @returns {object|null}
+ */
+export function selectBestHostileTarget(ship, hostileOrEnemy, roomState = null) {
+  if (!ship) return null;
+  const candidates = Array.isArray(hostileOrEnemy)
+    ? hostileOrEnemy
+    : (hostileOrEnemy ? [hostileOrEnemy] : (roomState?.getHostileShips?.(ship) || []));
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  const myPos = ship.body?.pos;
+  const myAlliance = ship.alliance || ship.team || ship.id;
+  let best = null;
+  let bestScore = -Infinity;
+
+  for (const h of candidates) {
+    if (!h || h.id === ship.id || h.destroyed || (h.hullHp !== undefined && h.hullHp <= 0)) continue;
+    if ((h.alliance || h.team || h.id) === myAlliance) continue;
+    if (typeof roomState?.isHostileVisibleTo === 'function' && !roomState.isHostileVisibleTo(ship, h)) continue;
+    if (isShipIntangible(h)) continue;
+    const sameNebula = Boolean(ship.inNebula && h.inNebula);
+    if ((h.inNebula || ship.inNebula) && !sameNebula) continue;
+
+    const hp = h.body?.pos;
+    const dist = (myPos && hp)
+      ? Math.hypot(hp.x - myPos.x, hp.y - myPos.y, (hp.z || 0) - (myPos.z || 0))
+      : 1000;
+    const hullRatio = h.maxHullHp > 0 ? (h.hullHp / h.maxHullHp) : 1;
+    const hasRgThreat = h.weapons?.hasRailgun !== false && (h.weapons?.chargeProgress || 0) > 0.3 ? 1 : 0;
+    const score = (1 / Math.max(200, dist)) * 4000 + (1 - hullRatio) * 1.5 + hasRgThreat * 0.8;
+    if (score > bestScore) {
+      bestScore = score;
+      best = h;
+    }
+  }
+
+  return best || candidates.find((h) => h && !h.destroyed) || null;
+}
+
+/**
+ * Returns false if an allied ship lies within the firing corridor toward a target.
+ * @param {object} ship
+ * @param {{x: number, y: number, z?: number}} originPos
+ * @param {{x: number, y: number, z?: number}} aimDir - unit vector
+ * @param {number} maxDist
+ * @param {Array<object>} alliedShips
+ * @returns {boolean}
+ */
+export function isLineOfFireClearOfAllies(ship, originPos, aimDir, maxDist, alliedShips = []) {
+  if (!originPos || !aimDir || !Array.isArray(alliedShips) || alliedShips.length === 0) return true;
+  const dx = aimDir.x || 0;
+  const dy = aimDir.y || 0;
+  const dz = aimDir.z || 0;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-6) return true;
+  const ux = dx / len;
+  const uy = dy / len;
+  const uz = dz / len;
+
+  for (const ally of alliedShips) {
+    if (!ally || ally.id === ship?.id || ally.destroyed || (ally.hullHp !== undefined && ally.hullHp <= 0)) continue;
+    const ap = ally.body?.pos;
+    if (!ap) continue;
+    const rx = ap.x - originPos.x;
+    const ry = ap.y - originPos.y;
+    const rz = (ap.z || 0) - (originPos.z || 0);
+    const proj = rx * ux + ry * uy + rz * uz;
+    if (proj <= 0 || proj >= maxDist) continue;
+    const perpSq = Math.max(0, rx * rx + ry * ry + rz * rz - proj * proj);
+    const safetyR = (ally.hull?.radius || ally.body?.length * 0.25 || 45) + 35;
+    if (perpSq < safetyR * safetyR) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function runAICrewForShip(
   ship,
-  enemyShip,
+  enemyOrHostiles,
   roomState,
   dt,
   unmannedStations = { helm: true, weapons: true, engineer: true }
@@ -3416,6 +3535,18 @@ export function runAICrewForShip(
   let helm = null;
   let weapons = null;
   let engineer = null;
+
+  const hostileList = Array.isArray(enemyOrHostiles)
+    ? enemyOrHostiles
+    : (enemyOrHostiles ? [enemyOrHostiles] : (roomState?.getHostileShips?.(ship) || []));
+  const selectedTarget = selectBestHostileTarget(ship, hostileList, roomState);
+  if (unmannedStations.weapons) {
+    ship.designatedTargetId = selectedTarget?.id ?? null;
+  }
+  const enemyShip = (ship.designatedTargetId && hostileList.find((h) => h && h.id === ship.designatedTargetId && !h.destroyed))
+    || selectedTarget
+    || hostileList[0]
+    || null;
 
   // aiMainGunReady is owned by AIWeapons.update; with a human gunner it would stay true forever and
   // keep the AI helm on nose-on runs. The helm still commits to a run while the human is charging.

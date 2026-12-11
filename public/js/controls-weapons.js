@@ -3919,6 +3919,10 @@ export class WeaponsController {
     }
     this._setSelectedBox(key);
     this._syncBoxView(view, target, this._lastShip);
+    if (target.type === 'enemy' || target.type === 'ship') {
+      this._lastDesignatedTargetId = target.id;
+      this.send?.({ type: 'weapons_input', designatedTargetId: target.id });
+    }
     return target;
   }
 
@@ -3954,8 +3958,14 @@ export class WeaponsController {
   closeTargetBox(key) {
     const view = this.openTargetBoxes.get(key);
     if (!view) return;
+    const targetId = view.target?.id;
+    const isHostile = view.target?.type === 'enemy' || view.target?.type === 'ship';
     this._removeBoxView(view);
     this._runBoxRearrangement();
+    if (isHostile && targetId && (this._lastDesignatedTargetId === targetId || this._lastShip?.designatedTargetId === targetId)) {
+      this._lastDesignatedTargetId = null;
+      this.send?.({ type: 'weapons_input', designatedTargetId: null });
+    }
   }
 
   /**

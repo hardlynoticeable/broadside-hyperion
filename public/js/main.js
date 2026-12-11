@@ -1004,8 +1004,11 @@ export class BroadsideClient {
     const battleEnded = this._isBattleEndedOrReplay(snapshot);
     const shipsSource = (isReplay && snapshot?.replayFrame?.ships) ? snapshot.replayFrame.ships : snapshot?.ships;
     const myShip = shipsSource?.[this.team];
+    const resolvedEnemy = (!isReplay && this.helm?.resolveHelmEnemy)
+      ? this.helm.resolveHelmEnemy(myShip, snapshot)
+      : null;
     const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
-    const enemyShip = shipsSource?.[enemyTeam];
+    const enemyShip = resolvedEnemy?.ship || shipsSource?.[enemyTeam];
     const shipDestroyed = this._isOwnShipDestroyed(snapshot);
 
     if (snapshot) {
@@ -1324,13 +1327,85 @@ export class BroadsideClient {
       toggleBots.checked = snapshot.aiEnabled !== false;
     }
 
-    // 2b. Sync Arena Preset selector
+    // 2b. Sync Arena Preset & Match Mode selectors
+    const matchModeSelect = document.getElementById('match-mode-select');
+    if (matchModeSelect) {
+      if (snapshot.matchMode && document.activeElement !== matchModeSelect) {
+        matchModeSelect.value = snapshot.matchMode;
+      }
+      matchModeSelect.disabled = snapshot.state !== 'lobby';
+    }
+
     const arenaPresetSelect = document.getElementById('arena-preset-select');
     if (arenaPresetSelect) {
       if (snapshot.arenaPreset && document.activeElement !== arenaPresetSelect) {
         arenaPresetSelect.value = snapshot.arenaPreset;
       }
       arenaPresetSelect.disabled = snapshot.state !== 'lobby';
+    }
+
+    // 2c. Multi-ship dynamic roster (2v2 / 3v3 / FFA / Co-Op)
+    const multiRoster = document.getElementById('multi-ship-roster');
+    const dualContainer = typeof document.querySelector === 'function' ? document.querySelector('.teams-container') : null;
+    const shipOrder = Array.isArray(snapshot.shipOrder) ? snapshot.shipOrder : Object.keys(snapshot.ships || {});
+    if (multiRoster && dualContainer) {
+      const isMulti = shipOrder.length > 2 || (snapshot.matchMode && snapshot.matchMode !== '1v1');
+      multiRoster.classList.toggle('hidden', !isMulti);
+      dualContainer.classList.toggle('hidden', isMulti);
+      if (isMulti) {
+        const key = `${snapshot.matchMode}:${shipOrder.join(',')}`;
+        if (this._multiRosterKey !== key) {
+          this._multiRosterKey = key;
+          multiRoster.innerHTML = shipOrder.map((shipId) => {
+            const cfg = snapshot.drydock?.[shipId] || {};
+            const isOmega = (cfg.alliance || shipId).startsWith('omega');
+            const title = cfg.name || shipId.toUpperCase();
+            return `
+              <div class="multi-ship-card ${isOmega ? 'is-omega' : ''}" data-ship-id="${shipId}">
+                <div class="multi-ship-card-head">
+                  <span>${title}</span>
+                  <select class="select-box multi-hull-select" data-ship-id="${shipId}">
+                    <option value="corvette">CORVETTE</option>
+                    <option value="frigate">FRIGATE</option>
+                    <option value="dreadnought">DREADNOUGHT</option>
+                    <option value="battlestar">BATTLESTAR</option>
+                    <option value="nx01">NX-01</option>
+                  </select>
+                </div>
+                <div class="multi-ship-stations">
+                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="helm" type="button">HELM <span class="slot-occupant">AI</span></button>
+                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="weapons" type="button">GUNS <span class="slot-occupant">AI</span></button>
+                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="engineer" type="button">ENG <span class="slot-occupant">AI</span></button>
+                </div>
+              </div>
+            `;
+          }).join('');
+          multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
+            sel.addEventListener('change', () => {
+              this.send({ type: 'drydock_loadout', team: sel.dataset.shipId, hullClass: sel.value });
+            });
+          });
+          multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const nameInput = document.getElementById('player-name-input');
+              const name = nameInput?.value?.trim() || undefined;
+              this.send({ type: 'join_station', team: btn.dataset.team, shipId: btn.dataset.team, station: btn.dataset.station, name });
+            });
+          });
+        }
+        multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
+          const cfg = snapshot.drydock?.[sel.dataset.shipId];
+          if (cfg?.hullClass && document.activeElement !== sel) sel.value = cfg.hullClass;
+          sel.disabled = snapshot.state !== 'lobby';
+        });
+        multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
+          const occ = players.find((p) => (p.shipId || p.team) === btn.dataset.team && p.station === btn.dataset.station && !p.isSpectator);
+          const span = btn.querySelector('.slot-occupant');
+          btn.classList.toggle('occupied', Boolean(occ));
+          btn.classList.toggle('selected', Boolean(occ && occ.id === this.playerId));
+          if (span) span.textContent = occ ? (occ.id === this.playerId ? `${occ.name} (YOU)` : occ.name) : (snapshot.aiEnabled !== false ? 'AI' : 'OPEN');
+        });
+      }
     }
 
     // 3. Sync Drydock dropdowns
@@ -2682,6 +2757,17 @@ export class BroadsideClient {
       });
     }
 
+    const matchModeSelect = document.getElementById('match-mode-select');
+    if (matchModeSelect) {
+      matchModeSelect.addEventListener('change', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({
+          type: 'set_match_mode',
+          mode: matchModeSelect.value,
+        });
+      });
+    }
+
     const arenaPresetSelect = document.getElementById('arena-preset-select');
     if (arenaPresetSelect) {
       arenaPresetSelect.addEventListener('change', () => {
@@ -2939,8 +3025,11 @@ export class BroadsideClient {
             const renderSnap = this._withCarriedEvents(this.interpolator.apply(this.currentSnapshot, now));
             sampleOk = true;
             const myShip = renderSnap.ships?.[this.team];
+            const resolvedHelm = this.helm?.resolveHelmEnemy
+              ? this.helm.resolveHelmEnemy(myShip, renderSnap)
+              : null;
             const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
-            const enemyShip = renderSnap.ships?.[enemyTeam];
+            const enemyShip = resolvedHelm?.ship || renderSnap.ships?.[enemyTeam];
 
             if (myShip?.pos) {
               this.camera.x = myShip.pos.x;
@@ -2975,43 +3064,57 @@ export class BroadsideClient {
               }
             }
 
-            // Render Enemy Edge Indicator
+            // Render Enemy Edge Indicators (multi-ship proximity-scaled + legacy single fallback)
             const sensorsOffline = myShip?.sensorsOnline === false || !myShip?.targetAvailable || enemyShip?.hyperspace?.state === 'jumping' || myShip?.hyperspace?.state === 'jumping';
-            if (this.station === 'helm' && typeof this.renderer.projectEnemyToViewportEdge === 'function' && typeof document !== 'undefined') {
-              const viewportRect = this.renderer.canvas?.getBoundingClientRect
-                ? this.renderer.canvas.getBoundingClientRect()
-                : { width: this.renderer.width, height: this.renderer.height };
-              const edgeInfo = !sensorsOffline ? this.renderer.projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) : null;
-              const indEl = document.getElementById('enemy-edge-indicator');
+            if (this.station === 'helm' && typeof document !== 'undefined') {
               const lobbyEl = document.getElementById('lobby-overlay');
               const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList.contains('active') || lobbyEl.style.display === 'flex'));
-
-              if (indEl) {
-                if (!lobbyOpen && !sensorsOffline && edgeInfo?.visible && !edgeInfo.inFrustum) {
-                  indEl.classList.remove('hidden');
-                  indEl.style.display = '';
-                  indEl.style.left = `${edgeInfo.screenX}px`;
-                  indEl.style.top = `${edgeInfo.screenY}px`;
-                  const arrowEl = indEl.querySelector('.edge-arrow-icon') || indEl;
-                  arrowEl.style.transform = `rotate(${edgeInfo.arrowAngleRad + Math.PI / 2}rad)`;
-                  const distEl = document.getElementById('enemy-edge-dist');
-                  if (distEl) {
-                    distEl.textContent = `${Math.round(edgeInfo.distanceMeters || 0)}m`;
-                  }
-                  this._enemyEdgeHidden = false;
-                } else if (!this._enemyEdgeHidden) {
+              const multiContainer = document.getElementById('enemy-edge-indicators');
+              if (multiContainer && typeof this.helm?.updateEdgeIndicators === 'function' && typeof this.renderer.projectShipsToViewportEdges === 'function') {
+                this.helm.updateEdgeIndicators(myShip, renderSnap, this.renderer, lobbyOpen);
+                const indEl = document.getElementById('enemy-edge-indicator');
+                if (indEl && !this._enemyEdgeHidden) {
                   indEl.classList.add('hidden');
                   indEl.style.display = 'none';
                   this._enemyEdgeHidden = true;
                 }
+              } else if (typeof this.renderer.projectEnemyToViewportEdge === 'function') {
+                const viewportRect = this.renderer.canvas?.getBoundingClientRect
+                  ? this.renderer.canvas.getBoundingClientRect()
+                  : { width: this.renderer.width, height: this.renderer.height };
+                const edgeInfo = !sensorsOffline ? this.renderer.projectEnemyToViewportEdge(myShip, enemyShip, viewportRect) : null;
+                const indEl = document.getElementById('enemy-edge-indicator');
+                if (indEl) {
+                  if (!lobbyOpen && !sensorsOffline && edgeInfo?.visible && !edgeInfo.inFrustum) {
+                    indEl.classList.remove('hidden');
+                    indEl.style.display = '';
+                    indEl.style.left = `${edgeInfo.screenX}px`;
+                    indEl.style.top = `${edgeInfo.screenY}px`;
+                    const arrowEl = indEl.querySelector('.edge-arrow-icon') || indEl;
+                    arrowEl.style.transform = `rotate(${edgeInfo.arrowAngleRad + Math.PI / 2}rad)`;
+                    const distEl = document.getElementById('enemy-edge-dist');
+                    if (distEl) {
+                      distEl.textContent = `${Math.round(edgeInfo.distanceMeters || 0)}m`;
+                    }
+                    this._enemyEdgeHidden = false;
+                  } else if (!this._enemyEdgeHidden) {
+                    indEl.classList.add('hidden');
+                    indEl.style.display = 'none';
+                    this._enemyEdgeHidden = true;
+                  }
+                }
               }
-            } else if (typeof document !== 'undefined' && !this._enemyEdgeHidden) {
-              const indEl = document.getElementById('enemy-edge-indicator');
-              if (indEl) {
-                indEl.classList.add('hidden');
-                indEl.style.display = 'none';
+            } else if (typeof document !== 'undefined') {
+              const multiContainer = document.getElementById('enemy-edge-indicators');
+              if (multiContainer && multiContainer.childElementCount > 0) multiContainer.innerHTML = '';
+              if (!this._enemyEdgeHidden) {
+                const indEl = document.getElementById('enemy-edge-indicator');
+                if (indEl) {
+                  indEl.classList.add('hidden');
+                  indEl.style.display = 'none';
+                }
+                this._enemyEdgeHidden = true;
               }
-              this._enemyEdgeHidden = true;
             }
 
             const cameraMode = currentStation === 'helm'
