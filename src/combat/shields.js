@@ -38,6 +38,13 @@ export const BATTLESTAR_QUADRANT_SUBSYSTEMS = {
   starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_flak_starboard', 'weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft'],
 };
 
+export const NX01_QUADRANT_SUBSYSTEMS = {
+  fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_laser', 'weapons_torpedo'],
+  aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral', 'weapons_laser'],
+  port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_laser'],
+  starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_laser'],
+};
+
 /**
  * Determines which shield quadrant faces an incoming hit angle.
  * When rollState === 1 (inverted ship), Port and Starboard quadrants swap in world space!
@@ -78,9 +85,9 @@ export class ShieldSystem {
     if (typeof maxPerQuadrant === 'number') {
       baseHp = maxPerQuadrant;
     } else if (typeof maxPerQuadrant === 'string' && HULL_CLASSES[maxPerQuadrant]) {
-      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260, Battlestar 0 (no shields)
+      // Scale shield HP by hull class: Corvette 160, Frigate 200 (fore 300), Dreadnought 260, Battlestar 0, NX-01 0 (no shields)
       this.hullClass = maxPerQuadrant;
-      const hullScale = { corvette: 160, frigate: 200, dreadnought: 260, battlestar: 0 };
+      const hullScale = { corvette: 160, frigate: 200, dreadnought: 260, battlestar: 0, nx01: 0 };
       baseHp = hullScale[maxPerQuadrant] ?? 100;
       if (maxPerQuadrant === 'frigate') {
         foreOverride = 300;
@@ -520,7 +527,13 @@ export class ShieldSystem {
 
     let damagedSubsystem = null;
     if (overflow > 0 || shieldDepleted) {
-      const subsysMap = this.hullClass === 'dreadnought' ? DREADNOUGHT_QUADRANT_SUBSYSTEMS : DEFAULT_QUADRANT_SUBSYSTEMS;
+      const subsysMap = this.hullClass === 'dreadnought'
+        ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
+        : (this.hullClass === 'battlestar'
+          ? BATTLESTAR_QUADRANT_SUBSYSTEMS
+          : (this.hullClass === 'nx01'
+            ? NX01_QUADRANT_SUBSYSTEMS
+            : DEFAULT_QUADRANT_SUBSYSTEMS));
       let candidates = subsysMap[quadrant];
       if (Array.isArray(candidates) && (this.hullConfig?.hasHyperspace === false || this.hullClass === 'corvette')) {
         candidates = candidates.filter(c => c !== 'hyperspace');

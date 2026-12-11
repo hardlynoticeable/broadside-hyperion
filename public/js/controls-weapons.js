@@ -398,6 +398,9 @@ export function calculateLeadTarget(shooterPos, shooterVel, targetPos, targetVel
   };
 }
 
+/** Continuous pointer-move weapons input coalescing interval (30 Hz max). */
+const INPUT_COALESCE_MS = 1000 / 30;
+
 export class WeaponsController {
   /**
    * @param {object} [options={}]
@@ -491,6 +494,9 @@ export class WeaponsController {
     this._flakOrderPending = new Map();
     this._activeOrdersSignature = null;
     this._prevServerCharging = false;
+    this._lastPointerFireEmitAt = null;
+    this._pendingPointerFirePayload = null;
+    this._pointerFireCoalesceTimer = null;
 
     this.bound = false;
     this._listeners = [];
@@ -538,6 +544,7 @@ export class WeaponsController {
    * or when weapons controls deactivate.
    */
   _cancelPointerFireWithoutFiring() {
+    this._clearPointerFireCoalesce();
     // Tracked fire orders (target box buttons) are server-side and are not held by a pointer:
     // a pinch-zoom or deactivation must not cancel them (only CEASE FIRE / the box button does).
     const laserOrder = this._hasActiveOrder('laser');
@@ -1250,6 +1257,44 @@ export class WeaponsController {
     return true;
   }
 
+  _getNow() {
+    if (typeof this._now === 'function') return this._now();
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+  }
+
+  _clearPointerFireCoalesce() {
+    if (this._pointerFireCoalesceTimer) {
+      clearTimeout(this._pointerFireCoalesceTimer);
+      this._pointerFireCoalesceTimer = null;
+    }
+    this._pendingPointerFirePayload = null;
+  }
+
+  _emitPointerFireCoalesced(payload, now = this._getNow()) {
+    if (this._lastPointerFireEmitAt == null || (now - this._lastPointerFireEmitAt) >= INPUT_COALESCE_MS) {
+      this._clearPointerFireCoalesce();
+      this._lastPointerFireEmitAt = now;
+      this.send(payload);
+      return;
+    }
+    this._pendingPointerFirePayload = payload;
+    if (!this._pointerFireCoalesceTimer) {
+      const remaining = Math.max(0, INPUT_COALESCE_MS - (now - this._lastPointerFireEmitAt));
+      this._pointerFireCoalesceTimer = setTimeout(() => {
+        this._pointerFireCoalesceTimer = null;
+        const pending = this._pendingPointerFirePayload;
+        this._pendingPointerFirePayload = null;
+        if (!pending) return;
+        if (!this.isPointerFiring && !this.railgunPointerCharging) return;
+        if (!this.canHandleInput() || !this.areWeaponsPermitted()) return;
+        this._lastPointerFireEmitAt = this._getNow();
+        this.send(pending);
+      }, remaining);
+    }
+  }
+
   /**
    * Initiates firing for the selected weapon on click/tap down.
    *
@@ -1257,6 +1302,7 @@ export class WeaponsController {
    * @param {number} clientY
    */
   handlePointerFireStart(clientX, clientY) {
+    this._clearPointerFireCoalesce();
     if (!this.canHandleInput() || !this.areWeaponsPermitted()) return;
     this.computeAimAngleFromScreen(clientX, clientY);
     this.pointerDownTime = performance.now();
@@ -1299,7 +1345,7 @@ export class WeaponsController {
         return;
       }
       this.computeAimAngleFromScreen(clientX, clientY);
-      this.send({
+      this._emitPointerFireCoalesced({
         type: 'weapons_input',
         aimAngle: this.aimAngle,
         aimPitch: this.aimPitch !== undefined ? this.aimPitch : this.getGunnerAimPitch(),
@@ -1313,6 +1359,7 @@ export class WeaponsController {
    * Releases pointer firing trigger.
    */
   handlePointerFireEnd() {
+    this._clearPointerFireCoalesce();
     // A mouseup anywhere on the page lands here (window listener), e.g. after clicking a target
     // box's TORPEDO button. isFiringLaser / isChargingRailgun are also true while a tracked fire
     // order runs, so only treat them as a held trigger when no order is active; otherwise this
@@ -2016,6 +2063,7 @@ export class WeaponsController {
    * Unbinds all registered DOM listeners.
    */
   destroy() {
+    this._clearPointerFireCoalesce();
     this.isPinchZooming = false;
     this._pinchStartDist = 0;
     this.isLookingDrag = false;
@@ -5468,7 +5516,7 @@ export class WeaponsController {
         hullOutlineEl.style.stroke = report.hullPct > 66 ? '' : (report.hullPct > 33 ? '#f59e0b' : '#ef4444');
       }
 
-      const enemyHasShields = enemy?.hasShields !== false && enemy?.shields?.hasShields !== false && enemy?.hullClass !== 'battlestar';
+      const enemyHasShields = enemy?.hasShields !== false && enemy?.shields?.hasShields !== false && enemy?.hullClass !== 'battlestar' && enemy?.hullClass !== 'nx01';
       svg?.classList?.toggle?.('no-shields', !enemyHasShields);
       if (enemyShieldStatusEl) {
         if (!enemyHasShields) {
@@ -5956,7 +6004,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
   if (!enemy) return empty;
 
   const pct = (v, max) => (max > 0 ? Math.max(0, Math.min(100, Math.round((v / max) * 100))) : 0);
-  const enemyHasShields = enemy.hasShields !== false && enemy.shields?.hasShields !== false && enemy.hullClass !== 'battlestar';
+  const enemyHasShields = enemy.hasShields !== false && enemy.shields?.hasShields !== false && enemy.hullClass !== 'battlestar' && enemy.hullClass !== 'nx01';
   const enemyHasRailgun = hasShipRailgun(enemy);
   const shields = {};
   for (const key of ENEMY_SHIELD_KEYS) {
@@ -6156,14 +6204,16 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const cx = width / 2;
   const cy = height / 2;
   const baseScale = Math.min(width / 240, height / 190);
-  const scaleByClass = { corvette: 0.72, frigate: 0.86, dreadnought: 1.0, battlestar: 1.0 };
+  const scaleByClass = { corvette: 0.72, frigate: 0.86, nx01: 0.90, dreadnought: 1.0, battlestar: 1.0 };
   const isDreadnought = enemy?.hullClass === 'dreadnought';
   const isBattlestar = enemy?.hullClass === 'battlestar';
   const isFrigate = enemy?.hullClass === 'frigate';
+  const isNx01 = enemy?.hullClass === 'nx01';
   const hasShields = report.hasShields !== false &&
     enemy?.hasShields !== false &&
     enemy?.shields?.hasShields !== false &&
-    !isBattlestar;
+    !isBattlestar &&
+    !isNx01;
   const s = (scaleByClass[enemy?.hullClass] || 0.86) * baseScale;
   // Dreadnought: elongated 333 m hull (7:1), so the shield ellipse is long and narrow too.
   const rx = (isDreadnought ? 24 : 58) * s;
@@ -6209,78 +6259,121 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   ctx.fillStyle = hullColor;
   ctx.strokeStyle = '#e2e8f0';
   ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  if (isBattlestar) {
-    // Galactica Battlestar: alligator head, twin outrigger flight pods, aft engine hull
-    const half = 68 * s;
-    ctx.moveTo(cx - 10 * s, cy - half);
-    ctx.lineTo(cx + 10 * s, cy - half);
-    ctx.lineTo(cx + 15 * s, cy - half * 0.55);
-    ctx.lineTo(cx + 10 * s, cy - half * 0.40);
-    ctx.lineTo(cx + 28 * s, cy - half * 0.35);
-    ctx.lineTo(cx + 28 * s, cy + half * 0.50);
-    ctx.lineTo(cx + 16 * s, cy + half * 0.55);
-    ctx.lineTo(cx + 18 * s, cy + half);
-    ctx.lineTo(cx - 18 * s, cy + half);
-    ctx.lineTo(cx - 16 * s, cy + half * 0.55);
-    ctx.lineTo(cx - 28 * s, cy + half * 0.50);
-    ctx.lineTo(cx - 28 * s, cy - half * 0.35);
-    ctx.lineTo(cx - 10 * s, cy - half * 0.40);
-    ctx.lineTo(cx - 15 * s, cy - half * 0.55);
-  } else if (isDreadnought) {
-    // Long, narrow capital hull: 140 x 20 at scale 1, pointed bow, blunt stern.
-    const half = 70 * s;
-    const hw = 10 * s;
-    ctx.moveTo(cx, cy - half);
-    ctx.lineTo(cx + hw * 0.55, cy - half * 0.82);
-    ctx.lineTo(cx + hw, cy - half * 0.55);
-    ctx.lineTo(cx + hw, cy + half * 0.78);
-    ctx.lineTo(cx + hw * 0.8, cy + half);
-    ctx.lineTo(cx - hw * 0.8, cy + half);
-    ctx.lineTo(cx - hw, cy + half * 0.78);
-    ctx.lineTo(cx - hw, cy - half * 0.55);
-    ctx.lineTo(cx - hw * 0.55, cy - half * 0.82);
-  } else if (isFrigate) {
-    // EF76 Nebulon-B Escort Frigate: hammerhead forward pod, narrow spar, flared stern engine block
-    const half = 44 * s;
-    ctx.moveTo(cx, cy - half);
-    ctx.lineTo(cx + 7 * s, cy - half * 0.88);
-    ctx.lineTo(cx + 13 * s, cy - half * 0.62);
-    ctx.lineTo(cx + 12 * s, cy - half * 0.36);
-    ctx.lineTo(cx + 3.2 * s, cy - half * 0.22);
-    ctx.lineTo(cx + 3.2 * s, cy + half * 0.44);
-    ctx.lineTo(cx + 10 * s, cy + half * 0.68);
-    ctx.lineTo(cx + 10.5 * s, cy + half * 0.88);
-    ctx.lineTo(cx + 8 * s, cy + half);
-    ctx.lineTo(cx - 8 * s, cy + half);
-    ctx.lineTo(cx - 10.5 * s, cy + half * 0.88);
-    ctx.lineTo(cx - 10 * s, cy + half * 0.68);
-    ctx.lineTo(cx - 3.2 * s, cy + half * 0.44);
-    ctx.lineTo(cx - 3.2 * s, cy - half * 0.22);
-    ctx.lineTo(cx - 12 * s, cy - half * 0.36);
-    ctx.lineTo(cx - 13 * s, cy - half * 0.62);
-    ctx.lineTo(cx - 7 * s, cy - half * 0.88);
+  if (isNx01) {
+    // Enterprise NX-01: twin outboard warp nacelles, twin aft booms + swept pylons, circular forward saucer
+    for (const side of [-1, 1]) {
+      // Outboard warp nacelle
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 26 * s, cy - 4 * s);
+      ctx.lineTo(cx + side * 23 * s, cy + 2 * s);
+      ctx.lineTo(cx + side * 23 * s, cy + 44 * s);
+      ctx.lineTo(cx + side * 25 * s, cy + 48 * s);
+      ctx.lineTo(cx + side * 27 * s, cy + 48 * s);
+      ctx.lineTo(cx + side * 29 * s, cy + 44 * s);
+      ctx.lineTo(cx + side * 29 * s, cy + 2 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Aft boom + swept pylon
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 5 * s, cy - 2 * s);
+      ctx.lineTo(cx + side * 11 * s, cy - 2 * s);
+      ctx.lineTo(cx + side * 11 * s, cy + 11 * s);
+      ctx.lineTo(cx + side * 24 * s, cy + 21 * s);
+      ctx.lineTo(cx + side * 24 * s, cy + 28 * s);
+      ctx.lineTo(cx + side * 11 * s, cy + 20 * s);
+      ctx.lineTo(cx + side * 11 * s, cy + 32 * s);
+      ctx.lineTo(cx + side * 5 * s, cy + 32 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    // Circular forward saucer
+    ctx.beginPath();
+    ctx.arc(cx, cy - 22 * s, 26 * s, 0, Math.PI * 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   } else {
-    ctx.moveTo(cx, cy - 46 * s);
-    ctx.lineTo(cx + 12 * s, cy - 15 * s);
-    ctx.lineTo(cx + 26 * s, cy + 12 * s);
-    ctx.lineTo(cx + 19 * s, cy + 38 * s);
-    ctx.lineTo(cx - 19 * s, cy + 38 * s);
-    ctx.lineTo(cx - 26 * s, cy + 12 * s);
-    ctx.lineTo(cx - 12 * s, cy - 15 * s);
+    ctx.beginPath();
+    if (isBattlestar) {
+      // Galactica Battlestar: alligator head, twin outrigger flight pods, aft engine hull
+      const half = 68 * s;
+      ctx.moveTo(cx - 10 * s, cy - half);
+      ctx.lineTo(cx + 10 * s, cy - half);
+      ctx.lineTo(cx + 15 * s, cy - half * 0.55);
+      ctx.lineTo(cx + 10 * s, cy - half * 0.40);
+      ctx.lineTo(cx + 28 * s, cy - half * 0.35);
+      ctx.lineTo(cx + 28 * s, cy + half * 0.50);
+      ctx.lineTo(cx + 16 * s, cy + half * 0.55);
+      ctx.lineTo(cx + 18 * s, cy + half);
+      ctx.lineTo(cx - 18 * s, cy + half);
+      ctx.lineTo(cx - 16 * s, cy + half * 0.55);
+      ctx.lineTo(cx - 28 * s, cy + half * 0.50);
+      ctx.lineTo(cx - 28 * s, cy - half * 0.35);
+      ctx.lineTo(cx - 10 * s, cy - half * 0.40);
+      ctx.lineTo(cx - 15 * s, cy - half * 0.55);
+    } else if (isDreadnought) {
+      // Long, narrow capital hull: 140 x 20 at scale 1, pointed bow, blunt stern.
+      const half = 70 * s;
+      const hw = 10 * s;
+      ctx.moveTo(cx, cy - half);
+      ctx.lineTo(cx + hw * 0.55, cy - half * 0.82);
+      ctx.lineTo(cx + hw, cy - half * 0.55);
+      ctx.lineTo(cx + hw, cy + half * 0.78);
+      ctx.lineTo(cx + hw * 0.8, cy + half);
+      ctx.lineTo(cx - hw * 0.8, cy + half);
+      ctx.lineTo(cx - hw, cy + half * 0.78);
+      ctx.lineTo(cx - hw, cy - half * 0.55);
+      ctx.lineTo(cx - hw * 0.55, cy - half * 0.82);
+    } else if (isFrigate) {
+      // EF76 Nebulon-B Escort Frigate: hammerhead forward pod, narrow spar, flared stern engine block
+      const half = 44 * s;
+      ctx.moveTo(cx, cy - half);
+      ctx.lineTo(cx + 7 * s, cy - half * 0.88);
+      ctx.lineTo(cx + 13 * s, cy - half * 0.62);
+      ctx.lineTo(cx + 12 * s, cy - half * 0.36);
+      ctx.lineTo(cx + 3.2 * s, cy - half * 0.22);
+      ctx.lineTo(cx + 3.2 * s, cy + half * 0.44);
+      ctx.lineTo(cx + 10 * s, cy + half * 0.68);
+      ctx.lineTo(cx + 10.5 * s, cy + half * 0.88);
+      ctx.lineTo(cx + 8 * s, cy + half);
+      ctx.lineTo(cx - 8 * s, cy + half);
+      ctx.lineTo(cx - 10.5 * s, cy + half * 0.88);
+      ctx.lineTo(cx - 10 * s, cy + half * 0.68);
+      ctx.lineTo(cx - 3.2 * s, cy + half * 0.44);
+      ctx.lineTo(cx - 3.2 * s, cy - half * 0.22);
+      ctx.lineTo(cx - 12 * s, cy - half * 0.36);
+      ctx.lineTo(cx - 13 * s, cy - half * 0.62);
+      ctx.lineTo(cx - 7 * s, cy - half * 0.88);
+    } else {
+      ctx.moveTo(cx, cy - 46 * s);
+      ctx.lineTo(cx + 12 * s, cy - 15 * s);
+      ctx.lineTo(cx + 26 * s, cy + 12 * s);
+      ctx.lineTo(cx + 19 * s, cy + 38 * s);
+      ctx.lineTo(cx - 19 * s, cy + 38 * s);
+      ctx.lineTo(cx - 26 * s, cy + 12 * s);
+      ctx.lineTo(cx - 12 * s, cy - 15 * s);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
 
   // Engine glow: red if main drive damaged, offline, or unpowered
   const driveHealth = enemy?.mainDrive?.health ?? 100;
   const driveUnpowered = enemy?.mainDrive?.powered === false ||
     (enemy?.powerMap?.main_drive !== undefined && enemy.powerMap.main_drive <= 0);
-  const glowY = isBattlestar ? cy + 68 * s : (isDreadnought ? cy + 70 * s : (isFrigate ? cy + 44 * s : cy + 38 * s));
-  const glowHalfW = isBattlestar ? 14 * s : (isDreadnought ? 7 * s : (isFrigate ? 8 * s : 10 * s));
+  const glowY = isBattlestar ? cy + 68 * s : (isDreadnought ? cy + 70 * s : (isFrigate ? cy + 44 * s : (isNx01 ? cy + 32 * s : cy + 38 * s)));
+  const glowHalfW = isBattlestar ? 14 * s : (isDreadnought ? 7 * s : (isFrigate ? 8 * s : (isNx01 ? 3 * s : 10 * s)));
   ctx.fillStyle = (driveHealth <= 0 || driveUnpowered) ? '#ef4444' : (driveHealth < 100 ? '#f59e0b' : '#38bdf8');
-  ctx.fillRect(cx - glowHalfW, glowY, glowHalfW * 2, 5 * s);
+  if (isNx01) {
+    ctx.fillRect(cx - 8 * s - glowHalfW, glowY, glowHalfW * 2, 5 * s);
+    ctx.fillRect(cx + 8 * s - glowHalfW, glowY, glowHalfW * 2, 5 * s);
+  } else {
+    ctx.fillRect(cx - glowHalfW, glowY, glowHalfW * 2, 5 * s);
+  }
 
   // Hull integrity readout with dark backdrop outline for legibility on narrow hulls
   ctx.font = 'bold 10px monospace';

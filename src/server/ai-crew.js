@@ -31,11 +31,11 @@ function shipHasLasers(ship) {
 }
 
 function shipHasRailgun(ship) {
-  return ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar';
+  return ship?.weapons?.hasRailgun !== false && ship?.hullClass !== 'battlestar' && ship?.hullClass !== 'nx01';
 }
 
 function shipHasShields(ship) {
-  return ship?.shields?.hasShields !== false && ship?.hullClass !== 'battlestar';
+  return ship?.shields?.hasShields !== false && ship?.hullClass !== 'battlestar' && ship?.hullClass !== 'nx01';
 }
 
 export { shipHasHyperspace };
@@ -797,7 +797,7 @@ export function selectOptimalSubsystemTarget(ship, enemyShip, stance = 'brawler'
     const stbdHp = enemyShip.weapons.flakSides.starboard?.hardware?.health ?? 100;
     return portHp >= stbdHp ? 'weapons_flak_port' : 'weapons_flak_starboard';
   }
-  if (enemyShip.weapons?.hasFlak === false) return 'weapons_torpedo';
+  if (enemyShip.weapons?.hasFlak === false || enemyShip.hullClass === 'nx01') return 'weapons_torpedo';
   return 'weapons_flak';
 }
 
@@ -3258,15 +3258,29 @@ export class AIEngineer {
     };
 
     // Improve-only conduit rerouting (Ion Storm surges, rotated tiles, battle damage).
-    // Never reverts tiles to DEFAULT_GRID_LAYOUT: only applies a rotation (or adjacent pair) that
-    // strictly raises the routing score, and only while routing is worse than the default layout would be
-    // with the same damage, or while any tile is broken / EMP'd. Locally optimal layouts are left untouched.
+    // Never reverts tiles to DEFAULT_GRID_LAYOUT: only applies a rotation (or local adjacent pair)
+    // that strictly raises the routing score, and only when the grid has an actual routing deficit
+    // (uncooled reactor, score below default layout, or an active system with 0 power/coolant sides)
+    // so a single non-critical broken tile never unlocks dormant latent branches or stalls ticks.
     const tryReroute = () => {
       const sig = computeGridSignature(grid);
       if (sig === aiState.settledSignature) return false;
-      const gridDamaged = grid.tiles.some(row => row.some(t => t.status === 'broken' || t.empTimer > 0));
-      const needsReroute = gridDamaged || evaluateGridRouting(grid).score < computeDefaultLayoutScore(grid);
-      const move = needsReroute ? findBestRerouteMove(grid) : null;
+      const curRouting = evaluateGridRouting(grid);
+      const defScore = computeDefaultLayoutScore(grid);
+      const disabled = grid.disabledSystems;
+      const hasDisconnectedSystem = Array.isArray(grid.externalSystems)
+        ? grid.externalSystems.some((sys) => {
+          if (disabled?.has?.(sys.key)) return false;
+          return (curRouting.powerSides[sys.key] ?? 0) === 0 || (curRouting.coolantSides[sys.key] ?? 0) === 0;
+        })
+        : Object.keys(curRouting.powerSides || {}).some((key) => {
+          if (disabled?.has?.(key)) return false;
+          return (curRouting.powerSides[key] ?? 0) === 0 || (curRouting.coolantSides[key] ?? 0) === 0;
+        });
+      const needsReroute = !curRouting.reactorCooled || curRouting.score < defScore || hasDisconnectedSystem;
+      const move = needsReroute
+        ? findBestRerouteMove(grid, { pairRadius: 3, maxPairEvaluations: 160 })
+        : null;
       if (!move) {
         aiState.settledSignature = sig;
         return false;

@@ -4929,7 +4929,7 @@ export class BroadsideClient {
     if (isPlaying && this._ionSurgeHitUntil && now < this._ionSurgeHitUntil) {
       bannerEl.classList.remove('hidden');
       bannerEl.classList.add('ion-surge-banner-hit');
-      const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar';
+      const hasShields = myShip?.hasShields !== false && myShip?.shields?.hasShields !== false && myShip?.hullClass !== 'battlestar' && myShip?.hullClass !== 'nx01';
       if (textEl) {
         textEl.textContent = hasShields
           ? 'ION SURGE — SHIELDS -50% / SYSTEMS REBOOTING'
@@ -5749,7 +5749,7 @@ export class BroadsideClient {
     }
 
     // 4-quadrant shields summary mini grid (or heavy armor readout for unshielded hulls)
-    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar';
+    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01';
     const shieldsSummary = document.getElementById('hud-shields-summary');
     const armorBadge = document.getElementById('hud-armor-badge');
     if (shieldsSummary) {

@@ -528,7 +528,8 @@ describe('SpaceRenderer Integration with CosmicBackdrop', () => {
       (c) => c === renderer.cosmicBackdrop.root || c.name === 'cosmicBackdropRoot',
     );
     expect(hasBackdropNode).toBe(false);
-    expect(renderer.scene.children.filter((c) => c.isLight).length).toBe(3);
+    // 3 base scene lights (ambient, dir, rim) + 4 permanently mounted pooled explosion PointLights
+    expect(renderer.scene.children.filter((c) => c.isLight).length).toBe(7);
   });
 
   it('updates viewMode, slowMo dilation, and hyperspace visibility during render()', () => {

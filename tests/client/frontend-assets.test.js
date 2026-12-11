@@ -2365,10 +2365,14 @@ describe('Frontend Client Modules & Controllers', () => {
           removeEventListener: vi.fn(),
         };
 
+        vi.useFakeTimers();
+        vi.setSystemTime(1000);
         try {
+          let fakeNow = 1000;
           const helm = new HelmController({
             send: (msg) => messages.push(msg),
           });
+          helm._now = () => fakeNow;
 
           // 1. Deflection within 0.12 deadzone:
           // center is (150, 150), maxRadius is 50.
@@ -2389,6 +2393,8 @@ describe('Frontend Client Modules & Controllers', () => {
           // rawMag = 0.56 -> clientX = 150 + (0.56 * 50) = 178
           // rescaledMag = (0.56 - 0.12) / (1 - 0.12) = 0.44 / 0.88 = 0.50
           // with 1.5 power curve: curvedMag = 0.5^1.5 = 0.35355...
+          fakeNow += 40;
+          vi.advanceTimersByTime(40);
           winListeners['touchmove']({
             changedTouches: [{ identifier: 1, clientX: 178, clientY: 150 }],
             preventDefault: vi.fn(),
@@ -2402,6 +2408,8 @@ describe('Frontend Client Modules & Controllers', () => {
           // 3. Full deflection (rawMag >= 1.0):
           // clientX = 150 + 50 = 200 -> rawMag = 1.0
           // rescaledMag = 1.0, 1.0^1.5 = 1.0 -> full authority 100%
+          fakeNow += 40;
+          vi.advanceTimersByTime(40);
           winListeners['touchmove']({
             changedTouches: [{ identifier: 1, clientX: 200, clientY: 150 }],
             preventDefault: vi.fn(),
@@ -2413,6 +2421,8 @@ describe('Frontend Client Modules & Controllers', () => {
 
           // 4. Combined turn and pitch with 1.5 power curve preserves direction
           // 45 degrees deflection: dx = 35.355, dy = 35.355 -> dist = 50 (rawMag = 1.0)
+          fakeNow += 40;
+          vi.advanceTimersByTime(40);
           winListeners['touchmove']({
             changedTouches: [{ identifier: 1, clientX: 150 + 35.355, clientY: 150 + 35.355 }],
             preventDefault: vi.fn(),
@@ -2443,6 +2453,7 @@ describe('Frontend Client Modules & Controllers', () => {
 
           helm.destroy();
         } finally {
+          vi.useRealTimers();
           globalThis.window = origWin;
           globalThis.document = origDoc;
         }

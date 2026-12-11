@@ -2758,6 +2758,53 @@ export class SpaceRenderer {
     this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.4);
     this.rimLight.position.set(-2000, 1500, -1000);
     this.scene.add(this.rimLight);
+
+    this._initExplosionLightPool();
+  }
+
+  /**
+   * Pre-allocates 4 permanent explosion PointLights on this.scene (intensity 0) so
+   * ship explosions never mutate the scene's light count or trigger mid-combat shader recompiles.
+   */
+  _initExplosionLightPool() {
+    if (Array.isArray(this._explosionLightPool) && this._explosionLightPool.length > 0) return;
+    this._explosionLightPool = [];
+    for (let i = 0; i < 4; i++) {
+      const light = new THREE.PointLight(0xfff1b8, 0, 3000);
+      light.userData = light.userData || {};
+      light.userData._inUse = false;
+      light._inUse = false;
+      this.scene?.add?.(light);
+      this._explosionLightPool.push(light);
+    }
+  }
+
+  /**
+   * Acquires an unused pooled PointLight and positions it in world space.
+   */
+  _acquireExplosionLight(pos, scale = 1) {
+    if (!Array.isArray(this._explosionLightPool) || this._explosionLightPool.length === 0) {
+      this._initExplosionLightPool();
+    }
+    const slot = this._explosionLightPool.find((l) => !l.userData?._inUse && !l._inUse) || null;
+    if (!slot) return null;
+    if (slot.userData) slot.userData._inUse = true;
+    slot._inUse = true;
+    slot.intensity = 0;
+    slot.distance = 3000 * scale;
+    slot.color?.setHex?.(0xfff1b8);
+    slot.position?.set?.(pos?.x || 0, -(pos?.y || 0), pos?.z || 0);
+    return slot;
+  }
+
+  /**
+   * Resets a pooled explosion PointLight back to dormant (intensity 0) without removing it from scene.
+   */
+  _releaseExplosionLight(light) {
+    if (!light) return;
+    light.intensity = 0;
+    if (light.userData) light.userData._inUse = false;
+    light._inUse = false;
   }
 
   /**
@@ -2772,6 +2819,11 @@ export class SpaceRenderer {
       this.disposeExplosion3D(exp);
     }
     this.explosions3D = [];
+    if (Array.isArray(this._explosionLightPool)) {
+      for (const light of this._explosionLightPool) {
+        this._releaseExplosionLight(light);
+      }
+    }
     this.explosionShake = 0;
     if (this.waveMotionFx) this.waveMotionFx.clear();
 
@@ -8218,6 +8270,10 @@ export class SpaceRenderer {
    */
   disposeExplosion3D(exp) {
     if (!exp) return;
+    if (exp.light) {
+      this._releaseExplosionLight(exp.light);
+      exp.light = null;
+    }
     if (exp.group) {
       this.scene.remove(exp.group);
       const seen = new Set();
@@ -8378,9 +8434,11 @@ export class SpaceRenderer {
     glare.visible = false;
     group.add(glare);
 
-    // 3. Dynamic PointLight
-    const light = new THREE.PointLight(0xfff1b8, 60 * scale, 3000 * scale);
-    group.add(light);
+    // 3. Dynamic PointLight (pooled on scene; never added to exp.group)
+    const light = this._acquireExplosionLight(pos, scale);
+    if (light) {
+      light.intensity = 60 * scale;
+    }
 
     // 4. Shockwave rings: 2 initial, 2 climax rings
     const makeRing = (radius, tube, color, opacity, visible, ringIndex) => {

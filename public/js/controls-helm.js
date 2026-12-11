@@ -66,6 +66,9 @@ function getHyperspaceRebootTimings(ship) {
 /** Minimum time between RCS fault alert sounds. */
 const RCS_FAULT_ALERT_COOLDOWN_MS = 1200;
 
+/** Continuous pointer/thumbstick/throttle-ramp coalescing interval (30 Hz max). */
+const INPUT_COALESCE_MS = 1000 / 30;
+
 const HUD_SKY = 'rgba(102, 204, 255, 0.88)';
 const HUD_SKY_SOFT = 'rgba(102, 204, 255, 0.34)';
 const HUD_AMBER = 'rgba(255, 153, 0, 0.92)';
@@ -474,6 +477,9 @@ export class HelmController {
     this._rcsFaultActive = new Set();
     this._lastRcsFaultAlertAt = -Infinity;
     this.isManualTurn = false;
+    this._lastContinuousHelmEmitAt = null;
+    this._pendingContinuousHelmExtra = null;
+    this._helmCoalesceTimer = null;
 
     this.bound = false;
     this._listeners = [];
@@ -516,6 +522,7 @@ export class HelmController {
     }
 
     this.recomputeState();
+    this._clearHelmCoalesce();
     if (emit) {
       this.emitHelmInput();
     }
@@ -720,7 +727,7 @@ export class HelmController {
     // Throttle controls
     const slider = document.getElementById('helm-throttle-slider');
     if (slider) {
-      const onSliderInput = () => {
+      const handleSliderUpdate = (isDiscrete) => {
         if (!this.canHandleInput()) return;
         const requested = Math.max(0, Math.min(1, Number(slider.value) / 100));
         if (this.isMainDriveOffline() && requested > 0) {
@@ -732,8 +739,14 @@ export class HelmController {
         this.throttleSetting = requested;
         this.syncThrottleUI(false);
         this.recomputeState();
-        this.emitHelmInput();
+        if (isDiscrete) {
+          this.emitHelmInput();
+        } else {
+          this.emitHelmInputCoalesced();
+        }
       };
+      const onSliderInput = () => handleSliderUpdate(false);
+      const onSliderChange = () => handleSliderUpdate(true);
       const onSliderBlur = () => {
         if (typeof slider.blur === 'function') {
           slider.blur();
@@ -749,13 +762,13 @@ export class HelmController {
         }
       };
       slider.addEventListener('input', onSliderInput);
-      slider.addEventListener('change', onSliderInput);
+      slider.addEventListener('change', onSliderChange);
       slider.addEventListener('change', onSliderBlur);
       slider.addEventListener('pointerup', onSliderBlur);
       slider.addEventListener('keydown', onSliderKeyDown);
       this._listeners.push(() => {
         slider.removeEventListener('input', onSliderInput);
-        slider.removeEventListener('change', onSliderInput);
+        slider.removeEventListener('change', onSliderChange);
         slider.removeEventListener('change', onSliderBlur);
         slider.removeEventListener('pointerup', onSliderBlur);
         slider.removeEventListener('keydown', onSliderKeyDown);
@@ -802,7 +815,11 @@ export class HelmController {
         this.leftStickForward = Math.max(-1, Math.min(1, -normY));
         this.leftStickStrafe = normX;
         this.recomputeState();
-        this.emitHelmInput();
+        if (normX === 0 && normY === 0) {
+          this.emitHelmInput();
+        } else {
+          this.emitHelmInputCoalesced();
+        }
       }, 1.0);
     }
 
@@ -813,7 +830,11 @@ export class HelmController {
         this.rightStickTurn = normX;
         this.rightStickPitch = normY;
         this.recomputeState();
-        this.emitHelmInput();
+        if (normX === 0 && normY === 0) {
+          this.emitHelmInput();
+        } else {
+          this.emitHelmInputCoalesced();
+        }
       }, 1.5);
     }
 
@@ -1120,6 +1141,7 @@ export class HelmController {
    * Unbinds all registered DOM listeners.
    */
   destroy() {
+    this._clearHelmCoalesce();
     for (const unbind of this._listeners) {
       unbind();
     }
@@ -1524,10 +1546,17 @@ export class HelmController {
       if (Math.abs(this.throttleSetting - prev) > 1e-4) changed = true;
     }
 
+    const now = this._getNow();
     if (changed) {
       this.syncThrottleUI(true);
       this.recomputeState();
-      this.emitHelmInput();
+      this.emitHelmInputCoalesced({}, now);
+    } else if (
+      this._pendingContinuousHelmExtra &&
+      this._lastContinuousHelmEmitAt != null &&
+      (now - this._lastContinuousHelmEmitAt) >= INPUT_COALESCE_MS
+    ) {
+      this._flushCoalescedHelmInput(now);
     }
   }
 
@@ -1577,10 +1606,57 @@ export class HelmController {
     this.recomputeState();
   }
 
+  _getNow() {
+    if (typeof this._now === 'function') return this._now();
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+  }
+
+  _clearHelmCoalesce() {
+    if (this._helmCoalesceTimer) {
+      clearTimeout(this._helmCoalesceTimer);
+      this._helmCoalesceTimer = null;
+    }
+    this._pendingContinuousHelmExtra = null;
+  }
+
+  _flushCoalescedHelmInput(now = this._getNow()) {
+    const pending = this._pendingContinuousHelmExtra;
+    this._clearHelmCoalesce();
+    if (!pending) return;
+    if (!this.canHandleInput()) return;
+    this._lastContinuousHelmEmitAt = now;
+    this.emitHelmInput(pending);
+  }
+
+  /**
+   * Coalesces continuous pointer/thumbstick/throttle-ramp updates to <= 30 Hz
+   * with an immediate leading edge and a trailing-edge flush for the latest state.
+   */
+  emitHelmInputCoalesced(extra = {}, now = this._getNow()) {
+    if (this._lastContinuousHelmEmitAt == null || (now - this._lastContinuousHelmEmitAt) >= INPUT_COALESCE_MS) {
+      this._clearHelmCoalesce();
+      this._lastContinuousHelmEmitAt = now;
+      this.emitHelmInput(extra);
+      return;
+    }
+    this._pendingContinuousHelmExtra = extra;
+    if (!this._helmCoalesceTimer) {
+      const remaining = Math.max(0, INPUT_COALESCE_MS - (now - this._lastContinuousHelmEmitAt));
+      this._helmCoalesceTimer = setTimeout(() => {
+        this._helmCoalesceTimer = null;
+        this._flushCoalescedHelmInput();
+      }, remaining);
+    }
+  }
+
   /**
    * Dispatches helm_input over network socket.
    */
   emitHelmInput(extra = {}) {
+    this._clearHelmCoalesce();
+    this._lastContinuousHelmEmitAt = this._getNow();
     if (this.canHandleInput()) {
       try {
         this.checkRcsFaultAlert(extra);
@@ -2134,7 +2210,7 @@ export class HelmController {
 
     // 3b. Shield outline (cyan when overcharged, green -> yellow -> red per quadrant, dashed red when offline/failed; hidden when unshielded)
     if (!this._shieldArcSig) this._shieldArcSig = new Map();
-    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar';
+    const hasShields = ship.hasShields !== false && ship.shields?.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01';
     const rcsPanelEl = typeof document.querySelector === 'function' ? document.querySelector('.rcs-panel') : null;
     const helmDiagramEl = document.getElementById('rcs-ship-diagram');
     const helmShieldStatusEl = document.getElementById('helm-shield-status');
