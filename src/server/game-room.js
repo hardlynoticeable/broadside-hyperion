@@ -107,9 +107,28 @@ import {
   WORMHOLE_REENTRY_COOLDOWN_SEC,
 } from '../systems/wormhole.js';
 
+import {
+  createWaveRaidState,
+  damageOutpost,
+  stepOutpostDocking,
+  serializeWaveRaid,
+  WAVE_DEFINITIONS,
+  WAVE_INTERMISSION_SEC,
+} from '../systems/wave-raid.js';
+import {
+  createCrisisManager,
+  stepCrisisManager,
+  serializeCrisis,
+} from '../systems/sector-crises.js';
+import {
+  createBridgeComboState,
+  armComboStep,
+  stepBridgeCombos,
+  serializeBridgeCombos,
+} from '../systems/bridge-combos.js';
 import { markWireImmutable, attachShipWireExtras } from './snapshot-delta.js';
 
-export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', 'ffa', 'coop']);
+export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', 'ffa', 'coop', 'wave_raid']);
 
 const DEFAULT_SHIP_NAMES = {
   alpha: 'UNS HYPERION',
@@ -162,6 +181,19 @@ export function resolveMatchConfig(mode = '1v1', shipCount = null) {
         omega_3: DEFAULT_SHIP_NAMES.omega_3,
       },
     };
+  }
+  if (m === 'wave_raid') {
+    const alphaCount = Math.max(1, Math.min(3, (shipCount ?? 2) | 0));
+    const shipOrder = [];
+    const alliances = {};
+    const names = {};
+    for (let i = 1; i <= alphaCount; i++) {
+      const id = `alpha_${i}`;
+      shipOrder.push(id);
+      alliances[id] = 'alpha';
+      names[id] = DEFAULT_SHIP_NAMES[id] || `UNS WING-${i}`;
+    }
+    return { matchMode: 'wave_raid', shipOrder, alliances, names };
   }
   if (m === 'coop') {
     const count = Math.max(2, Math.min(6, (shipCount ?? 4) | 0));
@@ -755,6 +787,7 @@ export class GameRoom {
       resolvedHelmTargetId: null,
       resolvedHelmTargetMode: 'NONE',
       visibleHostileIds: [],
+      bridgeCombos: createBridgeComboState(),
       hullClass,
       hull: body.hull,
       hasHyperspace: body.hull?.hasHyperspace !== false,
@@ -1316,6 +1349,9 @@ export class GameRoom {
     // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
     if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
     this._initSector(this.seed);
+    this.waveRaid = this.matchMode === 'wave_raid' ? createWaveRaidState(this.seed) : null;
+    this.crisisManager = createCrisisManager(this.seed);
+    this._crisisReactorBonuses = {};
 
     const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
     const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
@@ -1547,6 +1583,11 @@ export class GameRoom {
     if (!online) return false;
     if (targetShip.destroyed || (targetShip.hullHp !== undefined && targetShip.hullHp <= 0)) return false;
     if (isShipIntangible(targetShip)) return false;
+    const nebulaRevealed = Boolean(
+      this.crisisManager?.active?.revealAllNebula ||
+      (observerShip.bridgeCombos?.sensorRevealTimer || 0) > 0
+    );
+    if (nebulaRevealed) return true;
     const sameNebula = Boolean(observerShip.inNebula && targetShip.inNebula);
     if (targetShip.inNebula && !sameNebula) return false;
     if (observerShip.inNebula && !sameNebula) return false;
@@ -1810,6 +1851,30 @@ export class GameRoom {
 
       case 'set_match_mode': {
         return this.setMatchMode(msg.mode || msg.matchMode, msg.shipCount ?? null);
+      }
+
+      case 'trigger_bridge_combo': {
+        if (this.isTerminalMatchState() || !player || !player.station || player.isSpectator) return false;
+        const shipKey = player.shipId || player.team;
+        const ship = this.ships?.[shipKey];
+        if (!ship || ship.destroyed || !ship.bridgeCombos) return false;
+        const res = armComboStep(ship.bridgeCombos, msg.comboId, player.station);
+        if (res.triggered) {
+          this.emitEvent({
+            type: 'bridge_combo_triggered',
+            shipId: ship.id,
+            comboId: res.comboId,
+            pos: { ...ship.body.pos },
+          });
+          if (res.comboId === 'coolant_decoy') {
+            for (const p of this.projectiles || []) {
+              if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType) && p.targetId === ship.id) {
+                p.targetId = null;
+              }
+            }
+          }
+        }
+        return res.armed;
       }
 
       case 'set_arena_preset': {
@@ -2276,6 +2341,22 @@ export class GameRoom {
                   : (ship.weapons.railgunPitch || 0));
               const slug = ship.weapons.releaseRailgun(ship.body, relAngle, power, relPitch);
               if (slug) {
+                const overcharge = ship.bridgeCombos?.spinalOverchargeReady
+                  || armComboStep(ship.bridgeCombos, 'spinal_overcharge', 'weapons').triggered;
+                if (overcharge) {
+                  ship.bridgeCombos.spinalOverchargeReady = false;
+                  slug.vel.x *= 1.5;
+                  slug.vel.y *= 1.5;
+                  slug.vel.z = (slug.vel.z || 0) * 1.5;
+                  slug.damage = Math.round((slug.damage || 250) * 1.5);
+                  slug.overcharged = true;
+                  this.emitEvent({
+                    type: 'bridge_combo_triggered',
+                    shipId: ship.id,
+                    comboId: 'spinal_overcharge',
+                    pos: { ...ship.body.pos },
+                  });
+                }
                 if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
                 const firedEv = {
                   type: 'railgun_fired',
@@ -2616,7 +2697,14 @@ export class GameRoom {
     const liveShips = allShips.filter((s) => !s.destroyed && s.hullHp > 0);
     const liveAlliances = new Set(liveShips.map((s) => s.alliance || s.team || s.id));
 
-    if (liveAlliances.size === 0) {
+    if (this.waveRaid?.active) {
+      const liveAlpha = liveShips.filter((s) => (s.alliance || s.team || s.id) === 'alpha');
+      if (liveAlpha.length === 0 || this.waveRaid.outpost?.destroyed) {
+        this.winner = 'omega';
+      } else {
+        this.winner = null;
+      }
+    } else if (liveAlliances.size === 0) {
       this.winner = 'tie';
     } else if (liveAlliances.size === 1) {
       this.winner = [...liveAlliances][0];
@@ -3122,13 +3210,18 @@ export class GameRoom {
       simDt = dt * 0.2;
 
       if (this.slowMoTimer <= 0) {
+        const waveRaidOngoing = Boolean(
+          this.waveRaid?.active &&
+          this.waveRaid.phase !== 'victory' &&
+          this.waveRaid.phase !== 'defeat'
+        );
         const anyDestroyed = Object.values(this.ships || {}).some((s) => Boolean(s?.destroyed));
         const liveAlliances = new Set(
           Object.values(this.ships || {})
             .filter((s) => s && !s.destroyed && s.hullHp > 0)
             .map((s) => s.alliance || s.team || s.id)
         );
-        if (anyDestroyed && liveAlliances.size > 1) {
+        if (waveRaidOngoing || (anyDestroyed && liveAlliances.size > 1)) {
           this.slowMoActive = false;
         } else if (this.hasPendingDelayedFire()) {
           this.delayedFireActive = true;
@@ -3147,6 +3240,36 @@ export class GameRoom {
     }
 
     const shipList = Object.values(this.ships || {}).filter(Boolean);
+
+    // 1b. Co-Op Wave Raid & Mid-Match Sector Crises + Bridge Combos
+    if (this.state === 'playing') {
+      if (this.waveRaid?.active) {
+        this._stepWaveRaid(simDt);
+      }
+      if (this.crisisManager) {
+        const crisisRes = stepCrisisManager(this.crisisManager, shipList, this.sector, simDt, this.rng || Math.random);
+        this._crisisReactorBonuses = crisisRes.reactorBonuses || {};
+        for (const cev of crisisRes.events || []) {
+          this.emitEvent(cev);
+        }
+      }
+      for (const ship of shipList) {
+        if (!ship || ship.destroyed || !ship.bridgeCombos) continue;
+        stepBridgeCombos(ship.bridgeCombos, ship, simDt);
+        // Auto-arm Helm bow-align step for spinal_overcharge when target is within +/-3 deg of bow
+        if ((ship.bridgeCombos.combos?.spinal_overcharge?.primed?.engineer || 0) > 0) {
+          const tgt = this.resolveHelmTargetShip(ship).ship;
+          if (tgt?.body?.pos) {
+            const dx = tgt.body.pos.x - ship.body.pos.x;
+            const dy = tgt.body.pos.y - ship.body.pos.y;
+            const err = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - ship.body.angle), Math.cos(Math.atan2(dy, dx) - ship.body.angle)));
+            if (err <= (3 * Math.PI) / 180) {
+              armComboStep(ship.bridgeCombos, 'spinal_overcharge', 'helm');
+            }
+          }
+        }
+      }
+    }
 
     // Keep live AI & ship visibility flags current before AI Crew acts
     for (const ship of shipList) {
@@ -3327,8 +3450,10 @@ export class GameRoom {
       const r = this.updateShipSensorFlags(ship, enemyShip);
       ship.shields.setSystemOnline(r.shieldsOnline);
 
-      // Solve 10x10 conduit grid power flow
-      ship.powerMap = ship.grid.solvePowerFlow(ship.hull?.maxReactorPower || ship.grid.defaultReactorCap, simDt);
+      // Solve 10x10 conduit grid power flow (with optional Anomaly KOTH +25% surge)
+      const baseReactorCap = ship.hull?.maxReactorPower || ship.grid.defaultReactorCap;
+      const crisisBonus = this._crisisReactorBonuses?.[ship.id] || 0;
+      ship.powerMap = ship.grid.solvePowerFlow(baseReactorCap * (1 + crisisBonus), simDt);
       ship.shields.updatePower(ship.powerMap);
 
       // Update Repair Drones
@@ -4262,6 +4387,40 @@ export class GameRoom {
         }
       }
 
+      // Outpost Hyperion (Wave Raid defense objective)
+      const outpost = this.waveRaid?.active ? this.waveRaid.outpost : null;
+      if (outpost && !outpost.destroyed && (p.type === 'laser' || p.type === 'railgun' || p.type === 'torpedo')) {
+        const shooter = p.shooterId ? this.ships?.[p.shooterId] : null;
+        if (!shooter || (shooter.alliance || shooter.team || shooter.id) !== 'alpha') {
+          const odist = Math.hypot(
+            p.pos.x - outpost.pos.x,
+            p.pos.y - outpost.pos.y,
+            (p.pos.z ?? 0) - (outpost.pos.z ?? 0)
+          );
+          if (odist <= outpost.radius + (p.radius || 6)) {
+            p.destroyed = true;
+            const dmg = p.damage || (p.type === 'railgun' ? 250 : (p.type === 'torpedo' ? 400 : 18));
+            const dres = damageOutpost(outpost, dmg);
+            this.emitEvent({
+              type: 'outpost_hit',
+              pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z ?? 0 },
+              hullHp: outpost.hullHp,
+              shieldHp: outpost.shieldHp,
+              hullDamage: dres.hullDamage,
+              shieldAbsorbed: dres.shieldAbsorbed,
+            });
+            if (dres.destroyedNow) {
+              this.emitEvent({ type: 'outpost_destroyed', pos: { ...outpost.pos } });
+              this.waveRaid.phase = 'defeat';
+              this.waveRaid.banner = 'OUTPOST HYPERION DESTROYED';
+              this.winner = 'omega';
+              this.state = 'gameover';
+            }
+            continue;
+          }
+        }
+      }
+
       for (const target of shipList) {
         if (target.destroyed || p.shooterId === target.id || isShipIntangible(target)) continue;
 
@@ -5035,6 +5194,7 @@ export class GameRoom {
       resolvedHelmTargetId: ship.resolvedHelmTargetId ?? null,
       resolvedHelmTargetMode: ship.resolvedHelmTargetMode ?? 'NONE',
       visibleHostileIds: ship.visibleHostileIds || [],
+      ...(ship.bridgeCombos ? { bridgeCombos: serializeBridgeCombos(ship.bridgeCombos) } : {}),
       hullClass: ship.hullClass,
       modules: ship.modules,
       ...(ship.shields?.hasShields === false ? { hasShields: false } : {}),
@@ -5866,6 +6026,89 @@ export class GameRoom {
         : (this.replayComplete ? 1 : 0),
       replayFrame: this.replayActive ? (this.replayFrames[this.replayCursor] || null) : null,
       musicOwnerId: this.musicOwnerId,
+      waveRaid: this.waveRaid ? serializeWaveRaid(this.waveRaid) : null,
+      sectorCrisis: this.crisisManager ? serializeCrisis(this.crisisManager) : null,
     };
+  }
+
+  _stepWaveRaid(dt) {
+    const wr = this.waveRaid;
+    if (!wr || !wr.active) return;
+    const allShips = Object.values(this.ships || {}).filter(Boolean);
+    const alphaShips = allShips.filter((s) => (s.alliance || s.team || s.id) === 'alpha');
+    const liveAlpha = alphaShips.filter((s) => !s.destroyed && s.hullHp > 0);
+    const liveRaiders = allShips.filter((s) => (s.alliance || s.team || s.id) === 'omega' && !s.destroyed && s.hullHp > 0);
+    wr.raidersRemaining = liveRaiders.length;
+
+    stepOutpostDocking(wr.outpost, liveAlpha, dt, wr.phase === 'intermission');
+
+    if (wr.outpost?.destroyed || liveAlpha.length === 0) {
+      wr.phase = 'defeat';
+      wr.banner = wr.outpost?.destroyed ? 'OUTPOST HYPERION DESTROYED' : 'ALL HERO SHIPS LOST';
+      this.winner = 'omega';
+      this.state = 'gameover';
+      return;
+    }
+
+    if (wr.phase === 'intermission') {
+      wr.waveTimer -= dt;
+      if (wr.waveTimer <= 0) {
+        wr.wave += 1;
+        const def = WAVE_DEFINITIONS[Math.min(wr.wave - 1, WAVE_DEFINITIONS.length - 1)];
+        const arenaR = this.sector?.arenaRadius || 7875;
+        const spawnR = Math.max(2200, arenaR * 0.78);
+        wr.phase = 'combat';
+        wr.banner = def.label;
+        const count = def.ships.length;
+        def.ships.forEach((spec, idx) => {
+          const rid = `omega_w${wr.wave}_${idx + 1}`;
+          const theta = (idx / count) * Math.PI * 2 + wr.wave * 0.7;
+          const pos = {
+            x: Math.round(Math.cos(theta) * spawnR * 10) / 10,
+            y: Math.round(Math.sin(theta) * spawnR * 10) / 10,
+            z: (idx % 2 === 0 ? 1 : -1) * 140,
+          };
+          const angle = theta + Math.PI;
+          const raider = this.createShip(
+            rid,
+            {
+              hullClass: spec.hullClass,
+              alliance: 'omega',
+              name: spec.name || `RAIDER W${wr.wave}-${idx + 1}`,
+            },
+            pos,
+            angle
+          );
+          if (spec.hpMultiplier && spec.hpMultiplier !== 1) {
+            raider.maxHullHp = Math.round(raider.maxHullHp * spec.hpMultiplier);
+            raider.hullHp = raider.maxHullHp;
+            if (raider.body) {
+              raider.body.maxHullHp = raider.maxHullHp;
+              raider.body.hullHp = raider.hullHp;
+            }
+          }
+          if (spec.isBoss) wr.bossId = rid;
+          this.ships[rid] = raider;
+          if (!this.shipOrder.includes(rid)) this.shipOrder.push(rid);
+        });
+        wr.raidersRemaining = count;
+        this.emitEvent({ type: 'wave_started', wave: wr.wave, label: def.label, count });
+      }
+    } else if (wr.phase === 'combat') {
+      if (liveRaiders.length === 0) {
+        if (wr.wave >= wr.maxWaves) {
+          wr.phase = 'victory';
+          wr.banner = 'OUTPOST HYPERION SECURED';
+          this.winner = 'alpha';
+          this.state = 'gameover';
+          this.emitEvent({ type: 'wave_raid_victory', wave: wr.wave });
+        } else {
+          wr.phase = 'intermission';
+          wr.waveTimer = WAVE_INTERMISSION_SEC;
+          wr.banner = `WAVE ${wr.wave} CLEARED — DOCKING REPAIR ACTIVE`;
+          this.emitEvent({ type: 'wave_cleared', wave: wr.wave });
+        }
+      }
+    }
   }
 }

@@ -1861,9 +1861,10 @@ export class EngineerController {
    *
    * @param {object} ship - Player ship snapshot
    */
-  updateHUD(ship) {
+  updateHUD(ship, snapshot = null, enemyShip = null) {
     if (!ship) return;
     this.ship = ship;
+    if (snapshot) this.latestSnapshot = snapshot;
     this.grid = ship.grid;
     this.drones = ship.drones || [];
     this.powerMap = ship.powerMap || ship.grid?.lastPowerMap || {};
@@ -1936,9 +1937,102 @@ export class EngineerController {
     // 4. Render System Power & Boost List (Safe no-op if container absent)
     this.renderSystemBoostList();
 
+    // 4b. Update Engineer Battle Strip (Hull, Shields, Incoming Threat, Crisis, Bridge Combos)
+    this._updateBattleStrip(ship, snapshot || this.latestSnapshot, enemyShip);
+
     // 5. Render Canvas Frame (only synchronously when the RAF loop is not running)
     if (!this._rafId) {
       this.renderCanvas();
+    }
+  }
+
+  _bindBattleStrip() {
+    if (this._battleStripBound || typeof document === 'undefined') return;
+    const strip = document.getElementById('eng-strip-combos');
+    if (!strip || typeof strip.querySelectorAll !== 'function') return;
+    this._battleStripBound = true;
+    strip.querySelectorAll('.eng-combo-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const comboId = btn.dataset?.combo;
+        if (comboId) {
+          this.send?.({ type: 'trigger_bridge_combo', comboId });
+        }
+      });
+    });
+  }
+
+  _updateBattleStrip(ship, snapshot, enemyShip) {
+    if (typeof document === 'undefined' || !ship) return;
+    this._bindBattleStrip();
+
+    const hullEl = document.getElementById('eng-strip-hull');
+    if (hullEl) {
+      const hp = Math.max(0, Math.round(ship.hullHp ?? 0));
+      const maxHp = Math.max(1, Math.round(ship.maxHullHp ?? 1000));
+      const pct = Math.round((hp / maxHp) * 100);
+      hullEl.textContent = `${pct}% (${hp})`;
+    }
+
+    const shdEl = document.getElementById('eng-strip-shields');
+    if (shdEl) {
+      if (ship.hasShields === false || ship.shields?.hasShields === false) {
+        shdEl.textContent = 'SHIELDLESS';
+      } else if (ship.shields?.quadrants) {
+        const quads = Object.values(ship.shields.quadrants);
+        const avg = quads.length > 0
+          ? Math.round(quads.reduce((s, q) => s + ((q.maxHp > 0 ? q.hp / q.maxHp : 0) * 100), 0) / quads.length)
+          : 0;
+        shdEl.textContent = `${avg}%`;
+      }
+    }
+
+    const threatEl = document.getElementById('eng-strip-threat');
+    if (threatEl) {
+      const incomingTorps = (snapshot?.projectiles || []).filter(
+        (p) => !p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType) && (p.targetId === ship.id || !p.targetId)
+      ).length;
+      const rgCharging = Boolean(enemyShip?.weapons?.charging || (enemyShip?.weapons?.chargeProgress || 0) >= 0.4);
+      if (incomingTorps > 0) {
+        threatEl.textContent = `THREAT: ${incomingTorps} TORP`;
+        threatEl.className = 'eng-strip-pill alert';
+      } else if (rgCharging) {
+        const pct = Math.round((enemyShip?.weapons?.chargeProgress || 0) * 100);
+        threatEl.textContent = `THREAT: RAILGUN ${pct}%`;
+        threatEl.className = 'eng-strip-pill warning';
+      } else {
+        threatEl.textContent = 'THREAT: NOMINAL';
+        threatEl.className = 'eng-strip-pill nominal';
+      }
+    }
+
+    const crisisEl = document.getElementById('eng-strip-crisis');
+    if (crisisEl) {
+      const wr = snapshot?.waveRaid;
+      const sc = snapshot?.sectorCrisis?.active;
+      if (sc) {
+        crisisEl.textContent = `${sc.label} (${Math.ceil(sc.remaining || 0)}s)`;
+        crisisEl.className = 'eng-strip-pill warning';
+      } else if (wr?.active) {
+        const ohp = wr.outpost ? Math.round((wr.outpost.hullHp / Math.max(1, wr.outpost.maxHullHp)) * 100) : 0;
+        crisisEl.textContent = `WAVE ${wr.wave}/${wr.maxWaves} | OUTPOST ${ohp}%`;
+        crisisEl.className = 'eng-strip-pill warning';
+      } else {
+        crisisEl.textContent = 'SECTOR: NOMINAL';
+        crisisEl.className = 'eng-strip-pill nominal';
+      }
+    }
+
+    const combosWrap = document.getElementById('eng-strip-combos');
+    if (combosWrap && typeof combosWrap.querySelectorAll === 'function') {
+      const cb = ship.bridgeCombos?.combos || {};
+      combosWrap.querySelectorAll('.eng-combo-btn').forEach((btn) => {
+        const id = btn.dataset?.combo;
+        const slot = cb[id];
+        const cd = slot?.cooldown || 0;
+        const primed = Array.isArray(slot?.primedRoles) && slot.primedRoles.includes('engineer');
+        btn.disabled = cd > 0;
+        btn.classList?.toggle('is-primed', primed);
+      });
     }
   }
 

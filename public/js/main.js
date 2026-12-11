@@ -1052,7 +1052,7 @@ export class BroadsideClient {
       this.weapons.updateHUD(myShip, enemyShip);
     }
     if (this.engineer && this.station === 'engineer') {
-      this.engineer.updateHUD(myShip);
+      this.engineer.updateHUD(myShip, snapshot, enemyShip);
     }
   }
 
@@ -2083,6 +2083,13 @@ export class BroadsideClient {
       killing_blow: 'playShipExplosion',
     };
     if (this.playIonOrDerelictEventSound(ev)) return;
+
+    if (ev.type === 'bridge_combo_triggered') {
+      if (!ev.shipId || ev.shipId === this.team) {
+        this.sound?.playBridgeCombo?.(ev.comboId);
+      }
+      return;
+    }
 
     if (ev.type === 'hull_scrape') {
       if (!ev.playGroan) return;

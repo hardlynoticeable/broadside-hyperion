@@ -3508,6 +3508,37 @@ export class SoundSynth {
     }
   }
 
+  playBridgeCombo(comboId = 'spinal_overcharge') {
+    if (this.muted) return false;
+    if (typeof this.battleEndedFn === 'function' && this.battleEndedFn()) return false;
+    const ctx = this.initContext();
+    if (!ctx) return false;
+    try {
+      const now = ctx.currentTime;
+      const dest = this.dest(ctx);
+      const notes = comboId === 'coolant_decoy'
+        ? [520, 660, 880]
+        : (comboId === 'sensor_ping' ? [740, 1110, 1480] : [330, 495, 660, 990]);
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = comboId === 'sensor_ping' ? 'sine' : 'triangle';
+        const t0 = now + idx * 0.055;
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(0.14, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.26);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(t0);
+        osc.stop(t0 + 0.28);
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   /**
    * Stops all active continuous sound loops (railgun charge, claxxon, engine, warp charge, warp transit).
    */

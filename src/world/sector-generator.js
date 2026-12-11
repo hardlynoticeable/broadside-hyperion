@@ -91,6 +91,22 @@ export function computeSpawnFormation(
     };
   }
 
+  if (mode === 'wave_raid') {
+    const count = Math.max(1, Math.min(3, shipCount | 0));
+    const spawnPoints = [];
+    const spawnAngles = [];
+    for (let i = 0; i < count; i++) {
+      const theta = (i / count) * Math.PI * 2;
+      spawnPoints.push({
+        x: Math.round(Math.cos(theta) * 460 * 10) / 10,
+        y: Math.round(Math.sin(theta) * 460 * 10) / 10,
+        z: 0,
+      });
+      spawnAngles.push(theta);
+    }
+    return { spawnPoints, spawnAngles };
+  }
+
   if (mode === 'coop') {
     const count = Math.max(2, Math.min(6, shipCount | 0));
     const alphaCount = Math.max(1, Math.min(3, Math.floor(count / 2)));

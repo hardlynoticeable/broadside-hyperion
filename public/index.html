@@ -651,6 +651,23 @@
               <span id="eng-reactor-output" class="status-pill nominal">PWR POOL: 800% / 880%</span>
             </div>
           </div>
+          <div id="eng-battle-strip" class="eng-battle-strip" aria-label="Engineering battle telemetry and bridge combos">
+            <div class="eng-strip-item">
+              <span class="eng-strip-label">HULL</span>
+              <span id="eng-strip-hull" class="eng-strip-val">100%</span>
+            </div>
+            <div class="eng-strip-item">
+              <span class="eng-strip-label">SHIELDS</span>
+              <span id="eng-strip-shields" class="eng-strip-val">100%</span>
+            </div>
+            <div id="eng-strip-threat" class="eng-strip-pill nominal">THREAT: NOMINAL</div>
+            <div id="eng-strip-crisis" class="eng-strip-pill nominal">SECTOR: NOMINAL</div>
+            <div id="eng-strip-combos" class="eng-strip-combos">
+              <button class="eng-combo-btn" data-combo="spinal_overcharge" type="button">SPINAL SURGE</button>
+              <button class="eng-combo-btn" data-combo="coolant_decoy" type="button">VENT DECOY</button>
+              <button class="eng-combo-btn" data-combo="sensor_ping" type="button">SENSOR PING</button>
+            </div>
+          </div>
           <div class="canvas-wrap">
             <canvas id="engineer-grid-canvas" width="1280" height="820"></canvas>
           </div>
@@ -967,6 +984,7 @@
               <option value="3v3">3V3 FLEET</option>
               <option value="ffa">FFA (4 SHIPS)</option>
               <option value="coop">CO-OP RAID</option>
+              <option value="wave_raid">WAVE RAID (OUTPOST)</option>
             </select>
           </div>
           <div class="lcars-callsign-group">

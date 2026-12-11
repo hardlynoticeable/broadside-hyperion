@@ -8323,6 +8323,71 @@ export class SpaceRenderer {
   /**
    * Syncs 3D Orbital Munitions Derelict (+3 Torpedoes Resupply Station).
    */
+  _syncOutpost3D(outpost, dt = 0.016) {
+    if (!this.scene) return;
+    if (!outpost || outpost.destroyed || !outpost.pos) {
+      if (this._outpostGroup3D) this._outpostGroup3D.visible = false;
+      return;
+    }
+    if (!this._outpostGroup3D) {
+      const grp = new THREE.Group();
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(55, 75, 90, 8),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.35 })
+      );
+      core.rotation.x = Math.PI / 2;
+      grp.add(core);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(130, 12, 10, 32),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45, metalness: 0.5, roughness: 0.3 })
+      );
+      grp.add(ring);
+      const shield = new THREE.Mesh(
+        new THREE.SphereGeometry(outpost.radius || 140, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.09, depthWrite: false, wireframe: true })
+      );
+      grp.add(shield);
+      grp.userData.ring = ring;
+      grp.userData.shield = shield;
+      this.scene.add(grp);
+      this._outpostGroup3D = grp;
+    }
+    this._outpostGroup3D.visible = true;
+    this._outpostGroup3D.position.set(outpost.pos.x ?? 0, -(outpost.pos.y ?? 0), outpost.pos.z ?? 0);
+    if (this._outpostGroup3D.userData.ring) {
+      this._outpostGroup3D.userData.ring.rotation.z = outpost.dockingRingAngle || 0;
+    }
+    if (this._outpostGroup3D.userData.shield) {
+      this._outpostGroup3D.userData.shield.visible = (outpost.shieldHp ?? 0) > 0;
+    }
+  }
+
+  _syncCrisisBeacon3D(crisis, dt = 0.016) {
+    if (!this.scene) return;
+    if (!crisis || !crisis.pos) {
+      if (this._crisisBeacon3D) this._crisisBeacon3D.visible = false;
+      return;
+    }
+    if (!this._crisisBeacon3D) {
+      const grp = new THREE.Group();
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1, 0.025, 8, 48),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.45, depthWrite: false })
+      );
+      grp.add(ring);
+      grp.userData.ring = ring;
+      this.scene.add(grp);
+      this._crisisBeacon3D = grp;
+    }
+    const r = Math.max(50, crisis.radius || 350);
+    this._crisisBeacon3D.visible = true;
+    this._crisisBeacon3D.position.set(crisis.pos.x ?? 0, -(crisis.pos.y ?? 0), crisis.pos.z ?? 0);
+    this._crisisBeacon3D.scale.set(r, r, r);
+    if (this._crisisBeacon3D.userData.ring) {
+      this._crisisBeacon3D.userData.ring.rotation.z += dt * 0.4;
+    }
+  }
+
   syncDerelict3D(derelict, ships = {}, dt = 0.016) {
     if (!derelict) return;
 
@@ -10505,6 +10570,8 @@ export class SpaceRenderer {
     this.syncNebulae3D(sector.ionNebulae, dt);
     this.syncDebrisAndMines3D(sector, snapshot.ships, dt);
     this.syncDerelict3D(sector.munitionsDerelict, snapshot.ships, dt);
+    this._syncOutpost3D(snapshot?.waveRaid?.active ? snapshot.waveRaid.outpost : null, dt);
+    this._syncCrisisBeacon3D(snapshot?.sectorCrisis?.active || null, dt);
     this._latestProjectiles = snapshot.projectiles || [];
     this._latestAsteroids = sector.asteroids || [];
     this.syncShips3D(snapshot.ships, options, dt);
@@ -13467,6 +13534,32 @@ export class SpaceRenderer {
         const p = project3D(chunk.pos || chunk);
         ctx.fillRect(p.ex - 0.75, p.ey - 0.75, 1.5, 1.5);
       }
+    }
+
+    // Outpost Hyperion (Co-Op Wave Raid) & Sector Crisis Beacon
+    const outpost = snapshot?.waveRaid?.active ? snapshot.waveRaid.outpost : null;
+    if (outpost && !outpost.destroyed && outpost.pos) {
+      const op = project3D(outpost.pos);
+      drawStem(op, '#38bdf8');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(op.ex, op.ey, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+    const activeCrisis = snapshot?.sectorCrisis?.active;
+    if (activeCrisis && activeCrisis.pos) {
+      const cp = project3D(activeCrisis.pos);
+      const crRx = Math.max(4, (activeCrisis.radius || 350) * scale);
+      const crRy = Math.max(2.5, crRx * tiltY);
+      drawTiltedCircle(cp.ex, cp.ey, crRx, crRy);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
 
     // Own Ship
