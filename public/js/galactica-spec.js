@@ -80,82 +80,297 @@ function makeForeCannon(id, x, y, z, normalZ, elevMinDeg, salvoGroup) {
   });
 }
 
-function makeBroadsideBattery(id, systemKey, x, y, z, sideSign, salvoGroup) {
-  return Object.freeze({
+function makeBroadsideBattery(
+  id,
+  systemKey,
+  x,
+  y,
+  z,
+  sideSign,
+  salvoGroup,
+  normal = [0, 0, 1],
+  elevMin = 1 * DEG,
+  elevZones = null
+) {
+  const mount = {
     id,
     systemKey,
     kind: 'broadside_pd',
     x,
     y,
     z,
-    normal: Object.freeze([0, sideSign, 0]),
-    restDir: Object.freeze([1, 0, 0]),
+    normal: Object.freeze([...normal]),
+    restDir: Object.freeze([0, sideSign, 0]),
     aimConeDir: Object.freeze([0, sideSign, 0]),
     aimConeHalfAngle: 72 * DEG,
     restYaw: 0,
-    restElev: 45 * DEG,
+    restElev: 30 * DEG,
     yawHalfArc: 180 * DEG,
-    elevMin: 2 * DEG,
+    elevMin,
     elevMax: 88 * DEG,
-    damage: 2.7,
+    damage: 5.4,
     cooldown: 0.18,
     overheatCooldown: 0.45,
     heatPerShot: 4.0,
     maxRange: BATTLESTAR_LASER_MAX_RANGE,
     salvoGroup,
     salvoModulo: 4,
-  });
+  };
+  if (Array.isArray(elevZones) && elevZones.length > 0) {
+    mount.elevZones = Object.freeze(elevZones.map((zone) => Object.freeze({ ...zone })));
+  }
+  return Object.freeze(mount);
 }
 
-// Surface-sampled flight pod outboard coordinates along z = -27 m
-// Port (y < 0 in physics body frame) & Starboard (y > 0 in physics body frame)
-const PORT_POD_MOUNTS = [
-  // Aft 8 (x = -142 .. -37)
-  [-142, -124.16],
-  [-127, -124.31],
-  [-112, -124.38],
-  [-97, -124.45],
-  [-82, -124.52],
-  [-67, -124.27],
-  [-52, -124.27],
-  [-37, -123.81],
-  // Forward 8 (x = -22 .. +83)
-  [-22, -123.51],
-  [-7, -123.52],
-  [8, -123.95],
-  [23, -123.99],
-  [38, -123.85],
-  [53, -123.63],
-  [68, -123.46],
-  [83, -123.38],
+// Surface-sampled 1978 Original Series dorsal & ventral main-hull / alligator-head coordinates.
+// Physics body frame: +X bow, +Y starboard, +Z dorsal.
+// Dorsal Port (n=[0,0,1], u=[0,-1,0], v=n×u=[1,0,0]): relYaw < 0 is AFT, relYaw > 0 is BOW.
+const PORT_DORSAL_MOUNTS = [
+  // Aft 4 (x = -110 .. -20)
+  {
+    x: -110,
+    y: -26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -45 * DEG, elevMin: 11 * DEG },
+      { relYawMin: 20 * DEG, relYawMax: 180 * DEG, elevMin: 6 * DEG },
+    ],
+  },
+  {
+    x: -80,
+    y: -26,
+    z: 25.05,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -60 * DEG, elevMin: 5 * DEG },
+      { relYawMin: 55 * DEG, relYawMax: 180 * DEG, elevMin: 0 * DEG },
+    ],
+  },
+  {
+    x: -50,
+    y: -26,
+    z: 25.05,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -55 * DEG, elevMin: 1 * DEG },
+    ],
+  },
+  {
+    x: -20,
+    y: -26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -1 * DEG, elevMin: 3 * DEG },
+      { relYawMin: 55 * DEG, relYawMax: 180 * DEG, elevMin: 3 * DEG },
+    ],
+  },
+  // Forward 4 (x = 10 .. 100)
+  {
+    x: 10,
+    y: -26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -15 * DEG, elevMin: 3 * DEG },
+    ],
+  },
+  { x: 40, y: -26, z: 22.39, elevMin: 1 * DEG },
+  {
+    x: 70,
+    y: -26,
+    z: 24.04,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -60 * DEG, elevMin: 0 * DEG },
+      { relYawMin: 40 * DEG, relYawMax: 180 * DEG, elevMin: 4 * DEG },
+    ],
+  },
+  {
+    x: 100,
+    y: -26,
+    z: 25.42,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: 20 * DEG, relYawMax: 180 * DEG, elevMin: 5 * DEG },
+    ],
+  },
 ];
 
-const STBD_POD_MOUNTS = [
-  // Aft 8 (x = -142 .. -37)
-  [-142, 123.48],
-  [-127, 123.51],
-  [-112, 123.50],
-  [-97, 123.48],
-  [-82, 123.45],
-  [-67, 123.43],
-  [-52, 123.40],
-  [-37, 123.38],
-  // Forward 8 (x = -22 .. +83)
-  [-22, 123.42],
-  [-7, 123.43],
-  [8, 123.44],
-  [23, 123.45],
-  [38, 123.46],
-  [53, 123.47],
-  [68, 123.48],
-  [83, 123.31],
+// Dorsal Stbd (n=[0,0,1], u=[0,+1,0], v=n×u=[-1,0,0]): relYaw > 0 is AFT, relYaw < 0 is BOW.
+const STBD_DORSAL_MOUNTS = [
+  // Aft 4 (x = -110 .. -20)
+  {
+    x: -110,
+    y: 26,
+    z: 23.97,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: 45 * DEG, relYawMax: 180 * DEG, elevMin: 11 * DEG },
+      { relYawMin: -180 * DEG, relYawMax: -55 * DEG, elevMin: 3 * DEG },
+    ],
+  },
+  { x: -80, y: 26, z: 23.65, elevMin: 9 * DEG },
+  { x: -50, y: 26, z: 23.65, elevMin: 8 * DEG },
+  {
+    x: -20,
+    y: 26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 1 * DEG, relYawMax: 180 * DEG, elevMin: 5 * DEG },
+    ],
+  },
+  // Forward 4 (x = 10 .. 100)
+  {
+    x: 10,
+    y: 26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 60 * DEG, relYawMax: 180 * DEG, elevMin: 3 * DEG },
+    ],
+  },
+  {
+    x: 40,
+    y: 26,
+    z: 22.39,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -50 * DEG, elevMin: 3 * DEG },
+    ],
+  },
+  {
+    x: 70,
+    y: 26,
+    z: 23.92,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -20 * DEG, elevMin: 4 * DEG },
+      { relYawMin: 60 * DEG, relYawMax: 180 * DEG, elevMin: 0 * DEG },
+    ],
+  },
+  {
+    x: 100,
+    y: 26,
+    z: 25.38,
+    elevMin: -2 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -34 * DEG, elevMin: 7 * DEG },
+      { relYawMin: -34 * DEG, relYawMax: -8 * DEG, elevMin: 0 * DEG },
+    ],
+  },
 ];
+
+// Ventral Port (n=[0,0,-1], u=[0,-1,0], v=n×u=[-1,0,0]): relYaw > 0 is AFT, relYaw < 0 is BOW.
+const PORT_VENTRAL_MOUNTS = [
+  // Aft keel 4 (x = -70 .. -10, y = -15) clearing flight pods & ventral PDCs
+  { x: -70, y: -15, z: -30.17, elevMin: 14 * DEG },
+  { x: -50, y: -15, z: -30.72, elevMin: 14 * DEG },
+  { x: -30, y: -15, z: -30.98, elevMin: 14 * DEG },
+  { x: -10, y: -15, z: -31.07, elevMin: 14 * DEG },
+  // Forward alligator head 4 (x = 125 .. 200, y = -26); aft zones clear forward edge of flight pod
+  {
+    x: 125,
+    y: -26,
+    z: -34.34,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 2 * DEG, relYawMax: 180 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 150,
+    y: -26,
+    z: -34.12,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 15 * DEG, relYawMax: 180 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 175,
+    y: -26,
+    z: -33.93,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 30 * DEG, relYawMax: 180 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 200,
+    y: -26,
+    z: -33.17,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: 40 * DEG, relYawMax: 180 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+];
+
+// Ventral Stbd (n=[0,0,-1], u=[0,+1,0], v=n×u=[+1,0,0]): relYaw < 0 is AFT, relYaw > 0 is BOW.
+const STBD_VENTRAL_MOUNTS = [
+  // Aft keel 4 (x = -70 .. -10, y = +15) clearing flight pods & ventral PDCs
+  { x: -70, y: 15, z: -30.18, elevMin: 14 * DEG },
+  { x: -50, y: 15, z: -30.72, elevMin: 14 * DEG },
+  { x: -30, y: 15, z: -31.90, elevMin: 14 * DEG },
+  { x: -10, y: 15, z: -31.06, elevMin: 14 * DEG },
+  // Forward alligator head 4 (x = 125 .. 200, y = +26); aft zones clear forward edge of flight pod
+  {
+    x: 125,
+    y: 26,
+    z: -34.19,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -2 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 150,
+    y: 26,
+    z: -33.76,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -15 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 175,
+    y: 26,
+    z: -33.28,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -30 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+  {
+    x: 200,
+    y: 26,
+    z: -32.79,
+    elevMin: 1 * DEG,
+    elevZones: [
+      { relYawMin: -180 * DEG, relYawMax: -40 * DEG, elevMin: 12 * DEG },
+    ],
+  },
+];
+
+function buildQuadrantBatteries(prefix, systemKey, sideSign, dorsalSlice, ventralSlice) {
+  return [
+    ...dorsalSlice.map((m, i) =>
+      makeBroadsideBattery(`${prefix}_${i + 1}`, systemKey, m.x, m.y, m.z, sideSign, i % 4, [0, 0, 1], m.elevMin, m.elevZones)
+    ),
+    ...ventralSlice.map((m, i) =>
+      makeBroadsideBattery(`${prefix}_${i + 5}`, systemKey, m.x, m.y, m.z, sideSign, (i + 4) % 4, [0, 0, -1], m.elevMin, m.elevZones)
+    ),
+  ];
+}
 
 /**
  * 36 total laser turrets in physics body frame (+X bow, +Y starboard, +Z dorsal):
  *   - 4 forward heavy laser cannons (`weapons_laser_fore`, ±10° bow cone)
- *   - 16 port broadside batteries (8 `weapons_laser_port_fwd`, 8 `weapons_laser_port_aft`)
- *   - 16 starboard broadside batteries (8 `weapons_laser_stbd_fwd`, 8 `weapons_laser_stbd_aft`)
+ *   - 16 port broadside batteries (8 `weapons_laser_port_fwd`, 8 `weapons_laser_port_aft`; 4 dorsal + 4 ventral each)
+ *   - 16 starboard broadside batteries (8 `weapons_laser_stbd_fwd`, 8 `weapons_laser_stbd_aft`; 4 dorsal + 4 ventral each)
  */
 export const BATTLESTAR_TURRETS = Object.freeze([
   // 4 Forward Heavy Laser Cannons on the alligator head
@@ -164,25 +379,17 @@ export const BATTLESTAR_TURRETS = Object.freeze([
   makeForeCannon('laser_fore_vp', 250, -18, -32.28, -1, 0, 2),
   makeForeCannon('laser_fore_vs', 250, 18, -31.59, -1, 0, 3),
 
-  // 8 Port Forward Broadside Laser Batteries
-  ...PORT_POD_MOUNTS.slice(8, 16).map(([x, y], i) =>
-    makeBroadsideBattery(`laser_pf_${i + 1}`, 'weapons_laser_port_fwd', x, y, -27, -1, i % 4)
-  ),
+  // 8 Port Forward Broadside Laser Batteries (4 dorsal main hull + 4 ventral alligator head)
+  ...buildQuadrantBatteries('laser_pf', 'weapons_laser_port_fwd', -1, PORT_DORSAL_MOUNTS.slice(4, 8), PORT_VENTRAL_MOUNTS.slice(4, 8)),
 
-  // 8 Port Aft Broadside Laser Batteries
-  ...PORT_POD_MOUNTS.slice(0, 8).map(([x, y], i) =>
-    makeBroadsideBattery(`laser_pa_${i + 1}`, 'weapons_laser_port_aft', x, y, -27, -1, i % 4)
-  ),
+  // 8 Port Aft Broadside Laser Batteries (4 dorsal main hull + 4 ventral aft keel)
+  ...buildQuadrantBatteries('laser_pa', 'weapons_laser_port_aft', -1, PORT_DORSAL_MOUNTS.slice(0, 4), PORT_VENTRAL_MOUNTS.slice(0, 4)),
 
-  // 8 Starboard Forward Broadside Laser Batteries
-  ...STBD_POD_MOUNTS.slice(8, 16).map(([x, y], i) =>
-    makeBroadsideBattery(`laser_sf_${i + 1}`, 'weapons_laser_stbd_fwd', x, y, -27, 1, i % 4)
-  ),
+  // 8 Starboard Forward Broadside Laser Batteries (4 dorsal main hull + 4 ventral alligator head)
+  ...buildQuadrantBatteries('laser_sf', 'weapons_laser_stbd_fwd', 1, STBD_DORSAL_MOUNTS.slice(4, 8), STBD_VENTRAL_MOUNTS.slice(4, 8)),
 
-  // 8 Starboard Aft Broadside Laser Batteries
-  ...STBD_POD_MOUNTS.slice(0, 8).map(([x, y], i) =>
-    makeBroadsideBattery(`laser_sa_${i + 1}`, 'weapons_laser_stbd_aft', x, y, -27, 1, i % 4)
-  ),
+  // 8 Starboard Aft Broadside Laser Batteries (4 dorsal main hull + 4 ventral aft keel)
+  ...buildQuadrantBatteries('laser_sa', 'weapons_laser_stbd_aft', 1, STBD_DORSAL_MOUNTS.slice(0, 4), STBD_VENTRAL_MOUNTS.slice(0, 4)),
 ]);
 
 export const BATTLESTAR_TORPEDO_COOLDOWN_SEC = 30.0;

@@ -265,3 +265,18 @@ export function repackTargetBoxSide(boxes, side, cfg) {
   }
   return diffMoves(sideBoxes, finalById, cfg);
 }
+
+/**
+ * Places a new box on a FIXED side (no side switching). Used when boxes are grouped by team.
+ * Falls back to the first free slot of column 0 (or its region top) when every allowed column is full.
+ *
+ * @returns {{ side: 'left'|'right', column: number, top: number, left: number }}
+ */
+export function placeTargetBoxOnSide(boxes, height, cfg, side) {
+  const s = side === 'left' ? 'left' : 'right';
+  const fit = lowestFit(s, height, boxes || [], cfg);
+  if (fit) return { side: s, column: fit.column, top: fit.top, left: getTargetBoxColumnX(s, fit.column, cfg) };
+  const free = getTargetBoxColumnFreeIntervals(s, 0, cfg);
+  const top = free.length ? free[0][0] : cfg.margin;
+  return { side: s, column: 0, top, left: getTargetBoxColumnX(s, 0, cfg) };
+}

@@ -179,6 +179,7 @@ export const HULL_CLASSES = {
     maxManualPitchRate: 0.975,
     maxManualRollRate: 1.65,
     maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
+    hasShields: getHullDescriptor('corvette').shields.enabled,
     hasHyperspace: getHullDescriptor('corvette').ftl.enabled,
   },
   frigate: {

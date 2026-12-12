@@ -18,6 +18,17 @@
  */
 
 import * as THREE from 'three';
+import { getAlliance } from '../../shared/alliances/alliance-registry.js';
+
+/** Normalizes a team / livery key to 'alpha' | 'omega' | 'sigma' (unknown -> 'alpha'). */
+export function resolveLiveryKey(team) {
+  return getAlliance(team).id;
+}
+
+/** Livery team colour as a fresh [r, g, b] array from the alliance registry. */
+export function getLiveryRgb(team) {
+  return getAlliance(team).rgb.slice();
+}
 
 // --- DETERMINISTIC HASH, PRNG & NOISE PRIMITIVES ---
 
@@ -876,14 +887,14 @@ export function getArmorPlateSkinBitmaps() {
  * Generates painted military team accent livery with subtle stripes, panel seams, and edge wear.
  */
 export function getTeamLiverySkinBitmaps(team = 'alpha') {
-  const key = team === 'omega' ? 'omega' : 'alpha';
+  const key = resolveLiveryKey(team);
   if (cache.teamLivery.has(key)) return cache.teamLivery.get(key);
 
   const size = 128;
   const mapData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
   const roughData = new Uint8Array(size * size * 4);
-  const seed = key === 'omega' ? 509 : 401;
+  const seed = key === 'omega' ? 509 : (key === 'sigma' ? 613 : 401);
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -1025,7 +1036,7 @@ export function getGreebleSkinBitmaps() {
  * Generates armored bridge viewport glass with dark structural mullions & glowing interior console panes.
  */
 export function getCanopyGlassSkinBitmaps(team = 'alpha') {
-  const key = team === 'omega' ? 'omega' : 'alpha';
+  const key = resolveLiveryKey(team);
   if (cache.canopy.has(key)) return cache.canopy.get(key);
 
   const size = 128;
@@ -2283,10 +2294,10 @@ function buildShipLiverySkin(hullClass, teamRgb) {
  */
 export function getShipLiverySkinBitmaps(hullClass = 'frigate', team = 'alpha') {
   const cls = LIVERY_LAYOUT[hullClass] ? hullClass : 'frigate';
-  const teamKey = team === 'omega' ? 'omega' : 'alpha';
+  const teamKey = resolveLiveryKey(team);
   const key = `${cls}:${teamKey}`;
   if (cache.shipLivery.has(key)) return cache.shipLivery.get(key);
-  const teamRgb = teamKey === 'omega' ? [244, 63, 94] : [56, 189, 248];
+  const teamRgb = getLiveryRgb(teamKey);
   const bundle = buildShipLiverySkin(cls, teamRgb);
   cache.shipLivery.set(key, bundle);
   return bundle;

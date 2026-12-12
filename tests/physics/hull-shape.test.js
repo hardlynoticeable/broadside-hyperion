@@ -140,7 +140,7 @@ describe('hull-shape: capsule quadrant mapping', () => {
   }
 });
 
-describe('hull-shape: sphere hull regression (corvette)', () => {
+describe('hull-shape: sphere fallback regression & shieldless corvette compound hull', () => {
   const poses = [
     {},
     { angle: 1.1 },
@@ -150,9 +150,17 @@ describe('hull-shape: sphere hull regression (corvette)', () => {
   ];
   const coords = [-120, -45, -10, 0, 7, 25, 60, 130];
 
-  it('corvette: shipPointHit and quadrant match the legacy formulas', () => {
+  function makeSphereBody(pose = {}) {
+    const b = new RigidBody('corvette', pose);
+    // Strip hullClassKey so hull-shape exercises the generic sphere fallback instead of rocinante compound primitives
+    b.hullClassKey = null;
+    b.hullClass = null;
+    return b;
+  }
+
+  it('generic sphere body: shipPointHit and quadrant match the legacy formulas', () => {
     for (const pose of poses) {
-      const b = new RigidBody('corvette', pose);
+      const b = makeSphereBody(pose);
       for (const dx of coords) for (const dy of coords) for (const dz of [-30, 0, 20]) {
         const p = { x: b.pos.x + dx, y: b.pos.y + dy, z: b.pos.z + dz };
         for (const extra of [0, 5, 6]) {
@@ -167,21 +175,25 @@ describe('hull-shape: sphere hull regression (corvette)', () => {
     }
   });
 
-  it('corvette: contacts equal checkCircleCollision at 0.4 L', () => {
-    const b = new RigidBody('corvette', { x: 5, y: -3, z: 2, angle: 0.5 });
+  it('generic sphere body: contacts equal checkCircleCollision at 0.4 L', () => {
+    const b = makeSphereBody({ x: 5, y: -3, z: 2, angle: 0.5 });
     const r = b.length * 0.4;
     for (const pos of [{ x: 40, y: 0, z: 0 }, { x: 5, y: 30, z: 4 }, { x: 300, y: 0, z: 0 }]) {
       expect(shipContactWith(b, pos, 12)).toEqual(checkCircleCollision(b.pos, r, pos, 12));
     }
-    const o = new RigidBody('corvette', { x: 35, y: 10, z: 0 });
+    const o = makeSphereBody({ x: 35, y: 10, z: 0 });
     expect(shipShipContact(b, o)).toEqual(checkCircleCollision(b.pos, r, o.pos, o.length * 0.4));
   });
 
-  it('frigate uses capsule hit volume and corvette keeps sphere hull numbers', () => {
+  it('shieldless corvette uses compound hull primitives while keeping sphere axis segment numbers', () => {
+    const co = new RigidBody('corvette');
+    expect(shipPointHit(co, { x: 18, y: 5, z: 0 }, 0)).toBe(true);
+    expect(shipPointHit(co, { x: 18, y: 12, z: 0 }, 0)).toBe(false);
+    expect(shipPointHit(co, { x: -17, y: 9, z: 0 }, 0)).toBe(true);
     expect(HULL_CLASSES.frigate.hitShape).toBe('capsule');
     expect(HULL_CLASSES.frigate.shieldCapsule).toEqual({ radius: 62, tipHalfLength: 162 });
     expect(HULL_CLASSES.corvette.hitShape).toBeUndefined();
-    expect(getShipAxisSegment(new RigidBody('corvette')).radius).toBeCloseTo(HULL_CLASSES.corvette.length * 0.45, 9);
+    expect(getShipAxisSegment(co).radius).toBeCloseTo(HULL_CLASSES.corvette.length * 0.45, 9);
   });
 });
 

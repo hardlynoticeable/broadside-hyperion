@@ -5,6 +5,9 @@ import {
   armComboStep,
   stepBridgeCombos,
   COMBO_COOLDOWN_SEC,
+  isComboAvailableForHull,
+  canArmSpinalWeapons,
+  serializeBridgeCombos,
 } from '../../src/systems/bridge-combos.js';
 
 describe('Slice 10 — 3-Role Bridge Combos', () => {
@@ -63,5 +66,52 @@ describe('Slice 10 — 3-Role Bridge Combos', () => {
     room.handleClientMessage('gun', { type: 'trigger_bridge_combo', comboId: 'sensor_ping' });
     room.updateShipSensorFlags(room.ships.alpha);
     expect(room.ships.alpha.targetAvailable).toBe(true);
+  });
+});
+
+describe('WI-10 combo availability, ordering and helm auto-arm', () => {
+  it.each(['strafe', 'heave'])('auto-arms coolant_decoy helm half from %s and triggers', (axis) => {
+    const state = createBridgeComboState();
+    armComboStep(state, 'coolant_decoy', 'engineer');
+    const res = stepBridgeCombos(state, { helmInput: { [axis]: 0.5 } }, 1 / 60);
+    expect(res).toMatchObject({ armed: true, triggered: true, comboId: 'coolant_decoy' });
+    expect(state.combos.coolant_decoy.activeTimer).toBeGreaterThan(0);
+  });
+
+  it('does not arm below threshold and accepts a null ship', () => {
+    const state = createBridgeComboState();
+    armComboStep(state, 'coolant_decoy', 'engineer');
+    expect(stepBridgeCombos(state, { helmInput: { strafe: 0.1 } }, 0.1)).toBeNull();
+    expect(stepBridgeCombos(state, null, 2.6)).toBeNull();
+  });
+
+  it('spinal availability depends on railgun', () => {
+    for (const h of ['corvette', 'frigate', 'dreadnought']) {
+      expect(isComboAvailableForHull('spinal_overcharge', h)).toBe(true);
+    }
+    for (const h of ['battlestar', 'nx01']) {
+      expect(isComboAvailableForHull('spinal_overcharge', h)).toBe(false);
+      expect(isComboAvailableForHull('coolant_decoy', h)).toBe(true);
+      expect(isComboAvailableForHull('sensor_ping', h)).toBe(true);
+    }
+  });
+
+  it('D3: weapons release is last step of spinal_overcharge', () => {
+    const state = createBridgeComboState();
+    expect(canArmSpinalWeapons(state)).toBe(false);
+    armComboStep(state, 'spinal_overcharge', 'engineer');
+    expect(canArmSpinalWeapons(state)).toBe(false);
+    armComboStep(state, 'spinal_overcharge', 'helm');
+    expect(canArmSpinalWeapons(state)).toBe(true);
+    stepBridgeCombos(state, null, 2.6);
+    expect(canArmSpinalWeapons(state)).toBe(false);
+  });
+
+  it('serializes available flags', () => {
+    const state = createBridgeComboState();
+    expect(serializeBridgeCombos(state).available).toEqual({
+      spinal_overcharge: true, coolant_decoy: true, sensor_ping: true,
+    });
+    expect(serializeBridgeCombos(state, 'battlestar').available.spinal_overcharge).toBe(false);
   });
 });

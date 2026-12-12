@@ -89,7 +89,12 @@ describe('redesigned ship meshes', () => {
       expect(mesh.railgunGroup).toBeDefined();
       expect(mesh.turretGroup.name).toBe('turretGroup');
       expect(mesh.barrelRecoilGroup.name).toBe('barrelRecoilGroup');
-      expect(Object.keys(mesh.shieldQuads).sort()).toEqual(['aft', 'fore', 'port', 'starboard']);
+      if (hullClass === 'corvette') {
+        expect(mesh.hasShields).toBe(false);
+        expect(mesh.shieldQuads).toBeNull();
+      } else {
+        expect(Object.keys(mesh.shieldQuads).sort()).toEqual(['aft', 'fore', 'port', 'starboard']);
+      }
 
       // Budget: the sparse hull uses far fewer meshes and triangles than the old assembly.
       let meshes = 0;

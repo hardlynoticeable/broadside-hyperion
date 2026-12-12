@@ -49,9 +49,10 @@ describe('getPovEyeOffsets', () => {
 });
 
 describe('POV camera eyes sit on the command deck inside the shield', () => {
-  it('corvette: helm and weapons cameras match the command-deck offsets and lie inside the 32.2 m sphere shield', () => {
+  it('corvette: helm and weapons cameras match the command-deck offsets and lie inside the compound hull', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
     const ship = { hullClass: 'corvette', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
+    const body = new RigidBody('corvette');
     const offsets = getPovEyeOffsets('corvette');
 
     renderer.updateHelmCamera3D(ship);
@@ -59,12 +60,14 @@ describe('POV camera eyes sit on the command deck inside the shield', () => {
     expect(helm.x).toBeCloseTo(offsets.helm.x, 3);
     expect(helm.z).toBeCloseTo(offsets.helm.z, 3);
     expect(Math.hypot(helm.x, helm.y, helm.z)).toBeLessThan(CORVETTE_SHIELD_RADIUS);
+    expect(shipPointHit(body, { x: helm.x, y: -helm.y, z: helm.z }, 0)).toBe(true);
 
     renderer.updateWeaponsCamera3D(ship, 0, 0, 1);
     const weapons = renderer.camera3d.position;
     expect(weapons.x).toBeCloseTo(offsets.weapons.x, 3);
     expect(weapons.z).toBeCloseTo(offsets.weapons.z, 3);
     expect(Math.hypot(weapons.x, weapons.y, weapons.z)).toBeLessThan(CORVETTE_SHIELD_RADIUS);
+    expect(shipPointHit(body, { x: weapons.x, y: -weapons.y, z: weapons.z }, 0)).toBe(true);
   });
 
   for (const [hullClass, spec] of [

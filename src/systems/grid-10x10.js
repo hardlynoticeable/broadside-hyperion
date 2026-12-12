@@ -260,7 +260,16 @@ export function getGridConfigForHull(hullClass = 'frigate') {
  * @returns {string[]}
  */
 export function getDisabledSystemsForHull(hullClass) {
-  if (hullClass === 'corvette') return ['weapons_laser', 'hyperspace'];
+  if (hullClass === 'corvette') {
+    return [
+      'weapons_laser',
+      'hyperspace',
+      'shields_fore',
+      'shields_aft',
+      'shields_port',
+      'shields_starboard',
+    ];
+  }
   if (hullClass === 'nx01') {
     return [
       'weapons_flak',

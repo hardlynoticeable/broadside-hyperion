@@ -10,7 +10,6 @@
  */
 
 import {
-  CORVETTE_SCALE,
   CORVETTE_DIMS,
   CORVETTE_HAS_LASERS,
   CORVETTE_HAS_HYPERSPACE,
@@ -128,6 +127,8 @@ const SHARED_SHIELD_RATES = {
   overcapDecayPctPerSec: 0.02,
 };
 
+import { getShipAlliance } from './alliances.js';
+
 export const TEAM_REGISTRIES = deepFreeze({
   alpha: {
     callsign: 'UNS HYPERION',
@@ -138,6 +139,11 @@ export const TEAM_REGISTRIES = deepFreeze({
     callsign: 'KRS VANGUARD',
     faction: 'KORATH COMBAT FLOTILLA',
     colorHex: '#f43f5e',
+  },
+  sigma: {
+    callsign: 'ACS MERIDIAN',
+    faction: 'AURELIAN CONCORD',
+    colorHex: '#14b8a6',
   },
 });
 
@@ -242,7 +248,112 @@ export const DRYDOCK_MODULE_SPECS = deepFreeze({
   },
 });
 
-export const SHIP_SPECS = deepFreeze({
+/**
+ * Computes comparative 0..100 ratings across all hulls in a specs map using
+ * concave power curves (`Math.round(100 * Math.pow(raw / maxRaw, gamma))`)
+ * so outlier ships do not squash heavy hulls to single digits.
+ *
+ * @param {object} specsMap
+ * @returns {Record<string, { speed: number, agility: number, hullArmor: number, shields: number, firepower: number, engineering: number }>}
+ */
+export function computeComparativeRatings(specsMap) {
+  const entries = Object.entries(specsMap || {});
+  if (entries.length === 0) return {};
+
+  const powerCurveScore = (raw, maxRaw, gamma) => {
+    if (!(raw > 0) || !(maxRaw > 0)) return 0;
+    const val = Math.round(100 * Math.pow(raw / maxRaw, gamma));
+    return Math.max(0, Math.min(100, val));
+  };
+
+  let maxAngRate = 0;
+  let maxRcsAccel = 0;
+  const rawMetrics = {};
+
+  for (const [hullKey, spec] of entries) {
+    const mass = Math.max(spec?.mass ?? 1, 1);
+    const prop = spec?.propulsion || {};
+    const angRate = ((prop.manualYawRate ?? 0) + (prop.manualPitchRate ?? 0) + (prop.manualRollRate ?? 0)) / 3;
+    const rcsAccel = ((prop.rcsThrust ?? 0) * (prop.rcsTranslationScale ?? 1)) / mass;
+    if (angRate > maxAngRate) maxAngRate = angRate;
+    if (rcsAccel > maxRcsAccel) maxRcsAccel = rcsAccel;
+
+    const speed = (prop.mainThrust ?? 0) / mass;
+    const hullArmor = (spec?.maxHullHp ?? 0) * (1 + (spec?.armor ?? 0) / 100);
+    const shields = (spec?.hasShields === false || spec?.shields?.enabled === false)
+      ? 0
+      : (spec?.shields?.totalHp ?? 0);
+
+    const arm = spec?.armament || {};
+    let laserScore = 0;
+    const lasers = arm.lasers;
+    if (lasers && lasers.equipped !== false) {
+      if (lasers.broadsideDpsPerSide !== undefined) {
+        const foreDps = (lasers.foreCount ?? 0) * (lasers.foreDamagePerBolt ?? 0) / Math.max(lasers.cooldownSec ?? 1, 0.05);
+        const broadsideSides = (lasers.broadsideCount && lasers.broadsidePerSide)
+          ? (lasers.broadsideCount / lasers.broadsidePerSide)
+          : 1;
+        laserScore = foreDps + lasers.broadsideDpsPerSide * broadsideSides;
+      } else {
+        laserScore = (lasers.count ?? 0) * (lasers.damagePerBolt ?? 0) / Math.max(lasers.cooldownSec ?? 1, 0.05);
+      }
+    }
+
+    let railgunScore = 0;
+    if (spec?.hasRailgun !== false && arm.railgun) {
+      railgunScore = 1.5 * (arm.railgun.baseDamage ?? 0) / Math.max((arm.railgun.chargeTimeSec ?? 0) + (arm.railgun.cooldownSec ?? 0), 0.1);
+    }
+
+    let torpedoScore = 0;
+    if (arm.torpedoes) {
+      torpedoScore = (arm.torpedoes.damage ?? 0) * (arm.torpedoes.tubeCount ?? 0) / Math.max(arm.torpedoes.cooldownSec ?? 0, 2.0);
+    }
+
+    let flakScore = 0;
+    if (spec?.hasFlak !== false && arm.flak && arm.flak.equipped !== false) {
+      flakScore = (arm.flak.mountCount ?? 0) * (arm.flak.dualBatteries ? 1.5 : 1.0) * 15;
+    }
+
+    const firepower = laserScore + railgunScore + torpedoScore + flakScore;
+
+    const eng = spec?.engineering || {};
+    const engineering = (eng.basePowerPool ?? 0) * 10
+      + ((eng.reactors ?? 0) + (eng.coolants ?? 0)) * 10
+      + (eng.activeSystems ?? 0) * 2;
+
+    rawMetrics[hullKey] = { speed, angRate, rcsAccel, hullArmor, shields, firepower, engineering };
+  }
+
+  for (const m of Object.values(rawMetrics)) {
+    m.agility = 0.6 * (maxAngRate > 0 ? m.angRate / maxAngRate : 0)
+      + 0.4 * (maxRcsAccel > 0 ? m.rcsAccel / maxRcsAccel : 0);
+  }
+
+  const maxes = {
+    speed: Math.max(0, ...Object.values(rawMetrics).map((m) => m.speed)),
+    agility: Math.max(0, ...Object.values(rawMetrics).map((m) => m.agility)),
+    hullArmor: Math.max(0, ...Object.values(rawMetrics).map((m) => m.hullArmor)),
+    shields: Math.max(0, ...Object.values(rawMetrics).map((m) => m.shields)),
+    firepower: Math.max(0, ...Object.values(rawMetrics).map((m) => m.firepower)),
+    engineering: Math.max(0, ...Object.values(rawMetrics).map((m) => m.engineering)),
+  };
+
+  const out = {};
+  for (const [hullKey] of entries) {
+    const m = rawMetrics[hullKey];
+    out[hullKey] = {
+      speed: powerCurveScore(m.speed, maxes.speed, 0.65),
+      agility: powerCurveScore(m.agility, maxes.agility, 0.50),
+      hullArmor: powerCurveScore(m.hullArmor, maxes.hullArmor, 0.45),
+      shields: powerCurveScore(m.shields, maxes.shields, 0.70),
+      firepower: powerCurveScore(m.firepower, maxes.firepower, 0.65),
+      engineering: powerCurveScore(m.engineering, maxes.engineering, 0.75),
+    };
+  }
+  return out;
+}
+
+const RAW_SHIP_SPECS = {
   corvette: {
     id: 'corvette',
     name: 'ROCINANTE',
@@ -259,6 +370,7 @@ export const SHIP_SPECS = deepFreeze({
     mass: 1000,
     armor: 40,
     maxHullHp: 600,
+    hasShields: false,
     hasHyperspace: CORVETTE_HAS_HYPERSPACE,
     explosion: {
       radius: 450,
@@ -266,17 +378,21 @@ export const SHIP_SPECS = deepFreeze({
       impulse: 120000,
     },
     shields: {
-      shape: 'sphere',
-      radius: Math.round(28 * CORVETTE_SCALE * 10) / 10,
+      enabled: false,
+      shape: 'none',
+      radius: 0,
       tipHalfLength: null,
       quadrants: {
-        fore: 160,
-        port: 160,
-        starboard: 160,
-        aft: 160,
+        fore: 0,
+        port: 0,
+        starboard: 0,
+        aft: 0,
       },
-      totalHp: 640,
-      ...SHARED_SHIELD_RATES,
+      totalHp: 0,
+      regenPctPerSec: 0,
+      boostRegenMult: 1,
+      dischargePctPerSec: 0,
+      overcapDecayPctPerSec: 0,
     },
     propulsion: {
       mainThrust: 150000,
@@ -373,19 +489,11 @@ export const SHIP_SPECS = deepFreeze({
       coolants: 1,
       capacitors: 2,
       basePowerPool: 8.8,
-      activeSystems: 9,
+      activeSystems: 5,
       totalSystems: 11,
-      disabledSystems: ['weapons_laser', 'hyperspace'],
+      disabledSystems: ['weapons_laser', 'hyperspace', 'shields_fore', 'shields_aft', 'shields_port', 'shields_starboard'],
       sideSupplyRatio: 0.70,
       boostTargetRatio: 1.2,
-    },
-    ratings: {
-      speed: 95,
-      agility: 96,
-      hullArmor: 32,
-      shields: 58,
-      firepower: 62,
-      engineering: 68,
     },
   },
 
@@ -505,14 +613,6 @@ export const SHIP_SPECS = deepFreeze({
       sideSupplyRatio: 0.70,
       boostTargetRatio: 1.2,
     },
-    ratings: {
-      speed: 68,
-      agility: 64,
-      hullArmor: 62,
-      shields: 82,
-      firepower: 78,
-      engineering: 64,
-    },
   },
 
   dreadnought: {
@@ -631,14 +731,6 @@ export const SHIP_SPECS = deepFreeze({
       sideSupplyRatio: 0.70,
       boostTargetRatio: 1.2,
     },
-    ratings: {
-      speed: 38,
-      agility: 26,
-      hullArmor: 98,
-      shields: 95,
-      firepower: 98,
-      engineering: 96,
-    },
   },
 
   battlestar: {
@@ -726,12 +818,12 @@ export const SHIP_SPECS = deepFreeze({
         equipped: true,
         count: BATTLESTAR_TURRETS.length,
         barrelsPerTurret: BATTLESTAR_TURRET_BARRELS.fore_heavy.offsets.length,
-        turretLayout: '4x FORE HEAVY (\u00b110\u00b0) + 32x BROADSIDE (16 PORT / 16 STBD)',
+        turretLayout: '4x FORE HEAVY (\u00b110\u00b0) + 32x DORSAL/VENTRAL MAIN HULL (16 PORT / 16 STBD)',
         foreCount: 4,
         broadsideCount: 32,
         broadsidePerSide: 16,
         foreDamagePerBolt: 21.6,
-        broadsideDamagePerBolt: 2.7,
+        broadsideDamagePerBolt: 5.4,
         broadsideDpsPerSide: 240,
         damagePerBolt: 21.6,
         shieldMultiplier: 2.0,
@@ -769,7 +861,7 @@ export const SHIP_SPECS = deepFreeze({
       },
       summary: [
         '4\u00d7 Forward Heavy Laser Cannons (\u00b110\u00b0 cone, 21.6 dmg)',
-        '32\u00d7 Broadside Laser Batteries (16 Port / 16 Stbd, 2.7 dmg, 240 DPS/side)',
+        '32\u00d7 Dorsal/Ventral Main-Hull Laser Batteries (16 Port / 16 Stbd, 5.4 dmg, 240 DPS/hemisphere)',
         '2\u00d7 Bow Torpedo Tubes (2.0\u00d7 Nuclear Yield, \u00b145\u00b0 cone)',
         '4\u00d7 Point-Defense Flak Turrets (Port/Stbd)',
       ],
@@ -789,14 +881,6 @@ export const SHIP_SPECS = deepFreeze({
       disabledSystems: [],
       sideSupplyRatio: 0.70,
       boostTargetRatio: 1.2,
-    },
-    ratings: {
-      speed: 22,
-      agility: 8,
-      hullArmor: 100,
-      shields: 0,
-      firepower: 96,
-      engineering: 76,
     },
   },
 
@@ -934,16 +1018,15 @@ export const SHIP_SPECS = deepFreeze({
       sideSupplyRatio: 0.70,
       boostTargetRatio: 1.2,
     },
-    ratings: {
-      speed: 60,
-      agility: 52,
-      hullArmor: 70,
-      shields: 0,
-      firepower: 62,
-      engineering: 50,
-    },
   },
-});
+};
+
+const COMPARATIVE_RATINGS = computeComparativeRatings(RAW_SHIP_SPECS);
+for (const [hullKey, ratings] of Object.entries(COMPARATIVE_RATINGS)) {
+  RAW_SHIP_SPECS[hullKey].ratings = ratings;
+}
+
+export const SHIP_SPECS = deepFreeze(RAW_SHIP_SPECS);
 
 /**
  * Resolves full ship specification merged with team registry and equipped Drydock modules.
@@ -956,7 +1039,7 @@ export const SHIP_SPECS = deepFreeze({
 export function getShipSpec(hullClass = 'frigate', modules = {}, team = 'alpha') {
   const resolvedHull = SHIP_SPECS[hullClass] ? hullClass : 'frigate';
   const base = SHIP_SPECS[resolvedHull];
-  const resolvedTeam = team === 'omega' ? 'omega' : 'alpha';
+  const resolvedTeam = getShipAlliance({ id: typeof team === 'string' ? team : '' });
   const registry = TEAM_REGISTRIES[resolvedTeam];
 
   const m = modules && typeof modules === 'object' ? modules : {};

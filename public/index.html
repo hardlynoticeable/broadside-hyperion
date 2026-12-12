@@ -292,6 +292,12 @@
           </div>
         </div>
 
+        <!-- Bridge combo cue chip (behaviour driven from controls-helm.js) -->
+        <div id="helm-combo-cue" class="helm-combo-cue hidden" role="status" aria-live="polite">
+          <span id="helm-combo-cue-label" class="helm-combo-cue-label">COMBO</span>
+          <span id="helm-combo-cue-detail" class="helm-combo-cue-detail"></span>
+        </div>
+
         <!-- Helm Controls: LCARS 2.0 Open Holographic Flight & Attitude Deck -->
         <div class="helm-actions-bar helm-lcars-deck">
           <!-- Cluster 1: Motion Orientation Split-Circle Pod -->
@@ -501,6 +507,12 @@
         <!-- Panel-less Fire Control Status HUD (Right Docked) -->
         <div class="weapons-deck" aria-label="Fire control HUD">
           <div class="fire-control-hint">TAP TARGET PENTAGON TO ENGAGE</div>
+
+          <!-- Bridge combo controls: sensor_ping gunnery half and spinal_overcharge finisher cue -->
+          <div id="weapons-combo-strip" class="weapons-combo-strip" aria-label="Bridge combos">
+            <button id="btn-sensor-sweep" class="btn-sensor-sweep" type="button" title="Sensor sweep (V): arm the Sensor Ping combo with Engineering">SENSOR SWEEP [V]</button>
+            <div id="weapons-spinal-cue" class="weapons-spinal-cue hidden" role="status">SPINAL SURGE PRIMED - FIRE RAILGUN</div>
+          </div>
 
           <!-- Active Fire Orders Summary -->
           <div id="weapons-active-orders" class="weapons-active-orders hidden">

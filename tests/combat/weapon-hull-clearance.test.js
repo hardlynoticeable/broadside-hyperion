@@ -557,8 +557,8 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
           }
         }
       } else {
-        for (let relDeg = -180; relDeg < 180; relDeg += 10) {
-          for (let elevDeg = 18; elevDeg <= 88; elevDeg += 6) {
+        for (let relDeg = -180; relDeg < 180; relDeg += 5) {
+          for (let elevDeg = -4; elevDeg <= 88; elevDeg += 4) {
             const yaw = mount.restYaw + relDeg * DEG;
             const elev = elevDeg * DEG;
             const res = clampToArc(mount, yaw, elev);
@@ -654,17 +654,19 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     const broadsides = BATTLESTAR_TURRETS.filter((t) => t.kind === 'broadside_pd');
     expect(broadsides).toHaveLength(32);
     for (const mount of broadsides) {
-      const sideSign = mount.normal[1]; // -1 port, +1 stbd
+      const sideSign = mount.aimConeDir[1]; // -1 port, +1 stbd
+      const cos20 = Math.cos(20 * DEG);
+      const hemiZ = mount.normal[2] * Math.sin(20 * DEG);
       // Straight ahead and straight astern must be rejected
       expect(clampToArc(mount, turretDesired(mount, { x: 1, y: 0, z: 0 })).inArc).toBe(false);
       expect(clampToArc(mount, turretDesired(mount, { x: -1, y: 0, z: 0 })).inArc).toBe(false);
       // 17° off bow/stern toward the broadside must still be rejected (< 18° exclusion cone)
-      const bowEdge = { x: Math.cos(17 * DEG), y: sideSign * Math.sin(17 * DEG), z: 0 };
-      const sternEdge = { x: -Math.cos(17 * DEG), y: sideSign * Math.sin(17 * DEG), z: 0 };
+      const bowEdge = { x: cos20 * Math.cos(17 * DEG), y: cos20 * sideSign * Math.sin(17 * DEG), z: hemiZ };
+      const sternEdge = { x: -cos20 * Math.cos(17 * DEG), y: cos20 * sideSign * Math.sin(17 * DEG), z: hemiZ };
       expect(clampToArc(mount, turretDesired(mount, bowEdge)).inArc).toBe(false);
       expect(clampToArc(mount, turretDesired(mount, sternEdge)).inArc).toBe(false);
-      // 19° off bow toward the broadside (inside 72° broadside cone) is accepted
-      const inBroadside = { x: Math.cos(19 * DEG), y: sideSign * Math.sin(19 * DEG), z: 0 };
+      // 20° off bow toward the broadside at 20° elevation (inside 72° broadside cone) is accepted
+      const inBroadside = { x: cos20 * Math.cos(20 * DEG), y: cos20 * sideSign * Math.sin(20 * DEG), z: hemiZ };
       expect(clampToArc(mount, turretDesired(mount, inBroadside)).inArc).toBe(true);
     }
   });

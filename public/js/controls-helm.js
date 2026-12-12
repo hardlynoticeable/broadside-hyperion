@@ -404,6 +404,45 @@ export function getManeuverJets(input, ship) {
   return [...jets];
 }
 
+const COMBO_CUE_ORDER = Object.freeze([
+  { id: 'spinal_overcharge', label: 'SPINAL OVERCHARGE', roles: ['engineer', 'helm', 'weapons'] },
+  { id: 'coolant_decoy', label: 'COOLANT DECOY', roles: ['engineer', 'helm'] },
+  { id: 'sensor_ping', label: 'SENSOR PING', roles: ['engineer', 'weapons'] },
+]);
+const COMBO_ROLE_SHORT = Object.freeze({ engineer: 'ENG', helm: 'HELM', weapons: 'GUN' });
+
+/**
+ * Pure: the combo cue chip content for a ship snapshot, or null when nothing should show.
+ * Shows a combo that is available and either has a primed role or is cooling down.
+ * @returns {{ label: string, detail: string } | null}
+ */
+export function computeComboCue(ship) {
+  const bc = ship?.bridgeCombos;
+  if (!bc || ship.destroyed === true) return null;
+  for (const def of COMBO_CUE_ORDER) {
+    if (bc.available && bc.available[def.id] === false) continue;
+    const slot = bc.combos?.[def.id];
+    if (!slot) continue;
+    const cooldown = slot.cooldown || 0;
+    if (cooldown > 0) {
+      return { label: def.label, detail: `COOLDOWN ${Math.ceil(cooldown)}s` };
+    }
+    const primed = def.roles.filter((r) => (slot.primedRoles || []).includes(r));
+    if (primed.length === 0) continue;
+    const missing = def.roles.filter((r) => !primed.includes(r));
+    const names = primed.map((r) => COMBO_ROLE_SHORT[r]).join(' + ');
+    if (missing.length === 1 && missing[0] === 'helm') {
+      return { label: def.label, detail: `${names} PRIMED — HELM TO COMPLETE` };
+    }
+    if (missing.length === 0) {
+      return { label: def.label, detail: `${names} PRIMED` };
+    }
+    const need = missing.map((r) => COMBO_ROLE_SHORT[r]).join(' + ');
+    return { label: def.label, detail: `${names} PRIMED — AWAITING ${need}` };
+  }
+  return null;
+}
+
 export class HelmController {
   /**
    * @param {object} [options={}]
@@ -2132,9 +2171,29 @@ export class HelmController {
    * @param {object} ship - Ship state object from snapshot
    * @param {object} [enemyShip] - Opponent ship state object from snapshot
    */
+  /**
+   * Drives #helm-combo-cue from the ship's bridge combo state (DOM writes only on change).
+   */
+  _updateComboCue(ship) {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    const cue = document.getElementById('helm-combo-cue');
+    if (!cue) return;
+    const cueData = this.isActive && !this._isBlockedByState() ? computeComboCue(ship) : null;
+    const sig = cueData ? `${cueData.label}|${cueData.detail}` : '';
+    if (sig === this._comboCueSig) return;
+    this._comboCueSig = sig;
+    cue.classList?.toggle?.('hidden', !cueData);
+    if (!cueData) return;
+    const labelEl = document.getElementById('helm-combo-cue-label');
+    const detailEl = document.getElementById('helm-combo-cue-detail');
+    if (labelEl) labelEl.textContent = cueData.label;
+    if (detailEl) detailEl.textContent = cueData.detail;
+  }
+
   updateHUD(ship, enemyShip) {
     if (!ship) return;
     this._lastShip = ship;
+    this._updateComboCue(ship);
 
     if (this._isBlockedByState()) {
       if (this.throttleSetting !== 0) {

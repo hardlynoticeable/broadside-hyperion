@@ -18,6 +18,7 @@ import {
   DRYDOCK_MODULE_SPECS,
   TEAM_REGISTRIES,
   getShipSpec,
+  computeComparativeRatings,
 } from '../../public/js/ship-specs.js';
 import {
   buildShipMesh3D,
@@ -149,20 +150,34 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.explosion).toEqual(serverExplosion);
 
       // Shields
-      expect(spec.shields.shape).toBe(serverHull.hitShape === 'capsule' ? 'capsule' : 'sphere');
-      if (serverHull.hitShape === 'capsule') {
-        expect(spec.shields.radius).toBe(serverHull.shieldCapsule.radius);
-        expect(spec.shields.tipHalfLength).toBe(serverHull.shieldCapsule.tipHalfLength);
-      } else {
+      if (serverHull.hasShields === false) {
+        expect(spec.hasShields).toBe(false);
+        expect(spec.shields.enabled).toBe(false);
+        expect(spec.shields.shape).toBe('none');
+        expect(spec.shields.radius).toBe(0);
         expect(spec.shields.tipHalfLength).toBeNull();
+        expect(spec.shields.quadrants).toEqual({ fore: 0, port: 0, starboard: 0, aft: 0 });
+        expect(spec.shields.totalHp).toBe(0);
+        expect(spec.shields.regenPctPerSec).toBe(0);
+        expect(spec.shields.boostRegenMult).toBe(1);
+        expect(spec.shields.dischargePctPerSec).toBe(0);
+        expect(spec.shields.overcapDecayPctPerSec).toBe(0);
+      } else {
+        expect(spec.shields.shape).toBe(serverHull.hitShape === 'capsule' ? 'capsule' : 'sphere');
+        if (serverHull.hitShape === 'capsule') {
+          expect(spec.shields.radius).toBe(serverHull.shieldCapsule.radius);
+          expect(spec.shields.tipHalfLength).toBe(serverHull.shieldCapsule.tipHalfLength);
+        } else {
+          expect(spec.shields.tipHalfLength).toBeNull();
+        }
+        expect(spec.shields.quadrants).toEqual(shieldSys.maxHp);
+        const expectedTotalShields = shieldSys.maxHp.fore + shieldSys.maxHp.port + shieldSys.maxHp.starboard + shieldSys.maxHp.aft;
+        expect(spec.shields.totalHp).toBe(expectedTotalShields);
+        expect(spec.shields.regenPctPerSec).toBe(SHIELD_RECHARGE_PERCENT_PER_SEC);
+        expect(spec.shields.boostRegenMult).toBe(SHIELD_BOOST_REGEN_MULT);
+        expect(spec.shields.dischargePctPerSec).toBe(SHIELD_DISCHARGE_PERCENT_PER_SEC);
+        expect(spec.shields.overcapDecayPctPerSec).toBe(SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC);
       }
-      expect(spec.shields.quadrants).toEqual(shieldSys.maxHp);
-      const expectedTotalShields = shieldSys.maxHp.fore + shieldSys.maxHp.port + shieldSys.maxHp.starboard + shieldSys.maxHp.aft;
-      expect(spec.shields.totalHp).toBe(expectedTotalShields);
-      expect(spec.shields.regenPctPerSec).toBe(SHIELD_RECHARGE_PERCENT_PER_SEC);
-      expect(spec.shields.boostRegenMult).toBe(SHIELD_BOOST_REGEN_MULT);
-      expect(spec.shields.dischargePctPerSec).toBe(SHIELD_DISCHARGE_PERCENT_PER_SEC);
-      expect(spec.shields.overcapDecayPctPerSec).toBe(SHIELD_OVERCAP_DECAY_PERCENT_PER_SEC);
 
       // Propulsion & kinematics
       expect(spec.propulsion.mainThrust).toBe(serverHull.mainThrust);
@@ -386,14 +401,21 @@ describe('buildShipMesh3D export in public/js/renderer.js', () => {
         expect(mesh.drivePlumeGroup).toBeInstanceOf(THREE.Group);
         expect(mesh.railgunGroup).toBeInstanceOf(THREE.Group);
         expect(mesh.rcsPods.size).toBe(10);
-        expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
 
         if (hullClass === 'corvette') {
+          expect(mesh.hasShields).toBe(false);
+          expect(mesh.shieldQuads).toBeNull();
+          expect(mesh.shieldGroup.visible).toBe(false);
+          expect(mesh.shieldGroup.children.length).toBe(0);
           expect(mesh.rocinantePdcs.length).toBe(6);
         } else if (hullClass === 'frigate') {
+          expect(mesh.hasShields).toBe(true);
+          expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
           expect(Object.keys(mesh.nebulonTurrets).length).toBe(4);
           expect(mesh.nebulonPdcs.length).toBe(4);
         } else if (hullClass === 'dreadnought') {
+          expect(mesh.hasShields).toBe(true);
+          expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
           expect(Object.keys(mesh.yamatoTurrets).length).toBe(5);
           expect(mesh.userData.flakMounts.length).toBe(30);
         }
@@ -477,7 +499,7 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.maxManualPitchRate).toBe(serverHull.maxManualPitchRate);
     expect(spec.maxManualRollRate).toBe(serverHull.maxManualRollRate);
     expect(spec.ratings.speed).toBeLessThan(SHIP_SPECS.dreadnought.ratings.speed);
-    expect(spec.ratings.agility).toBe(8);
+    expect(spec.ratings.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
     expect(spec.ratings.agility).toBeLessThan(SHIP_SPECS.dreadnought.ratings.agility);
     expect(spec.propulsion.rcsJetCount).toBe(RCS_THRUSTER_KEYS.length);
     expect(spec.propulsion.engineNozzleCount).toBe(GALACTICA_MODEL.engineNozzles.length);
@@ -488,7 +510,7 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.armament.lasers.broadsideCount).toBe(32);
     expect(spec.armament.lasers.broadsidePerSide).toBe(16);
     expect(spec.armament.lasers.foreDamagePerBolt).toBe(21.6);
-    expect(spec.armament.lasers.broadsideDamagePerBolt).toBe(2.7);
+    expect(spec.armament.lasers.broadsideDamagePerBolt).toBe(5.4);
     expect(spec.armament.lasers.broadsideDpsPerSide).toBe(240);
     expect(spec.armament.lasers.maxRange).toBe(BATTLESTAR_LASER_MAX_RANGE);
     expect(spec.armament.lasers.yawSlewDegPerSec).toBeCloseTo(BATTLESTAR_TURRET_YAW_SLEW * RAD_TO_DEG, 6);
@@ -533,7 +555,8 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     }, 'alpha');
     expect(getShipSpec('battlestar').hyperspaceRebootScale).toBe(0.5);
     expect(getShipSpec('corvette').hasHyperspace).toBe(false);
-    expect(getShipSpec('corvette').engineering.activeSystems).toBe(9);
+    expect(getShipSpec('corvette').hasShields).toBe(false);
+    expect(getShipSpec('corvette').engineering.activeSystems).toBe(5);
     expect(baseSpec.hasShields).toBe(false);
     expect(baseSpec.hasRailgun).toBe(false);
     expect(baseSpec.shields.totalHp).toBe(0);
@@ -710,5 +733,117 @@ describe('SHIP_SPECS.nx01 authoritative server parity', () => {
     expect(s.effective.torpedoDamage).toBe(200);
     expect(getShipSpec('frigate').hasFlak).toBe(true);
     expect(SHIP_SPECS.frigate.hyperspace.label).toBeUndefined();
+  });
+});
+
+describe('computeComparativeRatings()', () => {
+  const ALL_HULLS = ['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01'];
+  const AXES = ['speed', 'agility', 'hullArmor', 'shields', 'firepower', 'engineering'];
+
+  it('computes [0, 100] integer ratings for all 5 hulls with a 100-scorer on every axis', () => {
+    const ratings = computeComparativeRatings(SHIP_SPECS);
+    expect(Object.keys(ratings)).toEqual(ALL_HULLS);
+
+    for (const hull of ALL_HULLS) {
+      expect(ratings[hull]).toEqual(SHIP_SPECS[hull].ratings);
+      for (const axis of AXES) {
+        const val = ratings[hull][axis];
+        expect(Number.isInteger(val)).toBe(true);
+        expect(val).toBeGreaterThanOrEqual(0);
+        expect(val).toBeLessThanOrEqual(100);
+      }
+    }
+
+    for (const axis of AXES) {
+      const maxOnAxis = Math.max(...ALL_HULLS.map((h) => ratings[h][axis]));
+      expect(maxOnAxis).toBe(100);
+    }
+  });
+
+  it('scores shieldless hulls at 0 on shields and preserves ordinal stat rankings with power-curve spread', () => {
+    const r = computeComparativeRatings(SHIP_SPECS);
+
+    // Shieldless hulls score 0; frigate < dreadnought === 100
+    expect(r.corvette.shields).toBe(0);
+    expect(r.battlestar.shields).toBe(0);
+    expect(r.nx01.shields).toBe(0);
+    expect(r.frigate.shields).toBeGreaterThan(0);
+    expect(r.frigate.shields).toBeLessThan(r.dreadnought.shields);
+    expect(r.dreadnought.shields).toBe(100);
+
+    // Speed: mainThrust / mass -> corvette (150) > frigate (105) > dreadnought == nx01 (56.25) > battlestar (30)
+    expect(r.corvette.speed).toBe(100);
+    expect(r.corvette.speed).toBeGreaterThan(r.frigate.speed);
+    expect(r.frigate.speed).toBeGreaterThan(r.dreadnought.speed);
+    expect(r.dreadnought.speed).toBe(r.nx01.speed);
+    expect(r.nx01.speed).toBeGreaterThan(r.battlestar.speed);
+
+    // Agility: corvette > frigate > dreadnought == nx01 > battlestar; curve prevents outlier squashing
+    expect(r.corvette.agility).toBe(100);
+    expect(r.corvette.agility).toBeGreaterThan(r.frigate.agility);
+    expect(r.frigate.agility).toBeGreaterThan(r.dreadnought.agility);
+    expect(r.dreadnought.agility).toBe(r.nx01.agility);
+    expect(r.nx01.agility).toBeGreaterThan(r.battlestar.agility);
+    expect(r.battlestar.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
+
+    // Hull & Armor: battlestar > dreadnought > nx01 > frigate > corvette
+    expect(r.battlestar.hullArmor).toBe(100);
+    expect(r.battlestar.hullArmor).toBeGreaterThan(r.dreadnought.hullArmor);
+    expect(r.dreadnought.hullArmor).toBeGreaterThan(r.nx01.hullArmor);
+    expect(r.nx01.hullArmor).toBeGreaterThan(r.frigate.hullArmor);
+    expect(r.frigate.hullArmor).toBeGreaterThan(r.corvette.hullArmor);
+
+    // Engineering: dreadnought > battlestar > frigate > corvette == nx01
+    expect(r.dreadnought.engineering).toBe(100);
+    expect(r.dreadnought.engineering).toBeGreaterThan(r.battlestar.engineering);
+    expect(r.battlestar.engineering).toBeGreaterThan(r.frigate.engineering);
+    expect(r.frigate.engineering).toBeGreaterThan(r.corvette.engineering);
+    expect(r.corvette.engineering).toBe(r.nx01.engineering);
+
+    // Firepower: dreadnought / battlestar lead, frigate / corvette / nx01 sit cleanly in the middle
+    expect(r.dreadnought.firepower).toBe(100);
+    expect(r.battlestar.firepower).toBeGreaterThan(r.frigate.firepower);
+    expect(r.battlestar.firepower).toBeGreaterThan(r.corvette.firepower);
+    expect(r.battlestar.firepower).toBeGreaterThan(r.nx01.firepower);
+    expect(r.frigate.firepower).toBeGreaterThan(20);
+    expect(r.corvette.firepower).toBeGreaterThan(20);
+    expect(r.nx01.firepower).toBeGreaterThan(20);
+  });
+
+  it('handles empty maps and zero raw values without NaN', () => {
+    expect(computeComparativeRatings({})).toEqual({});
+    const zeroed = computeComparativeRatings({
+      hulk: {
+        mass: 100,
+        maxHullHp: 0,
+        armor: 0,
+        hasShields: false,
+        propulsion: { mainThrust: 0, rcsThrust: 0, manualYawRate: 0, manualPitchRate: 0, manualRollRate: 0 },
+        armament: {},
+        engineering: { basePowerPool: 0, reactors: 0, coolants: 0, activeSystems: 0 },
+      },
+    });
+    expect(zeroed.hulk).toEqual({
+      speed: 0,
+      agility: 0,
+      hullArmor: 0,
+      shields: 0,
+      firepower: 0,
+      engineering: 0,
+    });
+  });
+});
+
+describe('getShipSpec team resolution through alliances', () => {
+  it('resolves ship ids to their alliance and registers sigma', () => {
+    expect(TEAM_REGISTRIES.sigma.callsign).toBe('ACS MERIDIAN');
+    expect(TEAM_REGISTRIES.sigma.faction).toBe('AURELIAN CONCORD');
+    expect(TEAM_REGISTRIES.sigma.colorHex).toBe('#14b8a6');
+    expect(getShipSpec('frigate', {}, 'alpha_2').team).toBe('alpha');
+    expect(getShipSpec('frigate', {}, 'omega_2').team).toBe('omega');
+    expect(getShipSpec('frigate', {}, 'sigma').team).toBe('sigma');
+    expect(getShipSpec('frigate', {}, 'sigma_3').registry.callsign).toBe('ACS MERIDIAN');
+    expect(getShipSpec('frigate', {}, 'junk').team).toBe('alpha');
+    expect(getShipSpec('frigate', {}, undefined).team).toBe('alpha');
   });
 });

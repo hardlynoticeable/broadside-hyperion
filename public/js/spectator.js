@@ -17,6 +17,10 @@ import {
   QualityController, detectTabletDevice, loadQualityPrefs, saveQualityPrefs, parseQualityUrlOverride,
   getDefaultQualityStorage, frameCapMinIntervalMs, SPECTATE_QUALITY_PREFS_KEY, FrameCapGate,
 } from './quality-manager.js';
+import { SpectatorEngagementTracker } from './spectator-engagement.js';
+import { SpectatorCameraDirector } from './spectator-camera.js';
+import { SpectatorEngagementBoxes } from './spectator-boxes.js';
+import { getVictorLabels } from './alliances.js';
 
 // Fallback playlist (alphabetical, matching GET /api/music). The live list comes from /api/music,
 // which reads public/music/ at request time, so new files are picked up without editing this.
@@ -30,6 +34,71 @@ export const SPECTATOR_MUSIC_TRACKS = [
 ];
 export const DEFAULT_MUSIC_VOLUME = 0.5;
 export const MUSIC_VOLUME_STEP = 0.05;
+
+const ALLIANCE_VICTOR_NAMES = {
+  alpha: 'UNS HYPERION',
+  omega: 'KRS VANGUARD',
+};
+
+function resolveWinnerDisplay(snapshot) {
+  const rawWinner = snapshot?.winner;
+  if (!rawWinner || String(rawWinner).toLowerCase() === 'tie') {
+    return {
+      isTie: true,
+      winnerKey: 'tie',
+      winnerName: 'TIE',
+      subtitle: 'MUTUAL DESTRUCTION — NO SURVIVORS',
+    };
+  }
+
+  const key = String(rawWinner).toLowerCase();
+  if (snapshot?.matchMode === 'ffa' || ALLIANCE_VICTOR_NAMES[key] || key === 'sigma') {
+    const labels = getVictorLabels(snapshot);
+    if (labels.kind === 'win') {
+      return {
+        isTie: false,
+        winnerKey: labels.alliance || key,
+        winnerName: labels.title.replace(/^VICTOR: /, ''),
+        subtitle: labels.subtitle,
+        banner: labels.banner,
+      };
+    }
+  }
+
+  const shipsObj = snapshot?.ships;
+  const shipList = Array.isArray(shipsObj)
+    ? shipsObj.filter(Boolean)
+    : (shipsObj && typeof shipsObj === 'object'
+      ? Object.entries(shipsObj).map(([k, s]) => (s ? { id: k, ...s } : null)).filter(Boolean)
+      : []);
+
+  const matching = shipList.filter((s) => {
+    const a = String(s.alliance || s.team || s.id || '').toLowerCase();
+    const id = String(s.id || s.team || '').toLowerCase();
+    return a === key || id === key;
+  });
+
+  const surviving = matching.filter((s) => !s.destroyed && (s.hullHp === undefined || s.hullHp > 0));
+  const representative = surviving.length === 1
+    ? surviving[0]
+    : (matching.length === 1 ? matching[0] : null);
+
+  const winnerName = representative?.name
+    ? String(representative.name).toUpperCase()
+    : key.toUpperCase();
+
+  const subtitle = representative && matching.length === 1 && !representative.alliance && !representative.team
+    ? `${winnerName} VICTORY`
+    : `TEAM ${key.toUpperCase()} VICTORY`;
+
+  return {
+    isTie: false,
+    winnerKey: key,
+    winnerName,
+    subtitle,
+    banner: `victor-${key}`,
+  };
+}
 
 function formatReplayBannerLabel(snapshot) {
   const replayPass = Math.round(Number(snapshot?.replayPass) || 0);
@@ -88,7 +157,9 @@ class SpectatorApp {
     this.targetCameraPos = { x: 0, y: 0, z: 0 };
     this.zoom = 0.22;
     this.targetZoom = 0.22;
+    this.cameraAngles = null;
     this._cameraInitialized = false;
+    this._lastEngagementState = null;
 
     // Snapshot Store & Player Identity
     this.playerId = null;
@@ -435,6 +506,9 @@ class SpectatorApp {
 
   destroy() {
     this.setMusicOwnership(false);
+    if (this._engagementBoxes) {
+      this._engagementBoxes.clear();
+    }
     if (this.pwa) {
       this.pwa.destroy();
       this.pwa = null;
@@ -594,6 +668,24 @@ class SpectatorApp {
     return this._frameCapGate;
   }
 
+  /** Lazy engagement tracker so prototype-only test instances work. */
+  get engagementTracker() {
+    if (!this._engagementTracker) this._engagementTracker = new SpectatorEngagementTracker();
+    return this._engagementTracker;
+  }
+
+  /** Lazy camera director so prototype-only test instances work. */
+  get cameraDirector() {
+    if (!this._cameraDirector) this._cameraDirector = new SpectatorCameraDirector();
+    return this._cameraDirector;
+  }
+
+  /** Lazy engagement boxes manager so prototype-only test instances work. */
+  get engagementBoxes() {
+    if (!this._engagementBoxes) this._engagementBoxes = new SpectatorEngagementBoxes();
+    return this._engagementBoxes;
+  }
+
   /** Push resolved tier settings into the renderer and the frame gate. */
   applyQuality(settings) {
     if (!settings) return;
@@ -679,7 +771,41 @@ class SpectatorApp {
   handleSnapshot(snapshot) {
     if (!snapshot) return;
     snapshot = this.withLiveAsteroidMotion(snapshot);
-    if (this._frameMinIntervalMs > 0) this._collectCarryEvents(this.lastSnapshot);
+    const prevSnapshot = this.lastSnapshot;
+    if (this._frameMinIntervalMs > 0) this._collectCarryEvents(prevSnapshot);
+
+    const isReplay = Boolean(snapshot.replayActive);
+    const replayPass = isReplay ? Math.max(1, Math.round(Number(snapshot.replayPass) || 1)) : 0;
+    const passChanged = isReplay && this._wasReplayActive && replayPass !== this._lastReplayPass;
+    const enterOrSwitchReplay = (isReplay && !this._wasReplayActive) || passChanged;
+    const exitReplay = !isReplay && this._wasReplayActive;
+
+    const prevTick = prevSnapshot && !prevSnapshot.replayActive && Number.isFinite(prevSnapshot.tick)
+      ? prevSnapshot.tick
+      : null;
+    const nextTick = !isReplay && Number.isFinite(snapshot.tick)
+      ? snapshot.tick
+      : null;
+    const tickJumpedBack = prevTick !== null && nextTick !== null && nextTick < prevTick;
+    const isLobbyReset = snapshot.state === 'lobby' && (!prevSnapshot || prevSnapshot.state !== 'lobby' || tickJumpedBack);
+    const shouldResetSpectatorSystems = isLobbyReset || tickJumpedBack || enterOrSwitchReplay || exitReplay;
+
+    if (
+      !shouldResetSpectatorSystems &&
+      !(this._frameMinIntervalMs > 0) &&
+      !isReplay &&
+      prevSnapshot &&
+      !prevSnapshot.replayActive &&
+      prevSnapshot !== this._lastRenderedSnapshot &&
+      Array.isArray(prevSnapshot.events) &&
+      prevSnapshot.events.length > 0
+    ) {
+      const prevNowSec = Number.isFinite(prevSnapshot.tick)
+        ? prevSnapshot.tick / 60
+        : ((typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000);
+      this.engagementTracker.update(prevSnapshot, prevNowSec);
+    }
+
     this.lastSnapshot = snapshot;
     this.interpolator.push(snapshot, undefined, typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -687,10 +813,16 @@ class SpectatorApp {
       this.setMusicOwnership(snapshot.musicOwnerId === this.playerId);
     }
 
-    const isReplay = Boolean(snapshot.replayActive);
-    const replayPass = isReplay ? Math.max(1, Math.round(Number(snapshot.replayPass) || 1)) : 0;
-    const passChanged = isReplay && this._wasReplayActive && replayPass !== this._lastReplayPass;
-    if ((isReplay && !this._wasReplayActive) || passChanged) {
+    if (shouldResetSpectatorSystems) {
+      this.engagementTracker.reset();
+      this.cameraDirector.reset();
+      this.engagementBoxes.clear();
+      this._lastEngagementState = null;
+      this.cameraAngles = null;
+      this._cameraInitialized = false;
+    }
+
+    if (enterOrSwitchReplay) {
       this._qualityReplayStartAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.renderer?.clearEffects3D?.();
       if (passChanged) {
@@ -704,7 +836,7 @@ class SpectatorApp {
       this.interpolator.reset();
       this.replayInterpolator.reset();
       this._lastReplayInterpFrame = undefined;
-    } else if (!isReplay && this._wasReplayActive) {
+    } else if (exitReplay) {
       this.renderer?.resetBsgReplayCamera?.();
       this._lastReplayFrameIndex = -1;
       this._lastRenderReplayFrameIndex = -1;
@@ -754,9 +886,9 @@ class SpectatorApp {
         }
       }
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
-      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : (snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'TIE');
+      const winnerInfo = resolveWinnerDisplay(snapshot);
       if (label) {
-        label.textContent = winnerName === 'TIE' ? 'MATCH CONCLUDED — TIE' : `VICTORY — ${winnerName}`;
+        label.textContent = winnerInfo.isTie ? 'MATCH CONCLUDED — TIE' : `VICTORY — ${winnerInfo.winnerName}`;
       }
       if (this.btnStartDemo) {
         this.btnStartDemo.textContent = 'START NEW MATCH';
@@ -780,19 +912,25 @@ class SpectatorApp {
 
     if (showOverlay) {
       this.elVictorOverlay.classList.remove('hidden');
-      const isTeamWin = snapshot.winner === 'alpha' || snapshot.winner === 'omega';
-      const winnerName = snapshot.winner === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      const winnerInfo = resolveWinnerDisplay(snapshot);
       if (this.elVictorTitle) {
-        this.elVictorTitle.textContent = isTeamWin ? 'VICTOR: ' + winnerName : 'TIE';
+        this.elVictorTitle.textContent = winnerInfo.isTie ? 'TIE' : `VICTOR: ${winnerInfo.winnerName}`;
       }
       if (this.elVictorSubtitle) {
-        this.elVictorSubtitle.textContent = snapshot.winner === 'alpha'
-          ? 'TEAM ALPHA VICTORY'
-          : (snapshot.winner === 'omega' ? 'TEAM OMEGA VICTORY' : 'MUTUAL DESTRUCTION — NO SURVIVORS');
+        this.elVictorSubtitle.textContent = winnerInfo.subtitle;
       }
       if (this.elVictorBanner) {
-        this.elVictorBanner.classList.toggle('victor-alpha', snapshot.winner === 'alpha');
-        this.elVictorBanner.classList.toggle('victor-omega', snapshot.winner === 'omega');
+        const banner = winnerInfo.isTie ? '' : (winnerInfo.banner || '');
+        this.elVictorBanner.classList.toggle('victor-alpha', banner === 'victor-alpha');
+        this.elVictorBanner.classList.toggle('victor-omega', banner === 'victor-omega');
+        if (this._lastCustomVictorClass && this._lastCustomVictorClass !== banner) {
+          this.elVictorBanner.classList.toggle(this._lastCustomVictorClass, false);
+          this._lastCustomVictorClass = null;
+        }
+        if (banner && banner !== 'victor-alpha' && banner !== 'victor-omega') {
+          this.elVictorBanner.classList.toggle(banner, true);
+          this._lastCustomVictorClass = banner;
+        }
       }
     } else {
       this.elVictorOverlay.classList.add('hidden');
@@ -810,168 +948,37 @@ class SpectatorApp {
   }
 
   // ==========================================================================
-  // SMART BROADCAST CAMERA (AUTO-FRAMING BOUNDING BOX & KILL-CAM ZOOM)
+  // SMART BROADCAST CAMERA (ENGAGEMENT FRAMING, ORBIT & KILL-CAM ZOOM)
   // ==========================================================================
 
-  updateCamera(snapshot) {
+  updateCamera(snapshot, dt = 0) {
     if (this.canvas && this.renderer && this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0 &&
         (this.canvas.clientWidth !== this.renderer.width || this.canvas.clientHeight !== this.renderer.height)) {
-      this.renderer.resize();
+      this.renderer.resize?.();
     }
 
     const snap = snapshot || this.getActiveRenderSnapshot();
     if (!snap || !snap.ships) return;
 
-    const alpha = snap.ships.alpha;
-    const omega = snap.ships.omega;
+    const nowSec = Number.isFinite(snap.tick)
+      ? snap.tick / 60
+      : ((typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000);
+    const engagementState = this.engagementTracker.update(snap, nowSec);
+    this._lastEngagementState = engagementState;
 
-    if (!alpha && !omega) return;
+    const width = this.canvas?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0) || this.renderer?.width || 1280;
+    const height = this.canvas?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0) || this.renderer?.height || 720;
+    const viewport = { width, height };
 
-    // Calculate Bounding Box of Ships first so targetCameraPos is strictly anchored on ship midpoint
-    let shipMinX = Infinity, shipMaxX = -Infinity;
-    let shipMinY = Infinity, shipMaxY = -Infinity;
-    let shipMinZ = Infinity, shipMaxZ = -Infinity;
+    const safeDt = Number.isFinite(dt) ? dt : 0;
+    const cam = this.cameraDirector.update(snap, engagementState, viewport, safeDt);
 
-    const includeShipPoint = (pos) => {
-      if (!pos) return;
-      const x = pos.x;
-      const y = pos.y;
-      const z = pos.z;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-      if (x < shipMinX) shipMinX = x;
-      if (x > shipMaxX) shipMaxX = x;
-      if (y < shipMinY) shipMinY = y;
-      if (y > shipMaxY) shipMaxY = y;
-      const safeZ = Number.isFinite(z) ? z : 0;
-      if (safeZ < shipMinZ) shipMinZ = safeZ;
-      if (safeZ > shipMaxZ) shipMaxZ = safeZ;
-    };
-
-    if (alpha && alpha.pos) includeShipPoint(alpha.pos);
-    if (omega && omega.pos) includeShipPoint(omega.pos);
-
-    if (Number.isFinite(shipMinX) && Number.isFinite(shipMaxX)) {
-      this.targetCameraPos.x = (shipMinX + shipMaxX) / 2;
-      this.targetCameraPos.y = (shipMinY + shipMaxY) / 2;
-      this.targetCameraPos.z = Number.isFinite(shipMinZ) && Number.isFinite(shipMaxZ) ? (shipMinZ + shipMaxZ) / 2 : 0;
-    }
-    if (!Number.isFinite(this.targetCameraPos.x)) this.targetCameraPos.x = 0;
-    if (!Number.isFinite(this.targetCameraPos.y)) this.targetCameraPos.y = 0;
-    if (!Number.isFinite(this.targetCameraPos.z)) this.targetCameraPos.z = 0;
-
-    const shipSpanX = Number.isFinite(shipMinX) && Number.isFinite(shipMaxX) ? (shipMaxX - shipMinX) : 0;
-    const shipSpanY = Number.isFinite(shipMinY) && Number.isFinite(shipMaxY) ? (shipMaxY - shipMinY) : 0;
-    const shipSpanZ = Number.isFinite(shipMinZ) && Number.isFinite(shipMaxZ) ? (shipMaxZ - shipMinZ) : 0;
-    const shipHalfSpan = Math.max(shipSpanX, shipSpanY, shipSpanZ) / 2;
-
-    // Collect framing points: both ships, plus nearby active tactical torpedoes
-    const framingPoints = [];
-    if (alpha && alpha.pos && Number.isFinite(alpha.pos.x) && Number.isFinite(alpha.pos.y)) framingPoints.push(alpha.pos);
-    if (omega && omega.pos && Number.isFinite(omega.pos.x) && Number.isFinite(omega.pos.y)) framingPoints.push(omega.pos);
-
-    const maxTorpDist = Math.max(1800, shipHalfSpan + 800);
-    const maxTorpDistSq = maxTorpDist * maxTorpDist;
-
-    if (snap.projectiles) {
-      for (const p of snap.projectiles) {
-        if (p.type === 'torpedo' && p.pos && Number.isFinite(p.pos.x) && Number.isFinite(p.pos.y)) {
-          const tdx = (p.pos.x || 0) - this.targetCameraPos.x;
-          const tdy = (p.pos.y || 0) - this.targetCameraPos.y;
-          const tdz = (p.pos.z || 0) - this.targetCameraPos.z;
-          if ((tdx * tdx + tdy * tdy + tdz * tdz) <= maxTorpDistSq) {
-            framingPoints.push(p.pos);
-          }
-        }
-      }
-    }
-
-    // 3D Frustum Framing calculation for 30°-pitched 45° FOV PerspectiveCamera
-    const viewW = Math.max(320, this.renderer?.width || 1280);
-    const viewH = Math.max(240, this.renderer?.height || 720);
-    const aspect = viewW / viewH;
-    const effectiveHeight = aspect < 1 ? (viewH / Math.max(0.55, aspect)) : viewH;
-    const fovRad = (45 * Math.PI) / 180;
-    const tanHalfFov = Math.tan(fovRad / 2);
-    const pitchAngle = (30 * Math.PI) / 180;
-    const sinPitch = Math.sin(pitchAngle);
-    const cosPitch = Math.cos(pitchAngle);
-
-    const SAFE_NDC = 0.72;
-    const SHIP_PAD = 320;
-    const minSpanDist = Math.max(1125, 900 / Math.max(0.55, aspect)) / (2 * tanHalfFov);
-    let requiredDist = minSpanDist;
-
-    const refCenters = [this.targetCameraPos];
-    if (this._cameraInitialized && this.cameraPos) {
-      refCenters.push(this.cameraPos);
-    }
-
-    for (const pt of framingPoints) {
-      if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
-      for (const ref of refCenters) {
-        if (!ref || !Number.isFinite(ref.x) || !Number.isFinite(ref.y)) continue;
-        const dx = Math.abs(pt.x - (ref.x || 0)) + SHIP_PAD;
-        const dy = pt.y - (ref.y || 0);
-        const dz = (pt.z || 0) - (ref.z || 0);
-
-        // 3D pitched camera vertical offset and perspective depth shift toward camera lens
-        const yCam3D = Math.abs(-dy * cosPitch + dz * sinPitch) + SHIP_PAD;
-        const yCam2D = Math.abs(dy) + SHIP_PAD;
-        const depthShift = Math.abs(dy) * sinPitch + Math.abs(dz) * cosPitch + SHIP_PAD;
-
-        const distX = depthShift + dx / (SAFE_NDC * tanHalfFov * aspect);
-        const distY3D = depthShift + yCam3D / (SAFE_NDC * tanHalfFov);
-        const distY2D = yCam2D / (SAFE_NDC * tanHalfFov);
-
-        requiredDist = Math.max(requiredDist, distX, distY3D, distY2D);
-      }
-    }
-
-    let desiredZoom = effectiveHeight / (requiredDist * 2 * tanHalfFov);
-    if (!Number.isFinite(desiredZoom) || desiredZoom <= 0) {
-      desiredZoom = 0.22;
-    }
-
-    const arenaRadius = snap?.sector?.arenaRadius || 7875;
-    const minScaleDim = Math.min(viewW, effectiveHeight);
-    const minZoom = Math.max(0.02, Math.min(desiredZoom, minScaleDim / (arenaRadius * 4.0)));
-    desiredZoom = Math.max(minZoom, Math.min(0.85, desiredZoom));
-
-    // Dramatic Close-Up Zoom during Slow-Mo Killing Blow
-    if (snap.slowMoActive) {
-      desiredZoom = Math.min(1.2, desiredZoom * 1.8);
-      // Focus on the destroyed ship
-      const victim = (alpha && (alpha.hullHp <= 0 || alpha.destroyed)) ? alpha : omega;
-      if (victim && victim.pos) {
-        this.targetCameraPos.x = victim.pos.x;
-        this.targetCameraPos.y = victim.pos.y;
-        this.targetCameraPos.z = victim.pos.z || 0;
-      }
-    }
-
-    this.targetZoom = Number.isFinite(desiredZoom) ? desiredZoom : 0.22;
-
-    // Initialization vs Smooth Lerp
-    if (!this._cameraInitialized) {
-      this.cameraPos = {
-        x: Number.isFinite(this.targetCameraPos.x) ? this.targetCameraPos.x : 0,
-        y: Number.isFinite(this.targetCameraPos.y) ? this.targetCameraPos.y : 0,
-        z: Number.isFinite(this.targetCameraPos.z) ? this.targetCameraPos.z : 0,
-      };
-      this.zoom = this.targetZoom;
-      this._cameraInitialized = true;
-    } else {
-      const lerpRate = snap.slowMoActive ? 0.04 : 0.08;
-      this.cameraPos.x += (this.targetCameraPos.x - this.cameraPos.x) * lerpRate;
-      this.cameraPos.y += (this.targetCameraPos.y - this.cameraPos.y) * lerpRate;
-      this.cameraPos.z = (this.cameraPos.z || 0) + ((this.targetCameraPos.z || 0) - (this.cameraPos.z || 0)) * lerpRate;
-      const zoomLerpRate = (!snap.slowMoActive && this.targetZoom < this.zoom) ? 0.20 : lerpRate;
-      this.zoom += (this.targetZoom - this.zoom) * zoomLerpRate;
-      if (!Number.isFinite(this.cameraPos.x)) this.cameraPos.x = 0;
-      if (!Number.isFinite(this.cameraPos.y)) this.cameraPos.y = 0;
-      if (!Number.isFinite(this.cameraPos.z)) this.cameraPos.z = 0;
-      if (!Number.isFinite(this.zoom)) this.zoom = 0.22;
-    }
+    this.cameraPos = cam.cameraPos;
+    this.targetCameraPos = { ...cam.cameraPos };
+    this.zoom = cam.zoom;
+    this.targetZoom = cam.zoom;
+    this.cameraAngles = cam.cameraAngles;
+    this._cameraInitialized = true;
   }
 
   // ==========================================================================
@@ -1015,6 +1022,23 @@ class SpectatorApp {
   }
 
   renderLoop() {
+    try {
+      this._renderLoopFrame();
+    } catch (err) {
+      // A frame error must not kill the rAF loop (permanent black broadcast). The frame body
+      // only schedules the next frame at its end, so reschedule here when it threw.
+      const msg = String(err && err.stack || err);
+      if (msg !== this._lastLoopError) {
+        this._lastLoopError = msg;
+        console.error('[spectator render loop] frame error (loop continues):', err);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(this.renderLoop.bind(this));
+      }
+    }
+  }
+
+  _renderLoopFrame() {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const gate = this.frameCapGate;
     gate.noteFrame(now);
@@ -1032,7 +1056,6 @@ class SpectatorApp {
     const workStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     const activeSnapshot = this.getActiveRenderSnapshot(now);
-    this.updateCamera(activeSnapshot);
 
     // Render Main World Viewport via SpaceRenderer
     if (activeSnapshot) {
@@ -1054,15 +1077,31 @@ class SpectatorApp {
       }
       this._lastRenderedSnapshot = this.lastSnapshot;
 
+      this.updateCamera(renderSnapshot, dt);
+
       const isReplay = Boolean(this.lastSnapshot?.replayActive);
 
       this.renderer.render(renderSnapshot, {
         cameraPos: this.cameraPos,
         zoom: this.zoom,
+        cameraAngles: this.cameraAngles ?? null,
         cameraMode: isReplay ? 'bsg_replay' : 'spectator',
         dt,
         showLeadReticle: false,
       });
+
+      const rect = this.canvas?.getBoundingClientRect?.();
+      const vpW = (rect && rect.width > 0 ? rect.width : 0) || this.canvas?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0) || this.renderer?.width || 1280;
+      const vpH = (rect && rect.height > 0 ? rect.height : 0) || this.canvas?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0) || this.renderer?.height || 720;
+      const viewportRect = {
+        left: rect && Number.isFinite(rect.left) ? rect.left : 0,
+        top: rect && Number.isFinite(rect.top) ? rect.top : 0,
+        width: vpW,
+        height: vpH,
+      };
+      this.engagementBoxes.update(renderSnapshot, this._lastEngagementState ?? null, this.renderer, viewportRect, now);
+    } else {
+      this.updateCamera(activeSnapshot, dt);
     }
 
     if (this.renderer?.webglRenderer) {

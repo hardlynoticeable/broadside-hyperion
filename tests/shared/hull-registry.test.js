@@ -92,7 +92,7 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
   });
 
   it('provides accurate capability descriptors and helper functions for every hull', () => {
-    expect(hullHasShields('corvette')).toBe(true);
+    expect(hullHasShields('corvette')).toBe(false);
     expect(hullHasShields('frigate')).toBe(true);
     expect(hullHasShields('dreadnought')).toBe(true);
     expect(hullHasShields('battlestar')).toBe(false);

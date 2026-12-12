@@ -11,9 +11,17 @@
 
 import { SHIP_SPECS, getShipSpec } from './ship-specs.js';
 import { ShipViewer3D } from './ship-viewer-3d.js';
+import { ALLIANCE_IDS } from '../../shared/alliances/alliance-registry.js';
 
 const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
-const VALID_TEAMS = new Set(['alpha', 'omega']);
+// Any ship id whose prefix is a real alliance: 'alpha', 'alpha_2', 'sigma_3', ...
+const VALID_TEAMS = {
+  has(id) {
+    if (typeof id !== 'string') return false;
+    const m = /^([a-z]+)(?:_(\d+))?$/.exec(id);
+    return Boolean(m) && ALLIANCE_IDS.includes(m[1]);
+  },
+};
 const VALID_CATEGORIES = new Set(['all', 'hull', 'propulsion', 'armament', 'engineering']);
 
 const BASELINE_MODULES = Object.freeze({

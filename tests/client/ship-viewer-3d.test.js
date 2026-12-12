@@ -250,9 +250,12 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
 
     viewer.setShowShields(true);
     viewer.setShowDrives(true);
-    expect(viewer._activeMesh.shieldGroup.visible).toBe(true);
+    expect(viewer._activeMesh.shieldGroup.visible).toBe(false); // corvette is shieldless
     expect(viewer._activeMesh.drivePlumeGroup.visible).toBe(true);
     expect(viewer._activeMesh.engineLight.intensity).toBeGreaterThan(0);
+
+    viewer.setModel('dreadnought', 'alpha');
+    expect(viewer._activeMesh.shieldGroup.visible).toBe(true);
 
     viewer.close();
     expect(viewer.getState().active).toBe(false);

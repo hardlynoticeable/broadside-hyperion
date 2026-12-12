@@ -47,10 +47,15 @@ export function computeSpawnFormation(
   shipCount = 2,
   matchMode = '1v1',
   arenaRadius = ARENA_RADIUS,
-  spawnOffsetX = DEFAULT_SPAWN_OFFSET_X
+  spawnOffsetX = DEFAULT_SPAWN_OFFSET_X,
+  options = {}
 ) {
   const mode = String(matchMode || '1v1').toLowerCase();
   const r = Math.min(spawnOffsetX, Math.max(1200, arenaRadius * 0.65));
+
+  if (Array.isArray(options?.allianceLayout) && options.allianceLayout.length > 0) {
+    return computeAllianceFormation(options.allianceLayout, mode, r);
+  }
 
   if (mode === '1v1') {
     return {
@@ -142,6 +147,64 @@ export function computeSpawnFormation(
     spawnAngles.push(theta + Math.PI / 2);
   }
   return { spawnPoints, spawnAngles };
+}
+
+export const KM_TRANSPORT_POS = Object.freeze({ x: 900, y: 0, z: 0 });
+const FORMATION_WING_LATERAL_M = 600;
+const FORMATION_WING_BACK_M = 1200;
+
+/**
+ * Opt-in alliance-aware formation (PLAN.md D16/D17, WI-06). Output arrays are index-aligned with
+ * `allianceLayout`. Alliances are ordered by first appearance; the first sits on the -X side.
+ * 3 alliances: bearings 180 / 300 / 60 degrees at radius r. Leaders (lowest slot) face the arena
+ * centre; wingmen are offset +/-600 m laterally, rows of two, then 1200 m back.
+ * 'kobayashi_maru' additionally returns `objectivePos` (the transport point).
+ * @param {Array<{shipId: string, alliance: string, slot?: number}>} layout
+ * @param {string} mode
+ * @param {number} r - formation radius
+ */
+function computeAllianceFormation(layout, mode, r) {
+  const alliances = [];
+  for (const e of layout) if (!alliances.includes(e.alliance)) alliances.push(e.alliance);
+  const n = alliances.length;
+  const bearingsDeg = n === 3 ? [180, 300, 60]
+    : n === 2 ? [180, 0]
+      : alliances.map((_, i) => (180 + (360 / n) * i) % 360);
+  const round1 = (v) => Math.round(v * 10) / 10;
+  const spawnPoints = new Array(layout.length);
+  const spawnAngles = new Array(layout.length);
+  alliances.forEach((al, ai) => {
+    const members = layout.map((e, idx) => ({ e, idx })).filter((m) => m.e.alliance === al);
+    members.sort((a, b) => (a.e.slot ?? a.idx) - (b.e.slot ?? b.idx) || a.idx - b.idx);
+    const b = (bearingsDeg[ai] * Math.PI) / 180;
+    const ox = Math.cos(b), oy = Math.sin(b); // outward (away from centre)
+    const lx = -oy, ly = ox; // lateral
+    const heading = Math.atan2(-oy, -ox); // facing the arena centre
+    members.forEach((m, rank) => {
+      let lateral = 0, back = 0;
+      if (rank >= 1) {
+        const side = (rank - 1) % 2 === 0 ? 1 : -1;
+        if (rank <= 2) { lateral = side * FORMATION_WING_LATERAL_M; }
+        else if (rank <= 4) { lateral = side * FORMATION_WING_LATERAL_M; back = FORMATION_WING_BACK_M; }
+        else if (rank === 5) { back = FORMATION_WING_BACK_M; }
+        else {
+          const k = Math.floor((rank - 6) / 2);
+          lateral = side * (FORMATION_WING_LATERAL_M + FORMATION_WING_LATERAL_M * k);
+          back = FORMATION_WING_BACK_M / 2;
+        }
+      }
+      const z = rank === 0 ? 0 : (rank % 2 === 1 ? 1 : -1) * 120;
+      spawnPoints[m.idx] = {
+        x: round1(ox * (r + back) + lx * lateral),
+        y: round1(oy * (r + back) + ly * lateral),
+        z,
+      };
+      spawnAngles[m.idx] = heading;
+    });
+  });
+  const out = { spawnPoints, spawnAngles };
+  if (mode === 'kobayashi_maru') out.objectivePos = { ...KM_TRANSPORT_POS };
+  return out;
 }
 export const SPAWN_SAFE_RADIUS = 1125; // Minimum edge-to-spawn clearance (m)
 export const DERELICT_MAX_HP = 450;
@@ -310,8 +373,13 @@ export function generateSector(seed = 12345, options = {}) {
   const preset = resolveArenaPreset(options.arenaPreset);
   const arenaRadius = options.arenaRadius ?? preset.arenaRadius ?? ARENA_RADIUS ?? 7875;
   const spawnOffsetX = Number.isFinite(options.spawnOffsetX) ? options.spawnOffsetX : preset.spawnOffsetX;
-  const formation = (options.matchMode || options.shipCount)
-    ? computeSpawnFormation(options.shipCount || 2, options.matchMode || '1v1', arenaRadius, spawnOffsetX)
+  const hasAllianceLayout = Array.isArray(options.allianceLayout) && options.allianceLayout.length > 0;
+  const formation = (options.matchMode || options.shipCount || hasAllianceLayout)
+    ? computeSpawnFormation(
+      options.shipCount || (hasAllianceLayout ? options.allianceLayout.length : 2),
+      options.matchMode || '1v1', arenaRadius, spawnOffsetX,
+      hasAllianceLayout ? { allianceLayout: options.allianceLayout } : undefined
+    )
     : {
         spawnPoints: [
           { x: -spawnOffsetX, y: 0, z: 0 },
@@ -325,6 +393,9 @@ export function generateSector(seed = 12345, options = {}) {
   const spawnAngles = Array.isArray(options.spawnAngles) && options.spawnAngles.length > 0
     ? options.spawnAngles
     : formation.spawnAngles;
+  // Clearance points: ship spawns plus the KM transport objective (opt-in only).
+  const objectivePos = formation.objectivePos || null;
+  const clearancePoints = objectivePos ? [...spawnPoints, objectivePos] : spawnPoints;
 
   // 1. Procedural Asteroids (14–18 craggy asteroids)
   const numAsteroids = 14 + Math.floor(rng() * 5); // 14 to 18
@@ -357,7 +428,7 @@ export function generateSector(seed = 12345, options = {}) {
       const overlaps = asteroids.some(
         a => Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
       );
-      if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, spawnPoints)) {
+      if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, clearancePoints)) {
         pos = candidate;
         break;
       }
@@ -372,7 +443,7 @@ export function generateSector(seed = 12345, options = {}) {
         const overlaps = asteroids.some(
           a => Math.hypot(candidate.x - a.pos.x, candidate.y - a.pos.y, candidate.z - a.pos.z) < a.radius + radius
         );
-        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, spawnPoints)) {
+        if (!overlaps && isClearOfSpawns(candidate, radius * 1.2, 0, clearancePoints)) {
           pos = candidate;
           break;
         }
@@ -436,7 +507,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   for (let f = 0; f < numFields; f++) {
     const fieldRadius = 280 + rng() * 120; // 280..400m
-    const fieldPos = sampleSafePosition(rng, 1687.5, arenaRadius * 0.72, fieldRadius, 50, 40, 1125, spawnPoints);
+    const fieldPos = sampleSafePosition(rng, 1687.5, arenaRadius * 0.72, fieldRadius, 50, 40, 1125, clearancePoints);
 
     // 12–25 drifting rigid-body debris chunks
     const numChunks = 12 + Math.floor(rng() * 14);
@@ -451,7 +522,7 @@ export function generateSector(seed = 12345, options = {}) {
         z: (fieldPos.z ?? 0) + (rng() - 0.5) * (fieldRadius * 0.4),
       };
       const chunkRadius = 6 + rng() * 16;
-      if (!isClearOfSpawns(pos, chunkRadius, 10, spawnPoints)) {
+      if (!isClearOfSpawns(pos, chunkRadius, 10, clearancePoints)) {
         pos = { x: fieldPos.x, y: fieldPos.y, z: fieldPos.z ?? 0 };
       }
       const mass = 80 + rng() * 160; // 80..240 kg
@@ -495,16 +566,16 @@ export function generateSector(seed = 12345, options = {}) {
     const wellZ = (w % 2 === 0 ? 1 : -1) * (405 + rng() * 720);
     let pos;
     if (w === 0) {
-      pos = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 40, 0, spawnPoints);
+      pos = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 40, 0, clearancePoints);
       pos.z = wellZ;
     } else {
       const w0 = gravityWells[0].pos;
       let pos1 = null;
       for (let attempt = 0; attempt < 40; attempt++) {
-        const candidate = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 1, 0, spawnPoints);
+        const candidate = sampleSafePosition(rng, 2137.5, arenaRadius * 0.65, 600, 0, 1, 0, clearancePoints);
         candidate.z = wellZ;
         const distToW0 = Math.hypot(candidate.x - w0.x, candidate.y - w0.y, candidate.z - w0.z);
-        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 600, 0, spawnPoints)) {
+        if (distToW0 >= MIN_WORMHOLE_PAIR_SEPARATION && isClearOfSpawns(candidate, 600, 0, clearancePoints)) {
           pos1 = candidate;
           break;
         }
@@ -531,7 +602,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 3b. Asteroid relocation (PLAN.md A2): asteroids inside a well's pull zone (+ margin) are moved
   // with a per-asteroid PRNG so the main rng stream (and every other entity) is untouched.
-  if (!options.skipWellRelocation) relocateAsteroidsFromWells(asteroids, gravityWells, seed, arenaRadius, options.relocationStats, spawnPoints);
+  if (!options.skipWellRelocation) relocateAsteroidsFromWells(asteroids, gravityWells, seed, arenaRadius, options.relocationStats, clearancePoints);
 
   // 4. Ion Storm Nebulae (1–3 clouds)
   const numNebulae = 1 + Math.floor(rng() * 3);
@@ -542,9 +613,9 @@ export function generateSector(seed = 12345, options = {}) {
     const baseRadius = 380 + rng() * 180;
     const radius = baseRadius * NEBULA_RADIUS_SCALE; // 665..980m
     const nebZ = (n % 2 === 0 ? 1 : -1) * (360 + rng() * 720);
-    const pos = sampleSafePosition(rng, 1575, arenaRadius * 0.68, baseRadius, 0, 40, 0, spawnPoints);
+    const pos = sampleSafePosition(rng, 1575, arenaRadius * 0.68, baseRadius, 0, 40, 0, clearancePoints);
     pos.z = nebZ;
-    keepNebulaClearOfSpawns(pos, radius, spawnPoints);
+    keepNebulaClearOfSpawns(pos, radius, clearancePoints);
     const id = 'nebula_' + n;
     ionNebulae.push({
       id,
@@ -561,7 +632,7 @@ export function generateSector(seed = 12345, options = {}) {
 
   // 5. Orbital Munitions Derelict (1 supply hulk)
   // Anchored on orbital plane (z = 0) with 3D velocity drift for resupply compatibility
-  const dPos = sampleSafePosition(rng, 1012.5, 2700, 87.5, 0, 40, 0, spawnPoints);
+  const dPos = sampleSafePosition(rng, 1012.5, 2700, 87.5, 0, 40, 0, clearancePoints);
   dPos.z = 0;
   const velZ = (rng() - 0.5) * 2;
   const munitionsDerelict = {
@@ -591,6 +662,7 @@ export function generateSector(seed = 12345, options = {}) {
     arenaRadius,
     spawnPoints,
     spawnAngles,
+    ...(objectivePos ? { objectivePos } : {}),
     asteroids,
     debrisFields,
     gravityWells,

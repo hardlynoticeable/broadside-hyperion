@@ -125,21 +125,35 @@ import {
   armComboStep,
   stepBridgeCombos,
   serializeBridgeCombos,
+  isComboAvailableForHull,
+  canArmSpinalWeapons,
 } from '../systems/bridge-combos.js';
+import {
+  ALLIANCES,
+  ALLIANCE_IDS,
+  getModeAlliances,
+  MAX_SHIPS_TOTAL,
+  MAX_SHIPS_PER_ALLIANCE,
+} from '../../shared/alliances/alliance-registry.js';
+import { isValidHull, isValidModule } from '../../public/js/drydock-catalog.js';
 import { markWireImmutable, attachShipWireExtras } from './snapshot-delta.js';
 
-export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', 'ffa', 'coop', 'wave_raid']);
+export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', '1v1v1', '2v2v2', 'ffa', 'coop', 'wave_raid', 'kobayashi_maru']);
 
-const DEFAULT_SHIP_NAMES = {
-  alpha: 'UNS HYPERION',
-  omega: 'KRS VANGUARD',
-  alpha_1: 'UNS HYPERION',
-  alpha_2: 'UNS VALKYRIE',
-  alpha_3: 'UNS RESOLUTE',
-  omega_1: 'KRS VANGUARD',
-  omega_2: 'KRS NEMESIS',
-  omega_3: 'KRS TYRANT',
-};
+/** Three-alliance team modes: ships per alliance. */
+const THREE_ALLIANCE_SIZES = { '1v1v1': 1, '2v2v2': 2 };
+
+// Default ship names come from the alliance registry. `<alliance>` and `<alliance>_1` are the first
+// name, `<alliance>_2` the second, `<alliance>_3` the third (same strings as the old literal table).
+const DEFAULT_SHIP_NAMES = (() => {
+  const out = {};
+  for (const id of ALLIANCE_IDS) {
+    const names = ALLIANCES[id].names;
+    out[id] = names[0];
+    for (let i = 1; i <= names.length; i++) out[`${id}_${i}`] = names[i - 1];
+  }
+  return out;
+})();
 
 export function resolveMatchConfig(mode = '1v1', shipCount = null) {
   const m = MATCH_MODES.includes(mode) ? mode : '1v1';
@@ -181,6 +195,39 @@ export function resolveMatchConfig(mode = '1v1', shipCount = null) {
         omega_3: DEFAULT_SHIP_NAMES.omega_3,
       },
     };
+  }
+  if (THREE_ALLIANCE_SIZES[m]) {
+    // D16: ids alpha, omega, sigma, alpha_2, ...; order interleaves the alliances.
+    const per = THREE_ALLIANCE_SIZES[m];
+    const shipOrder = [];
+    const alliances = {};
+    const names = {};
+    for (let i = 1; i <= per; i++) {
+      for (const al of ALLIANCE_IDS) {
+        const id = i === 1 ? al : `${al}_${i}`;
+        shipOrder.push(id);
+        alliances[id] = al;
+        names[id] = DEFAULT_SHIP_NAMES[id];
+      }
+    }
+    return { matchMode: m, shipOrder, alliances, names };
+  }
+  if (m === 'kobayashi_maru') {
+    // Placeholder composition (WI-20 replaces it): 1-3 alpha heroes vs one omega AI hostile.
+    const heroCount = Math.max(1, Math.min(3, (shipCount ?? 1) | 0));
+    const shipOrder = [];
+    const alliances = {};
+    const names = {};
+    for (let i = 1; i <= heroCount; i++) {
+      const id = i === 1 ? 'alpha' : `alpha_${i}`;
+      shipOrder.push(id);
+      alliances[id] = 'alpha';
+      names[id] = DEFAULT_SHIP_NAMES[id];
+    }
+    shipOrder.push('omega');
+    alliances.omega = 'omega';
+    names.omega = DEFAULT_SHIP_NAMES.omega;
+    return { matchMode: m, shipOrder, alliances, names };
   }
   if (m === 'wave_raid') {
     const alphaCount = Math.max(1, Math.min(3, (shipCount ?? 2) | 0));
@@ -591,6 +638,7 @@ export class GameRoom {
     this.delayedFireActive = false;
     this.delayedFireElapsed = 0;
     this.winner = null;
+    this._replayFocus = null;
     this.aiEnabled = options.aiEnabled !== undefined ? Boolean(options.aiEnabled) : true;
     this.friendlyFire = options.friendlyFire !== undefined ? Boolean(options.friendlyFire) : true;
 
@@ -776,7 +824,7 @@ export class GameRoom {
     const powerMap = grid.solvePowerFlow(body.hull?.maxReactorPower || grid.defaultReactorCap, 0);
     shields.updatePower(powerMap);
 
-    const alliance = config?.alliance || this.shipAlliances?.[team] || (team.startsWith('alpha') ? 'alpha' : (team.startsWith('omega') ? 'omega' : team));
+    const alliance = config?.alliance || this.shipAlliances?.[team] || ALLIANCE_IDS.find((a) => team === a || team.startsWith(`${a}_`)) || team;
     const shipName = config?.name || this.shipNames?.[team] || DEFAULT_SHIP_NAMES[team] || team.toUpperCase();
 
     return {
@@ -1244,18 +1292,52 @@ export class GameRoom {
   }
 
   /**
+   * Single exit for every bridge combo that fires (message arm, Helm auto-arm, railgun release):
+   * emits `bridge_combo_triggered` and applies the combo's world effect.
+   */
+  _onBridgeComboTriggered(ship, comboId) {
+    this.emitEvent({
+      type: 'bridge_combo_triggered',
+      shipId: ship.id,
+      comboId,
+      pos: { ...ship.body.pos },
+    });
+    if (comboId === 'coolant_decoy') {
+      for (const p of this.projectiles || []) {
+        if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType) && p.targetId === ship.id) {
+          p.targetId = null;
+        }
+      }
+    }
+  }
+
+  /**
    * Updates drydock loadout configuration for a team.
    */
   configureDrydock(team, config = {}) {
-    if (!this.drydock[team]) return false;
+    // D10: unknown ship ids, hulls or modules are ignored as a whole (no throw, no partial write).
+    if (typeof team !== 'string' || !Object.prototype.hasOwnProperty.call(this.drydock, team)) return false;
+    if (!config || typeof config !== 'object') return false;
+    // Unknown hull ids are ignored; an in-process hull spec object (tests, tooling) is passed through.
+    // The wire path (`drydock_loadout`) additionally requires a string id.
+    if (typeof config.hullClass === 'string' && config.hullClass !== '' && !isValidHull(config.hullClass)) return false;
+    let moduleUpdate = null;
+    if (config.modules !== undefined && config.modules !== null) {
+      if (typeof config.modules !== 'object' || Array.isArray(config.modules)) return false;
+      moduleUpdate = {};
+      for (const station of Object.keys(config.modules)) {
+        if (!isValidModule(station, config.modules[station])) return false;
+        moduleUpdate[station] = config.modules[station];
+      }
+    }
 
     if (config.hullClass) {
       this.drydock[team].hullClass = config.hullClass;
     }
-    if (config.modules) {
+    if (moduleUpdate) {
       this.drydock[team].modules = {
         ...this.drydock[team].modules,
-        ...config.modules,
+        ...moduleUpdate,
       };
     }
 
@@ -1270,6 +1352,63 @@ export class GameRoom {
   }
 
   /**
+   * Alliance-aware spawn layout `[{ shipId, alliance, slot }]` (index-aligned with shipOrder), or null
+   * when the legacy per-mode formation applies. The layout is used for the three-alliance modes,
+   * Kobayashi Maru, and any 1v1/2v2/3v3 fleet edited away from its stock roster (fixes B9: ships
+   * overlapping or landing on the wrong side). Stock rosters keep their byte-identical spawns.
+   * @returns {Array<{shipId: string, alliance: string, slot: number}>|null}
+   */
+  _buildAllianceLayout() {
+    const mode = this.matchMode;
+    let needed = mode === '1v1v1' || mode === '2v2v2' || mode === 'kobayashi_maru';
+    if (!needed && (mode === '1v1' || mode === '2v2' || mode === '3v3')) {
+      const stock = resolveMatchConfig(mode).shipOrder;
+      needed = stock.length !== this.shipOrder.length || stock.some((id, i) => id !== this.shipOrder[i]);
+    }
+    if (!needed) return null;
+    const seen = {};
+    return this.shipOrder.map((shipId) => {
+      const alliance = this.shipAlliances[shipId] || shipId;
+      const slot = seen[alliance] || 0;
+      seen[alliance] = slot + 1;
+      return { shipId, alliance, slot };
+    });
+  }
+
+  /**
+   * Moves every existing ship to the spawn point and heading of the current sector (lobby edits).
+   * The sector must already match the current shipOrder (call `_initSector` first).
+   */
+  _respawnLobbyShips() {
+    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
+    const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
+    this.shipOrder.forEach((sid, idx) => {
+      const s = this.ships[sid];
+      if (!s) return;
+      const p = spawnPoints[idx % spawnPoints.length];
+      s.body.pos.x = p.x;
+      s.body.pos.y = p.y;
+      s.body.pos.z = p.z || 0;
+      s.body.angle = spawnAngles[idx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0];
+    });
+  }
+
+  /**
+   * Fleet composition string: ship counts per alliance in alliance order, e.g. '2v2', '2v1', '2v1v1'.
+   * Free-for-all lists one `1` per ship; Wave Raid / Kobayashi Maru show the hero count vs AI.
+   */
+  getComposition() {
+    const mode = this.matchMode;
+    if (mode === 'ffa') return this.shipOrder.map(() => '1').join('v');
+    const alliancesInMode = getModeAlliances(mode);
+    const counts = alliancesInMode.map(
+      (al) => this.shipOrder.filter((id) => this.shipAlliances[id] === al).length
+    );
+    if (mode === 'wave_raid' || mode === 'kobayashi_maru') return `${counts[0]}vAI`;
+    return counts.join('v');
+  }
+
+  /**
    * Generates a sector for the active arenaPreset and initializes hazard/debris runtime state.
    * @private
    */
@@ -1281,6 +1420,12 @@ export class GameRoom {
     if (this.matchMode !== '1v1' || (this.shipOrder && this.shipOrder.length !== 2)) {
       sectorOpts.matchMode = this.matchMode;
       sectorOpts.shipCount = this.shipOrder?.length || 2;
+    }
+    const allianceLayout = this._buildAllianceLayout();
+    if (allianceLayout) {
+      sectorOpts.matchMode = this.matchMode;
+      sectorOpts.shipCount = allianceLayout.length;
+      sectorOpts.allianceLayout = allianceLayout;
     }
     this.sector = generateSector(seed, sectorOpts);
     this.debrisWormholeTransits = [];
@@ -1339,27 +1484,44 @@ export class GameRoom {
   }
 
   /**
-   * Dynamically adds a ship to the lobby (up to 6 ships total; up to 3 hero ships in wave_raid)
-   * while preserving existing ships, drydock loadouts, and seated players.
+   * Dynamically adds a ship to the lobby while preserving existing ships, drydock loadouts, and seated
+   * players. D2 limits: 6 ships in total, 3 per alliance (3 heroes in wave_raid / kobayashi_maru), and
+   * only alliances that belong to the current mode (`sigma` only in 1v1v1 / 2v2v2 / ffa).
+   * @returns {string|false} the new ship id, or false when refused
    */
   addShipToLobby({ alliance = null, hullClass = 'frigate' } = {}) {
     if (this.state !== 'lobby') return false;
-    const maxShips = this.matchMode === 'wave_raid' ? 3 : 6;
+    const mode = this.matchMode;
+    const heroOnly = mode === 'wave_raid' || mode === 'kobayashi_maru';
+    const maxShips = mode === 'wave_raid' ? 3 : MAX_SHIPS_TOTAL;
     if (this.shipOrder.length >= maxShips) return false;
 
-    const targetAlliance = this.matchMode === 'wave_raid'
-      ? 'alpha'
-      : (this.matchMode === 'ffa' ? 'ffa' : (alliance === 'omega' ? 'omega' : 'alpha'));
+    let targetAlliance;
+    if (mode === 'wave_raid') {
+      targetAlliance = 'alpha';
+    } else if (mode === 'ffa') {
+      targetAlliance = 'ffa';
+    } else {
+      const modeAlliances = getModeAlliances(mode);
+      targetAlliance = alliance == null ? 'alpha' : (ALLIANCE_IDS.includes(alliance) ? alliance : 'alpha');
+      if (!modeAlliances.includes(targetAlliance)) {
+        if (targetAlliance === 'sigma') return false;
+        targetAlliance = 'alpha';
+      }
+      if (heroOnly && targetAlliance !== 'alpha') return false;
+      const inAlliance = this.shipOrder.filter((id) => this.shipAlliances[id] === targetAlliance).length;
+      if (inAlliance >= MAX_SHIPS_PER_ALLIANCE) return false;
+    }
 
     let nextId = null;
     if (targetAlliance === 'ffa') {
-      for (let i = 1; i <= 6; i++) {
+      for (let i = 1; i <= MAX_SHIPS_TOTAL; i++) {
         const cand = `ship_${i}`;
         if (!this.shipOrder.includes(cand)) { nextId = cand; break; }
       }
     } else {
-      const prefix = targetAlliance === 'omega' ? 'omega' : 'alpha';
-      for (let i = 1; i <= 6; i++) {
+      const prefix = targetAlliance;
+      for (let i = 1; i <= MAX_SHIPS_PER_ALLIANCE + 3; i++) {
         const cand = i === 1 ? prefix : `${prefix}_${i}`;
         if (!this.shipOrder.includes(cand) && !(i === 1 && this.shipOrder.includes(`${prefix}_1`))) {
           nextId = cand;
@@ -1373,9 +1535,11 @@ export class GameRoom {
     this.shipOrder.push(nextId);
     this.shipAlliances[nextId] = resolvedAlliance;
     this.shipNames[nextId] = DEFAULT_SHIP_NAMES[nextId]
-      || (resolvedAlliance === 'alpha' ? `UNS WING-${this.shipOrder.length}` : (resolvedAlliance === 'omega' ? `KRS RAIDER-${this.shipOrder.length}` : `VANGUARD-${this.shipOrder.length}`));
+      || (ALLIANCES[resolvedAlliance]
+        ? `${ALLIANCES[resolvedAlliance].extraName}-${this.shipOrder.length}`
+        : `VANGUARD-${this.shipOrder.length}`);
     this.drydock[nextId] = {
-      hullClass: HULL_CLASSES[hullClass] ? hullClass : 'frigate',
+      hullClass: isValidHull(hullClass) ? hullClass : 'frigate',
       modules: {
         helm: 'overdrive_rcs',
         weapons: 'heavy_torpedoes',
@@ -1389,26 +1553,20 @@ export class GameRoom {
     this._initSector(this.seed);
     const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
     const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
+    const newIdx = this.shipOrder.length - 1;
     this.ships[nextId] = this.createShip(
       nextId,
       this.drydock[nextId],
-      spawnPoints[this.shipOrder.length - 1] || spawnPoints[0],
-      spawnAngles[this.shipOrder.length - 1] ?? SHIP_SPAWN_ANGLES[0]
+      spawnPoints[newIdx % spawnPoints.length] || spawnPoints[0],
+      spawnAngles[newIdx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0]
     );
-    this.shipOrder.forEach((sid, idx) => {
-      const s = this.ships[sid];
-      if (!s) return;
-      const p = spawnPoints[idx % spawnPoints.length];
-      s.body.pos.x = p.x;
-      s.body.pos.y = p.y;
-      s.body.pos.z = p.z || 0;
-      s.body.angle = spawnAngles[idx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0];
-    });
+    this._respawnLobbyShips();
     return nextId;
   }
 
   /**
-   * Removes a ship from the lobby (keeping at least 2 ships, or 1 in wave_raid) and unseats its crew.
+   * Removes a ship from the lobby (keeping at least 2 ships, or 1 in wave_raid, and at least one ship in
+   * every alliance of a team mode) and unseats its crew.
    */
   removeShipFromLobby(shipId) {
     if (this.state !== 'lobby' || !shipId || !this.shipOrder.includes(shipId)) return false;
@@ -1437,17 +1595,7 @@ export class GameRoom {
     this.pruneStationRequests();
     this.matchId += 1;
     this._initSector(this.seed);
-    const spawnPoints = this.sector.spawnPoints || SHIP_SPAWN_POINTS;
-    const spawnAngles = this.sector.spawnAngles || SHIP_SPAWN_ANGLES;
-    this.shipOrder.forEach((sid, idx) => {
-      const s = this.ships[sid];
-      if (!s) return;
-      const p = spawnPoints[idx % spawnPoints.length];
-      s.body.pos.x = p.x;
-      s.body.pos.y = p.y;
-      s.body.pos.z = p.z || 0;
-      s.body.angle = spawnAngles[idx % spawnAngles.length] ?? SHIP_SPAWN_ANGLES[0];
-    });
+    this._respawnLobbyShips();
     return true;
   }
 
@@ -1525,6 +1673,7 @@ export class GameRoom {
     this.delayedFireActive = false;
     this.delayedFireElapsed = 0;
     this.winner = null;
+    this._replayFocus = null;
     this.state = 'playing';
 
     // Reset replay buffer & playback state (Phase 14)
@@ -1953,6 +2102,7 @@ export class GameRoom {
       case 'drydock_loadout': {
         const team = msg.shipId || msg.team || player?.shipId || player?.team;
         if (!team) return false;
+        if (msg.hullClass !== undefined && msg.hullClass !== null && typeof msg.hullClass !== 'string') return false;
         return this.configureDrydock(team, {
           hullClass: msg.hullClass,
           modules: msg.modules,
@@ -1987,22 +2137,14 @@ export class GameRoom {
         const shipKey = player.shipId || player.team;
         const ship = this.ships?.[shipKey];
         if (!ship || ship.destroyed || !ship.bridgeCombos) return false;
-        const res = armComboStep(ship.bridgeCombos, msg.comboId, player.station);
-        if (res.triggered) {
-          this.emitEvent({
-            type: 'bridge_combo_triggered',
-            shipId: ship.id,
-            comboId: res.comboId,
-            pos: { ...ship.body.pos },
-          });
-          if (res.comboId === 'coolant_decoy') {
-            for (const p of this.projectiles || []) {
-              if (!p.destroyed && p.shooterId !== ship.id && (p.type === 'torpedo' || p.torpedoType) && p.targetId === ship.id) {
-                p.targetId = null;
-              }
-            }
-          }
+        if (!isComboAvailableForHull(msg.comboId, ship.hullClass)) return false;
+        // D3: the gunner's railgun release is the last step of spinal_overcharge.
+        if (msg.comboId === 'spinal_overcharge' && player.station === 'weapons'
+          && !ship.bridgeCombos.spinalOverchargeReady && !canArmSpinalWeapons(ship.bridgeCombos)) {
+          return false;
         }
+        const res = armComboStep(ship.bridgeCombos, msg.comboId, player.station);
+        if (res.triggered) this._onBridgeComboTriggered(ship, res.comboId);
         return res.armed;
       }
 
@@ -2470,8 +2612,10 @@ export class GameRoom {
                   : (ship.weapons.railgunPitch || 0));
               const slug = ship.weapons.releaseRailgun(ship.body, relAngle, power, relPitch);
               if (slug) {
-                const overcharge = ship.bridgeCombos?.spinalOverchargeReady
-                  || armComboStep(ship.bridgeCombos, 'spinal_overcharge', 'weapons').triggered;
+                const bc = ship.bridgeCombos;
+                const overcharge = Boolean(bc) && isComboAvailableForHull('spinal_overcharge', ship.hullClass)
+                  && (bc.spinalOverchargeReady
+                    || (canArmSpinalWeapons(bc) && armComboStep(bc, 'spinal_overcharge', 'weapons').triggered));
                 if (overcharge) {
                   ship.bridgeCombos.spinalOverchargeReady = false;
                   slug.vel.x *= 1.5;
@@ -2479,12 +2623,7 @@ export class GameRoom {
                   slug.vel.z = (slug.vel.z || 0) * 1.5;
                   slug.damage = Math.round((slug.damage || 250) * 1.5);
                   slug.overcharged = true;
-                  this.emitEvent({
-                    type: 'bridge_combo_triggered',
-                    shipId: ship.id,
-                    comboId: 'spinal_overcharge',
-                    pos: { ...ship.body.pos },
-                  });
+                  this._onBridgeComboTriggered(ship, 'spinal_overcharge');
                 }
                 if (!this.projectiles.includes(slug)) this.projectiles.push(slug);
                 const firedEv = {
@@ -2847,7 +2986,16 @@ export class GameRoom {
 
     this.delayedFireActive = false;
 
-    if (this.state === 'playing') {
+    const resolvedKillerId = killerId || (fallbackKiller ? fallbackKiller.id : null);
+    // D34b: in multi-ship modes only the match-deciding kill (the one that sets `winner`, a tie
+    // included) gets the 3 s slow-motion; 1v1 and Wave Raid keep their existing behaviour.
+    const matchDeciding = this.winner !== null && this.winner !== undefined;
+    const multiShipMatch = !this.waveRaid?.active && (this.shipOrder?.length || 0) > 2;
+    if (matchDeciding) {
+      this._replayFocus = { killerId: resolvedKillerId, victimId: ship.id };
+    }
+
+    if (this.state === 'playing' && (!multiShipMatch || matchDeciding)) {
       if (this.slowMoTimer <= 0) {
         this.slowMoTimer = 3.0;
         this.slowMoActive = true;
@@ -2860,7 +3008,7 @@ export class GameRoom {
     this.emitEvent({
       type: 'killing_blow',
       victimId: ship.id,
-      killerId: killerId || (fallbackKiller ? fallbackKiller.id : null),
+      killerId: resolvedKillerId,
       hullClass: ship.hullClass,
       cause,
       pos: { ...(ship.body?.pos || { x: 0, y: 0, z: 0 }) },
@@ -3384,7 +3532,8 @@ export class GameRoom {
       }
       for (const ship of shipList) {
         if (!ship || ship.destroyed || !ship.bridgeCombos) continue;
-        stepBridgeCombos(ship.bridgeCombos, ship, simDt);
+        const helmArm = stepBridgeCombos(ship.bridgeCombos, ship, simDt);
+        if (helmArm?.triggered) this._onBridgeComboTriggered(ship, helmArm.comboId);
         // Auto-arm Helm bow-align step for spinal_overcharge when target is within +/-3 deg of bow
         if ((ship.bridgeCombos.combos?.spinal_overcharge?.primed?.engineer || 0) > 0) {
           const tgt = this.resolveHelmTargetShip(ship).ship;
@@ -3392,8 +3541,9 @@ export class GameRoom {
             const dx = tgt.body.pos.x - ship.body.pos.x;
             const dy = tgt.body.pos.y - ship.body.pos.y;
             const err = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - ship.body.angle), Math.cos(Math.atan2(dy, dx) - ship.body.angle)));
-            if (err <= (3 * Math.PI) / 180) {
-              armComboStep(ship.bridgeCombos, 'spinal_overcharge', 'helm');
+            if (err <= (3 * Math.PI) / 180 && isComboAvailableForHull('spinal_overcharge', ship.hullClass)) {
+              const spinalArm = armComboStep(ship.bridgeCombos, 'spinal_overcharge', 'helm');
+              if (spinalArm.triggered) this._onBridgeComboTriggered(ship, 'spinal_overcharge');
             }
           }
         }
@@ -4648,6 +4798,7 @@ export class GameRoom {
               targetId: target.id,
               pos: { ...p.pos },
               empApplied: res.empApplied,
+              shooterId: p.shooterId ?? null,
             });
           }
 
@@ -5329,7 +5480,7 @@ export class GameRoom {
       resolvedHelmTargetId: ship.resolvedHelmTargetId ?? null,
       resolvedHelmTargetMode: ship.resolvedHelmTargetMode ?? 'NONE',
       visibleHostileIds: ship.visibleHostileIds || [],
-      ...(ship.bridgeCombos ? { bridgeCombos: serializeBridgeCombos(ship.bridgeCombos) } : {}),
+      ...(ship.bridgeCombos ? { bridgeCombos: serializeBridgeCombos(ship.bridgeCombos, ship.hullClass) } : {}),
       hullClass: ship.hullClass,
       modules: ship.modules,
       ...(ship.shields?.hasShields === false ? { hasShields: false } : {}),
@@ -5917,6 +6068,7 @@ export class GameRoom {
       tick: this.tick,
       slowMoActive: Boolean(this.slowMoActive),
       winner: this.winner,
+      replayFocus: this._replayFocus || null,
       ships: replayShips,
       projectiles: (this.projectiles || []).map(serializeProjectile),
       destroyedAsteroidIds: (this.sector?.asteroids || []).filter(a => a.destroyed).map(a => a.id),
@@ -6138,7 +6290,8 @@ export class GameRoom {
       aiEnabled: this.aiEnabled,
       friendlyFire: this.friendlyFire,
       players: Array.from(this.players.values()),
-      drydock: this.drydock,
+      drydock: { ...this.drydock, composition: this.getComposition() },
+      replayFocus: this._replayFocus || null,
       ships: serializedShips,
       projectiles: this.projectiles.map(serializeProjectile),
       sector: {

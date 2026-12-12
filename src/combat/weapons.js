@@ -1439,6 +1439,10 @@ export class WeaponSystem {
       if (firedTubeIdx === null) return null;
     }
 
+    const spawnTubeIdx = firedTubeIdx !== null
+      ? firedTubeIdx
+      : (this.torpedoTubes?.length ? this._nextTorpTube % this.torpedoTubes.length : null);
+
     this.magazine--;
     if (this.torpedoTubeCooldowns && firedTubeIdx !== null) {
       this.torpedoTubeCooldowns[firedTubeIdx] = this.torpedoTubeReloadSec;
@@ -1451,7 +1455,7 @@ export class WeaponSystem {
       }
     }
 
-    const spawnPos = this.getActiveTorpedoMuzzleWorld(ship, firedTubeIdx);
+    const spawnPos = this.getActiveTorpedoMuzzleWorld(ship, spawnTubeIdx);
 
     let damage = 400;
     let turnRate = 2.5;

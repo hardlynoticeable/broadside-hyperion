@@ -95,7 +95,7 @@ describe('shouldUseCompoundPrimitives & shield vs hullOnly routing', () => {
 
     expect(shouldUseCompoundPrimitives(fr)).toBe(false);
     expect(shouldUseCompoundPrimitives(dr)).toBe(false);
-    expect(shouldUseCompoundPrimitives(co)).toBe(false);
+    expect(shouldUseCompoundPrimitives(co)).toBe(true);
 
     expect(shouldUseCompoundPrimitives(fr, { hullOnly: true })).toBe(true);
     expect(shouldUseCompoundPrimitives(dr, { hullOnly: true })).toBe(true);

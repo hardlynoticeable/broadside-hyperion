@@ -201,7 +201,7 @@ export function createAppServer(options = {}) {
         player,
         musicOwnerId: room.musicOwnerId,
         manifest,
-        snapshot: scopeSnapshotForAudience(room.getSnapshot({ drainEvents: false }), audienceKey, { room }),
+        snapshot: scopeSnapshotForAudience(room.getSnapshot({ drainEvents: false }), audienceKey, { room, slimOtherShips: options.slimOtherShips !== false }),
       }));
     }
 
@@ -299,7 +299,7 @@ export function createAppServer(options = {}) {
     }
 
     for (const [audienceKey, group] of clientsByAudience) {
-      const scoped = scopeSnapshotForAudience(fullSnapshot, audienceKey, { room });
+      const scoped = scopeSnapshotForAudience(fullSnapshot, audienceKey, { room, slimOtherShips: options.slimOtherShips !== false });
       const encoded = getAudienceEncoder(audienceKey).encode(scoped);
       for (const client of group) {
         if (!client.needsFullSnapshot && client.snapshotSeq != null && client.snapshotSeq === encoded.baseSeq) {

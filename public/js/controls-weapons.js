@@ -34,6 +34,7 @@ import {
   checkFlakBearing,
 } from './gunnery-targeting.js';
 import { getSafeControlFraction } from './thermal-safety.js';
+import { isAllied, getHostileShips } from './alliances.js';
 import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
 import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
@@ -722,14 +723,46 @@ export class WeaponsController {
    * @returns {object|null}
    */
   _resolveEnemyShipForView(myShip = this._lastShip) {
-    if (this._lastEnemyShip) return this._lastEnemyShip;
-    const myTeam = myShip?.team || this.myTeam || 'alpha';
-    const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
-    return (
-      this._lastOverlaySnapshot?.ships?.[enemyTeam] ||
-      this.latestSnapshot?.ships?.[enemyTeam] ||
-      null
+    const me = myShip || this._lastShip || null;
+    const isLiveHostile = (s) => Boolean(
+      s && me && !isAllied(s, me) && s !== me && s.destroyed !== true &&
+      !(typeof s.hullHp === 'number' && s.hullHp <= 0)
     );
+    const snaps = [this._lastOverlaySnapshot, this.latestSnapshot];
+    // 1. The gunner-designated target when it is a live hostile.
+    const designatedId = me?.designatedTargetId;
+    if (designatedId) {
+      for (const snap of snaps) {
+        const cand = snap?.ships?.[designatedId];
+        if (isLiveHostile(cand)) return cand;
+      }
+    }
+    // 2. The enemy the client was last handed, while it is still hostile to this ship.
+    if (this._lastEnemyShip && (!me || !isAllied(this._lastEnemyShip, me))) return this._lastEnemyShip;
+    // 3. Nearest live hostile (first hostile when positions are unknown).
+    for (const snap of snaps) {
+      if (!snap?.ships || !me) continue;
+      const hostiles = getHostileShips(snap, me);
+      const live = hostiles.filter(isLiveHostile);
+      const pool = live.length ? live : hostiles;
+      if (!pool.length) continue;
+      if (me.pos) {
+        let best = null;
+        let bestD = Infinity;
+        for (const s of pool) {
+          if (!s.pos) continue;
+          const d = Math.hypot(
+            (s.pos.x ?? 0) - (me.pos.x ?? 0),
+            (s.pos.y ?? 0) - (me.pos.y ?? 0),
+            (s.pos.z ?? 0) - (me.pos.z ?? 0)
+          );
+          if (d < bestD) { bestD = d; best = s; }
+        }
+        if (best) return best;
+      }
+      return pool[0];
+    }
+    return null;
   }
 
   /**
@@ -1794,6 +1827,63 @@ export class WeaponsController {
   }
 
   /**
+   * True when the bridge combo `comboId` is usable on the given ship (missing data counts as usable).
+   */
+  _isComboAvailable(comboId, ship = this._lastShip) {
+    const avail = ship?.bridgeCombos?.available;
+    if (avail && avail[comboId] === false) return false;
+    return true;
+  }
+
+  /**
+   * Arms the Gunnery half of the sensor_ping combo (same message the Engineer buttons send;
+   * the server tags it with this seat's role).
+   *
+   * @returns {boolean} true when the arm message was sent
+   */
+  armSensorSweep() {
+    if (!this.canHandleInput()) return false;
+    const ship = this._lastShip;
+    if (!ship || ship.destroyed === true || !this._isComboAvailable('sensor_ping', ship)) return false;
+    if ((ship.bridgeCombos?.combos?.sensor_ping?.cooldown || 0) > 0) return false;
+    this.send?.({ type: 'trigger_bridge_combo', comboId: 'sensor_ping' });
+    return true;
+  }
+
+  /**
+   * True while a railgun release would be the last step of spinal_overcharge
+   * (Engineering and Helm halves primed, off cooldown, combo available).
+   */
+  isSpinalComboPrimed(ship = this._lastShip) {
+    const bc = ship?.bridgeCombos;
+    if (!bc || !this._isComboAvailable('spinal_overcharge', ship)) return false;
+    const slot = bc.combos?.spinal_overcharge;
+    if (!slot || (slot.cooldown || 0) > 0) return false;
+    const roles = slot.primedRoles || [];
+    return roles.includes('engineer') && roles.includes('helm');
+  }
+
+  /**
+   * Syncs the SENSOR SWEEP button and the spinal_overcharge cue to the snapshot combo state.
+   */
+  _updateComboControls(ship) {
+    if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+    const btn = document.getElementById('btn-sensor-sweep');
+    if (btn) {
+      const available = this._isComboAvailable('sensor_ping', ship);
+      const cooling = (ship?.bridgeCombos?.combos?.sensor_ping?.cooldown || 0) > 0;
+      btn.disabled = !available || cooling;
+      btn.classList?.toggle?.('hidden', !available);
+      const primed = (ship?.bridgeCombos?.combos?.sensor_ping?.primedRoles || []).includes('weapons');
+      btn.classList?.toggle?.('primed', primed);
+    }
+    const cue = document.getElementById('weapons-spinal-cue');
+    if (cue) {
+      cue.classList?.toggle?.('hidden', !this.isSpinalComboPrimed(ship));
+    }
+  }
+
+  /**
    * Binds the MANUAL toggle and the manual deck (laser stick, FIRE LASERS, RAILGUN, TORPEDO, FLAK).
    */
   _bindManualControls() {
@@ -1802,6 +1892,14 @@ export class WeaponsController {
       el.addEventListener(type, fn, opts);
       this._listeners.push(() => el.removeEventListener?.(type, fn, opts));
     };
+
+    const btnSweep = document.getElementById('btn-sensor-sweep');
+    on(btnSweep, 'click', (e) => {
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      this.armSensorSweep();
+      btnSweep.blur?.();
+    });
 
     const btnManual = document.getElementById('btn-gunnery-manual');
     on(btnManual, 'click', (e) => {
@@ -2158,6 +2256,13 @@ export class WeaponsController {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault?.();
       this.toggleManualMode();
+      return;
+    }
+
+    if (e.code === 'KeyV') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault?.();
+      this.armSensorSweep();
       return;
     }
 
@@ -2919,6 +3024,7 @@ export class WeaponsController {
     const isEnemyInWarp = enemyShip?.hyperspace?.state === 'jumping';
     const isSensorsOffline = ship?.sensorsOnline === false;
     const isObscured = !ship ||
+      !ship.pos ||
       isSensorsOffline ||
       ship.targetAvailable === false ||
       isEnemyInWarp ||
@@ -3199,10 +3305,12 @@ export class WeaponsController {
       ...(this.latestSnapshot || {}),
       ships: {
         ...(this.latestSnapshot?.ships || {}),
-        [ship.team || this.myTeam]: ship,
-        ...(currentEnemyShip ? { [currentEnemyShip.team || (this.myTeam === 'alpha' ? 'omega' : 'alpha')]: currentEnemyShip } : {}),
+        [ship.id || ship.team || this.myTeam]: ship,
+        ...(currentEnemyShip ? { [currentEnemyShip.id || currentEnemyShip.team || (this.myTeam === 'alpha' ? 'omega' : 'alpha')]: currentEnemyShip } : {}),
       },
     };
+
+    this._updateComboControls(ship);
 
     // Suppress firing / charging commands and clean up SFX if weapons are not permitted
     if (!this.areWeaponsPermitted(ship)) {
@@ -4842,8 +4950,8 @@ export class WeaponsController {
     const sameId = (e) => e && String(e.id) === String(view.id);
     const gone = (e) => !e || e.destroyed === true || (typeof e.hp === 'number' && e.hp <= 0);
     if (view.type === 'enemy') {
-      const enemyTeam = this.myTeam === 'alpha' ? 'omega' : 'alpha';
-      const enemy = snap?.ships?.[enemyTeam];
+      const enemy = snap?.ships?.[view.id]
+        || Object.values(snap?.ships || {}).find((s) => s && sameId(s));
       return !enemy || enemy.destroyed === true || (typeof enemy.hullHp === 'number' && enemy.hullHp <= 0)
         ? 'destroyed'
         : 'hidden';
@@ -6280,8 +6388,7 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const hasShields = report.hasShields !== false &&
     enemy?.hasShields !== false &&
     enemy?.shields?.hasShields !== false &&
-    !isBattlestar &&
-    !isNx01;
+    (!enemy?.hullClass || hullHasShields(enemy.hullClass));
   const s = (scaleByClass[enemy?.hullClass] || 0.86) * baseScale;
   // Dreadnought: elongated 333 m hull (7:1), so the shield ellipse is long and narrow too.
   const rx = (isDreadnought ? 24 : 58) * s;

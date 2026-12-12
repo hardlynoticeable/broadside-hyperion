@@ -3517,12 +3517,50 @@ export function isLineOfFireClearOfAllies(ship, originPos, aimDir, maxDist, alli
   return true;
 }
 
+export const RAIDER_HERO_ENGAGE_RANGE_M = 2500;
+
+/**
+ * Objective-vs-hero split for raiders (D6 Wave Raid, D29 Kobayashi Maru).
+ * Even slots assault the objective, odd slots engage heroes. If no live hero is within
+ * `heroRange` (2500 m) of the objective, every slot goes for the objective. A destroyed or
+ * missing objective sends everyone at heroes; with no heroes, the objective.
+ *
+ * @param {object} raider
+ * @param {number} slot - raider slot / spawn index within the wave
+ * @param {Array<object>} heroes - candidate hero ships (hostile to the raider)
+ * @param {object|null} objective - objective proxy (see createObjectiveTargetProxy)
+ * @param {{ heroRange?: number, roomState?: object }} [opts]
+ * @returns {object|null} the objective proxy, a hero ship, or null
+ */
+export function selectRaiderTarget(raider, slot, heroes, objective, opts = {}) {
+  const roomState = opts.roomState || null;
+  const heroRange = opts.heroRange ?? RAIDER_HERO_ENGAGE_RANGE_M;
+  const liveHeroes = (Array.isArray(heroes) ? heroes : []).filter(
+    (h) => h && !h.destroyed && (h.hullHp === undefined || h.hullHp > 0) && h.id !== raider?.id
+  );
+  const objAlive = Boolean(objective && !objective.destroyed && (objective.hullHp === undefined || objective.hullHp > 0));
+  const pickHero = (list) => selectBestHostileTarget(raider, list, roomState);
+  if (!objAlive) return pickHero(liveHeroes);
+  if (liveHeroes.length === 0) return objective;
+  const op = objective.body?.pos || objective.pos;
+  const near = op
+    ? liveHeroes.filter((h) => {
+        const hp = h.body?.pos || h.pos;
+        return hp && Math.hypot(hp.x - op.x, hp.y - op.y, (hp.z || 0) - (op.z || 0)) <= heroRange;
+      })
+    : [];
+  if (near.length === 0) return objective;
+  if ((Math.abs(Math.trunc(slot || 0)) % 2) === 0) return objective;
+  return pickHero(near) || objective;
+}
+
 export function runAICrewForShip(
   ship,
   enemyOrHostiles,
   roomState,
   dt,
-  unmannedStations = { helm: true, weapons: true, engineer: true }
+  unmannedStations = { helm: true, weapons: true, engineer: true },
+  { forcedTarget = null } = {}
 ) {
   if (
     !ship ||
@@ -3541,11 +3579,14 @@ export function runAICrewForShip(
   const hostileList = Array.isArray(enemyOrHostiles)
     ? enemyOrHostiles
     : (enemyOrHostiles ? [enemyOrHostiles] : (roomState?.getHostileShips?.(ship) || []));
-  const selectedTarget = selectBestHostileTarget(ship, hostileList, roomState);
+  const forced = forcedTarget && !forcedTarget.destroyed && (forcedTarget.hullHp === undefined || forcedTarget.hullHp > 0)
+    ? forcedTarget
+    : null;
+  const selectedTarget = forced || selectBestHostileTarget(ship, hostileList, roomState);
   if (unmannedStations.weapons) {
     ship.designatedTargetId = selectedTarget?.id ?? null;
   }
-  const enemyShip = (ship.designatedTargetId && hostileList.find((h) => h && h.id === ship.designatedTargetId && !h.destroyed))
+  const enemyShip = forced || (ship.designatedTargetId && hostileList.find((h) => h && h.id === ship.designatedTargetId && !h.destroyed))
     || selectedTarget
     || hostileList[0]
     || null;

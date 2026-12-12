@@ -2030,8 +2030,19 @@ export class EngineerController {
         const slot = cb[id];
         const cd = slot?.cooldown || 0;
         const primed = Array.isArray(slot?.primedRoles) && slot.primedRoles.includes('engineer');
-        btn.disabled = cd > 0;
+        const avail = ship.bridgeCombos?.available;
+        const unavailable = Boolean(avail) && avail[id] === false;
+        btn.disabled = cd > 0 || unavailable;
         btn.classList?.toggle('is-primed', primed);
+        btn.classList?.toggle?.('combo-unavailable', unavailable);
+        if (unavailable) {
+          const reason = 'Not available on this hull';
+          if (btn.title !== reason) btn.title = reason;
+          btn.setAttribute?.('aria-disabled', 'true');
+        } else {
+          if (btn.title) btn.title = '';
+          btn.removeAttribute?.('aria-disabled');
+        }
       });
     }
   }

@@ -13,7 +13,7 @@ import { checkCircleCollision } from './collisions.js';
 const PROJECTILE_SPHERE_FACTOR = 0.45;
 const CONTACT_SPHERE_FACTOR = 0.4;
 const DEFAULT_LENGTH = 300;
-const SHIELDLESS_HULLS = new Set(['nx01', 'galactica']);
+const SHIELDLESS_HULLS = new Set(['nx01', 'galactica', 'rocinante']);
 
 /** True when the body (or ship entity) uses the capsule hit volume. */
 export function isCapsuleHull(body) {

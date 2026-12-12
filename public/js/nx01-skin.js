@@ -16,7 +16,7 @@
  */
 
 import * as THREE from 'three';
-import { createBitmapDataTexture } from './textures.js';
+import { createBitmapDataTexture, resolveLiveryKey, getLiveryRgb } from './textures.js';
 import { NX01_MODEL } from './nx01-model-data.js';
 import {
   NX01_ATLAS_W,
@@ -511,7 +511,7 @@ const _bitmaps = new Map();
 const _textures = new Map();
 
 function teamRgb(team) {
-  return team === 'omega' ? [244, 63, 94] : [56, 189, 248];
+  return getLiveryRgb(team);
 }
 
 function paintTeam(bundle, team) {
@@ -532,7 +532,7 @@ function paintTeam(bundle, team) {
  * `info` holds the pixel bounding boxes of the painted lettering and the impulse / rim rects.
  */
 export function getNx01SkinBitmaps(team = 'alpha') {
-  const key = team === 'omega' ? 'omega' : 'alpha';
+  const key = resolveLiveryKey(team);
   if (_bitmaps.has(key)) return _bitmaps.get(key);
   if (!_base) _base = buildBase();
   const bundle = {
@@ -596,7 +596,7 @@ export function loadNx01Aztec(url = NX01_AZTEC_URL) {
 
 /** Cached `{ map, emissiveMap }` DataTextures per team. Never dispose them (shared by every NX-01 mesh). */
 export function getNx01SkinTextures(team = 'alpha') {
-  const key = team === 'omega' ? 'omega' : 'alpha';
+  const key = resolveLiveryKey(team);
   if (_textures.has(key)) return _textures.get(key);
   const bm = getNx01SkinBitmaps(key);
   const opts = { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, srgb: true, anisotropy: 4 };

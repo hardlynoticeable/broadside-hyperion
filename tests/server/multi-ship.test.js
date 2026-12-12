@@ -189,4 +189,28 @@ describe('Slice 9 — Multi-Ship Core (2-6 Ships) & Target Coupling', () => {
     expect(room.shipOrder).toEqual(['alpha', 'omega', 'omega_2']);
     expect(room.players.get('p2').station).toBeNull();
   });
+  it('WI-12: stock 1v1/2v2 orders and spawns stay unchanged, edited fleets get a formation', () => {
+    expect(new GameRoom({ id: 'o1', aiEnabled: false }).shipOrder).toEqual(['alpha', 'omega']);
+    const r22 = new GameRoom({ id: 'o2', matchMode: '2v2', aiEnabled: false });
+    expect(r22.shipOrder).toEqual(['alpha_1', 'alpha_2', 'omega_1', 'omega_2']);
+    const legacy = computeSpawnFormation(4, '2v2', r22.sector.arenaRadius, undefined);
+    expect(r22.sector.spawnPoints).toEqual(legacy.spawnPoints);
+    const room = new GameRoom({ id: 'o3', aiEnabled: false });
+    room.addShipToLobby({ alliance: 'omega' });
+    expect(room.shipOrder).toEqual(['alpha', 'omega', 'omega_2']);
+    const pts = room.shipOrder.map((id) => room.ships[id].body.pos);
+    expect(new Set(pts.map((p) => `${p.x},${p.y}`)).size).toBe(3);
+  });
+
+  it('WI-12: slow-motion only follows the match-deciding kill in multi-ship matches', () => {
+    const room = new GameRoom({ id: 'sm', matchMode: '2v2', aiEnabled: false });
+    room.startMatch(31);
+    room.destroyShip(room.ships.omega_1, { cause: 'combat', killerId: 'alpha_1' });
+    expect(room.slowMoTimer).toBe(0);
+    expect(room.getSnapshot().replayFocus).toBeNull();
+    room.destroyShip(room.ships.omega_2, { cause: 'combat', killerId: 'alpha_2' });
+    expect(room.winner).toBe('alpha');
+    expect(room.slowMoTimer).toBe(3.0);
+    expect(room.getSnapshot().replayFocus).toEqual({ killerId: 'alpha_2', victimId: 'omega_2' });
+  });
 });

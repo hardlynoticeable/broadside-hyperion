@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three';
+import { getAlliance } from '../../shared/alliances/alliance-registry.js';
 
 export const ROCI_VERTEX_COMMON = /* glsl */ `
 attribute float aRegion;
@@ -159,13 +160,13 @@ export function patchRocinanteShader(shader, uniforms) {
  * for the Rocinante hull, supporting PMREM IBL, PointLights, and SpaceRenderer's
  * hullGlowMaterials (edge dampening / wormhole tint) natively.
  *
- * @param {'alpha'|'omega'} [team='alpha']
+ * @param {'alpha'|'omega'|'sigma'} [team='alpha']
  * @returns {THREE.MeshStandardMaterial}
  */
 export function createRocinanteHullMaterial(team = 'alpha') {
-  const isAlpha = team !== 'omega';
-  const teamPrimary = new THREE.Color(isAlpha ? 0x38bdf8 : 0xf43f5e);
-  const teamAccent = new THREE.Color(isAlpha ? 0xf59e0b : 0xea580c);
+  const alliance = getAlliance(team);
+  const teamPrimary = new THREE.Color(alliance.colorHex);
+  const teamAccent = new THREE.Color(alliance.accentHex);
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,

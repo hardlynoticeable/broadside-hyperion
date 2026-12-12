@@ -164,3 +164,65 @@ export function serializeWaveRaid(wr) {
       : null,
   };
 }
+
+/**
+ * Objective target proxy (WI-11). Wraps a stationary objective entity (Wave Raid outpost,
+ * Kobayashi Maru transport) so ship-shaped AI code (`runAICrewForShip`, `AIHelm`, `AIWeapons`,
+ * `selectBestHostileTarget`) can aim at it. Live view: `hullHp`, `maxHullHp`, `destroyed`,
+ * `body.pos` and `weapons.hasRailgun` read through to `entity` on every access, so one proxy can be
+ * created once and kept. The proxy is never a ship: it has no stations, no grid and `isObjective: true`.
+ * Damage must still be applied to the underlying entity by the caller (GameRoom).
+ *
+ * @param {object} entity - needs `pos`, `radius`, `hullHp`, `maxHullHp`, `destroyed`
+ * @param {{ alliance?: string, id?: string }} [opts]
+ */
+export function createObjectiveTargetProxy(entity, { alliance, id } = {}) {
+  const e = entity || {};
+  const body = {
+    vel: { x: 0, y: 0, z: 0 },
+    angle: 0,
+    pitch: 0,
+    rollAngle: 0,
+    omega: 0,
+    pitchOmega: 0,
+    rollOmega: 0,
+    mass: 1e9,
+    length: (e.radius || OUTPOST_RADIUS) * 2,
+    radius: e.radius || OUTPOST_RADIUS,
+  };
+  Object.defineProperty(body, 'pos', { enumerable: true, get: () => e.pos });
+  Object.defineProperty(body, 'id', { enumerable: true, get: () => (id ?? e.id ?? 'objective') });
+  const weapons = {
+    turrets: [],
+    flakSides: [],
+    hasRailgun: false,
+    chargeProgress: 0,
+    charging: false,
+  };
+  const proxy = {
+    id: id ?? e.id ?? 'objective',
+    name: e.name || 'OBJECTIVE',
+    alliance: alliance ?? e.alliance ?? 'alpha',
+    team: alliance ?? e.alliance ?? 'alpha',
+    hullClass: 'objective',
+    isObjective: true,
+    radius: e.radius || OUTPOST_RADIUS,
+    body,
+    weapons,
+    hyperspace: { state: 'ready' },
+    inNebula: false,
+    weaponsOnline: false,
+    sensorsOnline: false,
+    targetAvailable: true,
+    wormhole: { state: 'idle' },
+  };
+  Object.defineProperty(proxy, 'pos', { enumerable: true, get: () => e.pos });
+  Object.defineProperty(proxy, 'vel', { enumerable: true, get: () => body.vel });
+  Object.defineProperty(proxy, 'hullHp', { enumerable: true, get: () => e.hullHp });
+  Object.defineProperty(proxy, 'maxHullHp', { enumerable: true, get: () => e.maxHullHp });
+  Object.defineProperty(proxy, 'destroyed', {
+    enumerable: true,
+    get: () => Boolean(e.destroyed) || (e.hullHp !== undefined && e.hullHp <= 0),
+  });
+  return proxy;
+}

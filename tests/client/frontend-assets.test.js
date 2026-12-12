@@ -3755,7 +3755,11 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       };
 
       drawEnemyDiagram(ctx, 240, 190, baseReport, { hullClass });
-      expect(textCalls.length).toBeGreaterThanOrEqual(5);
+      if (hullClass === 'corvette') {
+        expect(textCalls.length).toBeGreaterThanOrEqual(1);
+      } else {
+        expect(textCalls.length).toBeGreaterThanOrEqual(5);
+      }
       for (const call of textCalls) {
         expect(call.x).toBeGreaterThanOrEqual(10);
         expect(call.x).toBeLessThanOrEqual(230);

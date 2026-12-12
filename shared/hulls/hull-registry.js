@@ -47,9 +47,9 @@ export const HULL_REGISTRY = deepFreeze({
     roleTier: 'CORVETTE',
     classification: 'FAST ATTACK CORVETTE',
     shields: {
-      enabled: true,
-      shape: 'sphere',
-      maxHpByQuad: { fore: 160, aft: 160, port: 160, starboard: 160 },
+      enabled: false,
+      shape: 'none',
+      maxHpByQuad: { fore: 0, aft: 0, port: 0, starboard: 0 },
     },
     weapons: {
       hasLasers: false,

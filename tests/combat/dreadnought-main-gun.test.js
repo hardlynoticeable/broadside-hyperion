@@ -139,7 +139,7 @@ describe('Dreadnought fixed main gun', () => {
       return { hp: target.hullHp, overflow: res.overflow };
     };
     const c = hit('corvette', HULL_CLASSES.corvette.maxHullHp);
-    expect(c.overflow).toBe(1590);
+    expect(c.overflow).toBe(1750);
     expect(c.hp).toBe(0);
     const f = hit('frigate', HULL_CLASSES.frigate.maxHullHp);
     expect(f.overflow).toBe(1450);

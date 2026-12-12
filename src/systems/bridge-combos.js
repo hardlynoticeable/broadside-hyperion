@@ -5,6 +5,8 @@
  *  3. sensor_ping: Engineer (sensor pulse) + Gunner (nebula sweep) -> 8s room-wide nebula silhouette reveal
  */
 
+import { hullHasRailgun } from '../../shared/hulls/hull-registry.js';
+
 export const COMBO_WINDOW_SEC = 2.5;
 export const COMBO_COOLDOWN_SEC = 18;
 export const SENSOR_PING_REVEAL_SEC = 8;
@@ -39,6 +41,27 @@ export function createBridgeComboState() {
     sensorRevealTimer: 0,
     spinalOverchargeReady: false,
   };
+}
+
+/** Whether a combo can be used on a hull. Unknown/missing hull = available. */
+export function isComboAvailableForHull(comboId, hullClass) {
+  if (!BRIDGE_COMBO_IDS.includes(comboId)) return false;
+  if (comboId !== 'spinal_overcharge' || !hullClass) return true;
+  try {
+    return Boolean(hullHasRailgun(hullClass));
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * D3: the gunner's railgun release is the LAST step of spinal_overcharge.
+ * True only once engineer and helm halves are primed inside the window.
+ */
+export function canArmSpinalWeapons(state) {
+  const slot = state?.combos?.spinal_overcharge;
+  if (!slot || slot.cooldown > 0) return false;
+  return (slot.primed.engineer || 0) > 0 && (slot.primed.helm || 0) > 0;
 }
 
 export function armComboStep(state, comboId, role) {
@@ -79,7 +102,7 @@ export function armComboStep(state, comboId, role) {
 }
 
 export function stepBridgeCombos(state, ship, dt = 1 / 60) {
-  if (!state) return;
+  if (!state) return null;
   if (state.sensorRevealTimer > 0) {
     state.sensorRevealTimer = Math.max(0, state.sensorRevealTimer - dt);
   }
@@ -99,22 +122,27 @@ export function stepBridgeCombos(state, ship, dt = 1 / 60) {
   }
 
   // Continuous Helm physical assistance when Engineer has primed a combo
+  let armResult = null;
   if (ship?.helmInput) {
     const strafeMag = Math.max(Math.abs(ship.helmInput.strafe || 0), Math.abs(ship.helmInput.heave || 0));
     if (strafeMag > 0.2 && (state.combos.coolant_decoy?.primed?.engineer || 0) > 0) {
-      armComboStep(state, 'coolant_decoy', 'helm');
+      armResult = armComboStep(state, 'coolant_decoy', 'helm');
+      state.lastHelmArm = armResult;
     }
   }
+  return armResult;
 }
 
-export function serializeBridgeCombos(state) {
+export function serializeBridgeCombos(state, hullClass = state?.hullClass) {
   if (!state) return null;
   const out = {
     sensorRevealTimer: Math.round((state.sensorRevealTimer || 0) * 10) / 10,
     spinalOverchargeReady: Boolean(state.spinalOverchargeReady),
+    available: {},
     combos: {},
   };
   for (const id of BRIDGE_COMBO_IDS) {
+    out.available[id] = isComboAvailableForHull(id, hullClass);
     const s = state.combos[id];
     out.combos[id] = {
       cooldown: Math.round((s?.cooldown || 0) * 10) / 10,

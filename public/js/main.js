@@ -22,6 +22,13 @@ import {
   parseQualityUrlOverride, frameCapMinIntervalMs, shouldRenderFrame, FrameCapGate,
 } from './quality-manager.js';
 import {
+  getShipAlliance,
+  getHostileShips,
+  getShipDisplayName,
+  isWinner,
+  getVictorLabels,
+} from './alliances.js';
+import {
   getHullDescriptor,
   hullHasHyperspace,
   hullHasRailgun,
@@ -997,6 +1004,33 @@ export class BroadsideClient {
   /**
    * Synchronizes station controller activation and top HUD / station telemetry.
    */
+  /**
+   * Picks the primary hostile ship for the own ship (alliance based, so alpha_2,
+   * omega_3 and sigma seats work). Prefers a living hostile, else the first.
+   */
+  _getEnemyShip(snapshot, shipsSource = snapshot?.ships) {
+    const me = shipsSource?.[this.team];
+    if (!shipsSource) return undefined;
+    const meWithId = me ? { ...me, id: me.id ?? this.team } : { id: this.team };
+    const hostiles = getHostileShips({ ships: shipsSource }, meWithId);
+    return hostiles.find((s) => !s.destroyed && !(s.hullHp <= 0)) || hostiles[0];
+  }
+
+  /** Display name for a ship id from the snapshot (alliance registry names). */
+  _inferTorpedoShooter(targetId) {
+    const ships = this.currentSnapshot?.ships;
+    if (!targetId) return null;
+    const target = ships?.[targetId] || { id: targetId };
+    const hostiles = ships ? getHostileShips({ ships }, { ...target, id: target.id ?? targetId }) : [];
+    if (hostiles.length) return hostiles[0].id ?? null;
+    return targetId === 'alpha' ? 'omega' : targetId === 'omega' ? 'alpha' : null;
+  }
+
+  _getShipLabel(snapshot, shipId = this.team) {
+    const ship = snapshot?.ships?.[shipId] || this.currentSnapshot?.ships?.[shipId];
+    return getShipDisplayName(ship || { id: shipId });
+  }
+
   syncStationControllers(snapshot = this.currentSnapshot) {
     const lobbyEl = typeof document !== 'undefined' ? document.getElementById('lobby-overlay') : null;
     const lobbyOpen = Boolean(lobbyEl && (lobbyEl.classList.contains('active') || lobbyEl.style.display === 'flex'));
@@ -1007,8 +1041,7 @@ export class BroadsideClient {
     const resolvedEnemy = (!isReplay && this.helm?.resolveHelmEnemy)
       ? this.helm.resolveHelmEnemy(myShip, snapshot)
       : null;
-    const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
-    const enemyShip = resolvedEnemy?.ship || shipsSource?.[enemyTeam];
+    const enemyShip = resolvedEnemy?.ship || this._getEnemyShip(snapshot, shipsSource);
     const shipDestroyed = this._isOwnShipDestroyed(snapshot);
 
     if (snapshot) {
@@ -1120,27 +1153,33 @@ export class BroadsideClient {
    */
   updateReplayCamera(replaySnapshot, dt) {
     if (!replaySnapshot?.ships) return;
-    const alpha = replaySnapshot.ships.alpha;
-    const omega = replaySnapshot.ships.omega;
+    const shipList = Object.keys(replaySnapshot.ships).map((k) => ({ id: k, ...replaySnapshot.ships[k] })).filter(Boolean);
+    const winner = replaySnapshot.winner;
+    const isWinning = (sh) => (replaySnapshot.matchMode === 'ffa'
+      ? sh.id === winner
+      : getShipAlliance(sh) === winner);
+    const losers = shipList.filter((sh) => !isWinning(sh));
 
-    // Determine doomed/destroyed victim ship
-    let victim = null;
-    if (alpha && (alpha.hullHp <= 0 || (replaySnapshot.winner === 'omega' && alpha.hullHp <= (omega?.hullHp ?? 1000)))) {
-      victim = alpha;
-    } else if (omega && (omega.hullHp <= 0 || (replaySnapshot.winner === 'alpha' && omega.hullHp <= (alpha?.hullHp ?? 1000)))) {
-      victim = omega;
-    } else if (replaySnapshot.winner === 'alpha') {
-      victim = omega;
-    } else if (replaySnapshot.winner === 'omega') {
-      victim = alpha;
+    // Determine doomed/destroyed victim ship: first destroyed, else weakest loser
+    let victim = shipList.find((sh) => sh.hullHp <= 0) || null;
+    if (!victim && winner && winner !== 'tie' && losers.length) {
+      victim = losers.reduce((a, b) => ((b.hullHp ?? 1e9) < (a.hullHp ?? 1e9) ? b : a));
     }
 
-    const hasBoth = Boolean(alpha?.pos && omega?.pos);
-    const midX = hasBoth ? (alpha.pos.x + omega.pos.x) / 2 : (alpha?.pos?.x || omega?.pos?.x || 0);
-    const midY = hasBoth ? (alpha.pos.y + omega.pos.y) / 2 : (alpha?.pos?.y || omega?.pos?.y || 0);
-    const midZ = hasBoth ? ((alpha.pos.z || 0) + (omega.pos.z || 0)) / 2 : (alpha?.pos?.z || omega?.pos?.z || 0);
+    const posShips = shipList.filter((sh) => sh.pos);
+    const hasBoth = posShips.length >= 2;
+    const mean = (k) => (posShips.length ? posShips.reduce((a, sh) => a + (sh.pos[k] || 0), 0) / posShips.length : 0);
+    const midX = mean('x');
+    const midY = mean('y');
+    const midZ = mean('z');
 
-    const dist = hasBoth ? Math.hypot(alpha.pos.x - omega.pos.x, alpha.pos.y - omega.pos.y, (alpha.pos.z || 0) - (omega.pos.z || 0)) : 1000;
+    let dist = 1000;
+    if (hasBoth) {
+      dist = 0;
+      for (const sh of posShips) {
+        dist = Math.max(dist, 2 * Math.hypot(sh.pos.x - midX, sh.pos.y - midY, (sh.pos.z || 0) - midZ));
+      }
+    }
     const fitZoom = Math.max(0.15, Math.min(0.55, 1200 / (dist + 600)));
 
     if (!this._replayCamInitialized) {
@@ -1254,17 +1293,20 @@ export class BroadsideClient {
     const titleEl = document.getElementById('battle-outcome-title');
     const subtitleEl = document.getElementById('battle-outcome-subtitle');
 
-    if (snapshot.winner === 'alpha' || snapshot.winner === 'omega') {
-      const isWinner = this.team === snapshot.winner;
-      overlay.classList.add(isWinner ? 'outcome-victorious' : 'outcome-destroyed');
+    const victor = getVictorLabels(snapshot);
+    if (victor.kind === 'win') {
+      const won = isWinner(snapshot, this.team);
+      overlay.classList.add(won ? 'outcome-victorious' : 'outcome-destroyed');
       if (titleEl) {
-        titleEl.textContent = isWinner ? 'Victorious' : 'Destroyed';
+        titleEl.textContent = won ? 'Victorious' : 'Destroyed';
       }
       if (subtitleEl) {
-        if (isWinner) {
+        if (won) {
           subtitleEl.textContent = 'HOSTILE VESSEL ELIMINATED — SECTOR CONTROL SECURED';
         } else {
-          const enemyShipName = snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'UNS HYPERION';
+          const enemyShipName = snapshot.matchMode === 'ffa'
+            ? getShipDisplayName(snapshot?.ships?.[victor.winner] || { id: victor.winner })
+            : victor.title.replace(/^VICTOR: /, '');
           const myShip = snapshot?.ships?.[this.team];
           if (myShip?.reactorMeltdown?.exploded) {
             subtitleEl.textContent = 'CATASTROPHIC HULL COLLAPSE — REACTOR CORE MELTDOWN';
@@ -2110,7 +2152,7 @@ export class BroadsideClient {
     if (snapshot.state === 'lobby') {
       banner.classList.remove('hidden');
       if (textEl) {
-        const shipName = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+        const shipName = this._getShipLabel(snapshot);
         textEl.textContent = `PRE-FLIGHT STATION CHECK — ${shipName} [${formatStationName(this.station)}] READY`;
       }
       if (launchBtn) {
@@ -2121,8 +2163,9 @@ export class BroadsideClient {
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
       banner.classList.remove('hidden');
       if (textEl) {
-        if (snapshot.winner === 'alpha' || snapshot.winner === 'omega') {
-          const winnerName = snapshot.winner === 'omega' ? 'KRS VANGUARD' : 'UNS HYPERION';
+        const bannerVictor = getVictorLabels(snapshot);
+        if (bannerVictor.kind === 'win') {
+          const winnerName = bannerVictor.title.replace(/^VICTOR: /, '');
           textEl.textContent = `MATCH COMPLETE — ${winnerName} VICTORY`;
         } else {
           textEl.textContent = 'MATCH COMPLETE — TIE';
@@ -2225,7 +2268,7 @@ export class BroadsideClient {
     };
     if (ev.type === 'torpedo_hit') {
       // torpedo_hit carries only the target; the shooter is the other team.
-      const shooter = ev.shooterId || (ev.targetId === 'alpha' ? 'omega' : ev.targetId === 'omega' ? 'alpha' : null);
+      const shooter = ev.shooterId || this._inferTorpedoShooter(ev.targetId);
       if (shooter && this._getShipHullClass(shooter) === 'nx01' && typeof this.sound.playNx01PhotonicTorpedoImpact === 'function') {
         const own = !ev.targetId || ev.targetId === this.team || shooter === this.team;
         const v = own ? 1.0 : 0.35;
@@ -2506,7 +2549,7 @@ export class BroadsideClient {
     this.updateIonAudio(myShip, snapshot);
     this.updateHelmThreatWarning(
       myShip,
-      snapshot?.ships?.[this.team === 'alpha' ? 'omega' : 'alpha'],
+      this._getEnemyShip(snapshot),
       snapshot,
       this.lastSnapshotTime,
     );
@@ -2525,16 +2568,16 @@ export class BroadsideClient {
     // Callsign badge
     const nameEl = document.getElementById('hud-ship-name');
     if (nameEl) {
-      const teamLabel = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
       nameEl.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
-      nameEl.className = `badge-value text-team-${this.team}`;
+      nameEl.className = `badge-value text-team-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 
     const lcarsShipBadge = document.getElementById('lcars-ship-badge');
     if (lcarsShipBadge) {
-      const teamLabel = this.team === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
       lcarsShipBadge.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
-      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${this.team}`;
+      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 
     // Hull integrity bar
@@ -2788,7 +2831,18 @@ export class BroadsideClient {
           }
         },
         getTeamLoadout: (team) => {
-          const t = team === 'omega' ? 'omega' : 'alpha';
+          const fromSnap = this.currentSnapshot?.drydock?.[team];
+          if (fromSnap && (fromSnap.hullClass || fromSnap.modules)) {
+            return {
+              hullClass: fromSnap.hullClass || 'frigate',
+              modules: {
+                helm: fromSnap.modules?.helm || 'overdrive_rcs',
+                weapons: fromSnap.modules?.weapons || 'heavy_torpedoes',
+                engineer: fromSnap.modules?.engineer || 'standard_drones',
+              },
+            };
+          }
+          const t = getShipAlliance({ id: team }) === 'omega' ? 'omega' : 'alpha';
           return {
             hullClass: document.getElementById(`${t}-hull-select`)?.value || 'frigate',
             modules: {
@@ -2810,7 +2864,7 @@ export class BroadsideClient {
         if (this.shipInfo?.isOpen()) {
           this.shipInfo.close();
         } else {
-          const activeTeam = this.team === 'omega' ? 'omega' : 'alpha';
+          const activeTeam = this.currentSnapshot?.drydock?.[this.team] ? this.team : (getShipAlliance({ id: this.team }) === 'omega' ? 'omega' : 'alpha');
           this.shipInfo?.open({ team: activeTeam, sourceTeam: activeTeam });
         }
         btnShipInfo.blur?.();
@@ -3066,6 +3120,33 @@ export class BroadsideClient {
       lastRenderTime = now;
       const workStart = performance.now();
       let sampleOk = false;
+      try {
+        sampleOk = this._renderFrame(now, dt);
+      } catch (err) {
+        // Never let one bad frame kill the rAF loop (that leaves a permanent black screen).
+        const msg = String(err && err.stack || err);
+        if (msg !== this._lastLoopError) {
+          this._lastLoopError = msg;
+          console.error('[render loop] frame error (loop continues):', err);
+        }
+      }
+      try {
+        this.sampleQuality(now, interval, workStart, sampleOk);
+        this.updateReactorMeltdownPulse(now);
+      } catch (err) {
+        console.error('[render loop] post-frame error:', err);
+      }
+      requestAnimationFrame(loop);
+    };
+
+    if (typeof requestAnimationFrame !== 'undefined') {
+      requestAnimationFrame(loop);
+    }
+  }
+
+  /** One rendered frame of the bridge loop. Returns whether the frame is a valid quality sample. */
+  _renderFrame(now, dt) {
+    let sampleOk = false;
 
       // Render interpolated space canvas
       if (this.renderer && this.currentSnapshot) {
@@ -3138,8 +3219,7 @@ export class BroadsideClient {
             const resolvedHelm = this.helm?.resolveHelmEnemy
               ? this.helm.resolveHelmEnemy(myShip, renderSnap)
               : null;
-            const enemyTeam = this.team === 'alpha' ? 'omega' : 'alpha';
-            const enemyShip = resolvedHelm?.ship || renderSnap.ships?.[enemyTeam];
+            const enemyShip = resolvedHelm?.ship || this._getEnemyShip(renderSnap);
 
             if (myShip?.pos) {
               this.camera.x = myShip.pos.x;
@@ -3286,14 +3366,7 @@ export class BroadsideClient {
         }
       }
 
-      this.sampleQuality(now, interval, workStart, sampleOk);
-      this.updateReactorMeltdownPulse(now);
-      requestAnimationFrame(loop);
-    };
-
-    if (typeof requestAnimationFrame !== 'undefined') {
-      requestAnimationFrame(loop);
-    }
+    return sampleOk;
   }
 
   /**

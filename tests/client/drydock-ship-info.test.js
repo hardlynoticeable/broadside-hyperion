@@ -854,3 +854,27 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     expect(corv.some((r) => r.label === 'JUMP RANGE' || r.label === 'JUMP ACCURACY')).toBe(false);
   });
 });
+
+describe('Drydock Ship Info accepts any alliance ship id', () => {
+  it('accepts alpha_2 and sigma, rejects junk ids', () => {
+    const doc = loadRealLobbyIntoDom();
+    installDomGlobals(doc);
+    const viewerStub = {
+      open: vi.fn(), close: vi.fn(), setModel: vi.fn(), setPresetView: vi.fn(() => true),
+      setAutoRotate: vi.fn(), setShowShields: vi.fn(), setShowDrives: vi.fn(), destroy: vi.fn(),
+    };
+    const ctrl = new DrydockShipInfoController({ viewerFactory: () => viewerStub });
+    expect(ctrl.init()).toBe(true);
+    ctrl.open({ team: 'alpha_2', sourceTeam: 'alpha_2' });
+    expect(ctrl.team).toBe('alpha_2');
+    expect(ctrl.setTeam('sigma')).toBe(true);
+    expect(ctrl.team).toBe('sigma');
+    expect(ctrl.setTeam('sigma_2')).toBe(true);
+    expect(ctrl.setTeam('omega_3')).toBe(true);
+    expect(ctrl.setTeam('junk')).toBe(false);
+    expect(ctrl.setTeam('junk_2')).toBe(false);
+    expect(ctrl.setTeam('alpha_x')).toBe(false);
+    expect(ctrl.team).toBe('omega_3');
+    ctrl.destroy();
+  });
+});

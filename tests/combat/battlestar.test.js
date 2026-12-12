@@ -311,44 +311,48 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(w.turrets.filter(t => t.inArc)).toHaveLength(0);
     });
 
-    it('fires staggered 16-turret port/starboard broadside barrages (~240 DPS per broadside) and respects per-group power', () => {
-      const w = new WeaponSystem('battlestar');
+    it('fires staggered 8-turret dorsal/ventral port/starboard broadside barrages (~240 DPS per hemisphere) and respects per-group power', () => {
       const body = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
       const fullPower = Object.fromEntries(BATTLESTAR_LASER_SYSTEM_KEYS.map(k => [k, 1.0]));
-
-      // Slew onto port broadside (-PI/2 in body frame, elevation +5 deg above pod deck)
       const aimAngle = -Math.PI / 2;
-      const aimPitch = 5 * DEG;
-      for (let i = 0; i < 240; i++) {
-        w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, fullPower);
-      }
-      const portInArc = w.turrets.filter(t => t.inArc);
-      expect(portInArc).toHaveLength(16);
-      expect(portInArc.every(t => t.systemKey === 'weapons_laser_port_fwd' || t.systemKey === 'weapons_laser_port_aft')).toBe(true);
 
-      // Fire continuously over 1.0s at 60Hz -> staggered ripple of 4 bolts per wave, ~240 DPS
-      let totalBolts = 0;
-      let totalDmg = 0;
-      let maxBoltsInOneTick = 0;
-      for (let tick = 0; tick < 60; tick++) {
-        w.update(DT, fullPower);
-        w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, fullPower);
-        const res = w.fireLaserVolley(body, aimAngle, fullPower, aimPitch);
-        totalBolts += res.projectiles.length;
-        maxBoltsInOneTick = Math.max(maxBoltsInOneTick, res.projectiles.length);
-        for (const p of res.projectiles) totalDmg += p.damage;
-      }
-      expect(maxBoltsInOneTick).toBe(4);
-      expect(totalBolts).toBeGreaterThanOrEqual(76);
-      expect(totalDmg).toBeGreaterThanOrEqual(200);
-      expect(totalDmg).toBeLessThanOrEqual(260);
+      for (const [aimPitch, expectedNormalZ] of [[20 * DEG, 1], [-20 * DEG, -1]]) {
+        const w = new WeaponSystem('battlestar');
 
-      // Cutting power to weapons_laser_port_fwd stops only the 8 fwd turrets
-      const aftOnlyPower = { ...fullPower, weapons_laser_port_fwd: 0 };
-      w.update(1.0, aftOnlyPower);
-      w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, aftOnlyPower);
-      const aftVolley = w.fireLaserVolley(body, aimAngle, aftOnlyPower, aimPitch);
-      expect(aftVolley.turretIds.every(id => id.startsWith('laser_pa_'))).toBe(true);
+        // Slew onto port broadside (-PI/2 in body frame, dorsal +20 deg or ventral -20 deg)
+        for (let i = 0; i < 240; i++) {
+          w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, fullPower);
+        }
+        const portInArc = w.turrets.filter(t => t.inArc);
+        expect(portInArc).toHaveLength(8);
+        expect(portInArc.every(t => t.systemKey === 'weapons_laser_port_fwd' || t.systemKey === 'weapons_laser_port_aft')).toBe(true);
+        expect(portInArc.every(t => t.mount.normal[2] === expectedNormalZ)).toBe(true);
+
+        // Fire continuously over 1.0s at 60Hz -> staggered ripple of 2 bolts per wave, ~240 DPS
+        let totalBolts = 0;
+        let totalDmg = 0;
+        let maxBoltsInOneTick = 0;
+        for (let tick = 0; tick < 60; tick++) {
+          w.update(DT, fullPower);
+          w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, fullPower);
+          const res = w.fireLaserVolley(body, aimAngle, fullPower, aimPitch);
+          totalBolts += res.projectiles.length;
+          maxBoltsInOneTick = Math.max(maxBoltsInOneTick, res.projectiles.length);
+          for (const p of res.projectiles) totalDmg += p.damage;
+        }
+        expect(maxBoltsInOneTick).toBe(2);
+        expect(totalBolts).toBeGreaterThanOrEqual(38);
+        expect(totalDmg).toBeGreaterThanOrEqual(200);
+        expect(totalDmg).toBeLessThanOrEqual(260);
+
+        // Cutting power to weapons_laser_port_fwd stops only the fwd turrets
+        const aftOnlyPower = { ...fullPower, weapons_laser_port_fwd: 0 };
+        w.update(1.0, aftOnlyPower);
+        w.updateTurrets(DT, body, aimAngle, aimPitch, 1200, aftOnlyPower);
+        const aftVolley = w.fireLaserVolley(body, aimAngle, aftOnlyPower, aimPitch);
+        expect(aftVolley.turretIds.length).toBeGreaterThan(0);
+        expect(aftVolley.turretIds.every(id => id.startsWith('laser_pa_'))).toBe(true);
+      }
     });
 
     it('launches 2x damage torpedoes within +/-45 deg bow cone with 30.0s cooldown and 12 max mag (capped even when boosted)', () => {

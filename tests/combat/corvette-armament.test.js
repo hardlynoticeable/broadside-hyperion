@@ -18,6 +18,7 @@ import { RigidBody } from '../../src/physics/rigid-body.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
 import { WeaponSystem, applyRailgunImpact } from '../../src/combat/weapons.js';
 import { ConduitGrid10x10, cleanFloat } from '../../src/systems/grid-10x10.js';
+import { createMatchGridLayout } from '../../src/systems/grid-generator.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 import { DroneManager } from '../../src/systems/drones.js';
 import { GameRoom } from '../../src/server/game-room.js';
@@ -162,13 +163,24 @@ describe('Corvette Spec & Armament', () => {
     expect(grid.setSystemBoost('weapons_laser', true)).toBe(false);
     expect(grid.toggleSystemBoost('weapons_laser')).toBe(false);
     expect(grid.disabledSystems.has('hyperspace')).toBe(true);
-    expect(grid.serialize().disabledSystems).toEqual(['weapons_laser', 'hyperspace']);
+    expect(grid.serialize().disabledSystems).toEqual([
+      'weapons_laser',
+      'hyperspace',
+      'shields_fore',
+      'shields_aft',
+      'shields_port',
+      'shields_starboard',
+    ]);
 
     const pmDefault = grid.solvePowerFlow();
     expect(pmDefault.weapons_laser).toBe(0);
     expect(pmDefault.coolantMap.weapons_laser).toBe(0);
     expect(pmDefault.hyperspace).toBe(0);
-    expect(pmDefault.powerConnectedCount).toBe(9);
+    expect(pmDefault.shields_fore).toBe(0);
+    expect(pmDefault.shields_aft).toBe(0);
+    expect(pmDefault.shields_port).toBe(0);
+    expect(pmDefault.shields_starboard).toBe(0);
+    expect(pmDefault.powerConnectedCount).toBe(5);
 
     // Connect all systems on 2+ sides (turning every rotatable tile into a cross_bridge for this layout check)
     for (let r = 0; r < grid.rows; r++) {
@@ -184,12 +196,16 @@ describe('Corvette Spec & Armament', () => {
     expect(pmAll2Plus.coolantMap.weapons_laser).toBe(0);
     expect(pmAll2Plus.hyperspace).toBe(0);
     expect(pmAll2Plus.coolantMap.hyperspace).toBe(0);
-    expect(pmAll2Plus.powerConnectedCount).toBe(9);
-    expect(pmAll2Plus.coolantConnectedCount).toBe(9);
-    // 9 active systems (weapons_laser and hyperspace disabled) share the 8.8 reactor pool
+    expect(pmAll2Plus.shields_fore).toBe(0);
+    expect(pmAll2Plus.shields_aft).toBe(0);
+    expect(pmAll2Plus.shields_port).toBe(0);
+    expect(pmAll2Plus.shields_starboard).toBe(0);
+    expect(pmAll2Plus.powerConnectedCount).toBe(5);
+    expect(pmAll2Plus.coolantConnectedCount).toBe(5);
+    // 5 active systems share the 8.8 pool and cap at 1.0 nominal when unboosted
     for (const key of grid.subsystemNodes) {
-      if (key === 'weapons_laser' || key === 'hyperspace') continue;
-      expect(pmAll2Plus[key]).toBe(cleanFloat(8.8 / 9));
+      if (grid.disabledSystems.has(key)) continue;
+      expect(pmAll2Plus[key]).toBe(1.0);
     }
 
     // Routing evaluator skips weapons_laser
@@ -432,5 +448,33 @@ describe('Corvette Spec & Armament', () => {
     expect(room.getShipControlAvailability(alpha).r.weaponsOnline).toBe(true);
     expect(events.some(e => e.type === 'ion_reboot_complete' && e.shipId === 'alpha')).toBe(true);
     expect(events.some(e => e.type === 'hyperspace_reboot_complete' && e.shipId === 'alpha')).toBe(true);
+  });
+
+  it('has shieldless ShieldSystem, 5 active grid systems, and full 5-system match layout connectivity on Corvette', () => {
+    const shields = new ShieldSystem('corvette');
+    expect(shields.hasShields).toBe(false);
+    expect(shields.maxHp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
+    expect(shields.hp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
+
+    const grid = new ConduitGrid10x10('corvette');
+    const shieldKeys = ['shields_fore', 'shields_aft', 'shields_port', 'shields_starboard'];
+    for (const key of shieldKeys) {
+      expect(grid.disabledSystems.has(key)).toBe(true);
+      expect(grid.setSystemBoost(key, true)).toBe(false);
+    }
+    expect(grid.disabledSystems.has('weapons_laser')).toBe(true);
+    expect(grid.disabledSystems.has('hyperspace')).toBe(true);
+    const activeSystems = grid.subsystemNodes.filter(k => !grid.disabledSystems.has(k));
+    expect(activeSystems).toHaveLength(5);
+
+    const matchLayout = createMatchGridLayout('corvette', 4242);
+    const matchGrid = new ConduitGrid10x10('corvette', {}, { layout: matchLayout });
+    const pm = matchGrid.solvePowerFlow();
+    expect(pm.powerConnectedCount).toBe(5);
+    expect(pm.coolantConnectedCount).toBe(5);
+    for (const key of activeSystems) {
+      expect(pm[key]).toBeGreaterThan(0);
+      expect(pm.coolantMap[key]).toBeGreaterThan(0);
+    }
   });
 });

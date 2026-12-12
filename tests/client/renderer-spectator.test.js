@@ -160,15 +160,22 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
       expect(mesh.radiatorMaterial).toBeDefined();
       expect(mesh.radiatorMaterial.isMaterial).toBe(true);
 
-      // Shield materials use THREE.FrontSide, depthWrite: false, and default opacities
-      expect(mesh.shieldQuads).toBeDefined();
-      for (const q of Object.values(mesh.shieldQuads)) {
-        expect(q.surface.material.side).toBe(THREE.FrontSide);
-        expect(q.surface.material.depthWrite).toBe(false);
-        expect(q.surface.material.opacity).toBeCloseTo(0.10, 2);
+      // Shield materials use THREE.FrontSide, depthWrite: false, and default opacities (corvette is shieldless)
+      if (hullClass === 'corvette') {
+        expect(mesh.hasShields).toBe(false);
+        expect(mesh.shieldQuads).toBeNull();
+        expect(mesh.shieldGroup.visible).toBe(false);
+      } else {
+        expect(mesh.hasShields).toBe(true);
+        expect(mesh.shieldQuads).toBeDefined();
+        for (const q of Object.values(mesh.shieldQuads)) {
+          expect(q.surface.material.side).toBe(THREE.FrontSide);
+          expect(q.surface.material.depthWrite).toBe(false);
+          expect(q.surface.material.opacity).toBeCloseTo(0.10, 2);
 
-        expect(q.wire.material.depthWrite).toBe(false);
-        expect(q.wire.material.opacity).toBeCloseTo(0.16, 2);
+          expect(q.wire.material.depthWrite).toBe(false);
+          expect(q.wire.material.opacity).toBeCloseTo(0.16, 2);
+        }
       }
     }
   });
@@ -3050,7 +3057,11 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
 describe('Shield quadrant orientation', () => {
   it('places each shield patch on its matching hull side (fore +X, aft -X, starboard -Y, port +Y) and rides the hull roll group', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    for (const hc of ['corvette', 'frigate', 'dreadnought']) {
+    const corvMesh = renderer.createShipMesh3D('corvette', 'alpha');
+    expect(corvMesh.hasShields).toBe(false);
+    expect(corvMesh.shieldQuads).toBeNull();
+
+    for (const hc of ['frigate', 'dreadnought']) {
       const mesh = renderer.createShipMesh3D(hc, 'alpha');
       expect(mesh.shieldGroup.parent).toBe(mesh.hullRollGroup);
       const center = (key) => {
@@ -3067,8 +3078,9 @@ describe('Shield quadrant orientation', () => {
 
   it('extends port and starboard shields around dorsal (+Z) and ventral (-Z) to meet at the y = 0 midline without covering fore/aft', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const R = 32.2;
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const R = 62;
+    const tipHalf = 162;
+    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
 
     const box = (key) => {
       const geo = mesh.shieldQuads[key].surface.geometry;
@@ -3093,11 +3105,11 @@ describe('Shield quadrant orientation', () => {
     expect(stbdBox.max.y).toBeCloseTo(0, 3);
     expect(stbdBox.min.y).toBeCloseTo(-R, 3);
 
-    // Port and starboard do not extend all the way to the front (+R) or back (-R)
-    expect(portBox.max.x).toBeLessThan(R * 0.85);
-    expect(portBox.min.x).toBeGreaterThan(-R * 0.85);
-    expect(stbdBox.max.x).toBeLessThan(R * 0.85);
-    expect(stbdBox.min.x).toBeGreaterThan(-R * 0.85);
+    // Port and starboard do not extend all the way to the front (+tipHalf) or back (-tipHalf)
+    expect(portBox.max.x).toBeLessThan(tipHalf * 0.92);
+    expect(portBox.min.x).toBeGreaterThan(-tipHalf * 0.92);
+    expect(stbdBox.max.x).toBeLessThan(tipHalf * 0.92);
+    expect(stbdBox.min.x).toBeGreaterThan(-tipHalf * 0.92);
 
     // Fore and aft do not wrap to the top/bottom poles
     expect(foreBox.max.z).toBeLessThan(R * 0.75);
@@ -3987,12 +3999,17 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
         });
         expect(mappedMeshes).toBeGreaterThanOrEqual(15);
 
-        // Shield hex quad keeps Phase 11 opacity & culling invariants alongside hex bitmap
-        for (const quad of Object.values(shipGroup.shieldQuads)) {
-          expect(quad.surface.material.map?.isDataTexture).toBe(true);
-          expect(quad.surface.material.opacity).toBeCloseTo(0.10, 2);
-          expect(quad.surface.material.side).toBe(THREE.FrontSide);
-          expect(quad.surface.material.depthWrite).toBe(false);
+        // Shield hex quad keeps Phase 11 opacity & culling invariants alongside hex bitmap (corvette is shieldless)
+        if (hullClass === 'corvette') {
+          expect(shipGroup.hasShields).toBe(false);
+          expect(shipGroup.shieldQuads).toBeNull();
+        } else {
+          for (const quad of Object.values(shipGroup.shieldQuads)) {
+            expect(quad.surface.material.map?.isDataTexture).toBe(true);
+            expect(quad.surface.material.opacity).toBeCloseTo(0.10, 2);
+            expect(quad.surface.material.side).toBe(THREE.FrontSide);
+            expect(quad.surface.material.depthWrite).toBe(false);
+          }
         }
       }
     }

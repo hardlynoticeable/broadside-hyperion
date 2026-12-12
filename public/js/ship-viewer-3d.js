@@ -12,7 +12,7 @@
  */
 
 import * as THREE from 'three';
-import { buildShipMesh3D } from './renderer.js';
+import { buildShipMesh3D, animateDriveExhaust3D } from './renderer.js';
 import { SHIP_SPECS } from './ship-specs.js';
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
@@ -728,6 +728,7 @@ export class ShipViewer3D {
         mesh.drivePlumeGroup.visible = true;
         const pulse = 0.88 + 0.1 * Math.sin(this._animTime * 14);
         mesh.drivePlumeGroup.scale.set(pulse, 1, 1);
+        animateDriveExhaust3D(mesh, dt, 1.0);
         if (mesh.engineLight) {
           mesh.engineLight.intensity = 1.9 + 0.25 * Math.sin(this._animTime * 14);
         }

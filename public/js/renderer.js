@@ -119,6 +119,8 @@ export function resolveBackdropVariant(snapshot) {
   return COSMIC_BACKDROP_VARIANTS.includes(v) ? v : 'black_hole';
 }
 import { PostFx } from './post-fx.js';
+import { getShipAlliance, getLiveryTeam } from './alliances.js';
+import { getAlliance } from '../../shared/alliances/alliance-registry.js';
 import {
   createExplosionRingMaterial,
   createExplosionPlasmaMaterial,
@@ -301,6 +303,193 @@ function getEffectiveMainThrottle(ship) {
     return 0;
   }
   return md.throttle || (md.isFiring ? 1.0 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// Main-drive exhaust: outline-free additive plasma shader + nozzle gleam sprite
+// ---------------------------------------------------------------------------
+// The cones are open-ended and their shader fades alpha to zero at the silhouette
+// (view-dependent Fresnel) and along the length, so no cone edge or cap outline is
+// ever visible. The core writes HDR values (> 1) so PostFx bloom turns it into a
+// bright gleam; a camera-facing glare sprite at each nozzle adds the lens flare.
+
+/** Visual gimbal smoothing: critically damped spring, ~98% settled after 0.5 s. */
+export const GIMBAL_VISUAL_OMEGA = 12.0;
+
+/**
+ * One critically damped spring step (exact for any dt, so it is stable at 30 FPS).
+ * Mutates and returns `state` ({ value, vel }).
+ */
+export function stepCriticalSpring(state, target, dt, omega = GIMBAL_VISUAL_OMEGA) {
+  const h = Math.max(0, Math.min(0.25, Number.isFinite(dt) ? dt : 0));
+  const d = state.value - target;
+  const tmp = (state.vel + omega * d) * h;
+  const e = Math.exp(-omega * h);
+  state.value = target + (d + tmp) * e;
+  state.vel = (state.vel - omega * tmp) * e;
+  return state;
+}
+
+const DRIVE_EXHAUST_VERTEX_SHADER = `
+varying vec3 vNormalV;
+varying vec3 vViewPos;
+varying float vAxial;
+void main() {
+  vAxial = uv.y;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewPos = mv.xyz;
+  vNormalV = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const DRIVE_EXHAUST_FRAGMENT_SHADER = `
+uniform vec3 uColor;
+uniform float uTime;
+uniform float uIntensity;
+uniform float uCore;
+uniform float uSeed;
+varying vec3 vNormalV;
+varying vec3 vViewPos;
+varying float vAxial;
+void main() {
+  vec3 n = normalize(vNormalV);
+  vec3 v = normalize(-vViewPos);
+  float facing = clamp(abs(dot(n, v)), 0.0, 1.0);
+  float rim = facing * facing * (3.0 - 2.0 * facing);
+  rim = pow(max(rim, 1e-4), mix(2.2, 1.2, uCore));
+  float t = clamp(vAxial, 0.0, 1.0);
+  float lenFade = pow(max(1.0 - t, 1e-4), mix(2.4, 1.5, uCore));
+  float lip = smoothstep(0.0, 0.05, t);
+  float flick = 0.86 + 0.14 * sin(uTime * 47.0 + uSeed) * sin(uTime * 29.0 + uSeed * 1.7);
+  float band = 0.5 + 0.5 * cos(t * 30.0 - uTime * 22.0 + uSeed);
+  float diamonds = 0.78 + 0.45 * band * band * band * band * (1.0 - t) * uCore;
+  float a = rim * lenFade * lip * flick * diamonds * uIntensity;
+  float whiteness = mix(0.55 * exp(-t * 3.5), exp(-t * 1.4), uCore);
+  vec3 hot = vec3(1.0, 0.97, 0.92);
+  vec3 col = mix(uColor, hot, clamp(whiteness, 0.0, 1.0));
+  float hdr = mix(1.1, 3.4, uCore) * (1.0 + 1.8 * exp(-t * 7.0));
+  gl_FragColor = vec4(col * a * hdr, 1.0);
+}
+`;
+
+const _driveExhaustGeoCache = new Map();
+
+/** Open-ended cone, wide base at x = 0 (the nozzle), apex at x = -len (the tail). Shared, never dispose. */
+function getDriveExhaustConeGeo(radius, len, radial = 24) {
+  const key = `${radius.toFixed(3)}:${len.toFixed(3)}:${radial}`;
+  let geo = _driveExhaustGeoCache.get(key);
+  if (!geo) {
+    geo = new THREE.ConeGeometry(radius, len, radial, 12, true);
+    geo.rotateZ(Math.PI / 2);
+    geo.translate(-len * 0.5, 0, 0);
+    _driveExhaustGeoCache.set(key, geo);
+  }
+  return geo;
+}
+
+function createDriveExhaustMaterial(colorHex, isCore, seed = 0) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uTime: { value: 0 },
+      uIntensity: { value: 1 },
+      uCore: { value: isCore ? 1 : 0 },
+      uSeed: { value: seed },
+    },
+    vertexShader: DRIVE_EXHAUST_VERTEX_SHADER,
+    fragmentShader: DRIVE_EXHAUST_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.userData.driveExhaust = true;
+  return mat;
+}
+
+let _driveGlareTexture = null;
+
+/** Cached 128x128 nozzle gleam: hot core, soft halo, long horizontal lens streak. Never dispose. */
+export function getDriveGlareTexture() {
+  if (_driveGlareTexture) return _driveGlareTexture;
+  const size = 128;
+  const border = 4;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      if (x < border || y < border || x >= size - border || y >= size - border) continue;
+      const dx = ((x + 0.5) / size) * 2 - 1;
+      const dy = ((y + 0.5) / size) * 2 - 1;
+      const r = Math.hypot(dx, dy);
+      const edge = Math.pow(Math.max(0, 1 - dx * dx), 2) * Math.pow(Math.max(0, 1 - dy * dy), 2);
+      const core = Math.exp(-r * r * 60);
+      const halo = 0.45 * Math.exp(-r * 4.5) * Math.max(0, 1 - r);
+      const streakH = 0.85 * Math.exp(-Math.abs(dy) * 70) * Math.exp(-Math.abs(dx) * 1.8);
+      const streakV = 0.22 * Math.exp(-Math.abs(dx) * 110) * Math.exp(-Math.abs(dy) * 4.5);
+      const val = Math.min(1, (core + halo + streakH + streakV) * edge);
+      const c = Math.round(255 * val);
+      data[i] = c;
+      data[i + 1] = c;
+      data[i + 2] = c;
+      data[i + 3] = c;
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  _driveGlareTexture = tex;
+  return tex;
+}
+
+function _noRaycast() {}
+
+/** Adds one nozzle gleam sprite to the drive plume group and records it for animation. */
+function addDriveGlare(group, list, x, y, z, size, colorHex) {
+  const tint = new THREE.Color(colorHex).lerp(new THREE.Color(0xffffff), 0.55);
+  const mat = new THREE.SpriteMaterial({
+    map: getDriveGlareTexture(),
+    color: tint,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.name = 'driveGlare';
+  sprite.raycast = _noRaycast;
+  sprite.position.set(x, y, z);
+  sprite.scale.set(size, size, 1);
+  sprite.renderOrder = 996;
+  group.add(sprite);
+  list.push({ sprite, size, seed: list.length * 1.913 });
+  return sprite;
+}
+
+/**
+ * Advances a ship mesh's main-drive exhaust FX (shader time, intensity, gleam sprites).
+ * Call after the drive plume group's scale is set for the frame.
+ */
+export function animateDriveExhaust3D(mesh, dt, throttle) {
+  const fx = mesh?.userData?.driveExhaust;
+  if (!fx) return;
+  fx.time = (fx.time || 0) + Math.max(0, Number.isFinite(dt) ? dt : 0);
+  const thr = Math.max(0, Math.min(1.25, throttle || 0));
+  const intensity = thr > 0.01 ? 0.35 + 0.65 * Math.min(1, thr) : 0;
+  for (const mat of fx.materials) {
+    mat.uniforms.uTime.value = fx.time;
+    mat.uniforms.uIntensity.value = intensity * (thr > 1 ? thr : 1);
+  }
+  const sx = Math.max(0.05, Math.abs(mesh.drivePlumeGroup?.scale?.x || 1));
+  for (const g of fx.glares) {
+    const flick = 0.9 + 0.1 * Math.sin(fx.time * 37 + g.seed) * Math.sin(fx.time * 23 + g.seed * 2.3);
+    const s = g.size * (0.75 + 0.35 * Math.min(1, thr)) * flick;
+    g.sprite.scale.set(s / sx, s, 1);
+    g.sprite.material.opacity = Math.min(1, intensity * 1.05) * flick;
+  }
 }
 
 function isRcsPlumeActive(ship, th) {
@@ -1394,12 +1583,32 @@ export function computeAsteroidEclipseFactor(shipPos3D, asteroids, sunDir) {
  * Builds high-detail class-specific 3D starship mesh group.
  *
  * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought'
- * @param {string} team - 'alpha' | 'omega'
+ * @param {string} team - livery key: 'alpha' | 'omega' | 'sigma' (unknown -> alpha)
  * @returns {THREE.Group}
  */
+/**
+ * Alliance id of a ship, falling back to its snapshot key when the record carries no alliance/id/team.
+ */
+function allianceOfShip(ship, key = null) {
+  if (!ship) return getShipAlliance(key ? { id: key } : null);
+  if (ship.alliance || ship.id || ship.team || key == null) return getShipAlliance(ship);
+  return getShipAlliance({ id: key });
+}
+
+/**
+ * D18: true when hostiles should be drawn in their own alliance colour:
+ * matchMode '1v1v1' / '2v2v2', or ships of 3 different alliances present.
+ */
+export function isThreeAllianceView(matchMode, shipList = []) {
+  if (matchMode === '1v1v1' || matchMode === '2v2v2') return true;
+  const set = new Set();
+  for (const s of shipList) if (s) set.add(allianceOfShip(s));
+  return set.size >= 3;
+}
+
 export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
-  const isAlpha = team === 'alpha';
-  const teamColorHex = isAlpha ? 0x38bdf8 : 0xf43f5e;
+  // `team` is a livery key ('alpha' | 'omega' | 'sigma'); unknown keys fall back to alpha via the registry.
+  const teamColorHex = getAlliance(team).colorHex;
 
   let L = FRIGATE_DIMS.L, W = FRIGATE_DIMS.W, H = FRIGATE_DIMS.H;
   if (hullClass === 'corvette') {
@@ -2460,133 +2669,72 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     0,
     0
   );
+  // Each nozzle: an outline-free HDR core + wider outer plasma sheath (shader fades the
+  // silhouette and the tail), plus a camera-facing gleam sprite at the nozzle mouth.
+  const exhaustNozzles = [];
   if (isNebulon) {
-    const nozzles = NEBULON_MODEL.engineNozzles || [];
-    const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
-    const outerConeMat = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      map: plumeTex,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const enginePlumes = [];
-    for (const n of nozzles) {
+    for (const n of (NEBULON_MODEL.engineNozzles || [])) {
       const nr = Math.max(0.65 * FRIGATE_SCALE, Math.min(0.95 * FRIGATE_SCALE, (n.radius || 0.246 * FRIGATE_SCALE) * 3.0));
-      const coreLen = L * 0.24;
-      const outerLen = L * 0.38;
-      const coreGeo = new THREE.ConeGeometry(nr * 0.62, coreLen, 10);
-      coreGeo.rotateZ(Math.PI / 2);
-      coreGeo.translate(-coreLen * 0.5, 0, 0);
-      const outerGeo = new THREE.ConeGeometry(nr * 1.15, outerLen, 10);
-      outerGeo.rotateZ(Math.PI / 2);
-      outerGeo.translate(-outerLen * 0.5, 0, 0);
-
-      const px = n.pos[0] - nebExitX;
-      const py = n.pos[1];
-      const pz = n.pos[2] - gimbalMountZ;
-
-      const coreMesh = new THREE.Mesh(coreGeo, coreConeMat);
-      coreMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(coreMesh);
-
-      const outerMesh = new THREE.Mesh(outerGeo, outerConeMat);
-      outerMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(outerMesh);
-
-      enginePlumes.push({ coreMesh, outerMesh });
+      exhaustNozzles.push({
+        x: n.pos[0] - nebExitX, y: n.pos[1], z: n.pos[2] - gimbalMountZ, radius: nr,
+        coreR: nr * 0.62, coreLen: L * 0.24, outerR: nr * 1.3, outerLen: L * 0.40,
+      });
     }
-    shipGroup.enginePlumes = enginePlumes;
   } else if (isNx01) {
     // Twin impulse engines at the saucer aft edge (physics y -> three -y)
-    const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
-    const outerConeMat = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      map: plumeTex,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const mainDrivePlumes = [];
     for (const e of NX01_IMPULSE_ENGINES) {
       const nr = 4.2;
-      const coreLen = L * 0.2;
-      const outerLen = L * 0.34;
-      const coreGeo = new THREE.ConeGeometry(nr * 0.55, coreLen, 10);
-      coreGeo.rotateZ(Math.PI / 2);
-      coreGeo.translate(-coreLen * 0.5, 0, 0);
-      const outerGeo = new THREE.ConeGeometry(nr * 1.05, outerLen, 10);
-      outerGeo.rotateZ(Math.PI / 2);
-      outerGeo.translate(-outerLen * 0.5, 0, 0);
-      const px = e.x - 2.2 - gimbalMountX;
-      const py = -e.y;
-      const pz = e.z - 0.5 - gimbalMountZ;
-      const coreMesh = new THREE.Mesh(coreGeo, coreConeMat);
-      coreMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(coreMesh);
-      const outerMesh = new THREE.Mesh(outerGeo, outerConeMat);
-      outerMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(outerMesh);
-      mainDrivePlumes.push({ coreMesh, outerMesh, radius: nr });
+      exhaustNozzles.push({
+        x: e.x - 2.2 - gimbalMountX, y: -e.y, z: e.z - 0.5 - gimbalMountZ, radius: nr,
+        coreR: nr * 0.55, coreLen: L * 0.2, outerR: nr * 1.2, outerLen: L * 0.36,
+      });
     }
-    shipGroup.mainDrivePlumes = mainDrivePlumes;
-    shipGroup.enginePlumes = mainDrivePlumes;
   } else if (isGalactica) {
-    const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
-    const outerConeMat = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      map: plumeTex,
-      transparent: true,
-      opacity: 0.65,
-    });
-    const mainDrivePlumes = [];
     for (const n of galNozzles) {
       const nr = n.radius || 11.0;
-      const coreLen = nr * 11.0;
-      const outerLen = nr * 17.5;
-      const coreGeo = new THREE.ConeGeometry(nr * 0.58, coreLen, 12);
-      coreGeo.rotateZ(Math.PI / 2);
-      coreGeo.translate(-coreLen * 0.5, 0, 0);
-      const outerGeo = new THREE.ConeGeometry(nr * 1.05, outerLen, 12);
-      outerGeo.rotateZ(Math.PI / 2);
-      outerGeo.translate(-outerLen * 0.5, 0, 0);
-
-      const px = n.pos[0] - gimbalMountX;
-      const py = n.pos[1];
-      const pz = n.pos[2] - gimbalMountZ;
-
-      const coreMesh = new THREE.Mesh(coreGeo, coreConeMat);
-      coreMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(coreMesh);
-
-      const outerMesh = new THREE.Mesh(outerGeo, outerConeMat);
-      outerMesh.position.set(px, py, pz);
-      drivePlumeGroup.add(outerMesh);
-
-      mainDrivePlumes.push({ coreMesh, outerMesh, radius: nr });
+      exhaustNozzles.push({
+        x: n.pos[0] - gimbalMountX, y: n.pos[1], z: n.pos[2] - gimbalMountZ, radius: nr,
+        coreR: nr * 0.58, coreLen: nr * 11.0, outerR: nr * 1.2, outerLen: nr * 18.5,
+      });
     }
-    shipGroup.mainDrivePlumes = mainDrivePlumes;
-    shipGroup.enginePlumes = mainDrivePlumes;
   } else {
     const plumeCoreR = isYamato ? YAMATO_MODEL.engineNozzle.radius * 0.6 : (isRocinante ? 1.85 * CORVETTE_SCALE : W * 0.12);
     const plumeOuterR = isYamato ? YAMATO_MODEL.engineNozzle.radius : (isRocinante ? 3.2 * CORVETTE_SCALE : W * 0.22);
-
-    const coreConeGeo = new THREE.ConeGeometry(plumeCoreR, L * 0.35, 12);
-    coreConeGeo.rotateZ(Math.PI / 2);
-    coreConeGeo.translate(-L * 0.175, 0, 0);
-    const coreConeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, map: plumeTex });
-    const coreConeMesh = new THREE.Mesh(coreConeGeo, coreConeMat);
-    drivePlumeGroup.add(coreConeMesh);
-
-    const outerConeGeo = new THREE.ConeGeometry(plumeOuterR, L * 0.55, 12);
-    outerConeGeo.rotateZ(Math.PI / 2);
-    outerConeGeo.translate(-L * 0.275, 0, 0);
-    const outerConeMat = new THREE.MeshBasicMaterial({
-      color: teamColorHex,
-      map: plumeTex,
-      transparent: true,
-      opacity: 0.65,
+    exhaustNozzles.push({
+      x: 0, y: 0, z: 0, radius: plumeOuterR,
+      coreR: plumeCoreR, coreLen: L * 0.35, outerR: plumeOuterR * 1.15, outerLen: L * 0.58,
     });
-    const outerConeMesh = new THREE.Mesh(outerConeGeo, outerConeMat);
-    drivePlumeGroup.add(outerConeMesh);
+  }
+
+  const driveExhaust = { time: 0, materials: [], glares: [] };
+  const coreExhaustMat = createDriveExhaustMaterial(teamColorHex, true, 0.0);
+  const outerExhaustMat = createDriveExhaustMaterial(teamColorHex, false, 2.7);
+  driveExhaust.materials.push(coreExhaustMat, outerExhaustMat);
+  const exhaustPlumes = [];
+  for (const nz of exhaustNozzles) {
+    const outerMesh = new THREE.Mesh(getDriveExhaustConeGeo(nz.outerR, nz.outerLen), outerExhaustMat);
+    outerMesh.name = 'driveExhaustOuter';
+    outerMesh.position.set(nz.x, nz.y, nz.z);
+    outerMesh.renderOrder = 994;
+    outerMesh.frustumCulled = false;
+    drivePlumeGroup.add(outerMesh);
+
+    const coreMesh = new THREE.Mesh(getDriveExhaustConeGeo(nz.coreR, nz.coreLen), coreExhaustMat);
+    coreMesh.name = 'driveExhaustCore';
+    coreMesh.position.set(nz.x, nz.y, nz.z);
+    coreMesh.renderOrder = 995;
+    coreMesh.frustumCulled = false;
+    drivePlumeGroup.add(coreMesh);
+
+    addDriveGlare(drivePlumeGroup, driveExhaust.glares, nz.x - nz.radius * 0.5, nz.y, nz.z, nz.radius * 6.5, teamColorHex);
+    exhaustPlumes.push({ coreMesh, outerMesh, radius: nz.radius });
+  }
+  shipGroup.userData.driveExhaust = driveExhaust;
+  if (isNebulon) {
+    shipGroup.enginePlumes = exhaustPlumes;
+  } else if (isNx01 || isGalactica) {
+    shipGroup.mainDrivePlumes = exhaustPlumes;
+    shipGroup.enginePlumes = exhaustPlumes;
   }
 
   const engineLight = new THREE.PointLight(teamColorHex, 0, hullClass === 'corvette' ? 280 : (isGalactica ? 1000 : (isNx01 ? 500 : 600)));
@@ -2665,8 +2813,8 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     hullRollGroup.add(teamLights);
   }
 
-  if (isGalactica || isNx01) {
-    // Battlestar Galactica and the NX-01 have NO shields: keep shieldGroup empty and mark hasShields = false.
+  if (isGalactica || isNx01 || isRocinante) {
+    // Battlestar Galactica, NX-01, and Rocinante have NO shields: keep shieldGroup empty and mark hasShields = false.
     shieldGroup.visible = false;
     shieldGroup.userData.quads = null;
     shipGroup.shieldQuads = null;
@@ -5893,11 +6041,12 @@ export class SpaceRenderer {
    * Tilts camera at 30° from vertical along -Y and +Z.
    * During slowMoActive, pitches to 38° with smooth orbital azimuth sweep.
    *
-   * @param {object} cameraPos - 2D center { x, y }
+   * @param {object} cameraPos - 2D/3D center { x, y, z? }
    * @param {number} zoom - Viewport zoom factor
    * @param {boolean} slowMoActive - Killing Blow slow-mo flag
+   * @param {object|null} [cameraAngles=null] - Optional { pitch, azimuth } in radians
    */
-  updateCamera3D(cameraPos, zoom, slowMoActive) {
+  updateCamera3D(cameraPos, zoom, slowMoActive, cameraAngles = null) {
     if (!this.camera3d) return;
 
     const targetAspect = this.width / Math.max(1, this.height);
@@ -5919,13 +6068,12 @@ export class SpaceRenderer {
     const clampedZoom = Math.max(0.02, Math.min(2.5, zoom || 1.0));
     const distance = (effectiveHeight / clampedZoom) / (2 * Math.tan(fovRad / 2));
 
-    let pitchAngle = (30 * Math.PI) / 180; // 30° from vertical
-    let azimuth = 0;
-
-    if (slowMoActive) {
-      pitchAngle = (38 * Math.PI) / 180; // 38° in slow-mo
-      azimuth = this.animTime * 0.45;     // Smooth orbital sweep
-    }
+    const pitchAngle = Number.isFinite(cameraAngles?.pitch)
+      ? cameraAngles.pitch
+      : ((slowMoActive ? 38 : 30) * Math.PI / 180);
+    const azimuth = Number.isFinite(cameraAngles?.azimuth)
+      ? cameraAngles.azimuth
+      : (slowMoActive ? this.animTime * 0.45 : 0);
 
     const sinPitch = Math.sin(pitchAngle);
     const cosPitch = Math.cos(pitchAngle);
@@ -5935,7 +6083,11 @@ export class SpaceRenderer {
     const offsetZ = distance * cosPitch;
 
     this.camera3d.position.set(targetX + offsetX, targetY + offsetY, targetZ + offsetZ);
-    this.camera3d.up.set(0, 1, 0);
+    if (cameraAngles != null || azimuth !== 0) {
+      this.camera3d.up.set(0, 0, 1);
+    } else {
+      this.camera3d.up.set(0, 1, 0);
+    }
     this.camera3d.lookAt(targetX, targetY, targetZ);
     this.camera3d.updateMatrixWorld();
   }
@@ -6098,6 +6250,36 @@ export class SpaceRenderer {
   }
 
   /**
+   * Resolves the replay's final killer/victim pair, or null (caller keeps the legacy two-ship logic).
+   * Order: snapshot.replayFocus { killerId, victimId }, then the last killing_blow in the replay events.
+   */
+  _resolveReplayFocus(snapshot, ships) {
+    const valid = (killerId, victimId) => (
+      typeof killerId === 'string' && typeof victimId === 'string' && killerId !== victimId
+      && ships[killerId] && ships[victimId]
+        ? { killerId, victimId, attacker: ships[killerId], victim: ships[victimId] }
+        : null
+    );
+    const rf = snapshot?.replayFocus;
+    if (rf) {
+      const f = valid(rf.killerId, rf.victimId);
+      if (f) return f;
+    }
+    const lists = [snapshot?.events, snapshot?.replayFrame?.events];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const ev = list[i];
+        if (ev && ev.type === 'killing_blow') {
+          const f = valid(ev.killerId, ev.victimId);
+          if (f) return f;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
    * Updates 3D camera using the BSG (2003) dynamic Zoic Studios camera director:
    * 4 editorial beats (Broadside tracking, Ordnance flyby/whip-pan, Telephoto crash-zoom, Destruction orbit),
    * organic multi-frequency handheld weave, event trauma impulse/decay, safe standoff avoidance, and Dutch tilt.
@@ -6184,8 +6366,9 @@ export class SpaceRenderer {
       } else if (s2Dead && !s1Dead) {
         victim = s2; victimTeam = t2;
         attacker = s1; attackerTeam = t1;
-      } else if (snapshot?.winner === t1 || snapshot?.winner === t2) {
-        if (snapshot.winner === t1) {
+      } else if (snapshot?.winner === t1 || snapshot?.winner === t2
+        || snapshot?.winner === allianceOfShip(s1, t1) || snapshot?.winner === allianceOfShip(s2, t2)) {
+        if (snapshot.winner === t1 || (snapshot.winner !== t2 && snapshot.winner === allianceOfShip(s1, t1))) {
           attacker = s1; attackerTeam = t1;
           victim = s2; victimTeam = t2;
         } else {
@@ -6210,6 +6393,18 @@ export class SpaceRenderer {
       victim = onlyShip; victimTeam = onlyTeam;
       ship1 = onlyShip; team1 = onlyTeam;
       ship2 = onlyShip; team2 = onlyTeam;
+    }
+
+    // D34a: frame the FINAL killing_blow killer and victim (replayFocus, else last killing_blow event).
+    const focus = this._resolveReplayFocus(snapshot, ships);
+    if (focus) {
+      attacker = focus.attacker; attackerTeam = focus.killerId;
+      victim = focus.victim; victimTeam = focus.victimId;
+      ship1 = attacker; team1 = attackerTeam;
+      ship2 = victim; team2 = victimTeam;
+      const isDead = (sh) => Boolean(sh && (sh.destroyed || (typeof sh.hullHp === 'number' && sh.hullHp <= 0)));
+      isTie = Boolean(snapshot?.winner === 'tie' || state.isTie || (isDead(attacker) && isDead(victim)));
+      if (isTie) state.isTie = true;
     }
 
     const a = safeNum(attacker.angle, 0);
@@ -6855,6 +7050,30 @@ export class SpaceRenderer {
    */
   createShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     return buildShipMesh3D(hullClass, team);
+  }
+
+  /**
+   * Disposes only the per-mesh resources a ship mesh owns (hull scars, subsystem arcs).
+   * Shared cached geometries, materials and textures are never disposed (Gotcha #64/#67).
+   */
+  _disposeShipMeshOwned3D(mesh) {
+    mesh?.userData?.hullScars?.mesh?.geometry?.dispose?.();
+    mesh?.userData?.subsystemArcs?.geo?.dispose?.();
+    mesh?.userData?.subsystemArcs?.mat?.dispose?.();
+  }
+
+  /** Removes meshes and per-ship trackers for ship ids absent from the snapshot's ships. */
+  _pruneStaleShips3D(ships) {
+    if (!this.shipMeshes || this.shipMeshes.size === 0) return;
+    for (const [id, mesh] of Array.from(this.shipMeshes.entries())) {
+      if (ships && Object.prototype.hasOwnProperty.call(ships, id) && ships[id]) continue;
+      this.scene?.remove?.(mesh);
+      this._disposeShipMeshOwned3D(mesh);
+      this.shipMeshes.delete(id);
+      this.explodedShips?.delete?.(id);
+      this._shipHyperspaceStates?.delete?.(id);
+      this._shipWormholeStates?.delete?.(id);
+    }
   }
 
   /**
@@ -8634,16 +8853,36 @@ export class SpaceRenderer {
     const cameraMode = options?.cameraMode || 'spectator';
     const myTeam = options?.myShipTeam || options?.team || 'alpha';
 
+    const liveryCtx = this._liveryContext || {};
+    const liveryOrder = Array.isArray(options?.shipOrder) ? options.shipOrder : (Array.isArray(liveryCtx.shipOrder) ? liveryCtx.shipOrder : Object.keys(ships));
+    const liveryMode = options?.matchMode ?? liveryCtx.matchMode;
+
     for (const [team, ship] of Object.entries(ships)) {
       if (!ship) continue;
       let mesh = this.shipMeshes.get(team);
 
-      if (!mesh || mesh.userData.hullClass !== (ship.hullClass || 'frigate')) {
-        if (mesh) this.scene.remove(mesh);
-        mesh = this.createShipMesh3D(ship.hullClass || 'frigate', team);
+      // B7: livery key from the ship's alliance (ffa cycles alpha/omega/sigma by order index).
+      const livery = getLiveryTeam(
+        (ship.alliance || ship.id || ship.team) ? ship : { id: team },
+        Math.max(0, liveryOrder.indexOf(team)),
+        liveryMode,
+      );
+
+      // A mesh with no recorded livery key (built before livery tracking, or injected) is
+      // adopted as-is; only a known, different livery key forces a rebuild.
+      const liveryChanged = mesh && mesh.userData.liveryTeam !== undefined && mesh.userData.liveryTeam !== livery;
+      if (!mesh || mesh.userData.hullClass !== (ship.hullClass || 'frigate') || liveryChanged) {
+        if (mesh) {
+          this.scene.remove(mesh);
+          this._disposeShipMeshOwned3D(mesh);
+        }
+        mesh = this.createShipMesh3D(ship.hullClass || 'frigate', livery);
         mesh.userData.hullClass = ship.hullClass || 'frigate';
+        mesh.userData.liveryTeam = livery;
         this.shipMeshes.set(team, mesh);
         this.scene.add(mesh);
+      } else if (mesh.userData.liveryTeam === undefined) {
+        mesh.userData.liveryTeam = livery;
       }
 
       if (ship.destroyed) {
@@ -8653,7 +8892,7 @@ export class SpaceRenderer {
           : ((ship.rollState || 0) * Math.PI);
         if (!this.explodedShips.has(team)) {
           const expPos = ship.pos || { x: mesh.position.x, y: -mesh.position.y, z: mesh.position.z };
-          this.triggerShipExplosion3D(team, expPos, ship.hullClass || 'frigate', team, {
+          this.triggerShipExplosion3D(team, expPos, ship.hullClass || 'frigate', livery, {
             angle: ship.angle || 0,
             pitch: ship.pitch || 0,
             rollAngle,
@@ -8984,17 +9223,30 @@ export class SpaceRenderer {
       if (gimbalPivot) {
         const gimbalYaw = ship.mainDrive?.gimbalYaw || 0;
         const gimbalPitch = ship.mainDrive?.gimbalPitch || 0;
+        // Visual gimbal eases toward the server angle over ~0.5 s (critically damped);
+        // a freshly built mesh snaps to the current angle.
+        let gs = mesh.userData.gimbalSmooth;
+        if (!gs) {
+          gs = mesh.userData.gimbalSmooth = {
+            yaw: { value: gimbalYaw, vel: 0 },
+            pitch: { value: gimbalPitch, vel: 0 },
+          };
+        } else {
+          stepCriticalSpring(gs.yaw, gimbalYaw, dt);
+          stepCriticalSpring(gs.pitch, gimbalPitch, dt);
+        }
         gimbalPivot.rotation.order = 'ZYX';
-        gimbalPivot.rotation.z = gimbalYaw;
-        gimbalPivot.rotation.y = gimbalPitch;
+        gimbalPivot.rotation.z = gs.yaw.value;
+        gimbalPivot.rotation.y = gs.pitch.value;
       }
 
       const throttle = getEffectiveMainThrottle(ship);
       if (mesh.drivePlumeGroup) {
         if (throttle > 0.01) {
           mesh.drivePlumeGroup.visible = true;
-          mesh.drivePlumeGroup.scale.set(throttle * (1.0 + Math.random() * 0.2), 1, 1);
-          if (mesh.engineLight) mesh.engineLight.intensity = throttle * 2.5;
+          mesh.drivePlumeGroup.scale.set((0.35 + 0.65 * throttle) * (1.0 + Math.random() * 0.08), 1, 1);
+          animateDriveExhaust3D(mesh, dt, throttle);
+          if (mesh.engineLight) mesh.engineLight.intensity = throttle * 4.0;
           if (mesh.engineGlowMat) mesh.engineGlowMat.opacity = 0.45 + 0.5 * Math.min(1, throttle);
         } else {
           mesh.drivePlumeGroup.visible = false;
@@ -9023,8 +9275,8 @@ export class SpaceRenderer {
         }
       }
 
-      // 7. 4-Quadrant Shield Opacity (skipped cleanly on unshielded hulls such as battlestar)
-      const hasShields = ship.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01' && mesh.hasShields !== false && Boolean(mesh.shieldQuads);
+      // 7. 4-Quadrant Shield Opacity (skipped cleanly on unshielded hulls such as battlestar, nx01, corvette)
+      const hasShields = ship.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01' && ship.hullClass !== 'corvette' && mesh.hasShields !== false && Boolean(mesh.shieldQuads);
       const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
       const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
       const quads = mesh.shieldQuads || {};
@@ -9502,7 +9754,7 @@ export class SpaceRenderer {
     ).multiply(
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), shipRoll)
     );
-    const teamColorHex = tintHex !== null ? tintHex : ((team === 'omega') ? 0xf43f5e : 0x38bdf8);
+    const teamColorHex = tintHex !== null ? tintHex : getAlliance(team).colorHex;
     const CLIMAX_T = 1.6;
 
     // Cap concurrent explosions
@@ -10523,7 +10775,7 @@ export class SpaceRenderer {
     } else if (cameraMode === 'bsg_replay') {
       this.updateBsgReplayCamera3D(snapshot, dt);
     } else {
-      this.updateCamera3D(cameraPos, zoom, snapshot.slowMoActive);
+      this.updateCamera3D(cameraPos, zoom, snapshot.slowMoActive, options.cameraAngles);
     }
 
     if (!options.cameraPos && cameraMode === 'bsg_replay' && this.bsgReplayCam?.initialized) {
@@ -10574,6 +10826,9 @@ export class SpaceRenderer {
     this._syncCrisisBeacon3D(snapshot?.sectorCrisis?.active || null, dt);
     this._latestProjectiles = snapshot.projectiles || [];
     this._latestAsteroids = sector.asteroids || [];
+    this._liveryContext = { shipOrder: snapshot.shipOrder, matchMode: snapshot.matchMode };
+    // B8: drop meshes and per-ship trackers for ships that left the snapshot (full snapshots only).
+    if (snapshot.ships) this._pruneStaleShips3D(snapshot.ships);
     this.syncShips3D(snapshot.ships, options, dt);
     this.updateWormholeVortices3D(snapshot.ships, dt);
     this.syncProjectiles3D(snapshot.projectiles, dt);
@@ -10801,11 +11056,15 @@ export class SpaceRenderer {
     // 13. Starships
     const isPovMode = cameraMode === 'helm_pov' || cameraMode === 'weapons_pov';
     if (snapshot.ships) {
-      if (snapshot.ships.alpha) {
-        this.drawShip(ctx, snapshot.ships.alpha, '#38bdf8', options.myShipTeam === 'alpha', isPovMode && options.myShipTeam === 'alpha');
-      }
-      if (snapshot.ships.omega) {
-        this.drawShip(ctx, snapshot.ships.omega, '#f43f5e', options.myShipTeam === 'omega', isPovMode && options.myShipTeam === 'omega');
+      const order2d = Array.isArray(snapshot.shipOrder) ? snapshot.shipOrder : Object.keys(snapshot.ships);
+      for (const [shipKey, ship2d] of Object.entries(snapshot.ships)) {
+        if (!ship2d) continue;
+        const liv = getLiveryTeam(
+          (ship2d.alliance || ship2d.id || ship2d.team) ? ship2d : { id: shipKey },
+          Math.max(0, order2d.indexOf(shipKey)),
+          snapshot.matchMode,
+        );
+        this.drawShip(ctx, ship2d, getAlliance(liv).color, options.myShipTeam === shipKey, isPovMode && options.myShipTeam === shipKey, shipKey);
       }
     }
 
@@ -11457,7 +11716,7 @@ export class SpaceRenderer {
           const frac = Math.min(1, progress / interval);
           ctx.beginPath();
           ctx.arc(0, 0, 36 * S, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-          ctx.strokeStyle = shipTeam === 'alpha' ? '#38bdf8' : '#f43f5e';
+          ctx.strokeStyle = getAlliance(getShipAlliance({ id: shipTeam })).color;
           ctx.lineWidth = 4;
           ctx.stroke();
         }
@@ -11566,9 +11825,9 @@ export class SpaceRenderer {
    * 180° roll foreshortening animation, and 4-quadrant hexagonal shields.
    * Also ensures 3D mesh roll rotation is kept synchronized.
    */
-  drawShip(ctx, ship, teamColor, isPlayerShip, hideHull = false) {
+  drawShip(ctx, ship, teamColor, isPlayerShip, hideHull = false, shipKey = null) {
     if (!ship || ship.pos === null) return;
-    const team = (teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega';
+    const team = shipKey || ((teamColor === '#38bdf8' || ship.team === 'alpha') ? 'alpha' : 'omega');
     if (ship.destroyed) {
       const activeExp = this.explosions3D.find(e => e.id === team);
       if (!activeExp || activeExp.life >= activeExp.climaxAt + 0.12) return;
@@ -11664,7 +11923,7 @@ export class SpaceRenderer {
       this.drawCockpitAndRunningLights(ctx, ship, hullClass);
       this.drawArticulatedTurrets(ctx, ship, hullClass);
     }
-    if (!ship.destroyed && ship.hasShields !== false && hullClass !== 'battlestar' && hullClass !== 'nx01') {
+    if (!ship.destroyed && ship.hasShields !== false && hullClass !== 'battlestar' && hullClass !== 'nx01' && hullClass !== 'corvette') {
       this.drawHexagonalShields(ctx, ship, hullClass, teamColor);
     }
 
@@ -12179,7 +12438,7 @@ export class SpaceRenderer {
   }
 
   drawHexagonalShields(ctx, ship, hullClass, teamColor) {
-    if (ship?.hasShields === false || hullClass === 'battlestar' || hullClass === 'nx01') return;
+    if (ship?.hasShields === false || hullClass === 'battlestar' || hullClass === 'nx01' || hullClass === 'corvette') return;
     const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
     const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
     const capsuleSpec = hullClass === 'dreadnought'
@@ -12911,6 +13170,29 @@ export class SpaceRenderer {
   }
 
   /**
+   * Returns the nearest live hostile ship (any other alliance than myTeam's) hit by the ray, or null.
+   * Returns the snapshot's own ship objects (never copies).
+   */
+  _pickHostileShipOnRay(ray, snapshot, myTeam) {
+    const ships = snapshot?.ships;
+    if (!ships) return null;
+    const mine = getShipAlliance(ships[myTeam] || { id: myTeam });
+    let best = null;
+    let bestDist = Infinity;
+    for (const [key, ship] of Object.entries(ships)) {
+      if (!ship || key === myTeam || !ship.pos || ship.destroyed) continue;
+      const alliance = getShipAlliance((ship.alliance || ship.id || ship.team) ? ship : { id: key });
+      if (alliance === mine) continue;
+      const center = new THREE.Vector3(ship.pos.x, -ship.pos.y, ship.pos.z || 0);
+      const radius = (ship.radius || BSG_HULL_RADII[ship.hullClass] || 150) * 1.1;
+      if (!ray.intersectsSphere(new THREE.Sphere(center, radius))) continue;
+      const d = ray.origin.distanceTo(center);
+      if (d < bestDist) { best = ship; bestDist = d; }
+    }
+    return best;
+  }
+
+  /**
    * Projects screen coordinates into a 3D aiming vector (aimAngle, aimPitch)
    * by raycasting against targets (enemy ship, asteroids) or the orbital plane.
    *
@@ -12941,17 +13223,14 @@ export class SpaceRenderer {
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera3d);
 
-      const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
-      const enemyShip = snapshot?.ships?.[enemyTeam];
-
       let hit = false;
 
-      // 1. Check enemy ship sphere
-      if (enemyShip && enemyShip.pos && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
-        const enemyThree = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
-        const radius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
-        const sphere = new THREE.Sphere(enemyThree, radius);
-        if (raycaster.ray.intersectsSphere(sphere)) {
+      // 1. Check every hostile ship sphere (nearest along the ray wins)
+      const enemyShip = myShip?.targetAvailable !== false
+        ? this._pickHostileShipOnRay(raycaster.ray, snapshot, myTeam)
+        : null;
+      if (enemyShip) {
+        {
           targetX = enemyShip.pos.x;
           targetY = enemyShip.pos.y;
           targetZ = enemyShip.pos.z || 0;
@@ -13057,16 +13336,14 @@ export class SpaceRenderer {
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera3d);
 
-      const enemyTeam = myTeam === 'alpha' ? 'omega' : 'alpha';
       const myShip = snapshot?.ships?.[myTeam];
-      const enemyShip = snapshot?.ships?.[enemyTeam];
 
-      // 1. Check enemy ship sphere if targetAvailable is not false
-      if (enemyShip && enemyShip.pos && !enemyShip.destroyed && myShip?.targetAvailable !== false) {
-        const enemyPos = new THREE.Vector3(enemyShip.pos.x, -enemyShip.pos.y, enemyShip.pos.z || 0);
-        const enemyRadius = (enemyShip.radius || BSG_HULL_RADII[enemyShip.hullClass] || 150) * 1.1;
-        const sphere = new THREE.Sphere(enemyPos, enemyRadius);
-        if (raycaster.ray.intersectsSphere(sphere)) {
+      // 1. Check every hostile ship sphere if targetAvailable is not false
+      const enemyShip = myShip?.targetAvailable !== false
+        ? this._pickHostileShipOnRay(raycaster.ray, snapshot, myTeam)
+        : null;
+      if (enemyShip) {
+        {
           return { x: enemyShip.pos.x, y: enemyShip.pos.y, z: enemyShip.pos.z || 0, targetType: 'ship', target: enemyShip };
         }
       }
@@ -13115,13 +13392,14 @@ export class SpaceRenderer {
    * @param {{ width: number, height: number }} [viewportRect]
    * @returns {{ visible: boolean, screenX?: number, screenY?: number, arrowAngleRad?: number, inFrustum?: boolean, distanceMeters?: number }}
    */
-  projectShipsToViewportEdges(myShip, visibleShips = [], designatedTargetId = null, viewportRect = null) {
+  projectShipsToViewportEdges(myShip, visibleShips = [], designatedTargetId = null, viewportRect = null, matchMode = undefined) {
     if (!myShip || !myShip.pos || myShip.sensorsOnline === false || myShip.hyperspace?.state === 'jumping') {
       return [];
     }
     const list = Array.isArray(visibleShips) ? visibleShips : [];
     const results = [];
     const myAlliance = myShip.alliance || myShip.team || myShip.id;
+    const threeAlliance = isThreeAllianceView(matchMode, [myShip, ...list]);
     for (const target of list) {
       if (!target || !target.pos || target.destroyed || target.id === myShip.id) continue;
       if (target.hyperspace?.state === 'jumping') continue;
@@ -13141,7 +13419,9 @@ export class SpaceRenderer {
       if (isDesignated) {
         opacity = Math.max(opacity, 0.75);
       }
-      const color = isDesignated ? '#fbbf24' : (isAlly ? '#38bdf8' : '#f43f5e');
+      const color = isDesignated
+        ? '#fbbf24'
+        : (threeAlliance ? getAlliance(getShipAlliance(target)).color : (isAlly ? '#38bdf8' : '#f43f5e'));
       results.push({
         ...proj,
         shipId: target.id,
@@ -13566,7 +13846,7 @@ export class SpaceRenderer {
     if (myShip && !myShip.destroyed) {
       const p = project3D(myShip.pos);
       const sAngle = myShip.angle || 0;
-      const myColor = myTeam === 'alpha' ? '#38bdf8' : '#f43f5e';
+      const myColor = getAlliance(allianceOfShip(myShip, myTeam)).color;
 
       drawStem(p, myColor);
 
@@ -13607,6 +13887,7 @@ export class SpaceRenderer {
 
     // Other Ships (Allies & Visible Hostiles)
     const myAlliance = myShip ? (myShip.alliance || myShip.team || myShip.id) : 'alpha';
+    const threeAlliance = isThreeAllianceView(snapshot?.matchMode, Object.values(ships));
     const designatedId = myShip?.designatedTargetId || null;
     const hasVisibleList = Array.isArray(myShip?.visibleHostileIds);
     const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
@@ -13628,9 +13909,11 @@ export class SpaceRenderer {
       if (!canSee) continue;
 
       const ep = project3D(otherShip.pos);
-      const shipColor = isSpectator
-        ? (otherAlliance === 'alpha' ? '#38bdf8' : '#f43f5e')
-        : (isAlly ? '#38bdf8' : '#f43f5e');
+      const shipColor = threeAlliance
+        ? getAlliance(getShipAlliance(otherShip)).color
+        : (isSpectator
+          ? (otherAlliance === 'alpha' ? '#38bdf8' : '#f43f5e')
+          : (isAlly ? '#38bdf8' : '#f43f5e'));
 
       drawStem(ep, shipColor);
 

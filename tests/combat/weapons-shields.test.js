@@ -887,18 +887,18 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(torpRes.absorbed).toBe(150);
       expect(targetDread.hullHp).toBe(2000); // zero hull damage!
 
-      // 3. Heavy Torpedo (400 damage) vs Corvette (160 HP shield)
+      // 3. Heavy Torpedo (400 damage) vs Corvette (shieldless -> 0 shield, full 400 hull bleed)
       const corvetteShields = new ShieldSystem('corvette');
-      expect(corvetteShields.maxHp.aft).toBe(160);
+      expect(corvetteShields.hasShields).toBe(false);
+      expect(corvetteShields.maxHp.aft).toBe(0);
       const targetCorvette = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 600 };
       const heavyTorp = { damage: 400, torpedoType: 'heavy_torpedoes', pos: { x: -80, y: 0 } }; // hits aft
-      const preCorvetteAftHp = corvetteShields.hp.aft; // 160
 
       const heavyRes = applyTorpedoImpact(heavyTorp, targetCorvette, corvetteShields, null);
       expect(corvetteShields.hp.aft).toBe(0);
-      expect(heavyRes.overflow).toBe(Math.max(0, heavyTorp.damage - preCorvetteAftHp)); // 240
-      expect(heavyRes.absorbed).toBe(160);
-      expect(targetCorvette.hullHp).toBe(600 - 240); // 360
+      expect(heavyRes.overflow).toBe(400);
+      expect(heavyRes.absorbed).toBe(0);
+      expect(targetCorvette.hullHp).toBe(200); // 600 - 400
     });
 
     it('discharges at 5% per second when missing power or coolant while remaining active until depleted', () => {
