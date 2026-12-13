@@ -180,6 +180,7 @@ export const NX01_TURRETS = Object.freeze([
 export const NX01_TORPEDO_MAX = 125;
 /** Half of the Rocinante (corvette) yield: standard 400 -> 200. */
 export const NX01_TORPEDO_DAMAGE_MULT = 0.5;
+export const NX01_TORPEDO_SPEED_MULT = 1.3;
 export const NX01_TORPEDO_COOLDOWN_SEC = 0;
 export const NX01_TORPEDO_TUBE_RELOAD_SEC = 10;
 
@@ -203,6 +204,7 @@ export const NX01_ARMAMENT = Object.freeze({
   turrets: NX01_TURRETS,
   torpedoMax: NX01_TORPEDO_MAX,
   torpedoDamageMultiplier: NX01_TORPEDO_DAMAGE_MULT,
+  torpedoSpeedMultiplier: NX01_TORPEDO_SPEED_MULT,
   torpedoCooldownSec: NX01_TORPEDO_COOLDOWN_SEC,
   torpedoTubeReloadSec: NX01_TORPEDO_TUBE_RELOAD_SEC,
   torpedoConeHalfAngle: NX01_TORPEDO_TUBES.coneHalfAngle,

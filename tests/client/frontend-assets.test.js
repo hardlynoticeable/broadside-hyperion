@@ -1021,7 +1021,8 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(htmlContent).toContain('id="pregame-banner-text"');
       expect(htmlContent).toContain('id="btn-bridge-drydock"');
       expect(htmlContent).toContain('id="btn-bridge-launch"');
-      expect(htmlContent).toContain('GO TO STATION');
+      expect(htmlContent).toContain('RETURN TO BRIDGE');
+      expect(htmlContent).toContain('JOIN STATION');
 
       // public/js/main.js has no top-level await import
       const mainPath = path.join(publicDir, 'js/main.js');

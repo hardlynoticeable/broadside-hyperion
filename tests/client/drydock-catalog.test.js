@@ -57,7 +57,7 @@ describe('drydock catalog', () => {
 
   it('getHullOptionLabel and isValidHull', () => {
     expect(getHullOptionLabel('corvette')).toBe('ROCINANTE (CORVETTE / 600 HP)');
-    expect(getHullOptionLabel('nx01')).toBe('ENTERPRISE NX-01 (NX-CLASS / 1800 HP)');
+    expect(getHullOptionLabel('nx01')).toBe('ENTERPRISE NX-01 (NX-CLASS / 2340 HP)');
     expect(getHullOptionLabel('bogus')).toBeNull();
     for (const h of HULL_OPTIONS) expect(isValidHull(h.value)).toBe(true);
     expect(isValidHull('bogus')).toBe(false);

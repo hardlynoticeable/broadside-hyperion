@@ -938,7 +938,7 @@ export class SoundSynth {
   }
 
   /**
-   * Star Trek LCARS console dual-tone chirp for drawer open/close and pill selection.
+   * Star Trek LCARS console dual/triple-tone chirp for drawer, alert, deploy, and launch cues.
    */
   playLcarsChirp(variant = 'select') {
     const ctx = this.initContext();
@@ -952,6 +952,7 @@ export class SoundSynth {
 
       let f1 = 1480;
       let f2 = 1760;
+      let f3 = null;
       let dur = 0.05;
       let peakGain = 0.07;
 
@@ -965,10 +966,31 @@ export class SoundSynth {
         f2 = 880;
         dur = 0.048;
         peakGain = 0.06;
+      } else if (variant === 'alert') {
+        f1 = 980;
+        f2 = 740;
+        dur = 0.08;
+        peakGain = 0.085;
+      } else if (variant === 'deploy') {
+        f1 = 1180;
+        f2 = 1560;
+        dur = 0.07;
+        peakGain = 0.075;
+      } else if (variant === 'launch') {
+        f1 = 1040;
+        f2 = 1320;
+        f3 = 1760;
+        dur = 0.11;
+        peakGain = 0.085;
       }
 
       osc.frequency.setValueAtTime(f1, now);
-      osc.frequency.setValueAtTime(f2, now + dur * 0.45);
+      if (f3 !== null) {
+        osc.frequency.setValueAtTime(f2, now + dur * 0.34);
+        osc.frequency.setValueAtTime(f3, now + dur * 0.68);
+      } else {
+        osc.frequency.setValueAtTime(f2, now + dur * 0.45);
+      }
 
       gain.gain.setValueAtTime(0.0001, now);
       if (typeof gain.gain.linearRampToValueAtTime === 'function') {

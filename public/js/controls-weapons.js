@@ -38,7 +38,7 @@ import { isAllied, getHostileShips } from './alliances.js';
 import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
 import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
-import { NX01_TURRETS } from './nx01-spec.js';
+import { NX01_TURRETS, NX01_TORPEDO_SPEED_MULT } from './nx01-spec.js';
 import {
   getHullDescriptor,
   hullHasShields,
@@ -4422,7 +4422,9 @@ export class WeaponsController {
 
     if (weapon === 'torpedo') {
       if (!this.canLaunchTorpedo(myShip, target.pos)) return false;
-      const torpSpeed = myShip?.hullClass === 'battlestar' ? 150 * BATTLESTAR_TORPEDO_SPEED_MULT : 150;
+      const torpSpeed = myShip?.hullClass === 'battlestar'
+        ? 150 * BATTLESTAR_TORPEDO_SPEED_MULT
+        : (myShip?.hullClass === 'nx01' ? 150 * NX01_TORPEDO_SPEED_MULT : 150);
       const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, torpSpeed, true);
       this.aimAngle = lead.aimAngle;
       this.aimPitch = lead.aimPitch;

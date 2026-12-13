@@ -222,7 +222,7 @@ export const HULL_REGISTRY = deepFreeze({
       hasFlak: false,
       dualFlak: false,
       torpedoDamageMult: 0.5,
-      torpedoSpeedMult: 1.0,
+      torpedoSpeedMult: 1.3,
       torpedoMax: 125,
       torpedoCooldownSec: 0,
     },

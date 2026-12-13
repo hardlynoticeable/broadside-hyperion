@@ -1562,8 +1562,101 @@ export class AIHelm {
       }
     }
 
-    // 2. Tactical Combat Navigation (when not in emergency hazard avoidance)
+    // 1b. Kobayashi Maru Rescue Station-Keeping (Alpha hero with spare capacity when no hostile < 1200 m)
+    let kmHoldStation = false;
+    if (
+      !emergencyNav &&
+      roomState?.matchMode === 'kobayashi_maru' &&
+      roomState?.kmTransport &&
+      !roomState.kmTransport.destroyed &&
+      roomState.kmTransport.survivorsAboard > 0 &&
+      (ship.alliance || ship.team || ship.id) === 'alpha'
+    ) {
+      const kmHero = roomState.kmState?.heroes?.[ship.id];
+      const hasCapacity = kmHero && kmHero.state === 'active' && kmHero.aboard < kmHero.capacity;
+      if (hasCapacity) {
+        const hostiles = typeof roomState.getHostileShips === 'function'
+          ? roomState.getHostileShips(ship)
+          : (enemyShip ? [enemyShip] : []);
+        let nearestHostileDist = Infinity;
+        for (const h of hostiles) {
+          if (!h || h.destroyed || h.withdrawn || (h.hullHp !== undefined && h.hullHp <= 0) || !h.body?.pos) continue;
+          const d = Math.hypot(
+            h.body.pos.x - body.pos.x,
+            h.body.pos.y - body.pos.y,
+            (h.body.pos.z ?? 0) - (body.pos.z ?? 0)
+          );
+          if (d < nearestHostileDist) nearestHostileDist = d;
+        }
+        if (nearestHostileDist >= 1200) {
+          kmHoldStation = true;
+          const tPos = roomState.kmTransport.pos;
+          const dxT = tPos.x - body.pos.x;
+          const dyT = tPos.y - body.pos.y;
+          const dzT = (tPos.z ?? 0) - (body.pos.z ?? 0);
+          const distXYT = Math.hypot(dxT, dyT);
+          const distT = Math.hypot(dxT, dyT, dzT);
+          const holdDist = 350;
+          const errDist = distT - holdDist;
+          const ux = distT > 1 ? dxT / distT : 1;
+          const uy = distT > 1 ? dyT / distT : 0;
+          const uz = distT > 1 ? dzT / distT : 0;
+
+          if (distT <= holdDist + 100 && currentSpeed < 16) {
+            desiredAngle = enemyShip?.body?.pos
+              ? Math.atan2(enemyShip.body.pos.y - body.pos.y, enemyShip.body.pos.x - body.pos.x)
+              : Math.atan2(dyT, dxT);
+            desiredPitch = enemyShip?.body?.pos
+              ? Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2((enemyShip.body.pos.z ?? 0) - (body.pos.z ?? 0), Math.max(1, Math.hypot(enemyShip.body.pos.x - body.pos.x, enemyShip.body.pos.y - body.pos.y)))))
+              : Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dzT, Math.max(1, distXYT))));
+            const vRadial = Math.max(-15, Math.min(15, errDist * 0.15));
+            const dvX = ux * vRadial - body.vel.x;
+            const dvY = uy * vRadial - body.vel.y;
+            const cosH = Math.cos(body.angle);
+            const sinH = Math.sin(body.angle);
+            const bodyFwd = dvX * cosH + dvY * sinH;
+            const bodyStbd = dvY * cosH - dvX * sinH;
+            forward = 0.0;
+            rcsForward = Math.abs(bodyFwd) > 1.0 ? Math.max(-1, Math.min(1, bodyFwd / 10)) : 0.0;
+            strafe = Math.abs(bodyStbd) > 1.0 ? Math.max(-1, Math.min(1, bodyStbd / 12)) : 0.0;
+          } else {
+            const sign = errDist >= 0 ? 1 : -1;
+            const cd = Math.abs(errDist);
+            const vMag = cd <= 35 ? 0 : Math.min(95 * SHIP_PACING_SCALE, Math.sqrt(2 * 18 * (cd - 35)));
+            const desVx = ux * sign * vMag;
+            const desVy = uy * sign * vMag;
+            const desVz = uz * sign * vMag;
+            const dvX = desVx - body.vel.x;
+            const dvY = desVy - body.vel.y;
+            const dvZ = desVz - (body.vel.z || 0);
+            const dvMag = Math.hypot(dvX, dvY, dvZ);
+            if (dvMag > 22) {
+              desiredAngle = Math.atan2(dvY, dvX);
+              desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dvZ, Math.max(1, Math.hypot(dvX, dvY)))));
+            } else {
+              desiredAngle = Math.atan2(dyT, dxT);
+              desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dzT, Math.max(1, distXYT))));
+            }
+            const cosH = Math.cos(body.angle);
+            const sinH = Math.sin(body.angle);
+            const bodyFwd = dvX * cosH + dvY * sinH;
+            const bodyStbd = dvY * cosH - dvX * sinH;
+            const aimDiffT = normalizeAngle(desiredAngle - body.angle);
+            const alignCosT = Math.cos(aimDiffT) * Math.cos(desiredPitch - (body.pitch || 0));
+            forward = alignCosT > 0.85 && bodyFwd > 2 ? Math.min(0.85, bodyFwd / 55) : 0.0;
+            rcsForward = bodyFwd < -2 ? Math.max(-1, bodyFwd / 12) : (bodyFwd > 2 && forward === 0 ? Math.min(0.8, bodyFwd / 12) : 0.0);
+            strafe = Math.abs(bodyStbd) > 2 ? Math.sign(bodyStbd) * Math.min(0.8, Math.abs(bodyStbd) / 15) : 0.0;
+          }
+          if (Math.abs(body.rollOmega) > 0.01) {
+            body.stopRoll(true);
+          }
+        }
+      }
+    }
+
+    // 2. Tactical Combat Navigation (when not in emergency hazard avoidance or KM rescue hold)
     const canTargetEnemy = !emergencyNav &&
+      !kmHoldStation &&
       enemyShip &&
       enemyShip.body &&
       enemyShip.hullHp > 0 &&
@@ -1986,7 +2079,7 @@ export class AIHelm {
       }
     }
 
-    helmState.mode = urgent ? 'urgent' : (emergencyNav ? 'hazard' : (canTargetEnemy ? 'tactical' : 'none'));
+    helmState.mode = urgent ? 'urgent' : (emergencyNav ? 'hazard' : (kmHoldStation ? 'rescue' : (canTargetEnemy ? 'tactical' : 'none')));
 
     // 3b. Smooth the tactical aim: the helm slews toward its target at a bounded rate, so a
     // flipping target cannot snap the heading. Hazard escapes, shield-collapse responses,

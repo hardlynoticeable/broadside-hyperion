@@ -142,15 +142,16 @@ export class DrydockLcarsController {
       return false;
     }
 
-    // 1. Ship Outfitting Sliding Pill Drawers (.drydock-row)
-    const drydockRows = Array.from(root.querySelectorAll('.drydock-row') || []);
+    // 1. Ship Outfitting Sliding Pill Drawers (.drydock-row and Screen 3 .ship-outfit-row)
+    const drydockRows = Array.from(root.querySelectorAll('.drydock-row, .ship-outfit-row') || []);
     for (const row of drydockRows) {
       const select = row.querySelector?.('select');
       const label = row.querySelector?.('label');
       if (!select || !select.id || !label) continue;
       if (row.querySelector?.('.lcars-pill-drawer')) continue;
 
-      const group = String(row.dataset?.lcarsGroup || '');
+      const isShipRow = Boolean(row.classList?.contains?.('ship-outfit-row'));
+      const group = String(row.dataset?.lcarsGroup || (isShipRow ? 'ship' : ''));
       const code = String(row.dataset?.lcarsCode || '');
       const tone = String(row.dataset?.lcarsTone || 'amber');
       const cleanLabel = stripLabelColon(label.textContent || '');
@@ -168,6 +169,10 @@ export class DrydockLcarsController {
       drawerEl.dataset.lcarsGroup = group;
       drawerEl.dataset.lcarsTone = tone;
       drawerEl.dataset.open = 'false';
+      if (isShipRow) {
+        row.style?.setProperty?.('position', 'relative');
+        drawerEl.style?.setProperty?.('grid-column', '1 / -1');
+      }
 
       const trayId = `lcars-tray-${select.id}`;
 
@@ -457,7 +462,7 @@ export class DrydockLcarsController {
    */
   openDrawer(selectId) {
     const drawer = this.drawers.get(selectId);
-    if (!drawer) return false;
+    if (!drawer || drawer.select?.disabled) return false;
 
     if (drawer.closeTimer) {
       this._clearTimeout(drawer.closeTimer);
@@ -580,6 +585,7 @@ export class DrydockLcarsController {
     const stripEntry = this.graphicsStrips.get(selectId);
     const entry = drawer || stripEntry;
     if (!entry) return false;
+    if (drawer && drawer.select?.disabled) return false;
 
     const strVal = String(value);
     entry.select.value = strVal;
@@ -634,6 +640,13 @@ export class DrydockLcarsController {
   syncSelect(selectId, { force = false } = {}) {
     const drawer = this.drawers.get(selectId);
     if (drawer) {
+      const isDisabled = Boolean(drawer.select.disabled);
+      if (drawer.trigger) drawer.trigger.disabled = isDisabled;
+      drawer.el?.classList?.toggle?.('is-disabled', isDisabled);
+      if (isDisabled && drawer.open) {
+        this.closeDrawer(selectId, { silent: true });
+      }
+
       const currentValue = String(drawer.select.value ?? '');
       if (!force && drawer.lastValue === currentValue) {
         return false;

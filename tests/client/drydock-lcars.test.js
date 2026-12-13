@@ -390,19 +390,29 @@ describe('Star Trek LCARS Drydock Console', () => {
     ctrl2.destroy();
   });
 
-  it('enhances all 8 outfitting rows from real public/index.html and is idempotent on re-init', () => {
+  it('enhances all 12 outfitting rows (8 legacy + 4 Screen 3 ship-outfit) from real public/index.html and is idempotent on re-init', () => {
     const doc = loadRealLobbyIntoDom();
     installDomGlobals(doc);
 
     const ctrl = new DrydockLcarsController({ autoCloseDelayMs: 0 });
     expect(ctrl.init()).toBe(true);
-    expect(ctrl.drawers.size).toBe(8);
+    expect(ctrl.drawers.size).toBe(12);
     expect(ctrl.graphicsStrips.size).toBe(3);
 
     // Re-init does not duplicate drawers
     expect(ctrl.init()).toBe(false);
-    expect(doc.querySelectorAll('.lcars-pill-drawer')).toHaveLength(8);
+    expect(doc.querySelectorAll('.lcars-pill-drawer')).toHaveLength(12);
     expect(doc.querySelectorAll('.lcars-strip-row')).toHaveLength(3);
+
+    // Screen 3 .ship-outfit-row drawers are enhanced with group 'ship'
+    const shipHullDrawer = ctrl.drawers.get('ship-hull-select');
+    expect(shipHullDrawer).toBeTruthy();
+    expect(shipHullDrawer.group).toBe('ship');
+    expect(shipHullDrawer.mainEl.textContent).toBe('NEBULON-B');
+    expect(shipHullDrawer.metaEl.textContent).toBe('FRIGATE / 1200 HP');
+    expect(ctrl.drawers.get('ship-mod-helm')?.group).toBe('ship');
+    expect(ctrl.drawers.get('ship-mod-weapons')?.group).toBe('ship');
+    expect(ctrl.drawers.get('ship-mod-engineer')?.group).toBe('ship');
 
     // Native selects and labels are visually hidden via accessible class, not removed
     const alphaHull = doc.getElementById('alpha-hull-select');
@@ -661,7 +671,7 @@ describe('Star Trek LCARS Drydock Console', () => {
     client.bindUI();
 
     expect(client.drydockLcars).toBeTruthy();
-    expect(client.drydockLcars.drawers.size).toBe(8);
+    expect(client.drydockLcars.drawers.size).toBe(12);
 
     // 1. Clicking an LCARS outfitting option pill sends drydock_loadout
     const alphaHullDrawer = client.drydockLcars.drawers.get('alpha-hull-select');
@@ -704,6 +714,42 @@ describe('Star Trek LCARS Drydock Console', () => {
     expect(client.drydockLcars.drawers.get('alpha-hull-select').mainEl.textContent).toBe('ROCINANTE');
     expect(client.drydockLcars.drawers.get('omega-hull-select').mainEl.textContent).toBe('YAMATO');
     expect(doc.getElementById('lcars-ship-badge').textContent).toBe('UNS HYPERION (CORVETTE)');
+
+    // 3a. Deployed player on Screen 3 syncs #ship-* LCARS drawers from snapshot.drydock[me.shipId]
+    client.playerId = 'p1';
+    client.updateLobbyUI({
+      state: 'lobby',
+      drydockStage: 'fleet_staging',
+      matchMode: '1v1',
+      shipOrder: ['alpha', 'omega'],
+      aiEnabled: true,
+      players: [{ id: 'p1', name: 'Commander', shipId: 'omega', team: 'omega', station: null, isSpectator: false }],
+      drydock: {
+        alpha: {
+          hullClass: 'corvette',
+          modules: { helm: 'reaction_wheel', weapons: 'emp_torpedoes', engineer: 'turbo_drones' },
+        },
+        omega: {
+          hullClass: 'dreadnought',
+          modules: { helm: 'reinforced_prow', weapons: 'swarm_missiles', engineer: 'capacitor_batteries' },
+        },
+      },
+    });
+    expect(client.drydockLcars.drawers.get('ship-hull-select').mainEl.textContent).toBe('YAMATO');
+    expect(client.drydockLcars.drawers.get('ship-mod-helm').mainEl.textContent).toBe('REINFORCED PROW');
+    expect(client.drydockLcars.drawers.get('ship-mod-weapons').mainEl.textContent).toBe('SWARM MISSILES');
+    expect(client.drydockLcars.drawers.get('ship-mod-engineer').mainEl.textContent).toBe('CAPACITOR BATTERIES');
+
+    // Selecting Screen 3 LCARS option pill sends drydock_loadout for deployed shipId
+    const shipHullDrawer = client.drydockLcars.drawers.get('ship-hull-select');
+    shipHullDrawer.trigger.click();
+    shipHullDrawer.optionButtons[3].click(); // battlestar
+    expect(sent.at(-1)).toMatchObject({
+      type: 'drydock_loadout',
+      team: 'omega',
+      shipId: 'omega',
+      hullClass: 'battlestar',
+    });
 
     // 3b. updateTopHUD syncs #lcars-ship-badge alongside team switch
     client.team = 'omega';
@@ -804,5 +850,111 @@ describe('Star Trek LCARS Drydock Console', () => {
 
     expect(sw).toContain("const CACHE_VERSION = 'broadside-hyperion-v1';");
     expect(sw).toContain("'/js/drydock-lcars.js'");
+  });
+
+  it('supports alert, deploy, and launch variants in SoundSynth.playLcarsChirp and guards muted/null ctx', () => {
+    const synth = new SoundSynth();
+    const freqCalls = [];
+    const stops = [];
+    synth.ctx = {
+      currentTime: 10,
+      destination: {},
+      createOscillator: () => ({
+        type: 'sine',
+        frequency: { setValueAtTime: (f, t) => freqCalls.push([f, Number(t.toFixed(4))]) },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: (t) => stops.push(Number(t.toFixed(4))),
+      }),
+      createGain: () => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }),
+    };
+
+    expect(synth.playLcarsChirp('alert')).toBe(true);
+    expect(freqCalls.slice(0, 2).map(([f]) => f)).toEqual([980, 740]);
+    expect(stops[0]).toBeCloseTo(10.09, 3);
+
+    freqCalls.length = 0;
+    stops.length = 0;
+    expect(synth.playLcarsChirp('deploy')).toBe(true);
+    expect(freqCalls.slice(0, 2).map(([f]) => f)).toEqual([1180, 1560]);
+    expect(stops[0]).toBeCloseTo(10.08, 3);
+
+    freqCalls.length = 0;
+    stops.length = 0;
+    expect(synth.playLcarsChirp('launch')).toBe(true);
+    expect(freqCalls.map(([f]) => f)).toEqual([1040, 1320, 1760]);
+    expect(stops[0]).toBeCloseTo(10.12, 3);
+
+    synth.muted = true;
+    expect(synth.playLcarsChirp('launch')).toBe(false);
+
+    synth.muted = false;
+    synth.ctx = null;
+    synth.initContext = () => null;
+    expect(synth.playLcarsChirp('alert')).toBe(false);
+  });
+
+  it('includes Starfleet LCARS Drydock Polish Slice 1 telemetry, diagrams, and interactive stage buttons while preserving row counts', () => {
+    const doc = loadRealLobbyIntoDom();
+    const lobby = doc.getElementById('lobby-overlay');
+
+    expect(lobby.querySelectorAll('.drydock-row')).toHaveLength(8);
+    expect(lobby.querySelectorAll('.ship-outfit-row')).toHaveLength(4);
+    expect(lobby.querySelectorAll('.lcars-graphics-row')).toHaveLength(3);
+
+    expect(lobby.querySelector('#lcars-ops-telemetry')?.textContent).toBe('STARDATE 47810.4 // OPS READY');
+    expect(lobby.querySelector('.lcars-header-bars')).toBeTruthy();
+
+    const callsignGroup = lobby.querySelector('.callsign-bar')?.querySelector('.lcars-callsign-group');
+    expect(callsignGroup?.querySelector('.lcars-commbadge-pip')).toBeTruthy();
+    expect(callsignGroup?.querySelector('.lcars-id-code')?.textContent).toBe('ID-01');
+
+    const stageNav = lobby.querySelector('#drydock-stage-nav');
+    const stageSteps = stageNav?.querySelectorAll('.drydock-stage-step') || [];
+    expect(stageSteps).toHaveLength(3);
+    expect(stageSteps.every((el) => el.tagName === 'BUTTON' && el.getAttribute('type') === 'button')).toBe(true);
+    expect(stageSteps.map((el) => el.getAttribute('data-stage'))).toEqual(['mode', 'fleet', 'ship']);
+
+    for (const modeId of ['btn-mode-teams', 'btn-mode-ffa', 'btn-mode-kobayashi']) {
+      const card = lobby.querySelector(`#${modeId}`);
+      const svg = card.querySelector('.drydock-mode-diagram');
+      expect(svg?.tagName).toBe('SVG');
+      expect(svg?.getAttribute('viewBox')).toBe('0 0 180 64');
+      expect(card.querySelector('.drydock-mode-rules')).toBeTruthy();
+    }
+
+    const backConfirm = lobby.querySelector('#drydock-back-confirm');
+    expect(backConfirm?.querySelector('.lcars-alert-code')?.textContent).toBe('COND-2 // ALERT');
+    const unassigned = lobby.querySelector('#drydock-unassigned-players');
+    expect(unassigned?.querySelector('.lcars-id-code')?.textContent).toBe('STBY-02');
+    expect(unassigned?.querySelector('.unassigned-label')?.textContent).toBe('STANDBY PERSONNEL MANIFEST');
+    expect(lobby.querySelector('#drydock-unassigned-list')?.querySelector('.unassigned-empty')).toBeTruthy();
+
+    expect(lobby.querySelector('#deployed-ship-registry')?.textContent).toBe('NCC-1701');
+    expect(lobby.querySelector('#ship-header-crew-pips')).toBeTruthy();
+    expect(lobby.querySelector('#btn-ship-info')?.textContent).toBe('VESSEL SPECS / MSD');
+    expect(lobby.querySelector('#btn-change-ship')?.textContent).toBe('CHANGE VESSEL');
+
+    const stationSlots = lobby.querySelector('#ship-station-slots')?.querySelectorAll('.btn-ship-station-slot') || [];
+    expect(stationSlots).toHaveLength(3);
+    expect(stationSlots.map((s) => s.querySelector('.slot-subrole')?.textContent)).toEqual([
+      'FLIGHT & VECTORING',
+      'TACTICAL & ORDNANCE',
+      'POWER & DAMAGE CTRL',
+    ]);
+    expect(stationSlots.every((s) => s.querySelector('.slot-action-tag')?.textContent === 'OPEN')).toBe(true);
+
+    expect(lobby.querySelector('#ship-live-telemetry')).toBeTruthy();
+    expect(lobby.querySelector('#telemetry-hull-val')).toBeTruthy();
+    expect(lobby.querySelector('#telemetry-shields-val')).toBeTruthy();
+    expect(lobby.querySelector('#telemetry-propulsion-val')).toBeTruthy();
+    expect(lobby.querySelector('#telemetry-armament-val')).toBeTruthy();
   });
 });

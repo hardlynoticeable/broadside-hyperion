@@ -286,9 +286,9 @@ export const HULL_CLASSES = {
     turretYawSlew: BATTLESTAR_TURRET_YAW_SLEW,
     turretElevSlew: BATTLESTAR_TURRET_ELEV_SLEW,
   },
-  // Enterprise NX-01: shieldless 225 m frigate-weight cruiser with Yamato-class handling.
+  // Enterprise NX-01: shieldless 225 m cruiser with +50% Yamato-class handling and 2340 HP.
   // Inertias are the Yamato's scaled by L ratio (yaw/pitch) and by W ratio (roll, whose
-  // torque lever arm is 0.5 * width) so angular accelerations match the Yamato's.
+  // torque lever arm is 0.5 * width) so angular accelerations match the Yamato's before the +50% RCS boost.
   nx01: {
     mass: 5120,
     length: NX01_DIMS.L,
@@ -298,8 +298,8 @@ export const HULL_CLASSES = {
     pitchInertia: NX01_SCALE * DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
     rollMomentOfInertia: NX01_ROLL_WIDTH_RATIO * DREADNOUGHT_SCALE * 860000,
     armor: 90,
-    maxHullHp: 1800,
-    rcsThrust: 72000,
+    maxHullHp: 2340,
+    rcsThrust: 108000,
     mainThrust: 288000,
     cruiseSpeed: 400,
     maxReactorPower: getHullDescriptor('nx01').grid.poolCap,
@@ -307,11 +307,12 @@ export const HULL_CLASSES = {
     torpedoCooldownSec: getHullDescriptor('nx01').weapons.torpedoCooldownSec,
     torpedoTubeReloadSec: NX01_TORPEDO_TUBE_RELOAD_SEC,
     torpedoDamageMultiplier: getHullDescriptor('nx01').weapons.torpedoDamageMult,
-    maxManualYawRate: 0.18,
-    maxManualPitchRate: 0.16,
-    maxManualRollRate: 0.295,
-    maxAutoOrientYawRate: 0.18,
-    maxAutoOrientPitchRate: 0.16,
+    torpedoSpeedMultiplier: getHullDescriptor('nx01').weapons.torpedoSpeedMult,
+    maxManualYawRate: 0.27,
+    maxManualPitchRate: 0.24,
+    maxManualRollRate: 0.4425,
+    maxAutoOrientYawRate: 0.27,
+    maxAutoOrientPitchRate: 0.24,
     stackGimbalTorque: true,
     hasShields: getHullDescriptor('nx01').shields.enabled,
     hasRailgun: getHullDescriptor('nx01').weapons.hasRailgun,

@@ -446,6 +446,13 @@ class SpectatorApp {
     this.btnStartDemo = typeof document !== 'undefined' ? document.getElementById('btn-spectate-start') : null;
     this.elKillCam = typeof document !== 'undefined' ? document.getElementById('spectate-kill-cam') : null;
     this.elReplayBanner = typeof document !== 'undefined' ? document.getElementById('spectate-replay-banner') : null;
+    this.elKmBanner = typeof document !== 'undefined'
+      ? (document.getElementById('km-hud-banner') || document.getElementById('spectate-km-banner'))
+      : null;
+    this.elKmWave = typeof document !== 'undefined' ? document.getElementById('km-hud-wave') : null;
+    this.elKmTransport = typeof document !== 'undefined' ? document.getElementById('km-hud-transport') : null;
+    this.elKmSurvivors = typeof document !== 'undefined' ? document.getElementById('km-hud-survivors') : null;
+    this.elKmScore = typeof document !== 'undefined' ? document.getElementById('km-hud-score') : null;
 
     // Victor Overlay Elements
     this.elVictorOverlay = typeof document !== 'undefined' ? document.getElementById('spectate-victor-overlay') : null;
@@ -886,9 +893,15 @@ class SpectatorApp {
         }
       }
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
-      const winnerInfo = resolveWinnerDisplay(snapshot);
-      if (label) {
-        label.textContent = winnerInfo.isTie ? 'MATCH CONCLUDED — TIE' : `VICTORY — ${winnerInfo.winnerName}`;
+      if (snapshot.kobayashiMaru) {
+        if (label) {
+          label.textContent = `${snapshot.kobayashiMaru.rating || 'SIMULATION CONCLUDED'} — ${snapshot.kobayashiMaru.score?.total ?? 0} PTS`;
+        }
+      } else {
+        const winnerInfo = resolveWinnerDisplay(snapshot);
+        if (label) {
+          label.textContent = winnerInfo.isTie ? 'MATCH CONCLUDED — TIE' : `VICTORY — ${winnerInfo.winnerName}`;
+        }
       }
       if (this.btnStartDemo) {
         this.btnStartDemo.textContent = 'START NEW MATCH';
@@ -906,12 +919,34 @@ class SpectatorApp {
   updateVictorOverlay(snapshot) {
     if (!this.elVictorOverlay) return;
 
-    const hasWinner = Boolean(snapshot.winner);
+    const hasWinner = Boolean(snapshot.winner) || Boolean(snapshot.kobayashiMaru);
     const isGameOver = snapshot.state === 'gameover' || snapshot.state === 'game_over';
     const showOverlay = !snapshot.replayActive && hasWinner && isGameOver;
 
     if (showOverlay) {
       this.elVictorOverlay.classList.remove('hidden');
+      if (snapshot.kobayashiMaru) {
+        const km = snapshot.kobayashiMaru;
+        const tr = snapshot.sector?.kmTransport;
+        const rescued = km.survivorsRescued ?? 0;
+        const isVictorious = rescued > 0 && km.outcome === 'withdrew';
+        if (this.elVictorTitle) {
+          this.elVictorTitle.textContent = km.rating || 'SIMULATION CONCLUDED';
+        }
+        if (this.elVictorSubtitle) {
+          this.elVictorSubtitle.textContent = `SCORE ${km.score?.total ?? 0} — RESCUED ${rescued}/${tr?.survivorsTotal ?? 600} (${km.score?.survivors ?? 0} PTS) · SURVIVAL ${km.score?.time ?? 0} · KILLS ${km.score?.kills ?? 0}`;
+        }
+        if (this.elVictorBanner) {
+          this.elVictorBanner.classList.toggle('victor-alpha', isVictorious);
+          this.elVictorBanner.classList.toggle('victor-omega', !isVictorious);
+          if (this._lastCustomVictorClass) {
+            this.elVictorBanner.classList.toggle(this._lastCustomVictorClass, false);
+            this._lastCustomVictorClass = null;
+          }
+        }
+        return;
+      }
+
       const winnerInfo = resolveWinnerDisplay(snapshot);
       if (this.elVictorTitle) {
         this.elVictorTitle.textContent = winnerInfo.isTie ? 'TIE' : `VICTOR: ${winnerInfo.winnerName}`;
@@ -944,6 +979,64 @@ class SpectatorApp {
     if (this.elReplayBanner) {
       this.elReplayBanner.classList.toggle('hidden', !snapshot.replayActive);
       this.elReplayBanner.textContent = formatReplayBannerLabel(snapshot);
+    }
+    this.updateKobayashiBanner(snapshot);
+  }
+
+  updateKobayashiBanner(snapshot) {
+    const doc = typeof document !== 'undefined' ? document : null;
+    const banner = this.elKmBanner || doc?.getElementById?.('km-hud-banner') || doc?.getElementById?.('spectate-km-banner') || null;
+    if (!banner) return;
+
+    const show = Boolean(
+      snapshot?.matchMode === 'kobayashi_maru' &&
+      snapshot?.kobayashiMaru &&
+      snapshot?.state === 'playing' &&
+      !snapshot?.replayActive
+    );
+    if (!show) {
+      banner.classList.add('hidden');
+      banner.classList.remove('km-transport-lost');
+      return;
+    }
+
+    const km = snapshot.kobayashiMaru;
+    const tr = snapshot.sector?.kmTransport;
+    banner.classList.remove('hidden');
+    banner.classList.toggle('km-transport-lost', Boolean(tr?.destroyed));
+
+    const waveEl = this.elKmWave || doc?.getElementById?.('km-hud-wave') || null;
+    const transportEl = this.elKmTransport || doc?.getElementById?.('km-hud-transport') || null;
+    const survivorsEl = this.elKmSurvivors || doc?.getElementById?.('km-hud-survivors') || null;
+    const scoreEl = this.elKmScore || doc?.getElementById?.('km-hud-score') || null;
+
+    const waveNum = Number(km.wave) || 0;
+    const nextSec = Math.max(0, Math.ceil(Number(km.nextWaveInSec) || 0));
+    const waveText = waveNum <= 0
+      ? `NEXT WAVE ${nextSec}S`
+      : ((km.hostilesAlive ?? 0) === 0 && nextSec > 0 ? `WAVE ${waveNum} · NEXT ${nextSec}S` : `WAVE ${waveNum}`);
+
+    let transportText = 'LOST';
+    if (tr && !tr.destroyed) {
+      const hullPct = Math.round(((tr.hullHp ?? 0) / (tr.maxHullHp || 1)) * 100);
+      const shdPct = Math.round(((tr.shieldHp ?? 0) / (tr.maxShieldHp || 1)) * 100);
+      transportText = `HULL ${hullPct}% · SHD ${shdPct}%`;
+    }
+
+    const aboardOnTransport = tr?.survivorsAboard ?? 0;
+    const aboardOnFleet = Array.isArray(km.heroes)
+      ? km.heroes.reduce((sum, h) => sum + (h?.aboard || 0), 0)
+      : 0;
+    const rescued = km.survivorsRescued ?? 0;
+    const survivorsText = `${aboardOnTransport} ABOARD / ${aboardOnFleet} ON SHIPS / ${rescued} RESCUED`;
+    const scoreText = `${km.score?.total || 0} PTS`;
+
+    if (waveEl) waveEl.textContent = waveText;
+    if (transportEl) transportEl.textContent = transportText;
+    if (survivorsEl) survivorsEl.textContent = survivorsText;
+    if (scoreEl) scoreEl.textContent = scoreText;
+    if (!waveEl && !transportEl && !survivorsEl && !scoreEl) {
+      banner.textContent = `${waveText} · TRANSPORT ${transportText} · ${survivorsText} · ${scoreText}`;
     }
   }
 

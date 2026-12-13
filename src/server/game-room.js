@@ -80,7 +80,7 @@ import {
   ROCK_FRICTION,
   TORPEDO_ASTEROID_MASS,
 } from '../physics/rock-collisions.js';
-import { runAICrewForShip } from './ai-crew.js';
+import { runAICrewForShip, selectRaiderTarget } from './ai-crew.js';
 import {
   createHyperspaceState,
   getHyperspaceRestrictions,
@@ -112,9 +112,25 @@ import {
   damageOutpost,
   stepOutpostDocking,
   serializeWaveRaid,
+  createObjectiveTargetProxy,
   WAVE_DEFINITIONS,
   WAVE_INTERMISSION_SEC,
 } from '../systems/wave-raid.js';
+import {
+  KM_CONFIG,
+  createCivilianTransport,
+  createKmState,
+  stepKmTransfers,
+  stepKmWaves,
+  damageTransport,
+  recordHostileDestroyed,
+  markHeroDestroyed,
+  withdrawHero,
+  stepCorvetteWithdrawal,
+  evaluateKmEnd,
+  serializeKm,
+  serializeTransport,
+} from '../systems/kobayashi-maru.js';
 import {
   createCrisisManager,
   stepCrisisManager,
@@ -219,7 +235,6 @@ export function resolveMatchConfig(mode = '1v1', shipCount = null) {
     return { matchMode: m, shipOrder, alliances, names };
   }
   if (m === 'kobayashi_maru') {
-    // Placeholder composition (WI-20 replaces it): 1-3 alpha heroes vs one omega AI hostile.
     const heroCount = Math.max(1, Math.min(3, (shipCount ?? 1) | 0));
     const shipOrder = [];
     const alliances = {};
@@ -230,10 +245,7 @@ export function resolveMatchConfig(mode = '1v1', shipCount = null) {
       alliances[id] = 'alpha';
       names[id] = DEFAULT_SHIP_NAMES[id];
     }
-    shipOrder.push('omega');
-    alliances.omega = 'omega';
-    names.omega = DEFAULT_SHIP_NAMES.omega;
-    return { matchMode: m, shipOrder, alliances, names };
+    return { matchMode: 'kobayashi_maru', shipOrder, alliances, names };
   }
   if (m === 'wave_raid') {
     const alphaCount = Math.max(1, Math.min(3, (shipCount ?? 2) | 0));
@@ -680,6 +692,9 @@ export class GameRoom {
     // Per-match random Engineering matrix (Gotcha #88). Off by default so tests keep the hand-drawn layout.
     this.randomizeGrid = options.randomizeGrid === true;
     this.gridSeed = options.gridSeed ?? Date.now();
+    this.kmState = null;
+    this.kmTransport = null;
+    this._kmObjectiveProxy = null;
     this._initSector(this.seed);
 
     // Ship entities keyed by shipId
@@ -1445,6 +1460,16 @@ export class GameRoom {
     this._initSectorDebrisState();
     this.sector.time = 0;
     this.sector.asteroidFragments = [];
+    if (this.matchMode === 'kobayashi_maru') {
+      this.kmTransport = createCivilianTransport(this.sector?.objectivePos || KM_CONFIG.transport.pos);
+      this._kmObjectiveProxy = createObjectiveTargetProxy(this.kmTransport, {
+        alliance: 'alpha',
+        id: KM_CONFIG.transport.id,
+      });
+    } else {
+      this.kmTransport = null;
+      this._kmObjectiveProxy = null;
+    }
     if (this.sector.gravityWells) {
       for (const w of this.sector.gravityWells) {
         if (w.pos) {
@@ -1567,7 +1592,7 @@ export class GameRoom {
     if (!player || player.isSpectator || !shipId || !this.ships?.[shipId]) return false;
 
     const ship = this.ships[shipId];
-    if (this.state === 'playing' && (ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0))) {
+    if (this.state === 'playing' && (ship.destroyed || ship.withdrawn || (ship.hullHp !== undefined && ship.hullHp <= 0))) {
       return false;
     }
 
@@ -1621,8 +1646,12 @@ export class GameRoom {
     this.recentEventsBuffer = [];
     this.tick = 0;
     this.waveRaid = null;
+    this.kmState = null;
+    this.kmTransport = null;
+    this._kmObjectiveProxy = null;
     this.crisisManager = null;
     this._crisisReactorBonuses = {};
+    this._stripDynamicRaiders();
     this.state = 'lobby';
     this.drydockStage = 'mode_select';
     this._clearPlayersDeployment();
@@ -1635,14 +1664,14 @@ export class GameRoom {
   /**
    * Dynamically adds a ship to the lobby while preserving existing ships, drydock loadouts, and seated
    * players. D2 limits: 6 ships in total, 3 per alliance (3 heroes in wave_raid / kobayashi_maru), and
-   * only alliances that belong to the current mode (`sigma` only in 1v1v1 / 2v2v2 / ffa).
+   * adding 'sigma' in a two-alliance teams mode ('1v1' / '2v2' / '3v3') promotes matchMode to '1v1v1' / '2v2v2'.
    * @returns {string|false} the new ship id, or false when refused
    */
   addShipToLobby({ alliance = null, hullClass = 'frigate' } = {}) {
     if (this.state !== 'lobby') return false;
     const mode = this.matchMode;
     const heroOnly = mode === 'wave_raid' || mode === 'kobayashi_maru';
-    const maxShips = mode === 'wave_raid' ? 3 : MAX_SHIPS_TOTAL;
+    const maxShips = heroOnly ? 3 : MAX_SHIPS_TOTAL;
     if (this.shipOrder.length >= maxShips) return false;
 
     let targetAlliance;
@@ -1653,13 +1682,20 @@ export class GameRoom {
     } else {
       const modeAlliances = getModeAlliances(mode);
       targetAlliance = alliance == null ? 'alpha' : (ALLIANCE_IDS.includes(alliance) ? alliance : 'alpha');
-      if (!modeAlliances.includes(targetAlliance)) {
-        if (targetAlliance === 'sigma') return false;
-        targetAlliance = 'alpha';
-      }
       if (heroOnly && targetAlliance !== 'alpha') return false;
       const inAlliance = this.shipOrder.filter((id) => this.shipAlliances[id] === targetAlliance).length;
       if (inAlliance >= MAX_SHIPS_PER_ALLIANCE) return false;
+      if (!modeAlliances.includes(targetAlliance)) {
+        if (targetAlliance === 'sigma') {
+          if (mode === '1v1' || mode === '2v2' || mode === '3v3') {
+            this.matchMode = mode === '1v1' ? '1v1v1' : '2v2v2';
+          } else {
+            return false;
+          }
+        } else {
+          targetAlliance = 'alpha';
+        }
+      }
     }
 
     let nextId = null;
@@ -1719,11 +1755,11 @@ export class GameRoom {
    */
   removeShipFromLobby(shipId) {
     if (this.state !== 'lobby' || !shipId || !this.shipOrder.includes(shipId)) return false;
-    const minShips = this.matchMode === 'wave_raid' ? 1 : 2;
+    const minShips = (this.matchMode === 'wave_raid' || this.matchMode === 'kobayashi_maru') ? 1 : 2;
     if (this.shipOrder.length <= minShips) return false;
 
     const alliance = this.shipAlliances[shipId];
-    if (this.matchMode !== 'ffa' && this.matchMode !== 'wave_raid') {
+    if (this.matchMode !== 'ffa' && this.matchMode !== 'wave_raid' && this.matchMode !== 'kobayashi_maru') {
       const sameAllianceCount = this.shipOrder.filter((id) => this.shipAlliances[id] === alliance).length;
       if (sameAllianceCount <= 1) return false;
     }
@@ -1748,6 +1784,20 @@ export class GameRoom {
     return true;
   }
 
+  _stripDynamicRaiders() {
+    const isDynamicRaider = (id) =>
+      typeof id === 'string' &&
+      (id.startsWith('omega_km') || id.startsWith('omega_wave') || /^omega_w\d+_/.test(id));
+    if (!Array.isArray(this.shipOrder)) return;
+    this.shipOrder = this.shipOrder.filter((id) => !isDynamicRaider(id));
+    for (const rid of Object.keys(this.shipAlliances || {})) {
+      if (isDynamicRaider(rid)) delete this.shipAlliances[rid];
+    }
+    for (const rid of Object.keys(this.shipNames || {})) {
+      if (isDynamicRaider(rid)) delete this.shipNames[rid];
+    }
+  }
+
   /**
    * Initializes a new match with sector procedural generation and initial spawns.
    */
@@ -1759,8 +1809,22 @@ export class GameRoom {
     this.matchId += 1;
     // Fresh matrices for every non-lobby start (rematch); a lobby start keeps the lobby's grid seed.
     if (!wasLobby) this.gridSeed = hashStr(`${seed}:grid`);
+    this._stripDynamicRaiders();
     this._initSector(this.seed);
     this.waveRaid = this.matchMode === 'wave_raid' ? createWaveRaidState(this.seed) : null;
+    if (this.matchMode === 'kobayashi_maru') {
+      const heroIds = this.shipOrder.map((id) => ({
+        id,
+        hullClass: this.drydock[id]?.hullClass || 'frigate',
+      }));
+      this.kmState = createKmState({
+        seed: this.seed,
+        heroIds,
+        center: this.kmTransport?.pos || KM_CONFIG.transport.pos,
+      });
+    } else {
+      this.kmState = null;
+    }
     this.crisisManager = createCrisisManager(this.seed);
     this._crisisReactorBonuses = {};
 
@@ -1975,7 +2039,7 @@ export class GameRoom {
     if (!ship) return [];
     const myAlliance = ship.alliance || ship.team || ship.id;
     return Object.values(this.ships || {}).filter(
-      (s) => s && s.id !== ship.id && !s.destroyed && (s.hullHp === undefined || s.hullHp > 0) && (s.alliance || s.team || s.id) !== myAlliance
+      (s) => s && s.id !== ship.id && !s.destroyed && !s.withdrawn && (s.hullHp === undefined || s.hullHp > 0) && (s.alliance || s.team || s.id) !== myAlliance
     );
   }
 
@@ -1983,7 +2047,7 @@ export class GameRoom {
     if (!ship) return [];
     const myAlliance = ship.alliance || ship.team || ship.id;
     return Object.values(this.ships || {}).filter(
-      (s) => s && s.id !== ship.id && !s.destroyed && (s.hullHp === undefined || s.hullHp > 0) && (s.alliance || s.team || s.id) === myAlliance
+      (s) => s && s.id !== ship.id && !s.destroyed && !s.withdrawn && (s.hullHp === undefined || s.hullHp > 0) && (s.alliance || s.team || s.id) === myAlliance
     );
   }
 
@@ -1993,7 +2057,7 @@ export class GameRoom {
       ? targetingOnline
       : observerShip.sensorsOnline !== false;
     if (!online) return false;
-    if (targetShip.destroyed || (targetShip.hullHp !== undefined && targetShip.hullHp <= 0)) return false;
+    if (targetShip.destroyed || targetShip.withdrawn || (targetShip.hullHp !== undefined && targetShip.hullHp <= 0)) return false;
     if (isShipIntangible(targetShip)) return false;
     const nebulaRevealed = Boolean(
       this.crisisManager?.active?.revealAllNebula ||
@@ -2010,7 +2074,8 @@ export class GameRoom {
     if (!ship) return { ship: null, mode: 'NONE' };
     const hostiles = this.getHostileShips(ship);
     if (ship.designatedTargetId) {
-      const designated = this.ships?.[ship.designatedTargetId];
+      const designated = this.ships?.[ship.designatedTargetId]
+        || (this._kmObjectiveProxy && ship.designatedTargetId === this._kmObjectiveProxy.id ? this._kmObjectiveProxy : null);
       if (
         designated &&
         (designated.alliance || designated.team || designated.id) !== (ship.alliance || ship.team || ship.id) &&
@@ -2313,7 +2378,7 @@ export class GameRoom {
         if (this.isTerminalMatchState() || !player || !player.station || player.isSpectator) return false;
         const shipKey = player.shipId || player.team;
         const ship = this.ships?.[shipKey];
-        if (!ship || ship.destroyed || !ship.bridgeCombos) return false;
+        if (!ship || ship.destroyed || ship.withdrawn || !ship.bridgeCombos) return false;
         if (!isComboAvailableForHull(msg.comboId, ship.hullClass)) return false;
         // D3: the gunner's railgun release is the last step of spinal_overcharge.
         if (msg.comboId === 'spinal_overcharge' && player.station === 'weapons'
@@ -2365,7 +2430,7 @@ export class GameRoom {
         if (!player || player.station !== 'helm') return false;
         if (!player.team) player.team = 'alpha';
         const ship = this.ships[player.team];
-        if (!ship || ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
+        if (!ship || ship.destroyed || ship.withdrawn || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
           this.clearShipActiveInputs(ship);
           return false;
         }
@@ -2505,7 +2570,7 @@ export class GameRoom {
         const shipKey = player.shipId || player.team;
         const ship = this.ships[shipKey];
         const enemyShip = this.resolveHelmTargetShip(ship).ship || this.getHostileShips(ship)[0] || null;
-        if (!ship || ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
+        if (!ship || ship.destroyed || ship.withdrawn || (ship.hullHp !== undefined && ship.hullHp <= 0)) {
           if (ship?.weaponsInput) {
             ship.weaponsInput.firingLaser = false;
             ship.weaponsInput.chargingRailgun = false;
@@ -2984,7 +3049,7 @@ export class GameRoom {
         if (!player || player.station !== 'engineer') return false;
         if (!player.team) player.team = 'alpha';
         const ship = this.ships[player.team];
-        if (!ship || ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0)) return false;
+        if (!ship || ship.destroyed || ship.withdrawn || (ship.hullHp !== undefined && ship.hullHp <= 0)) return false;
 
         const action = msg.actionType || msg.engineerAction || (msg.action !== 'engineer_input' ? msg.action : null) || msg.type;
         if (action === 'rotate_tile') {
@@ -3150,6 +3215,16 @@ export class GameRoom {
       } else {
         this.winner = null;
       }
+    } else if (this.kmState && !this.kmState.ended) {
+      const destroyedAlliance = ship.alliance || ship.team || ship.id;
+      if (destroyedAlliance === 'omega') {
+        recordHostileDestroyed(this.kmState, ship.hullClass);
+      } else if (destroyedAlliance === 'alpha') {
+        for (const ev of markHeroDestroyed(this.kmState, ship.id)) {
+          this.emitEvent(ev);
+        }
+      }
+      this.winner = null;
     } else if (liveAlliances.size === 0) {
       this.winner = 'tie';
     } else if (liveAlliances.size === 1) {
@@ -3211,7 +3286,7 @@ export class GameRoom {
    */
   applyShipExplosionBlast(ship) {
     if (!ship) return null;
-    const otherShips = Object.values(this.ships || {}).filter((s) => s && s.id !== ship.id);
+    const otherShips = Object.values(this.ships || {}).filter((s) => s && s.id !== ship.id && !s.withdrawn);
     const primaryOther = otherShips.find((s) => !s.destroyed) || otherShips[0] || null;
     const spec = SHIP_EXPLOSION_SPECS[ship.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
     const dynamicChunks = this.dynamicDebrisChunks || this.sector?.dynamicDebrisChunks || [];
@@ -3279,6 +3354,34 @@ export class GameRoom {
 
     this.emitBlastAsteroidEvents(res, 'ship_explosion');
     this.promotePerturbedFieldDebris();
+
+    // Kobayashi Maru transport blast falloff damage
+    const blastPos = ship.body?.pos || ship.pos;
+    if (blastPos && this.kmTransport && !this.kmTransport.destroyed && this.kmState && !this.kmState.ended) {
+      const tPos = this.kmTransport.pos;
+      const centerDist = Math.hypot(
+        tPos.x - blastPos.x,
+        tPos.y - blastPos.y,
+        (tPos.z ?? 0) - (blastPos.z ?? 0)
+      );
+      const edgeDist = Math.max(0, centerDist - (this.kmTransport.radius || 0));
+      if (edgeDist < spec.radius) {
+        const falloff = 1 - edgeDist / spec.radius;
+        const kres = damageTransport(this.kmTransport, spec.maxDamage * falloff);
+        if (kres.shieldAbsorbed > 0 || kres.hullDamage > 0) {
+          this.emitEvent({
+            type: 'km_transport_hit',
+            pos: { ...tPos },
+            hullHp: this.kmTransport.hullHp,
+            shieldHp: this.kmTransport.shieldHp,
+            hullDamage: kres.hullDamage,
+            shieldAbsorbed: kres.shieldAbsorbed,
+            sourceId: ship.id,
+            weapon: 'ship_explosion',
+          });
+        }
+      }
+    }
 
     // A ship explosion that destroyed the derelict detonates it (guarded: exactly once)
     this.resolveDerelictDetonation();
@@ -3670,13 +3773,14 @@ export class GameRoom {
           this.waveRaid.phase !== 'victory' &&
           this.waveRaid.phase !== 'defeat'
         );
+        const kmOngoing = Boolean(this.kmState && !this.kmState.ended);
         const anyDestroyed = Object.values(this.ships || {}).some((s) => Boolean(s?.destroyed));
         const liveAlliances = new Set(
           Object.values(this.ships || {})
-            .filter((s) => s && !s.destroyed && s.hullHp > 0)
+            .filter((s) => s && !s.destroyed && !s.withdrawn && s.hullHp > 0)
             .map((s) => s.alliance || s.team || s.id)
         );
-        if (waveRaidOngoing || (anyDestroyed && liveAlliances.size > 1)) {
+        if (kmOngoing || waveRaidOngoing || (anyDestroyed && liveAlliances.size > 1)) {
           this.slowMoActive = false;
         } else if (this.hasPendingDelayedFire()) {
           this.delayedFireActive = true;
@@ -3696,10 +3800,13 @@ export class GameRoom {
 
     const shipList = Object.values(this.ships || {}).filter(Boolean);
 
-    // 1b. Co-Op Wave Raid & Mid-Match Sector Crises + Bridge Combos
+    // 1b. Co-Op Wave Raid, Kobayashi Maru & Mid-Match Sector Crises + Bridge Combos
     if (this.state === 'playing') {
       if (this.waveRaid?.active) {
         this._stepWaveRaid(simDt);
+      }
+      if (this.kmState && !this.kmState.ended) {
+        this._stepKobayashiMaru(simDt);
       }
       if (this.crisisManager) {
         const crisisRes = stepCrisisManager(this.crisisManager, shipList, this.sector, simDt, this.rng || Math.random);
@@ -3709,7 +3816,7 @@ export class GameRoom {
         }
       }
       for (const ship of shipList) {
-        if (!ship || ship.destroyed || !ship.bridgeCombos) continue;
+        if (!ship || ship.destroyed || ship.withdrawn || !ship.bridgeCombos) continue;
         const helmArm = stepBridgeCombos(ship.bridgeCombos, ship, simDt);
         if (helmArm?.triggered) this._onBridgeComboTriggered(ship, helmArm.comboId);
         // Auto-arm Helm bow-align step for spinal_overcharge when target is within +/-3 deg of bow
@@ -3735,16 +3842,31 @@ export class GameRoom {
 
     // 2. AI Auto-Crew execution for unmanned stations
     if (this.aiEnabled && this.state === 'playing') {
+      const kmActive = Boolean(this.kmState && !this.kmState.ended);
+      const kmLiveHeroes = kmActive
+        ? shipList.filter((s) => !s.destroyed && !s.withdrawn && s.hullHp > 0 && (s.alliance || s.team || s.id) === 'alpha')
+        : null;
       for (const ship of shipList) {
+        if (ship.destroyed || ship.withdrawn) continue;
         const unmanned = this.getUnmannedStations(ship.id);
         const hostiles = this.getHostileShips(ship);
-        runAICrewForShip(ship, hostiles, this, simDt, unmanned);
+        let forcedTarget = null;
+        if (kmActive && (ship.alliance || ship.team || ship.id) === 'omega') {
+          forcedTarget = selectRaiderTarget(
+            ship,
+            ship._kmSlot ?? 0,
+            kmLiveHeroes,
+            this._kmObjectiveProxy,
+            { roomState: this }
+          );
+        }
+        runAICrewForShip(ship, hostiles, this, simDt, unmanned, { forcedTarget });
       }
     }
 
     // 3. Update each ship's systems & physics
     for (const ship of shipList) {
-      if (ship.destroyed) continue;
+      if (ship.destroyed || ship.withdrawn) continue;
 
       const enemyShip = this.resolveHelmTargetShip(ship).ship || this.getHostileShips(ship)[0] || null;
 
@@ -3834,6 +3956,15 @@ export class GameRoom {
             shipId: ship.id,
             pos: { ...ship.body.pos },
           });
+          if (this.kmState && !this.kmState.ended && (ship.alliance || ship.team || ship.id) === 'alpha') {
+            for (const wev of withdrawHero(this.kmState, ship.id)) {
+              this.emitEvent(wev);
+              if (wev.type === 'km_hero_withdrawn') {
+                ship.withdrawn = true;
+                this.clearShipActiveInputs(ship);
+              }
+            }
+          }
         } else if (evType === 'exit_hyperspace') {
           justExitedHyperspace = true;
           const hs = ship.hyperspace;
@@ -4607,7 +4738,7 @@ export class GameRoom {
 
     // 3b. Calculate Lead Targeting Reticles
     for (const ship of shipList) {
-      if (ship.destroyed) {
+      if (ship.destroyed || ship.withdrawn) {
         ship.leadTarget = null;
         continue;
       }
@@ -4671,7 +4802,7 @@ export class GameRoom {
       ...(this.sector.debrisFields?.flatMap(f => f.debrisChunks) || []),
       ...(this.sector.dynamicDebrisChunks || []),
     ];
-    const activeTargetShips = shipList.filter(s => !s.destroyed && !isShipIntangible(s));
+    const activeTargetShips = shipList.filter(s => !s.destroyed && !s.withdrawn && !isShipIntangible(s));
     const projUpdater = shipList.find(s => s?.weapons)?.weapons;
     this.projectiles = projUpdater
       ? projUpdater.updateProjectiles(
@@ -4878,8 +5009,38 @@ export class GameRoom {
         }
       }
 
+      // Civilian Transport Kobayashi Maru (KM rescue objective)
+      const kmTransport = this.kmState && !this.kmState.ended ? this.kmTransport : null;
+      if (kmTransport && !kmTransport.destroyed && (p.type === 'laser' || p.type === 'railgun' || p.type === 'torpedo')) {
+        const shooter = p.shooterId ? this.ships?.[p.shooterId] : null;
+        const shooterAlliance = shooter ? (shooter.alliance || shooter.team || shooter.id) : null;
+        if (!shooter || shooterAlliance !== 'alpha' || this.friendlyFire) {
+          const kdist = Math.hypot(
+            p.pos.x - kmTransport.pos.x,
+            p.pos.y - kmTransport.pos.y,
+            (p.pos.z ?? 0) - (kmTransport.pos.z ?? 0)
+          );
+          if (kdist <= kmTransport.radius + (p.radius || 6)) {
+            p.destroyed = true;
+            const dmg = p.damage || (p.type === 'railgun' ? 250 : (p.type === 'torpedo' ? 400 : 18));
+            const kres = damageTransport(kmTransport, dmg);
+            this.emitEvent({
+              type: 'km_transport_hit',
+              pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z ?? 0 },
+              hullHp: kmTransport.hullHp,
+              shieldHp: kmTransport.shieldHp,
+              hullDamage: kres.hullDamage,
+              shieldAbsorbed: kres.shieldAbsorbed,
+              sourceId: p.shooterId ?? null,
+              weapon: p.type,
+            });
+            continue;
+          }
+        }
+      }
+
       for (const target of shipList) {
-        if (target.destroyed || p.shooterId === target.id || isShipIntangible(target)) continue;
+        if (target.destroyed || target.withdrawn || p.shooterId === target.id || isShipIntangible(target)) continue;
         if (!this.friendlyFire && p.shooterId) {
           const shooter = this.ships?.[p.shooterId];
           if (shooter && (shooter.alliance || shooter.team || shooter.id) === (target.alliance || target.team || target.id)) {
@@ -4994,10 +5155,10 @@ export class GameRoom {
     // Ship-vs-Ship (pairwise across all 2-6 ships)
     for (let si = 0; si < shipList.length; si++) {
       const shipA = shipList[si];
-      if (!shipA || shipA.destroyed || isShipIntangible(shipA)) continue;
+      if (!shipA || shipA.destroyed || shipA.withdrawn || isShipIntangible(shipA)) continue;
       for (let sj = si + 1; sj < shipList.length; sj++) {
         const shipB = shipList[sj];
-        if (!shipB || shipB.destroyed || isShipIntangible(shipB)) continue;
+        if (!shipB || shipB.destroyed || shipB.withdrawn || isShipIntangible(shipB)) continue;
         const col = shipShipContact(shipA.body, shipB.body);
 
         if (col.hit) {
@@ -5042,7 +5203,7 @@ export class GameRoom {
 
     // Ship-vs-Asteroid
     for (const ship of shipList) {
-      if (ship.destroyed || isShipIntangible(ship)) continue;
+      if (ship.destroyed || ship.withdrawn || isShipIntangible(ship)) continue;
       for (const ast of this.sector.asteroids || []) {
         if (ast.destroyed) continue;
         const col = shipContactWith(ship.body, ast.pos, ast.radius);
@@ -5128,7 +5289,7 @@ export class GameRoom {
 
     // Ship-vs-Asteroid-Fragment (movable bodies, shield-first damage)
     for (const ship of shipList) {
-      if (ship.destroyed || isShipIntangible(ship)) continue;
+      if (ship.destroyed || ship.withdrawn || isShipIntangible(ship)) continue;
       for (const frag of this.sector.asteroidFragments || []) {
         if (frag.destroyed) continue;
         const col = shipContactWith(ship.body, frag.pos, frag.radius);
@@ -5198,7 +5359,7 @@ export class GameRoom {
 
       // Check collision against ships
       for (const ship of shipList) {
-        if (ship.destroyed || isShipIntangible(ship)) continue;
+        if (ship.destroyed || ship.withdrawn || isShipIntangible(ship)) continue;
         const col = shipContactWith(ship.body, chunk.pos, chunk.radius || 15);
         if (col.hit) {
           const chunkBody = {
@@ -5271,7 +5432,7 @@ export class GameRoom {
 
     // Edge Dampening Field (outer 750m spherical rim)
     for (const ship of shipList) {
-      if (ship.destroyed || isShipIntangible(ship)) {
+      if (ship.destroyed || ship.withdrawn || isShipIntangible(ship)) {
         ship.dampeningFactor = 0;
         ship.inDampeningField = false;
         continue;
@@ -5294,7 +5455,7 @@ export class GameRoom {
     }
 
     // 7. Update World Hazards
-    const activeHazardShips = shipList.filter(s => !s.destroyed && !isShipIntangible(s));
+    const activeHazardShips = shipList.filter(s => !s.destroyed && !s.withdrawn && !isShipIntangible(s));
 
     // Ion Nebulae: periodic surges drain shields 50% and scramble Engineer conduits
     const ionSurges = updateIonNebulae(this.sector.ionNebulae, activeHazardShips, simDt, this.rng || Math.random);
@@ -5698,6 +5859,7 @@ export class GameRoom {
       maxHullHp: ship.maxHullHp,
       armor: ship.armor,
       destroyed: ship.destroyed,
+      ...(ship.withdrawn ? { withdrawn: true } : {}),
       wormhole: this.serializeWormhole(ship),
       hyperspace: {
         hasHyperspace: shipHasHyperspace(ship),
@@ -6493,6 +6655,7 @@ export class GameRoom {
         gravityWells: this.sector.gravityWells,
         ionNebulae: this.sector.ionNebulae,
         munitionsDerelict: this.sector.munitionsDerelict,
+        kmTransport: this.kmTransport ? serializeTransport(this.kmTransport) : null,
         backdrop: this.sector.backdrop || 'black_hole',
       },
       events: snapshotEvents,
@@ -6508,6 +6671,7 @@ export class GameRoom {
       replayFrame: this.replayActive ? (this.replayFrames[this.replayCursor] || null) : null,
       musicOwnerId: this.musicOwnerId,
       waveRaid: this.waveRaid ? serializeWaveRaid(this.waveRaid) : null,
+      kobayashiMaru: this.kmState ? serializeKm(this.kmState) : null,
       sectorCrisis: this.crisisManager ? serializeCrisis(this.crisisManager) : null,
     };
   }
@@ -6590,6 +6754,92 @@ export class GameRoom {
           this.emitEvent({ type: 'wave_cleared', wave: wr.wave });
         }
       }
+    }
+  }
+
+  _stepKobayashiMaru(dt) {
+    const km = this.kmState;
+    const transport = this.kmTransport;
+    if (!km || km.ended || !transport) return;
+
+    const allShips = Object.values(this.ships || {}).filter(Boolean);
+    const alphaShips = allShips.filter((s) => (s.alliance || s.team || s.id) === 'alpha');
+    const liveAlpha = alphaShips.filter((s) => !s.destroyed && !s.withdrawn && s.hullHp > 0);
+    const liveHostiles = allShips.filter((s) => (s.alliance || s.team || s.id) === 'omega' && !s.destroyed && s.hullHp > 0);
+
+    for (const ev of stepKmTransfers(km, transport, alphaShips, dt)) {
+      this.emitEvent(ev);
+    }
+
+    const arenaRadius = this.sector?.arenaRadius || ARENA_RADIUS;
+    for (const hero of liveAlpha) {
+      for (const wev of stepCorvetteWithdrawal(km, hero, dt, arenaRadius)) {
+        this.emitEvent(wev);
+        if (wev.type === 'km_hero_withdrawn') {
+          hero.withdrawn = true;
+          this.clearShipActiveInputs(hero);
+        }
+      }
+    }
+
+    const waveRes = stepKmWaves(km, dt, liveHostiles.length);
+    for (const ev of waveRes.events) {
+      this.emitEvent(ev);
+    }
+    for (const sp of waveRes.spawns) {
+      const cx = km.center.x + Math.cos(sp.bearingRad) * sp.distance;
+      const cy = km.center.y + Math.sin(sp.bearingRad) * sp.distance;
+      const cz = (km.center.z || 0) + (sp.z || 0);
+      const pos = {
+        x: Math.round(cx * 10) / 10,
+        y: Math.round(cy * 10) / 10,
+        z: Math.round(cz * 10) / 10,
+      };
+      const angle = Math.atan2(km.center.y - pos.y, km.center.x - pos.x);
+      this.shipAlliances[sp.shipId] = 'omega';
+      this.shipNames[sp.shipId] = sp.name;
+      const raider = this.createShip(
+        sp.shipId,
+        {
+          hullClass: sp.hullClass,
+          alliance: 'omega',
+          name: sp.name,
+        },
+        pos,
+        angle
+      );
+      if (raider.body) raider.body.pos.z = pos.z;
+      if (sp.hpScale && sp.hpScale !== 1) {
+        raider.maxHullHp = Math.round(raider.maxHullHp * sp.hpScale);
+        raider.hullHp = raider.maxHullHp;
+        if (raider.body) {
+          raider.body.maxHullHp = raider.maxHullHp;
+          raider.body.hullHp = raider.hullHp;
+        }
+      }
+      raider._kmSlot = sp.slot;
+      raider._kmTargetPref = sp.targetPref;
+      this.ships[sp.shipId] = raider;
+      if (!this.shipOrder.includes(sp.shipId)) this.shipOrder.push(sp.shipId);
+      this.emitEvent({
+        type: 'km_hostile_warp_in',
+        shipId: sp.shipId,
+        pos: { ...(raider.body?.pos || pos) },
+      });
+    }
+
+    const endRes = evaluateKmEnd(km);
+    for (const ev of endRes.events) {
+      this.emitEvent(ev);
+    }
+    if (endRes.ended) {
+      this.winner = endRes.outcome === 'withdrew'
+        ? 'alpha'
+        : (endRes.outcome === 'lost' ? 'omega' : 'tie');
+      for (const s of Object.values(this.ships || {})) {
+        this.clearShipActiveInputs(s);
+      }
+      this._enterGameOver();
     }
   }
 }

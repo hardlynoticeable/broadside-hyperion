@@ -12,8 +12,11 @@ import { fileURLToPath } from 'url';
 
 import {
   HULL_DIAGRAM_SPECS,
+  HULL_OUTLINE_VIEWBOX,
   getHullDiagramSpec,
   applyHullDiagramLayout,
+  createHullOutlineSvg,
+  updateHullOutlineSvg,
 } from '../../public/js/hull-diagram.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -280,5 +283,228 @@ describe('HTML, CSS, and Service Worker wiring', () => {
     }
 
     expect(css).toMatch(/\.rcs-hull-line\s*\{[^}]*fill:\s*none/);
+  });
+});
+
+function createNsSvgDoc({ withQuerySelector = true } = {}) {
+  const created = [];
+  const makeNode = (tagName, ns = null) => {
+    const attrs = new Map();
+    const classSet = new Set();
+    const node = {
+      tagName: tagName.toLowerCase(),
+      namespaceURI: ns,
+      children: [],
+      setAttribute: vi.fn((k, v) => {
+        const str = String(v);
+        attrs.set(k, str);
+        if (k === 'class') {
+          classSet.clear();
+          for (const cls of str.split(/\s+/).filter(Boolean)) classSet.add(cls);
+        }
+      }),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      classList: {
+        contains: (c) => classSet.has(c),
+      },
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+    };
+    if (withQuerySelector) {
+      node.querySelector = vi.fn((selector) => {
+        if (!selector.startsWith('.')) return null;
+        const target = selector.slice(1);
+        return node.children.find((c) => c.classList.contains(target)) || null;
+      });
+    }
+    created.push(node);
+    return node;
+  };
+
+  return {
+    created,
+    doc: {
+      createElementNS: vi.fn((ns, tag) => makeNode(tag, ns)),
+    },
+  };
+}
+
+function createMiniElementDoc() {
+  class MiniElement {
+    constructor(tagName) {
+      this.tagName = tagName.toUpperCase();
+      this.children = [];
+      this.attributes = new Map();
+      this._classSet = new Set();
+      this.classList = {
+        contains: (c) => this._classSet.has(c),
+      };
+    }
+
+    get className() {
+      return Array.from(this._classSet).join(' ');
+    }
+    set className(val) {
+      this._classSet = new Set(String(val || '').split(/\s+/).filter(Boolean));
+    }
+
+    setAttribute(name, val) {
+      const str = String(val ?? '');
+      this.attributes.set(name, str);
+      if (name === 'class') this.className = str;
+    }
+    getAttribute(name) {
+      if (name === 'class') return this.className;
+      return this.attributes.has(name) ? this.attributes.get(name) : null;
+    }
+
+    appendChild(child) {
+      this.children.push(child);
+      return child;
+    }
+  }
+
+  return {
+    createElement: vi.fn((tag) => new MiniElement(tag)),
+  };
+}
+
+describe('HULL_OUTLINE_VIEWBOX, createHullOutlineSvg & updateHullOutlineSvg', () => {
+  it('exports the tight drydock HULL_OUTLINE_VIEWBOX constant', () => {
+    expect(HULL_OUTLINE_VIEWBOX).toBe('40 10 140 236');
+  });
+
+  it('creates hull outline SVGs for all 5 canonical hulls via createElementNS', () => {
+    for (const hullId of CANONICAL_HULLS) {
+      const { doc } = createNsSvgDoc({ withQuerySelector: true });
+      const svg = createHullOutlineSvg(hullId, { doc });
+
+      expect(doc.createElementNS).toHaveBeenCalledWith('http://www.w3.org/2000/svg', 'svg');
+      expect(doc.createElementNS).toHaveBeenCalledWith('http://www.w3.org/2000/svg', 'path');
+      expect(svg).not.toBeNull();
+      expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg');
+      expect(svg.getAttribute('class')).toBe('drydock-hull-svg');
+      expect(svg.getAttribute('viewBox')).toBe('40 10 140 236');
+      expect(svg.getAttribute('data-hull')).toBe(hullId);
+      expect(svg._appliedHullKey).toBe(hullId);
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+      expect(svg.getAttribute('role')).toBeNull();
+      expect(svg.getAttribute('aria-label')).toBeNull();
+
+      expect(svg.children).toHaveLength(2);
+      expect(svg.children[0].getAttribute('class')).toBe('drydock-hull-outline');
+      expect(svg.children[0].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS[hullId].outlinePath);
+      expect(svg.children[1].getAttribute('class')).toBe('drydock-hull-detail');
+      expect(svg.children[1].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS[hullId].detailPath);
+    }
+  });
+
+  it('resolves wire aliases and unknown hull fallback in createHullOutlineSvg', () => {
+    const { doc } = createNsSvgDoc();
+    for (const [alias, canonical] of Object.entries(WIRE_ALIAS_MAP)) {
+      const svg = createHullOutlineSvg(alias, { doc });
+      expect(svg.getAttribute('data-hull')).toBe(canonical);
+      expect(svg._appliedHullKey).toBe(canonical);
+      expect(svg.children[0].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS[canonical].outlinePath);
+    }
+
+    const fallbackSvg = createHullOutlineSvg('unknown_ship_class', { doc });
+    expect(fallbackSvg.getAttribute('data-hull')).toBe('nebulon_b');
+    expect(fallbackSvg.children[0].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.nebulon_b.outlinePath);
+  });
+
+  it('supports custom className, ariaLabel, and includeDetail: false', () => {
+    const { doc } = createNsSvgDoc();
+    const svg = createHullOutlineSvg('yamato', {
+      doc,
+      className: 'custom-card-svg',
+      includeDetail: false,
+      ariaLabel: 'Yamato Dreadnought silhouette',
+    });
+
+    expect(svg.getAttribute('class')).toBe('custom-card-svg');
+    expect(svg.getAttribute('role')).toBe('img');
+    expect(svg.getAttribute('aria-label')).toBe('Yamato Dreadnought silhouette');
+    expect(svg.getAttribute('aria-hidden')).toBeNull();
+    expect(svg.children).toHaveLength(1);
+    expect(svg.children[0].getAttribute('class')).toBe('drydock-hull-outline');
+  });
+
+  it('creates and updates hull SVGs via createElement (MiniElement-style without createElementNS or querySelector)', () => {
+    const miniDoc = createMiniElementDoc();
+    const svg = createHullOutlineSvg('corvette', { doc: miniDoc });
+
+    expect(miniDoc.createElement).toHaveBeenCalledWith('svg');
+    expect(miniDoc.createElement).toHaveBeenCalledWith('path');
+    expect(svg.className).toBe('drydock-hull-svg');
+    expect(svg.getAttribute('viewBox')).toBe('40 10 140 236');
+    expect(svg.getAttribute('data-hull')).toBe('rocinante');
+    expect(svg._appliedHullKey).toBe('rocinante');
+    expect(svg.children).toHaveLength(2);
+    expect(svg.children[0].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.rocinante.outlinePath);
+    expect(svg.children[1].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.rocinante.detailPath);
+
+    // Update via fallback walk over svgEl.children
+    const updatedSpec = updateHullOutlineSvg(svg, 'galactica');
+    expect(updatedSpec.id).toBe('galactica');
+    expect(svg.getAttribute('data-hull')).toBe('galactica');
+    expect(svg._appliedHullKey).toBe('galactica');
+    expect(svg.children[0].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.galactica.outlinePath);
+    expect(svg.children[1].getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.galactica.detailPath);
+  });
+
+  it('returns null when doc is missing or lacks element creation methods', () => {
+    expect(createHullOutlineSvg('yamato', { doc: null })).toBeNull();
+    expect(createHullOutlineSvg('yamato', { doc: {} })).toBeNull();
+  });
+
+  it('updates via querySelector, memoizes on _appliedHullKey, respects includeDetail: false, and is null-safe', () => {
+    const { doc } = createNsSvgDoc({ withQuerySelector: true });
+    const svg = createHullOutlineSvg('nebulon_b', { doc });
+    const outlineEl = svg.children[0];
+    const detailEl = svg.children[1];
+
+    // Same hull via wire alias -> memoized no-op
+    outlineEl.setAttribute.mockClear();
+    detailEl.setAttribute.mockClear();
+    const memoSpec = updateHullOutlineSvg(svg, 'frigate');
+    expect(memoSpec.id).toBe('nebulon_b');
+    expect(svg.querySelector).not.toHaveBeenCalled();
+    expect(outlineEl.setAttribute).not.toHaveBeenCalled();
+    expect(detailEl.setAttribute).not.toHaveBeenCalled();
+
+    // New hull -> updates both paths via querySelector
+    const nextSpec = updateHullOutlineSvg(svg, 'nx01');
+    expect(nextSpec.id).toBe('nx01');
+    expect(svg.querySelector).toHaveBeenCalledWith('.drydock-hull-outline');
+    expect(svg.querySelector).toHaveBeenCalledWith('.drydock-hull-detail');
+    expect(svg.getAttribute('data-hull')).toBe('nx01');
+    expect(outlineEl.getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.nx01.outlinePath);
+    expect(detailEl.getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.nx01.detailPath);
+
+    // includeDetail: false -> skips updating detail path
+    detailEl.setAttribute.mockClear();
+    updateHullOutlineSvg(svg, 'dreadnought', { includeDetail: false });
+    expect(outlineEl.getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.yamato.outlinePath);
+    expect(detailEl.setAttribute).not.toHaveBeenCalled();
+
+    // Plain children fallback with className string (no classList, no querySelector)
+    const plainOutline = { className: 'drydock-hull-outline', setAttribute: vi.fn() };
+    const plainDetail = { className: 'drydock-hull-detail', setAttribute: vi.fn() };
+    const plainSvg = {
+      _appliedHullKey: 'yamato',
+      children: [plainOutline, plainDetail],
+      setAttribute: vi.fn(),
+    };
+    updateHullOutlineSvg(plainSvg, 'rocinante');
+    expect(plainSvg.setAttribute).toHaveBeenCalledWith('data-hull', 'rocinante');
+    expect(plainOutline.setAttribute).toHaveBeenCalledWith('d', HULL_DIAGRAM_SPECS.rocinante.outlinePath);
+    expect(plainDetail.setAttribute).toHaveBeenCalledWith('d', HULL_DIAGRAM_SPECS.rocinante.detailPath);
+
+    // Null svgEl -> returns resolved spec safely
+    expect(updateHullOutlineSvg(null, 'battlestar').id).toBe('galactica');
+    expect(updateHullOutlineSvg(null, 'unknown').id).toBe('nebulon_b');
   });
 });

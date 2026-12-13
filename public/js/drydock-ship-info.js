@@ -14,10 +14,11 @@ import { ShipViewer3D } from './ship-viewer-3d.js';
 import { ALLIANCE_IDS } from '../../shared/alliances/alliance-registry.js';
 
 const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
-// Any ship id whose prefix is a real alliance: 'alpha', 'alpha_2', 'sigma_3', ...
+// Any ship id whose prefix is a real alliance ('alpha', 'alpha_2', 'sigma_3', ...) or FFA ('ship_1', ...)
 const VALID_TEAMS = {
   has(id) {
     if (typeof id !== 'string') return false;
+    if (/^ship_(\d+)$/.test(id)) return true;
     const m = /^([a-z]+)(?:_(\d+))?$/.exec(id);
     return Boolean(m) && ALLIANCE_IDS.includes(m[1]);
   },
@@ -569,7 +570,7 @@ export class DrydockShipInfoController {
   syncFromDrydock() {
     if (!this._open || !this.getTeamLoadout) return false;
     const ctxTeam = this.sourceTeam;
-    if (ctxTeam !== 'alpha' && ctxTeam !== 'omega') return false;
+    if (!ctxTeam || !VALID_TEAMS.has(ctxTeam)) return false;
     const loadout = this.getTeamLoadout(ctxTeam);
     if (!loadout) return false;
 
@@ -641,12 +642,17 @@ export class DrydockShipInfoController {
     }
 
     if (this._contextBadge) {
-      if (this.sourceTeam === 'alpha') {
-        this._contextBadge.textContent = 'ALPHA OUTFIT';
-        this._contextBadge.dataset.context = 'alpha';
-      } else if (this.sourceTeam === 'omega') {
-        this._contextBadge.textContent = 'OMEGA OUTFIT';
-        this._contextBadge.dataset.context = 'omega';
+      if (this.sourceTeam && VALID_TEAMS.has(this.sourceTeam)) {
+        const allianceKey = this.sourceTeam.startsWith('omega') ? 'omega'
+          : (this.sourceTeam.startsWith('sigma') ? 'sigma'
+            : (this.sourceTeam.startsWith('ship_') ? 'ffa' : 'alpha'));
+        const label = this.sourceTeam === 'alpha'
+          ? 'ALPHA OUTFIT'
+          : (this.sourceTeam === 'omega'
+            ? 'OMEGA OUTFIT'
+            : `${this.sourceTeam.toUpperCase().replace(/_/g, '-')} OUTFIT`);
+        this._contextBadge.textContent = label;
+        this._contextBadge.dataset.context = allianceKey;
       } else {
         this._contextBadge.textContent = 'BASELINE HULL';
         this._contextBadge.dataset.context = 'baseline';
@@ -776,9 +782,13 @@ export class DrydockShipInfoController {
       ? `${engineering.basePowerPool.toFixed(1)} BASE (${effective.maxPowerPool.toFixed(1)} MAX W/ +${effective.capacitorSurgePerTile.toFixed(1)} x ${effective.capacitorCount} SURGE FOR ${effective.capacitorSurgeDurationSec}s)`
       : `${engineering.basePowerPool.toFixed(1)} BASE POOL (CAPACITOR SURGE +2.0/TILE IF EQUIPPED)`;
 
-    const contextLabel = this.sourceTeam === 'alpha'
-      ? 'ALPHA OUTFIT'
-      : (this.sourceTeam === 'omega' ? 'OMEGA OUTFIT' : 'BASELINE HULL');
+    const contextLabel = this.sourceTeam && VALID_TEAMS.has(this.sourceTeam)
+      ? (this.sourceTeam === 'alpha'
+        ? 'ALPHA OUTFIT'
+        : (this.sourceTeam === 'omega'
+          ? 'OMEGA OUTFIT'
+          : `${this.sourceTeam.toUpperCase().replace(/_/g, '-')} OUTFIT`))
+      : 'BASELINE HULL';
 
     return [
       {

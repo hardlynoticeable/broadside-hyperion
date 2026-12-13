@@ -3319,6 +3319,9 @@ export class SpaceRenderer {
       this.cosmicBackdrop.setVisible(true);
     }
 
+    if (this._kmTransportGroup3D) this._kmTransportGroup3D.visible = false;
+    if (this._outpostGroup3D) this._outpostGroup3D.visible = false;
+    if (this._crisisBeacon3D) this._crisisBeacon3D.visible = false;
     this.explodedShips.clear();
 
     if (this.dustPuffs) {
@@ -8540,6 +8543,101 @@ export class SpaceRenderer {
   }
 
   /**
+   * Syncs 3D Kobayashi Maru Civilian Transport (freighter hull, shield bubble, 500 m holding-station ring).
+   */
+  _syncKmTransport3D(transport, dt = 0.016) {
+    if (!this.scene) return;
+    if (!transport || transport.destroyed || !transport.pos) {
+      if (this._kmTransportGroup3D) this._kmTransportGroup3D.visible = false;
+      return;
+    }
+    if (!this._kmTransportGroup3D) {
+      const grp = new THREE.Group();
+      grp.name = 'km_transport';
+
+      const slateMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.4 });
+      const amberMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0x78350f, emissiveIntensity: 0.25, metalness: 0.45, roughness: 0.45 });
+      const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, emissive: 0x38bdf8, emissiveIntensity: 0.35, metalness: 0.55, roughness: 0.32 });
+
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(165, 34, 30), slateMat);
+      grp.add(spine);
+
+      const prow = new THREE.Mesh(new THREE.BoxGeometry(36, 26, 24), amberMat);
+      prow.position.set(96, 0, -2);
+      grp.add(prow);
+
+      const engineBlock = new THREE.Mesh(new THREE.BoxGeometry(34, 42, 34), slateMat);
+      engineBlock.position.set(-92, 0, 0);
+      grp.add(engineBlock);
+
+      const podGeo = new THREE.CylinderGeometry(13, 13, 40, 12);
+      for (const px of [-32, 16, 60]) {
+        for (const side of [-1, 1]) {
+          const pod = new THREE.Mesh(podGeo, px === 16 ? slateMat : amberMat);
+          pod.rotation.z = Math.PI / 2;
+          pod.position.set(px, side * 26, -2);
+          grp.add(pod);
+        }
+      }
+
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(34, 24, 24), bridgeMat);
+      bridge.position.set(-56, 0, 24);
+      grp.add(bridge);
+
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(2, 4, 16, 8), amberMat);
+      mast.rotation.x = Math.PI / 2;
+      mast.position.set(-56, 0, 42);
+      grp.add(mast);
+
+      const baseRadius = transport.radius || 120;
+      const shield = new THREE.Mesh(
+        new THREE.SphereGeometry(baseRadius, 24, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.11, depthWrite: false, wireframe: true })
+      );
+      grp.add(shield);
+
+      const holdRingMat = new THREE.MeshBasicMaterial({
+        color: 0x64748b,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      });
+      const holdRing = new THREE.Mesh(
+        new THREE.TorusGeometry(baseRadius + 500, 3, 8, 48),
+        holdRingMat
+      );
+      grp.add(holdRing);
+
+      grp.userData.shield = shield;
+      grp.userData.holdRing = holdRing;
+      grp.userData.holdRingMat = holdRingMat;
+      grp.userData.pulsePhase = 0;
+      this.scene.add(grp);
+      this._kmTransportGroup3D = grp;
+    }
+
+    const grp = this._kmTransportGroup3D;
+    grp.visible = true;
+    grp.position.set(transport.pos.x ?? 0, -(transport.pos.y ?? 0), transport.pos.z ?? 0);
+    if (grp.userData.shield) {
+      grp.userData.shield.visible = (transport.shieldHp ?? 0) > 0;
+    }
+    const holding = Array.isArray(transport.holdingShipIds) && transport.holdingShipIds.length > 0;
+    const stepDt = Number.isFinite(dt) ? dt : 0.016;
+    grp.userData.pulsePhase = (grp.userData.pulsePhase || 0) + stepDt * (holding ? 3.2 : 1.1);
+    const pulse = 0.5 + 0.5 * Math.sin(grp.userData.pulsePhase);
+    if (grp.userData.holdRing) {
+      grp.userData.holdRing.rotation.z += stepDt * (holding ? 0.35 : 0.1);
+      const s = holding ? 1 + 0.012 * Math.sin(grp.userData.pulsePhase) : 1;
+      grp.userData.holdRing.scale.set(s, s, 1);
+    }
+    if (grp.userData.holdRingMat) {
+      grp.userData.holdRingMat.color.setHex(holding ? 0x2dd4bf : 0x64748b);
+      grp.userData.holdRingMat.opacity = holding ? (0.55 + pulse * 0.25) : (0.22 + pulse * 0.08);
+    }
+  }
+
+  /**
    * Syncs 3D Orbital Munitions Derelict (+3 Torpedoes Resupply Station).
    */
   _syncOutpost3D(outpost, dt = 0.016) {
@@ -10321,6 +10419,20 @@ export class SpaceRenderer {
           continue;
         }
 
+        if (ev.type === 'km_hostile_warp_in') {
+          if (!this._sparkEventSeen) this._sparkEventSeen = new WeakSet();
+          if (this._sparkEventSeen.has(ev)) continue;
+          this._sparkEventSeen.add(ev);
+          this.spawnWarpFlash(ev.pos, 0xf43f5e);
+          continue;
+        }
+
+        if (ev.type === 'km_transport_destroyed') {
+          const transportKey = `km_transport:${ev.transportId ?? 'km_transport'}`;
+          this.triggerShipExplosion3D(transportKey, ev.pos, 'frigate', 'alpha', { scale: 0.85, color: 0xf59e0b });
+          continue;
+        }
+
         if (ev.type === 'asteroid_destroyed' || ev.type === 'asteroid_fragment_destroyed') {
           this.spawnBreakupDustFromEvent(ev, sector);
         }
@@ -10332,6 +10444,7 @@ export class SpaceRenderer {
           'asteroid_hit',
           'asteroid_destroyed',
           'derelict_hit',
+          'km_transport_hit',
           'flak_burst',
           'collision',
           'hull_scrape',
@@ -10399,6 +10512,13 @@ export class SpaceRenderer {
             maxSpd = 200;
             minLife = 0.4;
             maxLife = 0.9;
+          } else if (ev.type === 'km_transport_hit') {
+            count = 8;
+            colors = (ev.shieldHp ?? 0) > 0 ? [0x38bdf8, 0xfbbf24, 0xffffff] : [0xfbbf24, 0xf97316];
+            minSpd = 70;
+            maxSpd = 210;
+            minLife = 0.35;
+            maxLife = 0.85;
           } else if (ev.type === 'flak_burst') {
             const radiusScale = Math.max(0.75, (ev.radius || 300) / 200);
             const effScale = Math.max(0.35, Math.min(1.4, ev.effectiveness ?? 1));
@@ -10823,6 +10943,7 @@ export class SpaceRenderer {
     this.syncDebrisAndMines3D(sector, snapshot.ships, dt);
     this.syncDerelict3D(sector.munitionsDerelict, snapshot.ships, dt);
     this._syncOutpost3D(snapshot?.waveRaid?.active ? snapshot.waveRaid.outpost : null, dt);
+    this._syncKmTransport3D(snapshot?.sector?.kmTransport || null, dt);
     this._syncCrisisBeacon3D(snapshot?.sectorCrisis?.active || null, dt);
     this._latestProjectiles = snapshot.projectiles || [];
     this._latestAsteroids = sector.asteroids || [];
@@ -13828,6 +13949,34 @@ export class SpaceRenderer {
       ctx.fill();
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+    const kmTransport = sector.kmTransport;
+    if (kmTransport && !kmTransport.destroyed && kmTransport.pos) {
+      const kp = project3D(kmTransport.pos);
+      const holding = Array.isArray(kmTransport.holdingShipIds) && kmTransport.holdingShipIds.length > 0;
+      const holdRx = Math.max(5, ((kmTransport.radius || 120) + 500) * scale);
+      const holdRy = Math.max(3, holdRx * tiltY);
+      drawStem(kp, '#fbbf24');
+      ctx.save();
+      drawTiltedCircle(kp.ex, kp.ey, holdRx, holdRy);
+      ctx.strokeStyle = holding ? 'rgba(45, 212, 191, 0.85)' : 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = holding ? 1.5 : 1;
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.moveTo(kp.ex, kp.ey - 5);
+      ctx.lineTo(kp.ex + 5, kp.ey);
+      ctx.lineTo(kp.ex, kp.ey + 5);
+      ctx.lineTo(kp.ex - 5, kp.ey);
+      ctx.closePath();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
       ctx.restore();
     }

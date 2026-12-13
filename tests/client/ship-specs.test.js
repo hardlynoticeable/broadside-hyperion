@@ -720,6 +720,14 @@ describe('SHIP_SPECS.nx01 authoritative server parity', () => {
     expect(spec.armament.torpedoes.maxCapacity).toBe(125);
     expect(spec.armament.torpedoes.cooldownSec).toBe(0);
     expect(spec.armament.torpedoes.damage).toBe(200);
+    expect(spec.armament.torpedoes.speed).toBe(195);
+    expect(spec.maxHullHp).toBe(2340);
+    expect(spec.propulsion.rcsThrust).toBe(108000);
+    expect(spec.propulsion.manualYawRate).toBe(0.27);
+    expect(spec.propulsion.manualPitchRate).toBe(0.24);
+    expect(spec.propulsion.manualRollRate).toBe(0.4425);
+    expect(spec.propulsion.autoOrientYawRate).toBe(0.27);
+    expect(spec.propulsion.autoOrientPitchRate).toBe(0.24);
     expect(spec.hyperspace.label).toBe('GO TO WARP');
     expect(spec.engineering.activeSystems).toBe(5);
     expect(spec.engineering.disabledSystems.length).toBe(6);
@@ -778,12 +786,12 @@ describe('computeComparativeRatings()', () => {
     expect(r.dreadnought.speed).toBe(r.nx01.speed);
     expect(r.nx01.speed).toBeGreaterThan(r.battlestar.speed);
 
-    // Agility: corvette > frigate > dreadnought == nx01 > battlestar; curve prevents outlier squashing
+    // Agility: corvette > frigate > nx01 > dreadnought > battlestar; curve prevents outlier squashing
     expect(r.corvette.agility).toBe(100);
     expect(r.corvette.agility).toBeGreaterThan(r.frigate.agility);
-    expect(r.frigate.agility).toBeGreaterThan(r.dreadnought.agility);
-    expect(r.dreadnought.agility).toBe(r.nx01.agility);
-    expect(r.nx01.agility).toBeGreaterThan(r.battlestar.agility);
+    expect(r.frigate.agility).toBeGreaterThan(r.nx01.agility);
+    expect(r.nx01.agility).toBeGreaterThan(r.dreadnought.agility);
+    expect(r.dreadnought.agility).toBeGreaterThan(r.battlestar.agility);
     expect(r.battlestar.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
 
     // Hull & Armor: battlestar > dreadnought > nx01 > frigate > corvette

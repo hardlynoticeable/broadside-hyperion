@@ -53,13 +53,23 @@ describe('WI-12 three alliances: composition, caps, validation', () => {
     expect(small.shipOrder).toEqual(['alpha', 'omega', 'sigma']);
   });
 
-  it('refuses sigma in a two-alliance mode and caps 1v1 fleets at 3 per alliance', () => {
+  it('promotes teams mode to 3 alliances when adding sigma, refuses sigma in coop/km, and caps fleets at 3 per alliance', () => {
     const duel = new GameRoom({ id: 'duel', matchMode: '1v1', aiEnabled: false });
-    expect(duel.addShipToLobby({ alliance: 'sigma' })).toBe(false);
     expect(duel.addShipToLobby({ alliance: 'alpha' })).toBe('alpha_2');
     expect(duel.addShipToLobby({ alliance: 'alpha' })).toBe('alpha_3');
     expect(duel.addShipToLobby({ alliance: 'alpha' })).toBe(false);
     expect(duel.shipOrder).toEqual(['alpha', 'omega', 'alpha_2', 'alpha_3']);
+
+    // Adding sigma in Teams ('1v1') promotes matchMode to '1v1v1' and adds sigma
+    expect(duel.addShipToLobby({ alliance: 'sigma' })).toBe('sigma');
+    expect(duel.matchMode).toBe('1v1v1');
+    expect(duel.getSnapshot().drydock.composition).toBe('3v1v1');
+
+    // Non-teams two-alliance / co-op modes still refuse sigma
+    const km = new GameRoom({ id: 'km-no-sigma', matchMode: 'kobayashi_maru', aiEnabled: false });
+    expect(km.addShipToLobby({ alliance: 'sigma' })).toBe(false);
+    const coop = new GameRoom({ id: 'coop-no-sigma', matchMode: 'coop', aiEnabled: false });
+    expect(coop.addShipToLobby({ alliance: 'sigma' })).toBe(false);
   });
 
   it('spawns every alliance on its own side (B9) and never overlaps ships', () => {

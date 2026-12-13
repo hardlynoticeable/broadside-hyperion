@@ -44,7 +44,7 @@ describe('NX-01 hull class numbers', () => {
     expect(h.length).toBe(225);
     expect(h.width).toBe(132.7);
     expect(h.height).toBe(33.2);
-    expect(h.maxHullHp).toBe(1800);
+    expect(h.maxHullHp).toBe(2340);
     expect(h.armor).toBe(90);
     expect(h.hasShields).toBe(false);
     expect(h.hasRailgun).toBe(false);
@@ -63,18 +63,22 @@ describe('NX-01 hull class numbers', () => {
     expect(NX01_WARP_LABEL).toBe('GO TO WARP');
   });
 
-  it('matches the Yamato maneuvering numbers', () => {
+  it('has +50% Yamato maneuvering numbers and 1.3x torpedo speed', () => {
     const y = HULL_CLASSES.dreadnought;
-    for (const k of ['mass', 'mainThrust', 'rcsThrust', 'maxManualYawRate', 'maxManualPitchRate', 'maxManualRollRate',
-      'maxAutoOrientYawRate', 'maxAutoOrientPitchRate', 'stackGimbalTorque']) {
+    for (const k of ['mass', 'mainThrust', 'stackGimbalTorque']) {
       expect(h[k]).toBe(y[k]);
     }
+    for (const k of ['rcsThrust', 'maxManualYawRate', 'maxManualPitchRate', 'maxManualRollRate',
+      'maxAutoOrientYawRate', 'maxAutoOrientPitchRate']) {
+      expect(h[k]).toBeCloseTo(y[k] * 1.5, 6);
+    }
+    expect(h.torpedoSpeedMultiplier).toBe(1.3);
     // Yamato yaw/pitch inertia scaled by the length ratio (Gotcha #76).
     expect(h.momentOfInertia / y.momentOfInertia).toBeCloseTo(225 / 333, 6);
     expect(h.pitchInertia / y.pitchInertia).toBeCloseTo(225 / 333, 6);
   });
 
-  it('roll angular acceleration equals the Yamato\'s', () => {
+  it('roll angular acceleration is 1.5x the Yamato\'s', () => {
     const rollAccel = (cls) => {
       const b = new RigidBody(cls, { pos: { x: 0, y: 0, z: 0 }, angle: 0 });
       b.sasActive = false;
@@ -85,7 +89,7 @@ describe('NX-01 hull class numbers', () => {
     const a = rollAccel('nx01');
     const y = rollAccel('dreadnought');
     expect(a).toBeGreaterThan(0);
-    expect(a / y).toBeCloseTo(1, 2);
+    expect(a / y).toBeCloseTo(1.5, 2);
   });
 });
 

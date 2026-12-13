@@ -112,27 +112,27 @@ export const HULL_DIAGRAM_SPECS = deepFreeze({
   },
   galactica: {
     id: 'galactica',
-    outlinePath: 'M 96 18 L 124 18 L 134 36 L 140 56 L 136 72 L 128 80 L 142 84 L 154 84 L 156 92 L 156 194 L 150 202 L 138 202 L 136 210 L 136 238 L 84 238 L 84 210 L 82 202 L 70 202 L 64 194 L 64 92 L 66 84 L 78 84 L 82 80 L 84 72 L 80 56 L 86 36 Z',
-    detailPath: 'M 110 22 L 110 234 M 86 58 L 98 48 L 122 48 L 134 58 M 78 84 L 78 202 M 84 84 L 84 202 M 78 106 L 84 106 M 78 176 L 84 176 M 142 84 L 142 202 M 136 84 L 136 202 M 136 106 L 142 106 M 136 176 L 142 176 M 71 92 L 71 194 M 149 92 L 149 194',
+    outlinePath: 'M 97 18 L 123 18 L 129 25 L 135 40 L 140 58 L 142 78 L 133 82 L 133 94 L 136 106 L 136 168 L 142 182 L 145 198 L 144 214 L 139 238 L 123 238 L 123 221 L 97 221 L 97 238 L 81 238 L 76 214 L 75 198 L 78 182 L 84 168 L 84 106 L 87 94 L 87 82 L 78 78 L 80 58 L 85 40 L 91 25 Z M 143 74 L 154 74 L 159 96 L 162 128 L 159 160 L 154 182 L 143 182 L 140 160 L 139 128 L 140 96 Z M 66 74 L 77 74 L 80 96 L 81 128 L 80 160 L 77 182 L 66 182 L 61 160 L 58 128 L 61 96 Z',
+    detailPath: 'M 110 22 L 110 218 M 110 72 A 7 7 0 1 0 110 86 A 7 7 0 1 0 110 72 M 88 32 L 132 32 M 81 114 L 84 114 M 81 122 L 84 122 M 81 144 L 84 144 M 81 152 L 84 152 M 136 114 L 139 114 M 136 122 L 139 122 M 136 144 L 139 144 M 136 152 L 139 152 M 69 80 L 69 176 M 151 80 L 151 176',
     rcs: {
-      bowPort: { x: 88.6, y: 42.0, r: 5.5, nozzle: { x1: 88.6, y1: 42.0, x2: 78.6, y2: 42.0 } },
-      bowStarboard: { x: 132.6, y: 42.0, r: 5.5, nozzle: { x1: 132.6, y1: 42.0, x2: 142.6, y2: 42.0 } },
-      sternPort: { x: 84.4, y: 212.3, r: 5.5, nozzle: { x1: 84.4, y1: 212.3, x2: 74.4, y2: 212.3 } },
-      sternStarboard: { x: 135.8, y: 212.3, r: 5.5, nozzle: { x1: 135.8, y1: 212.3, x2: 145.8, y2: 212.3 } },
-      dorsalRoll: { x: 95.3, y: 121.4, r: 5, label: { x: 95.3, y: 136.4 } },
-      ventralRoll: { x: 155.0, y: 121.4, r: 5, label: { x: 155.0, y: 136.4 } },
-      bowDorsal: { x: 101, y: 43.8, r: 4.5, label: { x: 101, y: 57.8 } },
-      bowVentral: { x: 119, y: 43.8, r: 4.5, label: { x: 119, y: 57.8 } },
-      sternDorsal: { x: 101, y: 210.5, r: 4.5, label: { x: 101, y: 224.5 } },
-      sternVentral: { x: 119, y: 210.5, r: 4.5, label: { x: 119, y: 224.5 } },
+      bowPort: { x: 84, y: 42, r: 5.5, nozzle: { x1: 84, y1: 42, x2: 74, y2: 42 } },
+      bowStarboard: { x: 136, y: 42, r: 5.5, nozzle: { x1: 136, y1: 42, x2: 146, y2: 42 } },
+      sternPort: { x: 78, y: 214, r: 5.5, nozzle: { x1: 78, y1: 214, x2: 68, y2: 214 } },
+      sternStarboard: { x: 142, y: 214, r: 5.5, nozzle: { x1: 142, y1: 214, x2: 152, y2: 214 } },
+      dorsalRoll: { x: 94, y: 128, r: 5, label: { x: 94, y: 143 } },
+      ventralRoll: { x: 151, y: 128, r: 5, label: { x: 151, y: 143 } },
+      bowDorsal: { x: 101, y: 44, r: 4.5, label: { x: 101, y: 58 } },
+      bowVentral: { x: 119, y: 44, r: 4.5, label: { x: 119, y: 58 } },
+      sternDorsal: { x: 101, y: 204, r: 4.5, label: { x: 101, y: 218 } },
+      sternVentral: { x: 119, y: 204, r: 4.5, label: { x: 119, y: 218 } },
     },
     weapons: {
-      railgun: { x: 90.5, y: 80.5, tx: 96, ty: 86 },
-      laser: { x: 118.5, y: 80.5, tx: 124, ty: 86 },
-      torpedo: { x: 90.5, y: 156.5, tx: 96, ty: 162 },
-      flak: { x: 118.5, y: 156.5, tx: 124, ty: 162 },
+      railgun: { x: 90.5, y: 86.5, tx: 96, ty: 92 },
+      laser: { x: 118.5, y: 86.5, tx: 124, ty: 92 },
+      torpedo: { x: 90.5, y: 158.5, tx: 96, ty: 164 },
+      flak: { x: 118.5, y: 158.5, tx: 124, ty: 164 },
     },
-    mainDrive: { x: 92, y: 235, width: 36, height: 6 },
+    mainDrive: { x: 84, y: 235, width: 52, height: 6 },
   },
   nx01: {
     id: 'nx01',
@@ -161,6 +161,60 @@ export const HULL_DIAGRAM_SPECS = deepFreeze({
 });
 
 const WEAPON_KEYS = ['railgun', 'laser', 'torpedo', 'flak'];
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Tight viewBox framing all 5 canonical hull outlines for drydock cards/buttons. */
+export const HULL_OUTLINE_VIEWBOX = '40 10 140 236';
+
+function createSvgNode(doc, tag) {
+  if (!doc) return null;
+  if (typeof doc.createElementNS === 'function') {
+    return doc.createElementNS(SVG_NS, tag);
+  }
+  if (typeof doc.createElement === 'function') {
+    return doc.createElement(tag);
+  }
+  return null;
+}
+
+function setClass(el, className) {
+  if (!el || !className) return;
+  const cls = String(className);
+  if (typeof el.setAttribute === 'function') {
+    el.setAttribute('class', cls);
+  } else {
+    el.className = cls;
+  }
+}
+
+function hasClass(el, className) {
+  if (!el) return false;
+  if (el.classList && typeof el.classList.contains === 'function') {
+    return el.classList.contains(className);
+  }
+  const cls = typeof el.className === 'string'
+    ? el.className
+    : (typeof el.getAttribute === 'function' ? el.getAttribute('class') : '');
+  if (!cls) return false;
+  return cls.split(/\s+/).includes(className);
+}
+
+function findByClass(root, className) {
+  if (!root) return null;
+  if (typeof root.querySelector === 'function') {
+    const found = root.querySelector(`.${className}`);
+    if (found) return found;
+  }
+  const children = root.children;
+  if (!children || typeof children.length !== 'number') return null;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (hasClass(child, className)) return child;
+    const nested = findByClass(child, className);
+    if (nested) return nested;
+  }
+  return null;
+}
 
 /**
  * Returns the frozen diagram layout spec for any canonical hull ID or wire alias.
@@ -257,6 +311,86 @@ export function applyHullDiagramLayout(svgEl, hullKey, { prefix = 'helm', doc = 
       setAttr(driveEl, 'y', spec.mainDrive.y);
       setAttr(driveEl, 'width', spec.mainDrive.width);
       setAttr(driveEl, 'height', spec.mainDrive.height);
+    }
+  }
+
+  return spec;
+}
+
+/**
+ * Creates a standalone top-down hull silhouette `<svg>` element using the tight
+ * `HULL_OUTLINE_VIEWBOX` framing, suitable for drydock ship cards and buttons.
+ *
+ * @param {string|null|undefined} hullKey
+ * @param {{ doc?: Document, className?: string, includeDetail?: boolean, ariaLabel?: string }} [options]
+ * @returns {Element|null}
+ */
+export function createHullOutlineSvg(
+  hullKey,
+  { doc = globalThis.document, className = 'drydock-hull-svg', includeDetail = true, ariaLabel = '' } = {}
+) {
+  const svg = createSvgNode(doc, 'svg');
+  if (!svg) return null;
+
+  const spec = getHullDiagramSpec(hullKey);
+  setClass(svg, className);
+  setAttr(svg, 'viewBox', HULL_OUTLINE_VIEWBOX);
+  setAttr(svg, 'data-hull', spec.id);
+  svg._appliedHullKey = spec.id;
+
+  if (ariaLabel) {
+    setAttr(svg, 'role', 'img');
+    setAttr(svg, 'aria-label', ariaLabel);
+  } else {
+    setAttr(svg, 'aria-hidden', 'true');
+  }
+
+  const outlinePathEl = createSvgNode(doc, 'path');
+  if (outlinePathEl) {
+    setClass(outlinePathEl, 'drydock-hull-outline');
+    setAttr(outlinePathEl, 'd', spec.outlinePath);
+    svg.appendChild?.(outlinePathEl);
+  }
+
+  if (includeDetail && spec.detailPath) {
+    const detailPathEl = createSvgNode(doc, 'path');
+    if (detailPathEl) {
+      setClass(detailPathEl, 'drydock-hull-detail');
+      setAttr(detailPathEl, 'd', spec.detailPath);
+      svg.appendChild?.(detailPathEl);
+    }
+  }
+
+  return svg;
+}
+
+/**
+ * Updates an existing hull outline `<svg>` created by `createHullOutlineSvg`
+ * to reflect a new hull key, memoizing on `svgEl._appliedHullKey`.
+ *
+ * @param {Element|null} svgEl
+ * @param {string|null|undefined} hullKey
+ * @param {{ includeDetail?: boolean }} [options]
+ * @returns {object}
+ */
+export function updateHullOutlineSvg(svgEl, hullKey, { includeDetail = true } = {}) {
+  const spec = getHullDiagramSpec(hullKey);
+  if (!svgEl || svgEl._appliedHullKey === spec.id) {
+    return spec;
+  }
+
+  svgEl._appliedHullKey = spec.id;
+  setAttr(svgEl, 'data-hull', spec.id);
+
+  const outlinePathEl = findByClass(svgEl, 'drydock-hull-outline');
+  if (outlinePathEl) {
+    setAttr(outlinePathEl, 'd', spec.outlinePath);
+  }
+
+  if (includeDetail && spec.detailPath) {
+    const detailPathEl = findByClass(svgEl, 'drydock-hull-detail');
+    if (detailPathEl) {
+      setAttr(detailPathEl, 'd', spec.detailPath);
     }
   }
 

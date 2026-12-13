@@ -142,6 +142,27 @@
       </div>
     </div>
 
+    <!-- KOBAYASHI MARU SIMULATION HUD BANNER -->
+    <div id="km-hud-banner" class="km-hud-banner hidden" role="status" aria-live="polite">
+      <div class="km-hud-cap" aria-hidden="true">KM-SIM</div>
+      <div class="km-hud-cell">
+        <span class="km-hud-label">WAVE</span>
+        <span id="km-hud-wave" class="km-hud-val">WAVE 1</span>
+      </div>
+      <div class="km-hud-cell">
+        <span class="km-hud-label">TRANSPORT</span>
+        <span id="km-hud-transport" class="km-hud-val">HULL 100% · SHD 100%</span>
+      </div>
+      <div class="km-hud-cell">
+        <span class="km-hud-label">SURVIVORS</span>
+        <span id="km-hud-survivors" class="km-hud-val">600 ABOARD / 0 ON SHIP / 0 RESCUED</span>
+      </div>
+      <div class="km-hud-cell">
+        <span class="km-hud-label">SCORE</span>
+        <span id="km-hud-score" class="km-hud-val">0 PTS</span>
+      </div>
+    </div>
+
     <!-- BATTLE OUTCOME OVERLAY (STARFLEET LCARS MODAL) -->
     <div id="battle-outcome-overlay" class="battle-outcome-overlay hidden" role="status" aria-live="assertive">
       <div id="battle-outcome-banner" class="battle-outcome-banner lcars-modal-frame">
@@ -734,9 +755,11 @@
             <div class="lcars-header-subrow">
               <span id="lcars-panel-tag" class="panel-tag">DRYDOCK COMMAND</span>
               <span id="lcars-ship-badge" class="lcars-ship-badge lcars-ship-alpha">UNS HYPERION (FRIGATE)</span>
+              <span id="lcars-ops-telemetry" class="lcars-ops-telemetry">STARDATE 47810.4 // OPS READY</span>
             </div>
           </div>
           <div class="lcars-header-controls">
+            <div class="lcars-header-bars" aria-hidden="true"><span>47-A</span><span>09-T</span><span>12-D</span></div>
             <div class="modal-header-actions">
               <a id="lcars-link-spectate" href="/spectate" target="_blank" rel="noopener" class="lcars-nav-pill lcars-pill-spectate">SPECTATE</a>
               <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">INSTALL APP</button>
@@ -758,15 +781,18 @@
           <!-- Persistent Top Bar: Callsign, Stage Breadcrumb & Sliding Display Drawer -->
           <div class="callsign-bar">
             <div class="lcars-callsign-group">
+              <span class="lcars-commbadge-pip" aria-hidden="true"></span>
+              <span class="lcars-id-code">ID-01</span>
               <label for="player-name-input" class="callsign-label">PLAYER CALLSIGN:</label>
-              <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander">
+              <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander" list="crew-name-history" autocomplete="off">
+              <datalist id="crew-name-history"></datalist>
             </div>
 
             <div id="drydock-stage-nav" class="drydock-stage-nav">
               <div class="drydock-stage-steps" role="navigation" aria-label="Drydock Stages">
-                <span class="drydock-stage-step" data-stage="mode">01 MODE</span>
-                <span class="drydock-stage-step" data-stage="fleet">02 FLEET</span>
-                <span class="drydock-stage-step" data-stage="ship">03 SHIP OUTFIT</span>
+                <button type="button" class="drydock-stage-step" data-stage="mode">01 MODE</button>
+                <button type="button" class="drydock-stage-step" data-stage="fleet">02 FLEET</button>
+                <button type="button" class="drydock-stage-step" data-stage="ship">03 SHIP OUTFIT</button>
               </div>
               <button id="btn-back-to-modes" class="lcars-nav-pill lcars-pill-back" type="button">BACK TO MODES</button>
               <button id="btn-back-to-fleet" class="lcars-nav-pill lcars-pill-back" type="button">CHANGE SHIP</button>
@@ -815,7 +841,23 @@
                   <span class="drydock-mode-tag">ALLIANCE COMBAT</span>
                 </div>
                 <span class="drydock-mode-title">TEAMS</span>
+                <svg class="drydock-mode-diagram" viewBox="0 0 180 64" aria-hidden="true">
+                  <line x1="90" y1="6" x2="90" y2="58" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="3 3" />
+                  <polygon points="30,18 46,24 30,30 34,24" fill="#66ccff" />
+                  <polygon points="44,34 62,40 44,46 48,40" fill="#66ccff" fill-opacity="0.85" />
+                  <line x1="48" y1="24" x2="78" y2="26" stroke="#66ccff" stroke-opacity="0.45" stroke-width="1.2" />
+                  <line x1="64" y1="40" x2="82" y2="38" stroke="#66ccff" stroke-opacity="0.45" stroke-width="1.2" />
+                  <polygon points="150,18 134,24 150,30 146,24" fill="#ff7755" />
+                  <polygon points="136,34 118,40 136,46 132,40" fill="#ffaa44" />
+                  <line x1="132" y1="24" x2="102" y2="26" stroke="#ff7755" stroke-opacity="0.45" stroke-width="1.2" />
+                  <line x1="116" y1="40" x2="98" y2="38" stroke="#ffaa44" stroke-opacity="0.45" stroke-width="1.2" />
+                </svg>
                 <span class="drydock-mode-desc">Multi-ship fleet combat across alliances (Alpha / Omega / Sigma).</span>
+                <div class="drydock-mode-rules">
+                  <span class="drydock-mode-rule-pill">2-6 SHIPS</span>
+                  <span class="drydock-mode-rule-pill">ALLIANCE IFF</span>
+                  <span class="drydock-mode-rule-pill">TEAM SPAWNS</span>
+                </div>
                 <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
               </button>
 
@@ -825,7 +867,26 @@
                   <span class="drydock-mode-tag">2 - 6 VESSELS</span>
                 </div>
                 <span class="drydock-mode-title">FREE-FOR-ALL</span>
+                <svg class="drydock-mode-diagram" viewBox="0 0 180 64" aria-hidden="true">
+                  <circle cx="90" cy="32" r="22" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.2" stroke-dasharray="4 3" />
+                  <circle cx="90" cy="32" r="4" fill="none" stroke="#ffaa44" stroke-width="1.5" />
+                  <circle cx="90" cy="10" r="3" fill="#ffaa44" />
+                  <circle cx="111" cy="25" r="3" fill="#66ccff" />
+                  <circle cx="103" cy="50" r="3" fill="#cc99cc" />
+                  <circle cx="77" cy="50" r="3" fill="#ff7755" />
+                  <circle cx="69" cy="25" r="3" fill="#99ccff" />
+                  <line x1="90" y1="13" x2="90" y2="27" stroke="#ffaa44" stroke-opacity="0.55" stroke-width="1.2" />
+                  <line x1="108" y1="26" x2="95" y2="30" stroke="#66ccff" stroke-opacity="0.55" stroke-width="1.2" />
+                  <line x1="101" y1="47" x2="93" y2="36" stroke="#cc99cc" stroke-opacity="0.55" stroke-width="1.2" />
+                  <line x1="79" y1="47" x2="87" y2="36" stroke="#ff7755" stroke-opacity="0.55" stroke-width="1.2" />
+                  <line x1="72" y1="26" x2="85" y2="30" stroke="#99ccff" stroke-opacity="0.55" stroke-width="1.2" />
+                </svg>
                 <span class="drydock-mode-desc">Every ship for itself (2-6 vessels).</span>
+                <div class="drydock-mode-rules">
+                  <span class="drydock-mode-rule-pill">2-6 SHIPS</span>
+                  <span class="drydock-mode-rule-pill">HOSTILE ALL</span>
+                  <span class="drydock-mode-rule-pill">SOLO VICTORY</span>
+                </div>
                 <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
               </button>
 
@@ -835,7 +896,23 @@
                   <span class="drydock-mode-tag">CO-OP RESCUE</span>
                 </div>
                 <span class="drydock-mode-title">KOBAYASHI MARU</span>
+                <svg class="drydock-mode-diagram" viewBox="0 0 180 64" aria-hidden="true">
+                  <circle cx="90" cy="32" r="14" fill="none" stroke="#ffaa44" stroke-opacity="0.35" stroke-width="1.2" stroke-dasharray="2 2" />
+                  <circle cx="90" cy="32" r="8" fill="none" stroke="#ffaa44" stroke-opacity="0.65" stroke-width="1.2" />
+                  <polygon points="90,27 95,32 90,37 85,32" fill="#ffcc66" />
+                  <polygon points="28,44 42,40 36,52 34,46" fill="#66ccff" />
+                  <line x1="42" y1="41" x2="80" y2="34" stroke="#66ccff" stroke-opacity="0.65" stroke-width="1.4" stroke-dasharray="3 2" />
+                  <path d="M136,12 A28,28 0 0,1 148,38" fill="none" stroke="#ff6655" stroke-width="1.8" stroke-linecap="round" />
+                  <path d="M126,52 A28,28 0 0,1 102,56" fill="none" stroke="#ff6655" stroke-width="1.8" stroke-linecap="round" />
+                  <polygon points="142,20 132,23 139,29" fill="#ff6655" />
+                  <polygon points="118,50 110,44 111,53" fill="#ff6655" />
+                </svg>
                 <span class="drydock-mode-desc">Cooperative rescue scenario (1-3 Alpha ships vs hostile waves).</span>
+                <div class="drydock-mode-rules">
+                  <span class="drydock-mode-rule-pill">1-3 ALPHA</span>
+                  <span class="drydock-mode-rule-pill">CO-OP RESCUE</span>
+                  <span class="drydock-mode-rule-pill">HOSTILE WAVES</span>
+                </div>
                 <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
               </button>
             </div>
@@ -844,7 +921,7 @@
           <!-- SCREEN 2: FLEET STAGING -->
           <section id="drydock-screen-fleet" class="drydock-screen drydock-screen-fleet" aria-label="Fleet Staging">
             <div id="drydock-back-confirm" class="drydock-back-confirm hidden" role="alertdialog" aria-live="polite">
-              <span class="drydock-back-confirm-code">ALERT</span>
+              <span class="drydock-back-confirm-code lcars-alert-code">COND-2 // ALERT</span>
               <span class="drydock-back-confirm-text">RETURN ALL DRYDOCK VIEWERS TO MODE SELECTION?</span>
               <div class="drydock-back-confirm-actions">
                 <button id="btn-confirm-back-modes" class="lcars-nav-pill lcars-pill-confirm" type="button">CONFIRM</button>
@@ -885,7 +962,8 @@
             <div id="fleet-staging-roster" class="fleet-staging-grid"></div>
 
             <div id="drydock-unassigned-players" class="drydock-unassigned-bar">
-              <span class="unassigned-label">UNDEPLOYED PLAYERS</span>
+              <span class="lcars-id-code">STBY-02</span>
+              <span class="unassigned-label">STANDBY PERSONNEL MANIFEST</span>
               <div id="drydock-unassigned-list" class="unassigned-list">
                 <span class="unassigned-empty">NO UNDEPLOYED PLAYERS</span>
               </div>
@@ -896,12 +974,18 @@
           <section id="drydock-screen-ship" class="drydock-screen drydock-screen-ship" aria-label="Ship Outfitting and Crew Stations">
             <div class="ship-screen-header">
               <div class="ship-header-identity">
+                <svg id="deployed-ship-hull-svg" class="drydock-hull-svg deployed-ship-hull-svg" viewBox="40 10 140 236" data-hull="nebulon_b" data-alliance="alpha" aria-hidden="true">
+                  <path id="deployed-ship-hull-outline" class="drydock-hull-outline" d=""></path>
+                  <path id="deployed-ship-hull-detail" class="drydock-hull-detail" d=""></path>
+                </svg>
                 <h3 id="deployed-ship-title" class="deployed-ship-title">UNS HYPERION</h3>
+                <span id="deployed-ship-registry" class="lcars-registry-tag">NCC-1701</span>
                 <span id="deployed-ship-alliance" class="lcars-ship-badge lcars-ship-alpha">ALPHA ALLIANCE</span>
+                <div id="ship-header-crew-pips" class="ship-header-crew-pips" aria-label="Bridge Crew Readiness"></div>
               </div>
               <div class="ship-header-actions">
-                <button id="btn-ship-info" class="lcars-nav-pill lcars-pill-specs" type="button">SHIP INFO</button>
-                <button id="btn-change-ship" class="lcars-nav-pill lcars-pill-change-ship" type="button">CHANGE SHIP</button>
+                <button id="btn-ship-info" class="lcars-nav-pill lcars-pill-specs" type="button">VESSEL SPECS / MSD</button>
+                <button id="btn-change-ship" class="lcars-nav-pill lcars-pill-change-ship" type="button">CHANGE VESSEL</button>
               </div>
             </div>
 
@@ -911,15 +995,21 @@
                 <div id="ship-station-slots" class="station-slots">
                   <button class="btn-station-slot btn-ship-station-slot" data-station="helm" type="button">
                     <span class="ship-slot-role">HELM</span>
+                    <span class="slot-subrole">FLIGHT &amp; VECTORING</span>
                     <span class="slot-occupant">UNASSIGNED (AI)</span>
+                    <span class="slot-action-tag">OPEN</span>
                   </button>
                   <button class="btn-station-slot btn-ship-station-slot" data-station="weapons" type="button">
                     <span class="ship-slot-role">GUNNERY</span>
+                    <span class="slot-subrole">TACTICAL &amp; ORDNANCE</span>
                     <span class="slot-occupant">UNASSIGNED (AI)</span>
+                    <span class="slot-action-tag">OPEN</span>
                   </button>
                   <button class="btn-station-slot btn-ship-station-slot" data-station="engineer" type="button">
                     <span class="ship-slot-role">ENGINEERING</span>
+                    <span class="slot-subrole">POWER &amp; DAMAGE CTRL</span>
                     <span class="slot-occupant">UNASSIGNED (AI)</span>
+                    <span class="slot-action-tag">OPEN</span>
                   </button>
                 </div>
               </div>
@@ -934,7 +1024,7 @@
                       <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                       <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
                       <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
-                      <option value="nx01">NX-01 ENTERPRISE (NX-CLASS / 1800 HP)</option>
+                      <option value="nx01">NX-01 ENTERPRISE (NX-CLASS / 2340 HP)</option>
                     </select>
                   </div>
                   <div class="ship-outfit-row" data-lcars-code="02" data-lcars-tone="sky">
@@ -963,6 +1053,30 @@
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div id="ship-live-telemetry" class="ship-live-telemetry" aria-label="Live Vessel Telemetry">
+              <div class="lcars-telemetry-cell">
+                <span class="lcars-telemetry-label">HULL</span>
+                <span id="telemetry-hull-val" class="lcars-telemetry-value">1200 HP</span>
+              </div>
+              <div class="lcars-telemetry-cell">
+                <span class="lcars-telemetry-label">SHIELDS</span>
+                <span id="telemetry-shields-val" class="lcars-telemetry-value">4-ARC DEFLECTOR</span>
+              </div>
+              <div class="lcars-telemetry-cell">
+                <span class="lcars-telemetry-label">PROPULSION</span>
+                <span id="telemetry-propulsion-val" class="lcars-telemetry-value">OVERDRIVE RCS</span>
+              </div>
+              <div class="lcars-telemetry-cell">
+                <span class="lcars-telemetry-label">ARMAMENT</span>
+                <span id="telemetry-armament-val" class="lcars-telemetry-value">HEAVY TORPEDOES</span>
+              </div>
+            </div>
+
+            <div class="ship-fleet-overview-section">
+              <div class="lcars-section-divider" aria-hidden="true"><span>FLEET MANIFEST &amp; CREW DEPLOYMENT</span></div>
+              <div id="ship-fleet-overview" class="ship-fleet-overview" aria-label="Fleet Manifest and Crew Deployment"></div>
             </div>
           </section>
 
@@ -1063,7 +1177,7 @@
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
                     <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
-                    <option value="nx01">ENTERPRISE NX-01 (NX-CLASS / 1800 HP)</option>
+                    <option value="nx01">ENTERPRISE NX-01 (NX-CLASS / 2340 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="02" data-lcars-tone="sky">
@@ -1123,7 +1237,7 @@
                     <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
                     <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
                     <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
-                    <option value="nx01">ENTERPRISE NX-01 (NX-CLASS / 1800 HP)</option>
+                    <option value="nx01">ENTERPRISE NX-01 (NX-CLASS / 2340 HP)</option>
                   </select>
                 </div>
                 <div class="drydock-row" data-lcars-group="omega" data-lcars-code="02" data-lcars-tone="apricot">
@@ -1165,10 +1279,10 @@
           <span id="drydock-footer-status" class="drydock-footer-status">SELECT MODE OR DEPLOY TO A VESSEL</span>
           <div class="lcars-footer-spacer" aria-hidden="true"></div>
           <div class="lobby-action-buttons">
-            <button id="btn-restart-match" class="btn-lobby-secondary" type="button">RESTART MATCH</button>
-            <button id="btn-enter-battle" class="btn-lobby-secondary btn-enter-battle" type="button">JOIN STATION</button>
-            <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Return to Bridge">RETURN TO BRIDGE</button>
-            <button id="btn-start-match" class="btn-lobby-primary" type="button">LAUNCH MATCH</button>
+            <button id="btn-restart-match" class="btn-lobby-secondary hidden" type="button">RESTART MATCH</button>
+            <button id="btn-enter-battle" class="btn-lobby-secondary btn-enter-battle hidden" type="button">JOIN STATION</button>
+            <button id="btn-close-lobby" class="btn-close-modal hidden" type="button" aria-label="Return to Bridge">RETURN TO BRIDGE</button>
+            <button id="btn-start-match" class="btn-lobby-primary hidden" type="button">LAUNCH MATCH</button>
           </div>
         </div>
       </div>

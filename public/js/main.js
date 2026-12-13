@@ -35,6 +35,9 @@ import {
   hullHasShields,
   toWireHullKey,
 } from '../../shared/hulls/hull-registry.js';
+import { getHullOptionLabel } from './drydock-catalog.js';
+import { getShipSpec } from './ship-specs.js';
+import { createHullOutlineSvg, updateHullOutlineSvg } from './hull-diagram.js';
 
 import {
   VOICE_ALERT_IDS,
@@ -50,6 +53,31 @@ export {
 };
 
 export const MELTDOWN_PULSE_PERIOD_SEC = 1.0;
+export const PLAYER_NAME_STORAGE_KEY = 'hyperion_player_name';
+export const CREW_NAME_HISTORY_STORAGE_KEY = 'hyperion_crew_names';
+const MAX_CREW_NAME_HISTORY = 8;
+
+/**
+ * Resolves which 3-tier Drydock screen ('mode' | 'fleet' | 'ship') should be active.
+ *
+ * @param {object|null} snapshot
+ * @param {object|null} [me=null]
+ * @returns {'mode'|'fleet'|'ship'}
+ */
+export function resolveDrydockScreen(snapshot, me = null) {
+  if (!snapshot) return 'mode';
+  if (snapshot.state === 'lobby') {
+    if (snapshot.drydockStage === 'mode_select') return 'mode';
+    if (!me?.shipId) return 'fleet';
+    return 'ship';
+  }
+  if (snapshot.state === 'playing') {
+    if (!me?.shipId) return 'fleet';
+    return 'ship';
+  }
+  if (snapshot.drydockStage === 'mode_select' || !me?.shipId) return 'mode';
+  return 'ship';
+}
 
 /**
  * User-facing uppercase display names keyed by internal station ID.
@@ -114,6 +142,9 @@ export class BroadsideClient {
     this._outboundQueue = [];
     this._noticeTimer = null;
     this._countdownTimer = null;
+    this._nameDebounceTimer = null;
+    this._lastSentPlayerName = null;
+    this._pendingInitialNameSync = null;
     this._wasSeated = false;
 
     this.sound = new SoundSynth();
@@ -393,8 +424,16 @@ export class BroadsideClient {
       case 'welcome': {
         this.playerId = msg.playerId;
         this.player = msg.player;
-        if (msg.player?.team) this.team = msg.player.team;
+        if (msg.player?.shipId || msg.player?.team) {
+          this.team = msg.player.shipId || msg.player.team;
+        }
         if (msg.player?.station) this.switchStation(msg.player.station, false);
+        const preferredName = this._pendingInitialNameSync || this._lastSentPlayerName || this._loadStoredPlayerName();
+        if (preferredName && msg.player?.name !== preferredName) {
+          this._pendingInitialNameSync = preferredName;
+          this._lastSentPlayerName = preferredName;
+          this.send({ type: 'update_name', name: preferredName });
+        }
         if (msg.manifest && !msg.snapshot) {
           this.snapshotDecoder.acceptManifest(msg.manifest);
         }
@@ -578,6 +617,7 @@ export class BroadsideClient {
    * until the authoritative snapshot confirms the match is live.
    */
   triggerMatchAction(actionType, sourceBtn = null) {
+    this.sound?.playLcarsChirp?.(actionType === 'start_match' ? 'launch' : 'select');
     const label = actionType === 'restart_match' ? 'RESTARTING...' : 'LAUNCHING...';
     this.clearMatchActionPending();
     const buttons = [];
@@ -641,15 +681,105 @@ export class BroadsideClient {
   }
 
   /**
+   * Resolves which 3-tier Drydock screen ('mode' | 'fleet' | 'ship') applies for this client.
+   */
+  _resolveDrydockScreen(snapshot = this.currentSnapshot) {
+    return resolveDrydockScreen(snapshot, this.getMyServerPlayer(snapshot));
+  }
+
+  _getNameStorage() {
+    try {
+      return globalThis.window?.localStorage ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  _loadStoredPlayerName() {
+    try {
+      const raw = this._getNameStorage()?.getItem?.(PLAYER_NAME_STORAGE_KEY);
+      const trimmed = typeof raw === 'string' ? raw.trim().slice(0, 16) : '';
+      return trimmed || null;
+    } catch {
+      return null;
+    }
+  }
+
+  _loadCrewNameHistory() {
+    try {
+      const raw = this._getNameStorage()?.getItem?.(CREW_NAME_HISTORY_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const seen = new Set();
+      const out = [];
+      for (const entry of parsed) {
+        const trimmed = typeof entry === 'string' ? entry.trim().slice(0, 16) : '';
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          out.push(trimmed);
+          if (out.length >= MAX_CREW_NAME_HISTORY) break;
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  _renderCrewNameHistory(history = this._loadCrewNameHistory()) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    const listEl = document.getElementById('crew-name-history');
+    if (!listEl) return;
+    listEl.textContent = '';
+    for (const entry of history) {
+      const opt = document.createElement('option');
+      opt.value = entry;
+      opt.setAttribute?.('value', entry);
+      listEl.appendChild(opt);
+    }
+  }
+
+  _persistPlayerName(name) {
+    const trimmed = typeof name === 'string' ? name.trim().slice(0, 16) : '';
+    if (!trimmed) return;
+    try {
+      const storage = this._getNameStorage();
+      storage?.setItem?.(PLAYER_NAME_STORAGE_KEY, trimmed);
+      const next = [trimmed, ...this._loadCrewNameHistory().filter((n) => n !== trimmed)].slice(0, MAX_CREW_NAME_HISTORY);
+      storage?.setItem?.(CREW_NAME_HISTORY_STORAGE_KEY, JSON.stringify(next));
+      this._renderCrewNameHistory(next);
+    } catch {
+      // Ignore restricted storage
+    }
+  }
+
+  _syncPlayerName({ sendIfConnected = true, forceSend = false } = {}) {
+    if (this._nameDebounceTimer) {
+      clearTimeout(this._nameDebounceTimer);
+      this._nameDebounceTimer = null;
+    }
+    if (typeof document === 'undefined') return undefined;
+    const input = document.getElementById('player-name-input');
+    if (!input || typeof input.value !== 'string') return undefined;
+    const trimmed = input.value.trim().slice(0, 16);
+    if (!trimmed) return undefined;
+    this._persistPlayerName(trimmed);
+    if (sendIfConnected && (forceSend || trimmed !== this._lastSentPlayerName)) {
+      this._lastSentPlayerName = trimmed;
+      this._pendingInitialNameSync = null;
+      this.send({ type: 'update_name', name: trimmed });
+    }
+    return trimmed;
+  }
+
+  /**
    * Requests a station. Server-confirmed once a playerId exists; local optimistic switch otherwise.
    */
   requestStation(team, station, options = {}) {
     if (!['helm', 'weapons', 'engineer'].includes(station)) return;
-    let name;
-    if (typeof document !== 'undefined') {
-      const v = document.getElementById('player-name-input')?.value;
-      if (typeof v === 'string' && v.trim()) name = v.trim();
-    }
+    this.sound?.playLcarsChirp?.('deploy');
+    const name = this._syncPlayerName({ sendIfConnected: Boolean(this.playerId) });
     if (!this.playerId) {
       this.team = team;
       this.switchStation(station, false);
@@ -794,11 +924,13 @@ export class BroadsideClient {
       this.team = msg.team || this.team;
       if (this.player) {
         this.player.team = this.team;
+        this.player.shipId = this.team;
         this.player.station = msg.station;
       }
       const me = this.getMyServerPlayer(this.currentSnapshot);
       if (me) {
         me.team = this.team;
+        me.shipId = this.team;
         me.station = msg.station;
       }
       this._wasSeated = true;
@@ -813,10 +945,15 @@ export class BroadsideClient {
     } else {
       if (this.player) {
         this.player.station = null;
+        if ('shipId' in msg) this.player.shipId = msg.shipId;
       }
       const me = this.getMyServerPlayer(this.currentSnapshot);
       if (me) {
         me.station = null;
+        if ('shipId' in msg) {
+          me.shipId = msg.shipId;
+          me.team = msg.shipId;
+        }
       }
       this._wasSeated = false;
       this.openLobby();
@@ -870,23 +1007,38 @@ export class BroadsideClient {
   reconcileServerSeat(snapshot) {
     const me = this.getMyServerPlayer(snapshot);
     if (!me || me.isSpectator) return;
+    const shipKey = me.shipId || me.team || null;
     if (me.station) {
-      if (['helm', 'weapons', 'engineer'].includes(me.station) && (me.station !== this.station || (me.team && me.team !== this.team))) {
-        if (me.team) this.team = me.team;
+      if (['helm', 'weapons', 'engineer'].includes(me.station) && (me.station !== this.station || (shipKey && shipKey !== this.team))) {
+        if (shipKey) this.team = shipKey;
         this.switchStation(me.station, false);
       }
       if (
         this.pendingStationRequest &&
         !this.pendingTakeover &&
         me.station === this.pendingStationRequest.station &&
-        (!me.team || me.team === this.pendingStationRequest.team)
+        (!shipKey || shipKey === this.pendingStationRequest.team)
       ) {
         this.clearStationButtonPending();
         this.closeLobby({ force: true });
       }
       this._wasSeated = true;
     } else {
-      if (this._wasSeated && !snapshot?.replayActive) this.openLobby();
+      if (shipKey && this.team !== shipKey) {
+        this.team = shipKey;
+      }
+      const inPlayOrLobby = !snapshot?.state || snapshot.state === 'lobby' || snapshot.state === 'playing';
+      const shouldKeepOpen =
+        inPlayOrLobby &&
+        !snapshot?.replayActive &&
+        (this._wasSeated || (snapshot?.state === 'playing' && !this._isLobbyOpen()));
+      if (shouldKeepOpen) {
+        if (!this._isLobbyOpen()) {
+          this.openLobby();
+        } else {
+          this.updateLobbyUI(snapshot);
+        }
+      }
       this._wasSeated = false;
     }
   }
@@ -1272,6 +1424,70 @@ export class BroadsideClient {
   }
 
   /**
+   * Updates Kobayashi Maru simulation HUD banner (wave, transport status, survivors, score).
+   */
+  updateKobayashiHud(snapshot) {
+    if (typeof document === 'undefined') return;
+    const banner = document.getElementById('km-hud-banner');
+    if (!banner) return;
+
+    const show = Boolean(
+      snapshot?.matchMode === 'kobayashi_maru' &&
+      snapshot?.kobayashiMaru &&
+      snapshot?.state === 'playing' &&
+      !snapshot?.replayActive
+    );
+    if (!show) {
+      banner.classList.add('hidden');
+      banner.classList.remove('km-transport-lost');
+      return;
+    }
+
+    const km = snapshot.kobayashiMaru;
+    const tr = snapshot.sector?.kmTransport;
+    banner.classList.remove('hidden');
+    banner.classList.toggle('km-transport-lost', Boolean(tr?.destroyed));
+
+    const waveEl = document.getElementById('km-hud-wave');
+    if (waveEl) {
+      const waveNum = Number(km.wave) || 0;
+      const nextSec = Math.max(0, Math.ceil(Number(km.nextWaveInSec) || 0));
+      if (waveNum <= 0) {
+        waveEl.textContent = `NEXT WAVE ${nextSec}S`;
+      } else if ((km.hostilesAlive ?? 0) === 0 && nextSec > 0) {
+        waveEl.textContent = `WAVE ${waveNum} · NEXT ${nextSec}S`;
+      } else {
+        waveEl.textContent = `WAVE ${waveNum}`;
+      }
+    }
+
+    const transportEl = document.getElementById('km-hud-transport');
+    if (transportEl) {
+      if (!tr || tr.destroyed) {
+        transportEl.textContent = 'LOST';
+      } else {
+        const hullPct = Math.round(((tr.hullHp ?? 0) / (tr.maxHullHp || 1)) * 100);
+        const shdPct = Math.round(((tr.shieldHp ?? 0) / (tr.maxShieldHp || 1)) * 100);
+        transportEl.textContent = `HULL ${hullPct}% · SHD ${shdPct}%`;
+      }
+    }
+
+    const survivorsEl = document.getElementById('km-hud-survivors');
+    if (survivorsEl) {
+      const myHero = Array.isArray(km.heroes) ? km.heroes.find((h) => h && h.shipId === this.team) : null;
+      const aboardOnMe = myHero?.aboard ?? 0;
+      const aboardOnTransport = tr?.survivorsAboard ?? 0;
+      const rescued = km.survivorsRescued ?? 0;
+      survivorsEl.textContent = `${aboardOnTransport} ABOARD / ${aboardOnMe} ON SHIP / ${rescued} RESCUED`;
+    }
+
+    const scoreEl = document.getElementById('km-hud-score');
+    if (scoreEl) {
+      scoreEl.textContent = `${km.score?.total || 0} PTS`;
+    }
+  }
+
+  /**
    * Updates battle conclusion overlay: displays Victorious or Destroyed banner
    * when battle concludes, keeping exact casing with zero decorative emojis.
    */
@@ -1292,6 +1508,21 @@ export class BroadsideClient {
 
     const titleEl = document.getElementById('battle-outcome-title');
     const subtitleEl = document.getElementById('battle-outcome-subtitle');
+
+    if (snapshot?.kobayashiMaru) {
+      const km = snapshot.kobayashiMaru;
+      const tr = snapshot.sector?.kmTransport;
+      const rescued = km.survivorsRescued ?? 0;
+      const isVictorious = rescued > 0 && km.outcome === 'withdrew';
+      overlay.classList.add(isVictorious ? 'outcome-victorious' : 'outcome-destroyed');
+      if (titleEl) {
+        titleEl.textContent = km.rating || 'SIMULATION CONCLUDED';
+      }
+      if (subtitleEl) {
+        subtitleEl.textContent = `SCORE ${km.score?.total ?? 0} — RESCUED ${rescued}/${tr?.survivorsTotal ?? 600} (${km.score?.survivors ?? 0} PTS) · SURVIVAL ${km.score?.time ?? 0} · KILLS ${km.score?.kills ?? 0}`;
+      }
+      return;
+    }
 
     const victor = getVictorLabels(snapshot);
     if (victor.kind === 'win') {
@@ -1327,31 +1558,413 @@ export class BroadsideClient {
   }
 
   /**
-   * Updates lobby station slot buttons, AI toggle, and drydock selects from snapshot.
+   * Applies the resolved drydock screen ('mode' | 'fleet' | 'ship') to the LCARS window & stage nav.
+   * @private
+   */
+  _applyDrydockScreen(screen, snapshot) {
+    if (typeof document === 'undefined') return;
+    const lobbyEl = document.getElementById('lobby-overlay');
+    const lcarsWindow = lobbyEl?.querySelector?.('.lcars-window') || document.querySelector?.('.lcars-window');
+    if (lcarsWindow?.dataset) {
+      lcarsWindow.dataset.drydockScreen = screen;
+    }
+
+    const me = this.getMyServerPlayer(snapshot);
+    const isLobbyState = !snapshot || snapshot.state === 'lobby';
+    const hasDeployedShip = Boolean(me?.shipId);
+
+    const stageNav = document.getElementById('drydock-stage-nav');
+    const stageSteps = stageNav?.querySelectorAll?.('.drydock-stage-step')
+      || document.querySelectorAll?.('.drydock-stage-step')
+      || [];
+    for (const step of stageSteps) {
+      const stepStage = step.dataset?.stage;
+      const active = stepStage === screen;
+      step.classList?.toggle?.('active', active);
+      if (active) step.setAttribute?.('aria-current', 'step');
+      else step.removeAttribute?.('aria-current');
+      if (stepStage === 'mode') {
+        step.disabled = !isLobbyState || screen === 'mode';
+      } else if (stepStage === 'fleet') {
+        step.disabled = screen === 'mode' || screen === 'fleet';
+      } else if (stepStage === 'ship') {
+        step.disabled = !hasDeployedShip || screen === 'ship';
+      }
+    }
+
+    const btnBackToModes = document.getElementById('btn-back-to-modes');
+    if (btnBackToModes) {
+      btnBackToModes.disabled = !isLobbyState;
+      btnBackToModes.classList?.toggle?.('hidden', !isLobbyState);
+    }
+    if (screen !== 'fleet' || !isLobbyState) {
+      this._setHidden('drydock-back-confirm', true);
+    }
+
+    const opsTelemetry = document.getElementById('lcars-ops-telemetry');
+    if (opsTelemetry) {
+      const state = snapshot?.state || 'lobby';
+      if (state === 'playing') {
+        opsTelemetry.textContent = 'LIVE OPS // IN COMBAT';
+      } else if (state === 'gameover' || state === 'game_over') {
+        if (screen === 'ship') opsTelemetry.textContent = 'POST-ACTION // SHIP OUTFITTING';
+        else if (screen === 'fleet') opsTelemetry.textContent = 'POST-ACTION // FLEET STAGING';
+        else opsTelemetry.textContent = 'POST-ACTION // MODE SELECT';
+      } else {
+        if (screen === 'fleet') opsTelemetry.textContent = 'LOBBY // FLEET STAGING';
+        else if (screen === 'ship') opsTelemetry.textContent = 'LOBBY // SHIP OUTFITTING';
+        else opsTelemetry.textContent = 'LOBBY // MODE SELECT';
+      }
+    }
+
+    const footerStatus = document.getElementById('drydock-footer-status');
+    if (footerStatus) {
+      const me = this.getMyServerPlayer(snapshot);
+      if (screen === 'mode') {
+        footerStatus.textContent = 'SELECT MISSION PROFILE TO STAGE FLEET';
+      } else if (screen === 'fleet') {
+        footerStatus.textContent = snapshot?.state === 'playing'
+          ? 'SELECT A LIVE VESSEL TO DEPLOY MID-MATCH'
+          : 'ADD VESSELS OR DEPLOY TO A SHIP';
+      } else if (me?.station) {
+        footerStatus.textContent = `STATION CLAIMED: ${formatStationName(me.station)}`;
+      } else {
+        footerStatus.textContent = 'CLAIM A CREW STATION OR LAUNCH';
+      }
+    }
+  }
+
+  /**
+   * Renders a 3-pip bridge crew readiness strip into `container`.
+   * @private
+   */
+  _renderCrewReadinessPips(container, shipCrew, aiEnabled, { pipClass = 'fleet-crew-pip', compact = false } = {}) {
+    if (!container || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    const stationShort = { helm: 'HELM', weapons: 'GUN', engineer: 'ENG' };
+    container.textContent = '';
+    for (const st of ['helm', 'weapons', 'engineer']) {
+      const occ = shipCrew.find((p) => p.station === st) || null;
+      const pip = document.createElement('span');
+      pip.className = pipClass;
+      pip.dataset.station = st;
+      let statusText;
+      if (occ) {
+        if (occ.id === this.playerId) {
+          pip.classList.add('is-you');
+          statusText = compact ? 'YOU' : `${occ.name || 'Commander'} (YOU)`;
+        } else {
+          pip.classList.add('is-human', 'is-occupied');
+          statusText = occ.name || (compact ? 'CREW' : 'Commander');
+        }
+      } else if (aiEnabled) {
+        pip.classList.add('is-ai');
+        statusText = 'AI';
+      } else {
+        pip.classList.add('is-open');
+        statusText = 'OPEN';
+      }
+      if (compact) {
+        pip.textContent = `${stationShort[st]}: ${statusText}`;
+      } else {
+        const roleSpan = document.createElement('span');
+        roleSpan.className = 'fleet-crew-pip-role';
+        roleSpan.textContent = `${stationShort[st]}: `;
+        const occSpan = document.createElement('span');
+        occSpan.className = 'fleet-crew-pip-occupant';
+        occSpan.textContent = statusText;
+        pip.appendChild(roleSpan);
+        pip.appendChild(occSpan);
+      }
+      container.appendChild(pip);
+    }
+  }
+
+  /**
+   * Resolves normalized drydock card metadata for a ship in the fleet roster/manifest.
+   * @private
+   */
+  _resolveDrydockShipMeta(snapshot, shipId, { isFfa = false, players = [] } = {}) {
+    const cfg = snapshot.drydock?.[shipId] || {};
+    const ship = snapshot.ships?.[shipId] || {};
+    const hullClass = cfg.hullClass || ship.hullClass || 'frigate';
+    const hullOption = getHullOptionLabel(hullClass) || hullClass.toUpperCase();
+    const shipName = cfg.name || ship.name || getShipDisplayName({ id: shipId, ...ship });
+    const alliance = cfg.alliance || (shipId.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: shipId, ...ship }));
+    const spec = getShipSpec(hullClass, cfg.modules, alliance);
+    const isFfaShip = isFfa || alliance === 'ffa' || shipId.startsWith('ship_');
+    const dead = Boolean(ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0));
+    const isDestroyedInPlay = snapshot.state === 'playing' && dead;
+    const crew = players.filter((p) => p && !p.isSpectator && (p.shipId || p.team) === shipId);
+    const modsKey = cfg.modules
+      ? `${cfg.modules.helm || ''},${cfg.modules.weapons || ''},${cfg.modules.engineer || ''}`
+      : '';
+    const crewKey = crew
+      .map((p) => `${p.id}:${p.name}:${p.station || ''}`)
+      .join(',');
+    return {
+      cfg,
+      ship,
+      hullClass,
+      hullOption,
+      shipName,
+      alliance,
+      spec,
+      isFfaShip,
+      dead,
+      isDestroyedInPlay,
+      crew,
+      modsKey,
+      crewKey,
+    };
+  }
+
+  /**
+   * Dispatches a `deploy_to_ship` command with synced player callsign and LCARS chirp.
+   * @private
+   */
+  _requestDeployToShip(shipId, btnEl) {
+    const name = this._syncPlayerName({ sendIfConnected: Boolean(this.playerId) });
+    this.sound?.playLcarsChirp?.('deploy');
+    const payload = { type: 'deploy_to_ship', shipId };
+    if (name) payload.name = name;
+    this.send(payload);
+    btnEl?.blur?.();
+  }
+
+  /**
+   * Updates the Screen 3 deployed ship header hull outline SVG and alliance accent.
+   * @private
+   */
+  _updateDeployedHullSvg(hullClass, alliance) {
+    if (typeof document === 'undefined') return;
+    const svgEl = document.getElementById('deployed-ship-hull-svg');
+    if (!svgEl) return;
+    const nextAlliance = alliance || 'alpha';
+    if (svgEl.dataset) {
+      svgEl.dataset.alliance = nextAlliance;
+    } else {
+      svgEl.setAttribute?.('data-alliance', nextAlliance);
+    }
+    updateHullOutlineSvg(svgEl, hullClass);
+  }
+
+  /**
+   * Renders the Screen 3 Fleet Manifest & Crew Deployment overview (#ship-fleet-overview).
+   * @private
+   */
+  _renderShipFleetOverview(snapshot, { shipOrder = [], players = [], effectiveShipId = null, isFfa = false, aiEnabled = true } = {}) {
+    if (!snapshot || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    const container = document.getElementById('ship-fleet-overview');
+    if (!container) return;
+
+    const mode = snapshot.matchMode || '1v1';
+    const order = Array.isArray(shipOrder) ? shipOrder : [];
+    const playerList = Array.isArray(players) ? players : [];
+    const metas = order.map((sid) => ({
+      sid,
+      ...this._resolveDrydockShipMeta(snapshot, sid, { isFfa, players: playerList }),
+    }));
+
+    const overviewKey = [
+      snapshot.state,
+      mode,
+      aiEnabled ? '1' : '0',
+      effectiveShipId || '',
+      this.playerId || '',
+      ...metas.map((m) => `${m.sid}:${m.shipName}:${m.alliance}:${m.hullClass}:${m.dead}:${m.crewKey}`),
+    ].join('|');
+
+    if (this._shipFleetOverviewKey === overviewKey) return;
+    this._shipFleetOverviewKey = overviewKey;
+    container.textContent = '';
+
+    const stationLabels = { helm: 'HELM', weapons: 'GUN', engineer: 'ENG' };
+
+    for (const meta of metas) {
+      const {
+        sid: shipId,
+        hullClass,
+        hullOption,
+        shipName,
+        alliance,
+        spec,
+        isFfaShip,
+        isDestroyedInPlay,
+        crew,
+      } = meta;
+      const isDeployed = shipId === effectiveShipId;
+
+      const card = document.createElement('div');
+      card.className = 'ship-overview-card';
+      if (isFfaShip) card.classList.add('is-ffa');
+      else if (alliance === 'omega') card.classList.add('is-omega');
+      else if (alliance === 'sigma') card.classList.add('is-sigma');
+      if (isDeployed) card.classList.add('is-deployed');
+      if (isDestroyedInPlay) card.classList.add('is-destroyed');
+      card.dataset.shipId = shipId;
+
+      const visualRow = document.createElement('div');
+      visualRow.className = 'ship-overview-visual-row';
+      const hullSvg = createHullOutlineSvg(hullClass, { className: 'drydock-hull-svg ship-overview-svg' });
+      if (hullSvg) visualRow.appendChild(hullSvg);
+
+      const metaCol = document.createElement('div');
+      metaCol.className = 'ship-overview-meta';
+
+      const head = document.createElement('div');
+      head.className = 'ship-overview-head';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'ship-overview-name';
+      nameSpan.textContent = shipName;
+      head.appendChild(nameSpan);
+
+      if (isDeployed) {
+        const youBadge = document.createElement('span');
+        youBadge.className = 'fleet-you-badge';
+        youBadge.textContent = 'YOU ARE HERE';
+        head.appendChild(youBadge);
+      }
+
+      const allianceSpan = document.createElement('span');
+      allianceSpan.className = 'ship-overview-alliance';
+      allianceSpan.textContent = isFfaShip ? 'INDEPENDENT' : `${alliance.toUpperCase()} ALLIANCE`;
+      head.appendChild(allianceSpan);
+
+      metaCol.appendChild(head);
+
+      const hullEl = document.createElement('div');
+      hullEl.className = 'ship-overview-hull';
+      hullEl.textContent = `${hullOption} // ${spec.maxHullHp} HP`;
+      metaCol.appendChild(hullEl);
+
+      visualRow.appendChild(metaCol);
+      card.appendChild(visualRow);
+
+      const crewEl = document.createElement('div');
+      crewEl.className = 'ship-overview-crew';
+      if (crew.length === 0) {
+        const emptyEl = document.createElement('span');
+        emptyEl.className = 'ship-overview-crew-empty';
+        emptyEl.textContent = aiEnabled ? 'AI CREW ONLY' : 'NO CREW';
+        crewEl.appendChild(emptyEl);
+      } else {
+        for (const p of crew) {
+          const pill = document.createElement('span');
+          pill.className = 'ship-overview-crew-pill';
+          pill.dataset.station = p.station || 'unseated';
+          if (p.id === this.playerId) pill.classList.add('is-you');
+          const roleLabel = p.station ? (stationLabels[p.station] || 'UNSEATED') : 'UNSEATED';
+          pill.textContent = `${p.name || 'Commander'} (${roleLabel})`;
+          crewEl.appendChild(pill);
+        }
+      }
+      card.appendChild(crewEl);
+
+      if (shipId !== effectiveShipId) {
+        const actions = document.createElement('div');
+        actions.className = 'ship-overview-actions';
+        const switchBtn = document.createElement('button');
+        switchBtn.type = 'button';
+        switchBtn.className = 'btn-switch-ship';
+        switchBtn.dataset.shipId = shipId;
+        switchBtn.disabled = isDestroyedInPlay;
+        switchBtn.textContent = isDestroyedInPlay ? 'DESTROYED' : 'SWITCH TO VESSEL';
+        switchBtn.addEventListener('click', (e) => {
+          e?.preventDefault?.();
+          this._requestDeployToShip(shipId, switchBtn);
+        });
+        actions.appendChild(switchBtn);
+        card.appendChild(actions);
+      }
+
+      container.appendChild(card);
+    }
+  }
+
+  /**
+   * Updates lobby station slot buttons, 3-tier drydock screens, AI/FF toggles, and drydock selects from snapshot.
    */
   updateLobbyUI(snapshot) {
     if (!snapshot || typeof document === 'undefined') return;
+    this._lastLobbySnapshot = snapshot;
 
-    // 1. Update station slots
-    const slotButtons = document.querySelectorAll('.btn-station-slot');
     const players = Array.isArray(snapshot.players) ? snapshot.players : [];
+    const me = this.getMyServerPlayer(snapshot);
+    const deployedShipId = me?.shipId || null;
+    this._deployedShipId = deployedShipId;
+    if (deployedShipId) this.team = deployedShipId;
+
+    // 0. Persistent player callsign sync (never overwrite while user is focused on input)
+    const nameInput = document.getElementById('player-name-input');
+    if (nameInput && me?.name && document.activeElement !== nameInput && !this._nameDebounceTimer) {
+      if (this._pendingInitialNameSync && me.name !== this._pendingInitialNameSync) {
+        // Keep stored localStorage name until server acknowledges update_name
+      } else {
+        if (this._pendingInitialNameSync && me.name === this._pendingInitialNameSync) {
+          this._pendingInitialNameSync = null;
+        }
+        if (!this._lastSentPlayerName || me.name === this._lastSentPlayerName) {
+          nameInput.value = me.name;
+        }
+      }
+    }
+
+    // 0b. Resolve and apply 3-tier Drydock screen (mode -> fleet -> ship)
+    const screen = this._resolveDrydockScreen(snapshot);
+    this._applyDrydockScreen(screen, snapshot);
+
+    // 0c. Screen 1 mode card highlight
+    const mode = snapshot.matchMode || '1v1';
+    const activeCategory = mode === 'ffa'
+      ? 'ffa'
+      : (mode === 'kobayashi_maru' || mode === 'wave_raid' ? 'kobayashi_maru' : 'teams');
+    const modeScreen = document.getElementById('drydock-screen-mode');
+    const modeCards = modeScreen?.querySelectorAll?.('.drydock-mode-card')
+      || document.querySelectorAll?.('[data-mode-choice]')
+      || [];
+    for (const card of modeCards) {
+      const choice = card.dataset?.modeChoice;
+      card.classList?.toggle?.('is-active', choice === activeCategory);
+      card.disabled = snapshot.state === 'playing';
+    }
+
+    // 1. Update station slots (legacy compat cards + Screen 3 #ship-station-slots)
+    const slotButtons = document.querySelectorAll('.btn-station-slot');
+    const deployedShip = deployedShipId ? snapshot.ships?.[deployedShipId] : null;
+    const deployedShipDead = Boolean(
+      snapshot.state === 'playing' &&
+      deployedShip &&
+      (deployedShip.destroyed || (deployedShip.hullHp !== undefined && deployedShip.hullHp <= 0))
+    );
 
     slotButtons.forEach((btn) => {
-      const team = btn.dataset.team;
+      const isScreen3Slot = Boolean(btn.classList?.contains?.('btn-ship-station-slot'));
+      if (isScreen3Slot && btn.dataset) {
+        btn.dataset.team = deployedShipId || '';
+      }
+      const team = isScreen3Slot ? deployedShipId : btn.dataset.team;
       const station = btn.dataset.station;
-      const occupant = players.find(
-        (p) => p.team === team && p.station === station && !p.isSpectator
-      );
+      const occupant = team
+        ? players.find((p) => (p.shipId || p.team) === team && p.station === station && !p.isSpectator)
+        : null;
       const occupantSpan = btn.querySelector('.slot-occupant');
+      const actionTagSpan = btn.querySelector?.('.slot-action-tag');
+
+      if (isScreen3Slot) {
+        btn.disabled = !deployedShipId || deployedShipDead;
+      }
 
       if (occupant) {
         btn.classList.add('occupied');
         if (occupant.id === this.playerId) {
           btn.classList.add('selected');
           if (occupantSpan) occupantSpan.textContent = `${occupant.name} (YOU)`;
+          if (actionTagSpan) actionTagSpan.textContent = 'ACTIVE';
         } else {
           btn.classList.remove('selected');
           if (occupantSpan) occupantSpan.textContent = occupant.name;
+          if (actionTagSpan) actionTagSpan.textContent = 'SWAP';
         }
       } else {
         btn.classList.remove('occupied');
@@ -1359,6 +1972,10 @@ export class BroadsideClient {
         if (occupantSpan) {
           occupantSpan.textContent =
             snapshot.aiEnabled !== false ? 'UNASSIGNED (AI)' : 'UNASSIGNED';
+        }
+        if (actionTagSpan) {
+          actionTagSpan.textContent =
+            snapshot.aiEnabled !== false ? 'AI AUTO-CREW' : 'CLAIM';
         }
       }
     });
@@ -1393,141 +2010,297 @@ export class BroadsideClient {
       arenaPresetSelect.disabled = snapshot.state !== 'lobby';
     }
 
-    // 2c. Multi-ship dynamic roster (2v2 / 3v3 / FFA / Co-Op / Wave Raid / Custom Fleet)
+    // 2c. Screen 2 Fleet Staging controls & roster
     const shipOrder = Array.isArray(snapshot.shipOrder) ? snapshot.shipOrder : Object.keys(snapshot.ships || {});
-    const isWaveRaid = snapshot.matchMode === 'wave_raid';
-    const maxShips = isWaveRaid ? 3 : 6;
+    const isWaveRaid = mode === 'wave_raid';
+    const isKobayashi = mode === 'kobayashi_maru' || isWaveRaid;
+    const isFfa = mode === 'ffa';
+    const isTeams = !isFfa && !isKobayashi;
+    const maxShips = isKobayashi ? 3 : 6;
     const isLobby = snapshot.state === 'lobby';
 
+    const allianceOf = (id) => snapshot.drydock?.[id]?.alliance || getShipAlliance({ id });
+    const alphaCount = shipOrder.filter((id) => allianceOf(id) === 'alpha').length;
+    const omegaCount = shipOrder.filter((id) => allianceOf(id) === 'omega').length;
+    const sigmaCount = shipOrder.filter((id) => allianceOf(id) === 'sigma').length;
+
+    const fleetCountEl = document.getElementById('fleet-ship-count');
+    if (fleetCountEl) {
+      fleetCountEl.textContent = `${shipOrder.length} / ${maxShips} SHIPS`;
+    }
     const countEl = document.getElementById('drydock-ship-count');
     if (countEl) {
       countEl.textContent = `${shipOrder.length} / ${maxShips} SHIPS`;
     }
+
     const btnAddAlpha = document.getElementById('btn-add-ship-alpha');
     if (btnAddAlpha) {
-      btnAddAlpha.disabled = !isLobby || shipOrder.length >= maxShips;
-      btnAddAlpha.textContent = snapshot.matchMode === 'ffa' ? '+ ADD SHIP' : '+ ADD ALPHA SHIP';
+      btnAddAlpha.classList?.toggle('hidden', !isLobby || isFfa);
+      btnAddAlpha.disabled = !isLobby || shipOrder.length >= maxShips || alphaCount >= 3;
+      btnAddAlpha.textContent = '+ ADD ALPHA SHIP';
     }
     const btnAddOmega = document.getElementById('btn-add-ship-omega');
     if (btnAddOmega) {
-      btnAddOmega.classList?.toggle('hidden', isWaveRaid || snapshot.matchMode === 'ffa');
-      btnAddOmega.disabled = !isLobby || shipOrder.length >= maxShips || isWaveRaid || snapshot.matchMode === 'ffa';
+      btnAddOmega.classList?.toggle('hidden', !isLobby || !isTeams);
+      btnAddOmega.disabled = !isLobby || shipOrder.length >= maxShips || !isTeams || omegaCount >= 3;
+    }
+    const btnAddSigma = document.getElementById('btn-add-ship-sigma');
+    if (btnAddSigma) {
+      btnAddSigma.classList?.toggle('hidden', !isLobby || !isTeams);
+      btnAddSigma.disabled = !isLobby || shipOrder.length >= maxShips || !isTeams || sigmaCount >= 3;
+    }
+    const btnAddFfa = document.getElementById('btn-add-ship-ffa');
+    if (btnAddFfa) {
+      btnAddFfa.classList?.toggle('hidden', !isLobby || !isFfa);
+      btnAddFfa.disabled = !isLobby || shipOrder.length >= maxShips || !isFfa;
     }
 
-    const multiRoster = document.getElementById('multi-ship-roster');
-    const dualContainer = typeof document.querySelector === 'function' ? document.querySelector('.teams-container') : null;
-    if (multiRoster && dualContainer) {
-      const isMulti = shipOrder.length > 2 || (snapshot.matchMode && snapshot.matchMode !== '1v1');
-      multiRoster.classList.toggle('hidden', !isMulti);
-      dualContainer.classList.toggle('hidden', isMulti);
-      if (isMulti) {
-        const key = `${snapshot.matchMode}:${shipOrder.join(',')}`;
-        if (this._multiRosterKey !== key) {
-          this._multiRosterKey = key;
-          multiRoster.innerHTML = shipOrder.map((shipId) => {
-            const cfg = snapshot.drydock?.[shipId] || {};
-            const isOmega = (cfg.alliance || shipId).startsWith('omega');
-            const title = cfg.name || shipId.toUpperCase();
-            return `
-              <div class="multi-ship-card ${isOmega ? 'is-omega' : ''}" data-ship-id="${shipId}">
-                <div class="multi-ship-card-head">
-                  <span>${title}</span>
-                  <div class="multi-ship-head-actions">
-                    <select class="select-box multi-hull-select" data-ship-id="${shipId}">
-                      <option value="corvette">CORVETTE</option>
-                      <option value="frigate">FRIGATE</option>
-                      <option value="dreadnought">DREADNOUGHT</option>
-                      <option value="battlestar">BATTLESTAR</option>
-                      <option value="nx01">NX-01</option>
-                    </select>
-                    <button class="multi-ship-remove-btn" data-remove-ship="${shipId}" type="button">REMOVE</button>
-                  </div>
-                </div>
-                <div class="multi-ship-modules">
-                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="helm">
-                    <option value="overdrive_rcs">OVERDRIVE RCS</option>
-                    <option value="armored_thrusters">ARMORED RCS</option>
-                  </select>
-                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="weapons">
-                    <option value="heavy_torpedoes">HEAVY TORPS</option>
-                    <option value="rapid_flak">RAPID FLAK</option>
-                  </select>
-                  <select class="select-box multi-mod-select" data-ship-id="${shipId}" data-mod-role="engineer">
-                    <option value="standard_drones">STD DRONES</option>
-                    <option value="heavy_drone">HEAVY DRONE</option>
-                  </select>
-                </div>
-                <div class="multi-ship-stations">
-                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="helm" type="button">HELM <span class="slot-occupant">AI</span></button>
-                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="weapons" type="button">GUNS <span class="slot-occupant">AI</span></button>
-                  <button class="btn-station-slot multi-slot-btn" data-team="${shipId}" data-station="engineer" type="button">ENG <span class="slot-occupant">AI</span></button>
-                </div>
-              </div>
-            `;
-          }).join('');
-          multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
-            sel.addEventListener('change', () => {
-              this.send({ type: 'drydock_loadout', team: sel.dataset.shipId, shipId: sel.dataset.shipId, hullClass: sel.value });
-            });
+    const fleetRoster = document.getElementById('fleet-staging-roster');
+    if (fleetRoster && typeof document.createElement === 'function') {
+      const minShips = isKobayashi ? 1 : 2;
+      const fleetMetas = shipOrder.map((sid) => ({
+        sid,
+        ...this._resolveDrydockShipMeta(snapshot, sid, { isFfa, players }),
+      }));
+      const fleetKey = [
+        snapshot.state,
+        mode,
+        snapshot.aiEnabled !== false ? '1' : '0',
+        deployedShipId || '',
+        this.playerId || '',
+        ...fleetMetas.map((m) => `${m.sid}:${m.shipName}:${m.alliance}:${m.hullClass}:${m.modsKey}:${m.dead}:${m.crewKey}`),
+      ].join('|');
+
+      if (this._fleetRosterKey !== fleetKey) {
+        this._fleetRosterKey = fleetKey;
+        fleetRoster.textContent = '';
+        const aiEnabled = snapshot.aiEnabled !== false;
+        for (const meta of fleetMetas) {
+          const {
+            sid: shipId,
+            hullClass,
+            hullOption,
+            shipName,
+            alliance,
+            spec,
+            isFfaShip,
+            isDestroyedInPlay,
+            crew,
+          } = meta;
+          const isDeployed = deployedShipId === shipId;
+
+          const card = document.createElement('div');
+          card.className = 'fleet-ship-card';
+          if (isFfaShip) card.classList.add('is-ffa');
+          else if (alliance === 'omega') card.classList.add('is-omega');
+          else if (alliance === 'sigma') card.classList.add('is-sigma');
+          if (isDeployed) card.classList.add('is-deployed');
+          card.dataset.shipId = shipId;
+
+          const head = document.createElement('div');
+          head.className = 'fleet-ship-head';
+          const nameSpan = document.createElement('span');
+          nameSpan.className = 'fleet-ship-name';
+          nameSpan.textContent = shipName;
+          head.appendChild(nameSpan);
+          if (isDeployed) {
+            const youBadge = document.createElement('span');
+            youBadge.className = 'fleet-you-badge';
+            youBadge.textContent = 'YOU ARE HERE';
+            head.appendChild(youBadge);
+          }
+          const badgeSpan = document.createElement('span');
+          badgeSpan.className = 'fleet-ship-alliance';
+          badgeSpan.textContent = isFfaShip ? 'INDEPENDENT' : `${alliance.toUpperCase()} ALLIANCE`;
+          head.appendChild(badgeSpan);
+          card.appendChild(head);
+
+          const visualRow = document.createElement('div');
+          visualRow.className = 'fleet-ship-visual-row';
+          const hullSvg = createHullOutlineSvg(hullClass, { className: 'drydock-hull-svg fleet-ship-svg' });
+          if (hullSvg) visualRow.appendChild(hullSvg);
+
+          const metaCol = document.createElement('div');
+          metaCol.className = 'fleet-ship-meta';
+
+          const hullEl = document.createElement('div');
+          hullEl.className = 'fleet-ship-hull';
+          hullEl.textContent = `CLASS: ${hullOption}`;
+          metaCol.appendChild(hullEl);
+
+          const specsBadge = document.createElement('div');
+          specsBadge.className = 'fleet-ship-specs-badge';
+          specsBadge.textContent = `${hullClass.toUpperCase()} // ${spec.maxHullHp} HP`;
+          metaCol.appendChild(specsBadge);
+
+          visualRow.appendChild(metaCol);
+          card.appendChild(visualRow);
+
+          const readiness = document.createElement('div');
+          readiness.className = 'fleet-crew-readiness';
+          this._renderCrewReadinessPips(readiness, crew, aiEnabled, { pipClass: 'fleet-crew-pip', compact: false });
+          card.appendChild(readiness);
+
+          const actions = document.createElement('div');
+          actions.className = 'fleet-ship-actions';
+
+          const deployBtn = document.createElement('button');
+          deployBtn.type = 'button';
+          deployBtn.className = 'btn-deploy-ship';
+          deployBtn.dataset.shipId = shipId;
+          deployBtn.disabled = isDestroyedInPlay;
+          deployBtn.textContent = isDestroyedInPlay
+            ? 'DESTROYED'
+            : (isDeployed ? 'DEPLOYED' : 'DEPLOY TO VESSEL');
+          deployBtn.addEventListener('click', (e) => {
+            e?.preventDefault?.();
+            this._requestDeployToShip(shipId, deployBtn);
           });
-          multiRoster.querySelectorAll('.multi-mod-select').forEach((sel) => {
-            sel.addEventListener('change', () => {
-              this.send({
-                type: 'drydock_loadout',
-                team: sel.dataset.shipId,
-                shipId: sel.dataset.shipId,
-                modules: { [sel.dataset.modRole]: sel.value },
-              });
-            });
+
+          const sameAllianceCount = shipOrder.filter((id) => allianceOf(id) === alliance).length;
+          const removeBlocked = !isLobby || shipOrder.length <= minShips || (!isFfa && !isKobayashi && sameAllianceCount <= 1);
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'btn-remove-ship';
+          removeBtn.dataset.removeShip = shipId;
+          removeBtn.disabled = removeBlocked;
+          removeBtn.textContent = 'DECOMMISSION';
+          removeBtn.addEventListener('click', (e) => {
+            e?.preventDefault?.();
+            this.sound?.playLcarsChirp?.('select');
+            this.send({ type: 'remove_ship', shipId });
+            removeBtn.blur?.();
           });
-          multiRoster.querySelectorAll('.multi-ship-remove-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              this.sound?.playLcarsChirp?.('select');
-              this.send({ type: 'remove_ship', shipId: btn.dataset.removeShip });
-            });
-          });
-          multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              if (typeof this.triggerStationJoin === 'function') {
-                this.triggerStationJoin(btn, btn.dataset.team, btn.dataset.station);
-              } else {
-                const nameInput = document.getElementById('player-name-input');
-                const name = nameInput?.value?.trim() || undefined;
-                this.send({ type: 'join_station', team: btn.dataset.team, shipId: btn.dataset.team, station: btn.dataset.station, name });
-              }
-            });
-          });
+
+          actions.appendChild(deployBtn);
+          actions.appendChild(removeBtn);
+          card.appendChild(actions);
+
+          fleetRoster.appendChild(card);
         }
-        multiRoster.querySelectorAll('.multi-hull-select').forEach((sel) => {
-          const cfg = snapshot.drydock?.[sel.dataset.shipId];
-          if (cfg?.hullClass && document.activeElement !== sel) sel.value = cfg.hullClass;
-          sel.disabled = !isLobby;
-        });
-        multiRoster.querySelectorAll('.multi-mod-select').forEach((sel) => {
-          const cfg = snapshot.drydock?.[sel.dataset.shipId];
-          const val = cfg?.modules?.[sel.dataset.modRole];
-          if (val && document.activeElement !== sel) sel.value = val;
-          sel.disabled = !isLobby;
-        });
-        multiRoster.querySelectorAll('.multi-ship-remove-btn').forEach((btn) => {
-          const sid = btn.dataset.removeShip;
-          const minShips = isWaveRaid ? 1 : 2;
-          const alliance = snapshot.drydock?.[sid]?.alliance || sid;
-          const sameAlliance = shipOrder.filter((id) => (snapshot.drydock?.[id]?.alliance || id) === alliance).length;
-          const blocked = !isLobby || shipOrder.length <= minShips || (snapshot.matchMode !== 'ffa' && !isWaveRaid && sameAlliance <= 1);
-          btn.disabled = blocked;
-        });
-        multiRoster.querySelectorAll('.multi-slot-btn').forEach((btn) => {
-          const occ = players.find((p) => (p.shipId || p.team) === btn.dataset.team && p.station === btn.dataset.station && !p.isSpectator);
-          const span = btn.querySelector('.slot-occupant');
-          btn.classList.toggle('occupied', Boolean(occ));
-          btn.classList.toggle('selected', Boolean(occ && occ.id === this.playerId));
-          if (span) span.textContent = occ ? (occ.id === this.playerId ? `${occ.name} (YOU)` : occ.name) : (snapshot.aiEnabled !== false ? 'AI' : 'OPEN');
-        });
       }
     }
 
-    // 3. Sync Drydock dropdowns
+    const unassignedContainer = document.getElementById('drydock-unassigned-list')
+      || document.getElementById('drydock-unassigned-players');
+    if (unassignedContainer && typeof document.createElement === 'function') {
+      const unassigned = players.filter((p) => p && !p.isSpectator && !p.shipId);
+      const unassignedKey = unassigned
+        .map((p) => `${p.id}:${p.name}:${p.id === this.playerId ? '1' : '0'}`)
+        .join('|');
+      if (this._unassignedRenderKey !== unassignedKey) {
+        this._unassignedRenderKey = unassignedKey;
+        unassignedContainer.textContent = '';
+        if (unassigned.length === 0) {
+          const emptyEl = document.createElement('span');
+          emptyEl.className = 'unassigned-empty';
+          emptyEl.textContent = 'NO UNDEPLOYED PLAYERS';
+          unassignedContainer.appendChild(emptyEl);
+        } else {
+          for (const p of unassigned) {
+            const pill = document.createElement('span');
+            pill.className = 'unassigned-player-pill';
+            pill.textContent = p.id === this.playerId
+              ? `${p.name || 'Commander'} (YOU)`
+              : (p.name || 'Commander');
+            unassignedContainer.appendChild(pill);
+          }
+        }
+      }
+    }
+
+    // 3. Sync Screen 3 Ship Outfitting & Legacy Compat Drydock dropdowns
+    const effectiveShipId = deployedShipId || this.team || 'alpha';
+    const deployedCfg = snapshot.drydock?.[effectiveShipId];
+    const deployedShipObj = snapshot.ships?.[effectiveShipId];
+    const deployedHullClass = deployedCfg?.hullClass || deployedShipObj?.hullClass || 'frigate';
+    const deployedModules = deployedCfg?.modules || {};
+    const deployedAlliance = deployedCfg?.alliance
+      || (effectiveShipId.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: effectiveShipId, ...deployedShipObj }));
+    const isFfaShip = isFfa || deployedAlliance === 'ffa' || effectiveShipId.startsWith('ship_');
+    const deployedSpec = getShipSpec(deployedHullClass, deployedModules, deployedAlliance);
+
+    const deployedTitleEl = document.getElementById('deployed-ship-title');
+    if (deployedTitleEl) {
+      deployedTitleEl.textContent = deployedCfg?.name
+        || deployedShipObj?.name
+        || getShipDisplayName({ id: effectiveShipId, ...deployedShipObj });
+    }
+    const deployedRegistryEl = document.getElementById('deployed-ship-registry');
+    if (deployedRegistryEl) {
+      const prefix = deployedSpec.registry?.prefix || deployedSpec.registryPrefix || 'NCC';
+      const numMatch = String(effectiveShipId).match(/_(\d+)$/);
+      const orderIdx = shipOrder.indexOf(effectiveShipId);
+      const shipCode = numMatch
+        ? numMatch[1].padStart(2, '0')
+        : String(orderIdx >= 0 ? orderIdx + 1 : 1).padStart(2, '0');
+      deployedRegistryEl.textContent = `${prefix}-${shipCode}`;
+    }
+    const deployedAllianceEl = document.getElementById('deployed-ship-alliance');
+    if (deployedAllianceEl) {
+      deployedAllianceEl.textContent = isFfaShip ? 'INDEPENDENT VESSEL' : `${deployedAlliance.toUpperCase()} ALLIANCE`;
+      deployedAllianceEl.className = `lcars-ship-badge lcars-ship-${isFfaShip ? 'ffa' : deployedAlliance}`;
+    }
+
+    const headerCrewPips = document.getElementById('ship-header-crew-pips');
+    if (headerCrewPips && typeof document.createElement === 'function') {
+      const aiEnabled = snapshot.aiEnabled !== false;
+      const shipCrew = players.filter((p) => p && !p.isSpectator && (p.shipId || p.team) === effectiveShipId);
+      this._renderCrewReadinessPips(headerCrewPips, shipCrew, aiEnabled, { pipClass: 'ship-header-pip', compact: true });
+    }
+
+    const shipHullEl = document.getElementById('ship-hull-select');
+    const shipModHelmEl = document.getElementById('ship-mod-helm');
+    const shipModWeaponsEl = document.getElementById('ship-mod-weapons');
+    const shipModEngEl = document.getElementById('ship-mod-engineer');
+    if (shipHullEl) {
+      if (deployedCfg?.hullClass && document.activeElement !== shipHullEl) {
+        shipHullEl.value = deployedCfg.hullClass;
+      }
+      shipHullEl.disabled = !isLobby;
+    }
+    if (shipModHelmEl) {
+      if (deployedCfg?.modules?.helm && document.activeElement !== shipModHelmEl) {
+        shipModHelmEl.value = deployedCfg.modules.helm;
+      }
+      shipModHelmEl.disabled = !isLobby;
+    }
+    if (shipModWeaponsEl) {
+      if (deployedCfg?.modules?.weapons && document.activeElement !== shipModWeaponsEl) {
+        shipModWeaponsEl.value = deployedCfg.modules.weapons;
+      }
+      shipModWeaponsEl.disabled = !isLobby;
+    }
+    if (shipModEngEl) {
+      if (deployedCfg?.modules?.engineer && document.activeElement !== shipModEngEl) {
+        shipModEngEl.value = deployedCfg.modules.engineer;
+      }
+      shipModEngEl.disabled = !isLobby;
+    }
+
+    const activeHullClass = (shipHullEl && document.activeElement === shipHullEl)
+      ? shipHullEl.value
+      : deployedHullClass;
+    this._updateDeployedHullSvg(activeHullClass, isFfaShip ? 'ffa' : deployedAlliance);
+
+    this._updateShipLiveTelemetry(
+      activeHullClass,
+      {
+        helm: (shipModHelmEl && document.activeElement === shipModHelmEl ? shipModHelmEl.value : deployedModules.helm),
+        weapons: (shipModWeaponsEl && document.activeElement === shipModWeaponsEl ? shipModWeaponsEl.value : deployedModules.weapons),
+        engineer: (shipModEngEl && document.activeElement === shipModEngEl ? shipModEngEl.value : deployedModules.engineer),
+      },
+      deployedAlliance,
+    );
+
+    this._renderShipFleetOverview(snapshot, {
+      shipOrder,
+      players,
+      effectiveShipId,
+      isFfa,
+      aiEnabled: snapshot.aiEnabled !== false,
+    });
+
     if (snapshot.drydock) {
       for (const team of ['alpha', 'omega']) {
         const teamConfig = snapshot.drydock[team];
@@ -1555,20 +2328,50 @@ export class BroadsideClient {
       }
       this.drydockLcars?.syncAll?.();
       this.shipInfo?.syncFromDrydock?.();
+    } else {
+      this.drydockLcars?.syncAll?.();
     }
 
-    // 4. Sync integrated LCARS top-bar ship badge
+    // 4. Footer Launch / Enter Battle / Restart controls (context-aware per screen & match state)
+    const hasMatchContext = snapshot.state === 'playing' || snapshot.state === 'gameover' || snapshot.state === 'game_over';
+    const btnStartMatch = document.getElementById('btn-start-match');
+    if (btnStartMatch) {
+      const showStart = isLobby && screen === 'ship' && Boolean(me?.shipId);
+      btnStartMatch.classList?.toggle?.('hidden', !showStart);
+      btnStartMatch.disabled = !showStart;
+    }
+    const btnRestartMatch = document.getElementById('btn-restart-match');
+    if (btnRestartMatch) {
+      btnRestartMatch.classList?.toggle?.('hidden', !hasMatchContext);
+      btnRestartMatch.disabled = !hasMatchContext;
+    }
+    const btnEnterBattle = document.getElementById('btn-enter-battle');
+    if (btnEnterBattle) {
+      const canEnter = snapshot.state === 'playing' && screen === 'ship' && Boolean(me?.shipId && me?.station);
+      btnEnterBattle.classList?.toggle?.('hidden', !canEnter);
+      btnEnterBattle.disabled = !canEnter;
+    }
+    const btnCloseLobby = document.getElementById('btn-close-lobby');
+    if (btnCloseLobby) {
+      // #btn-enter-battle is the single active bridge-entry button during playing; keep #btn-close-lobby hidden to avoid duplicate/out-of-context actions
+      btnCloseLobby.classList?.toggle?.('hidden', true);
+    }
+
+    // 5. Sync integrated LCARS top-bar ship badge
     const lcarsShipBadge = document.getElementById('lcars-ship-badge');
     if (lcarsShipBadge) {
-      const teamKey = this.team === 'omega' ? 'omega' : 'alpha';
-      const teamLabel = teamKey === 'alpha' ? 'UNS HYPERION' : 'KRS VANGUARD';
+      const teamKey = deployedShipId || (this.team === 'omega' ? 'omega' : (this.team || 'alpha'));
+      const cfg = snapshot.drydock?.[teamKey];
+      const shipObj = snapshot.ships?.[teamKey];
+      const teamLabel = cfg?.name || shipObj?.name || getShipDisplayName({ id: teamKey, ...shipObj });
+      const alliance = cfg?.alliance || (teamKey.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: teamKey, ...shipObj }));
       const hullName = (
-        snapshot.drydock?.[teamKey]?.hullClass ||
-        snapshot.ships?.[teamKey]?.hullClass ||
+        cfg?.hullClass ||
+        shipObj?.hullClass ||
         'frigate'
       ).toUpperCase();
       lcarsShipBadge.textContent = `${teamLabel} (${hullName})`;
-      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${teamKey}`;
+      lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${alliance}`;
     }
   }
 
@@ -2163,12 +2966,17 @@ export class BroadsideClient {
     } else if (snapshot.state === 'gameover' || snapshot.state === 'game_over') {
       banner.classList.remove('hidden');
       if (textEl) {
-        const bannerVictor = getVictorLabels(snapshot);
-        if (bannerVictor.kind === 'win') {
-          const winnerName = bannerVictor.title.replace(/^VICTOR: /, '');
-          textEl.textContent = `MATCH COMPLETE — ${winnerName} VICTORY`;
+        if (snapshot.kobayashiMaru) {
+          const km = snapshot.kobayashiMaru;
+          textEl.textContent = `SIMULATION CONCLUDED — ${km.rating || 'KOBAYASHI MARU'} (${km.score?.total ?? 0} PTS)`;
         } else {
-          textEl.textContent = 'MATCH COMPLETE — TIE';
+          const bannerVictor = getVictorLabels(snapshot);
+          if (bannerVictor.kind === 'win') {
+            const winnerName = bannerVictor.title.replace(/^VICTOR: /, '');
+            textEl.textContent = `MATCH COMPLETE — ${winnerName} VICTORY`;
+          } else {
+            textEl.textContent = 'MATCH COMPLETE — TIE';
+          }
         }
       }
       if (launchBtn) {
@@ -2446,6 +3254,11 @@ export class BroadsideClient {
     // 2b. Engine rumble for own ship, audible to every crew station
     this.updateEngineSound(snapshot);
 
+    const myServerPlayer = this.getMyServerPlayer(snapshot);
+    if (myServerPlayer && !myServerPlayer.isSpectator && (myServerPlayer.shipId || myServerPlayer.team)) {
+      this.team = myServerPlayer.shipId || myServerPlayer.team;
+    }
+
     // 2c. Continuous warp sounds for own ship (charge hum & travel thrum)
     const myShip = snapshot?.ships?.[this.team];
     if (this.sound) {
@@ -2541,6 +3354,7 @@ export class BroadsideClient {
       this.updateLobbyUI(snapshot);
     }
     this.updatePreGameBanner(snapshot);
+    this.updateKobayashiHud(snapshot);
     this.updateHyperspaceUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateWormholeUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
     this.updateDampeningFieldUI(myShip, snapshot?.replayActive ? 'replay' : snapshot?.state);
@@ -2732,7 +3546,14 @@ export class BroadsideClient {
     if (btnOpenLobby) {
       btnOpenLobby.addEventListener('click', (e) => {
         e.preventDefault();
-        this.toggleLobby();
+        if (!this._isLobbyOpen()) {
+          if (this.playerId) {
+            this.send({ type: 'return_to_drydock', leaveShip: false });
+          }
+          this.openLobby();
+        } else {
+          this.closeLobby();
+        }
       });
     }
 
@@ -2777,6 +3598,9 @@ export class BroadsideClient {
     if (btnBridgeDrydock) {
       btnBridgeDrydock.addEventListener('click', (e) => {
         e.preventDefault();
+        if (this.playerId) {
+          this.send({ type: 'return_to_drydock', leaveShip: false });
+        }
         this.openLobby();
       });
     }
@@ -2793,19 +3617,144 @@ export class BroadsideClient {
       });
     }
 
-    // 3. Station Slot Joining Buttons
+    // Persistent Callsign Input Sync (active across all 3 drydock screens)
+    const nameInput = document.getElementById('player-name-input');
+    if (nameInput) {
+      const storedName = this._loadStoredPlayerName();
+      if (storedName) {
+        nameInput.value = storedName;
+        this._pendingInitialNameSync = storedName;
+      }
+      this._renderCrewNameHistory();
+      nameInput.addEventListener('input', () => {
+        const trimmed = typeof nameInput.value === 'string' ? nameInput.value.trim().slice(0, 16) : '';
+        if (trimmed) this._persistPlayerName(trimmed);
+        if (this._nameDebounceTimer) clearTimeout(this._nameDebounceTimer);
+        this._nameDebounceTimer = setTimeout(() => {
+          this._nameDebounceTimer = null;
+          this._syncPlayerName({ sendIfConnected: Boolean(this.playerId) });
+        }, 250);
+        if (typeof this._nameDebounceTimer?.unref === 'function') this._nameDebounceTimer.unref();
+      });
+      const syncImmediate = () => {
+        this._syncPlayerName({ sendIfConnected: Boolean(this.playerId) });
+      };
+      nameInput.addEventListener('change', syncImmediate);
+      nameInput.addEventListener('blur', syncImmediate);
+    }
+
+    // Screen 1: Mode Selection buttons
+    const modeScreen = document.getElementById('drydock-screen-mode');
+    const modeButtons = modeScreen?.querySelectorAll?.('.drydock-mode-card')
+      || document.querySelectorAll?.('[data-mode-choice]')
+      || [];
+    for (const btn of modeButtons) {
+      btn.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        const mode = btn.dataset?.modeChoice;
+        if (!mode) return;
+        this.sound?.playLcarsChirp?.('select');
+        this.send({ type: 'select_mode', mode });
+        btn.blur?.();
+      });
+    }
+
+    // Screen 2: Back to Modes confirmation flow
+    const btnBackToModes = document.getElementById('btn-back-to-modes');
+    if (btnBackToModes) {
+      btnBackToModes.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        this.sound?.playLcarsChirp?.('alert');
+        this._setHidden('drydock-back-confirm', false);
+        btnBackToModes.blur?.();
+      });
+    }
+
+    // Clickable Drydock Stage Breadcrumbs (01 MODE / 02 FLEET / 03 SHIP OUTFIT)
+    const stageNav = document.getElementById('drydock-stage-nav');
+    const stageSteps = stageNav?.querySelectorAll?.('.drydock-stage-step')
+      || document.querySelectorAll?.('.drydock-stage-step')
+      || [];
+    for (const step of stageSteps) {
+      step.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        const targetStage = step.dataset?.stage;
+        const snap = this.currentSnapshot || this._lastLobbySnapshot || null;
+        const screen = this._resolveDrydockScreen(snap);
+        const isLobby = !snap || snap.state === 'lobby';
+        if (targetStage === 'mode') {
+          if (!isLobby) return;
+          if (screen === 'fleet') {
+            this.sound?.playLcarsChirp?.('alert');
+            this._setHidden('drydock-back-confirm', false);
+          } else if (screen === 'ship') {
+            this.sound?.playLcarsChirp?.('alert');
+            this.clearStationButtonPending();
+            this.send({ type: 'leave_ship' });
+          }
+        } else if (targetStage === 'fleet') {
+          if (screen === 'ship') {
+            this.sound?.playLcarsChirp?.('select');
+            this.clearStationButtonPending();
+            this.send({ type: 'leave_ship' });
+          }
+        }
+        step.blur?.();
+      });
+    }
+    const btnCancelBackModes = document.getElementById('btn-cancel-back-modes');
+    if (btnCancelBackModes) {
+      btnCancelBackModes.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        this.sound?.playLcarsChirp?.('close');
+        this._setHidden('drydock-back-confirm', true);
+        btnCancelBackModes.blur?.();
+      });
+    }
+    const btnConfirmBackModes = document.getElementById('btn-confirm-back-modes');
+    if (btnConfirmBackModes) {
+      btnConfirmBackModes.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        this.sound?.playLcarsChirp?.('select');
+        this._setHidden('drydock-back-confirm', true);
+        this.send({ type: 'back_to_mode_select', confirmed: true });
+        btnConfirmBackModes.blur?.();
+      });
+    }
+
+    // Screen 3: Leave ship / Change ship navigation
+    for (const backBtnId of ['btn-change-ship', 'btn-back-to-fleet']) {
+      const backBtn = document.getElementById(backBtnId);
+      if (backBtn) {
+        backBtn.addEventListener('click', (e) => {
+          e?.preventDefault?.();
+          this.sound?.playLcarsChirp?.('select');
+          this.clearStationButtonPending();
+          this.send({ type: 'leave_ship' });
+          backBtn.blur?.();
+        });
+      }
+    }
+
+    // 3. Station Slot Joining Buttons (Legacy Compat + Screen 3 #ship-station-slots)
     const slotButtons = document.querySelectorAll('.btn-station-slot');
     slotButtons.forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
-        const team = btn.dataset.team;
+        const isScreen3Slot = Boolean(btn.classList?.contains?.('btn-ship-station-slot'));
+        const team = isScreen3Slot
+          ? (this.getMyServerPlayer(this.currentSnapshot)?.shipId || this._deployedShipId || btn.dataset.team || this.team)
+          : btn.dataset.team;
         const station = btn.dataset.station;
-        this.requestStation(team, station, { sourceBtn: btn });
+        if (team) {
+          this.requestStation(team, station, { sourceBtn: btn });
+        }
         btn.blur?.();
       });
     });
 
-    // 4. Drydock loadout dropdowns
+    // 4. Drydock loadout dropdowns (Screen 3 deployed ship + legacy compat)
+    this.bindShipDrydockSelects();
     this.bindDrydockSelects('alpha');
     this.bindDrydockSelects('omega');
 
@@ -2842,6 +3791,17 @@ export class BroadsideClient {
               },
             };
           }
+          const myShipId = this.getMyServerPlayer(this.currentSnapshot)?.shipId || this._deployedShipId;
+          if (myShipId && team === myShipId && document.getElementById('ship-hull-select')) {
+            return {
+              hullClass: document.getElementById('ship-hull-select')?.value || 'frigate',
+              modules: {
+                helm: document.getElementById('ship-mod-helm')?.value || 'overdrive_rcs',
+                weapons: document.getElementById('ship-mod-weapons')?.value || 'heavy_torpedoes',
+                engineer: document.getElementById('ship-mod-engineer')?.value || 'standard_drones',
+              },
+            };
+          }
           const t = getShipAlliance({ id: team }) === 'omega' ? 'omega' : 'alpha';
           return {
             hullClass: document.getElementById(`${t}-hull-select`)?.value || 'frigate',
@@ -2864,7 +3824,13 @@ export class BroadsideClient {
         if (this.shipInfo?.isOpen()) {
           this.shipInfo.close();
         } else {
-          const activeTeam = this.currentSnapshot?.drydock?.[this.team] ? this.team : (getShipAlliance({ id: this.team }) === 'omega' ? 'omega' : 'alpha');
+          const me = this.getMyServerPlayer(this.currentSnapshot);
+          const candidate = me?.shipId || this._deployedShipId || this.team || 'alpha';
+          const activeTeam = this.currentSnapshot?.drydock?.[candidate]
+            ? candidate
+            : (this.currentSnapshot?.drydock?.[this.team]
+              ? this.team
+              : (getShipAlliance({ id: candidate }) === 'omega' ? 'omega' : 'alpha'));
           this.shipInfo?.open({ team: activeTeam, sourceTeam: activeTeam });
         }
         btnShipInfo.blur?.();
@@ -2920,6 +3886,29 @@ export class BroadsideClient {
         this.send({ type: 'add_ship', alliance: 'omega' });
       });
     }
+    const btnAddSigma = document.getElementById('btn-add-ship-sigma');
+    if (btnAddSigma) {
+      btnAddSigma.addEventListener('click', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({ type: 'add_ship', alliance: 'sigma' });
+      });
+    }
+    const btnAddFfa = document.getElementById('btn-add-ship-ffa');
+    if (btnAddFfa) {
+      btnAddFfa.addEventListener('click', () => {
+        this.sound?.playLcarsChirp?.('select');
+        this.send({ type: 'add_ship', alliance: 'ffa' });
+      });
+    }
+
+    const btnEnterBattle = document.getElementById('btn-enter-battle');
+    if (btnEnterBattle) {
+      btnEnterBattle.addEventListener('click', (e) => {
+        e?.preventDefault?.();
+        this.sound?.playLcarsChirp?.('select');
+        this.closeLobby();
+      });
+    }
 
     const matchModeSelect = document.getElementById('match-mode-select');
     if (matchModeSelect) {
@@ -2970,9 +3959,97 @@ export class BroadsideClient {
     if (btnOutcomeDrydock) {
       btnOutcomeDrydock.addEventListener('click', (e) => {
         e.preventDefault();
+        this.send({ type: 'return_to_mode_select' });
         this.openLobby();
       });
     }
+  }
+
+  /**
+   * Populates Screen 3 live vessel telemetry cells (#telemetry-hull-val, #telemetry-shields-val,
+   * #telemetry-propulsion-val, #telemetry-armament-val) from authoritative getShipSpec data.
+   * @private
+   */
+  _updateShipLiveTelemetry(hullClass = 'frigate', modules = {}, alliance = 'alpha') {
+    if (typeof document === 'undefined') return;
+    const spec = getShipSpec(hullClass, modules, alliance);
+
+    const hullEl = document.getElementById('telemetry-hull-val');
+    if (hullEl) {
+      hullEl.textContent = `${spec.maxHullHp} HP // ${spec.armor} ARMOR`;
+    }
+
+    const shieldsEl = document.getElementById('telemetry-shields-val');
+    if (shieldsEl) {
+      if (spec.hasShields && spec.shields?.enabled !== false && spec.shields?.totalHp > 0) {
+        shieldsEl.textContent = `4-ARC (${spec.shields.totalHp} HP)`;
+      } else {
+        shieldsEl.textContent = 'SHIELDLESS (ARMOR HULL)';
+      }
+    }
+
+    const propEl = document.getElementById('telemetry-propulsion-val');
+    if (propEl) {
+      const mainKn = Math.round((spec.propulsion?.mainThrust || 0) / 1000);
+      const helmTag = spec.equippedModules?.helm?.shortTag || spec.equippedModules?.helm?.name || 'STD RCS';
+      propEl.textContent = `${mainKn} KN // ${helmTag.toUpperCase()}`;
+    }
+
+    const armEl = document.getElementById('telemetry-armament-val');
+    if (armEl) {
+      const parts = [];
+      if (spec.armament?.lasers?.equipped) {
+        parts.push(`${spec.armament.lasers.count}x ${spec.armament.lasers.name || 'LASERS'}`);
+      }
+      if (spec.hasRailgun && spec.armament?.railgun) {
+        parts.push(spec.armament.railgun.name || 'RAILGUN');
+      }
+      if (spec.hasFlak && spec.armament?.flak && spec.armament.flak.equipped !== false) {
+        parts.push(`${spec.armament.flak.mountCount || 2}x FLAK`);
+      }
+      const wModTag = spec.equippedModules?.weapons?.shortTag || spec.equippedModules?.weapons?.name || '';
+      if (wModTag) parts.push(wModTag.toUpperCase());
+      armEl.textContent = parts.join(' // ') || 'TORPEDO ARMED';
+    }
+  }
+
+  /**
+   * Binds Screen 3 drydock configuration selects (#ship-hull-select, #ship-mod-*) for the deployed ship.
+   */
+  bindShipDrydockSelects() {
+    const hullSelect = document.getElementById('ship-hull-select');
+    const modHelm = document.getElementById('ship-mod-helm');
+    const modWeapons = document.getElementById('ship-mod-weapons');
+    const modEngineer = document.getElementById('ship-mod-engineer');
+
+    const onShipDrydockChange = () => {
+      const snap = this.currentSnapshot || this._lastLobbySnapshot;
+      const me = this.getMyServerPlayer(snap);
+      const targetShipId = me?.shipId || this._deployedShipId || this.team || 'alpha';
+      const hullClass = hullSelect?.value || 'frigate';
+      const modules = {
+        helm: modHelm?.value || 'overdrive_rcs',
+        weapons: modWeapons?.value || 'heavy_torpedoes',
+        engineer: modEngineer?.value || 'standard_drones',
+      };
+      const rawAlliance = snap?.drydock?.[targetShipId]?.alliance
+        || (targetShipId.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: targetShipId }));
+      const cfgAlliance = (snap?.matchMode === 'ffa' || rawAlliance === 'ffa') ? 'ffa' : rawAlliance;
+      this._updateShipLiveTelemetry(hullClass, modules, cfgAlliance);
+      this._updateDeployedHullSvg(hullClass, cfgAlliance);
+      this.send({
+        type: 'drydock_loadout',
+        team: targetShipId,
+        shipId: targetShipId,
+        hullClass,
+        modules,
+      });
+      this.shipInfo?.syncFromDrydock?.();
+    };
+
+    [hullSelect, modHelm, modWeapons, modEngineer].forEach((el) => {
+      if (el) el.addEventListener('change', onShipDrydockChange);
+    });
   }
 
   /**
@@ -3057,6 +4134,7 @@ export class BroadsideClient {
     if (this.currentSnapshot) {
       this.updatePreGameBanner(this.currentSnapshot);
       this.updateReplayBanner(this.currentSnapshot);
+      this.updateKobayashiHud(this.currentSnapshot);
       this.updateBattleOutcomeOverlay(this.currentSnapshot);
     }
 
@@ -3381,6 +4459,10 @@ export class BroadsideClient {
     if (this._noticeTimer) {
       clearTimeout(this._noticeTimer);
       this._noticeTimer = null;
+    }
+    if (this._nameDebounceTimer) {
+      clearTimeout(this._nameDebounceTimer);
+      this._nameDebounceTimer = null;
     }
     this.updateReactorMeltdownUI(null);
     if (typeof document !== 'undefined') {

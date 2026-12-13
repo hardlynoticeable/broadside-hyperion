@@ -10,7 +10,7 @@ export const HULL_OPTIONS = Object.freeze([
   entry('frigate', 'NEBULON-B (FRIGATE / 1200 HP)'),
   entry('dreadnought', 'YAMATO (DREADNOUGHT / 2400 HP)'),
   entry('battlestar', 'GALACTICA (BATTLESTAR / 4200 HP)'),
-  entry('nx01', 'ENTERPRISE NX-01 (NX-CLASS / 1800 HP)'),
+  entry('nx01', 'ENTERPRISE NX-01 (NX-CLASS / 2340 HP)'),
 ]);
 
 export const MODULE_OPTIONS = Object.freeze({
