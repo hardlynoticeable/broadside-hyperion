@@ -4186,12 +4186,20 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
       // 3. Check perimeter box bounding rectangle for hyperspace
       const box = getPerimeterBoxRect(hyperSys);
-      expect(box).toEqual({
-        x: 234 + 14 * 58 + 8, // 1054
-        y: 120 + 2.0 * 58 - 58, // 178
-        width: 204,
-        height: 116,
-      });
+      // x / width are unchanged; the box grows vertically but still covers both of its cells (rows 1-2)
+      expect(box.x).toBe(234 + 14 * 58 + 8); // 1054
+      expect(box.width).toBe(204);
+      expect(box.y).toBeLessThanOrEqual(120 + 1 * 58);
+      expect(box.y + box.height).toBeGreaterThanOrEqual(120 + 3 * 58);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(820);
+      for (const corner of [0, 1, 2, 3].flatMap((i) => [getCornerDroneBoxRect(i, 1280, 820), getCornerDroneBoxRect(i, 1280, 820, 204)])) {
+        const overlaps = box.x < corner.x + corner.width && box.x + box.width > corner.x &&
+          box.y < corner.y + corner.height && box.y + box.height > corner.y;
+        expect(overlaps).toBe(false);
+      }
+      const stbdBox = getPerimeterBoxRect(EXTERNAL_SYSTEMS.find(s => s.key === 'shields_starboard'));
+      expect(stbdBox.y - (box.y + box.height)).toBeGreaterThanOrEqual(8 - 0.5);
 
       // 4. Check getComponentHealth calculates hyperspace health cleanly
       const controller = new EngineerController({ send: () => {} });
@@ -6531,13 +6539,33 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       const northAndSouth = EXTERNAL_SYSTEMS.filter(s => s.side === 'N' || s.side === 'S');
       expect(northAndSouth).toHaveLength(5);
 
-      for (const sys of northAndSouth) {
-        const box = getPerimeterBoxRect(sys);
+      const nsBoxes = northAndSouth.map((sys) => ({ sys, box: getPerimeterBoxRect(sys) }));
+      const cornerBoxes = [0, 1, 2, 3].flatMap((i) => [
+        getCornerDroneBoxRect(i, 1280, 820),
+        getCornerDroneBoxRect(i, 1280, 820, 204),
+      ]);
+      for (const { sys, box } of nsBoxes) {
         const minCol = Math.min(sys.cells[0][1], sys.cells[1][1]);
         const maxCol = Math.max(sys.cells[0][1], sys.cells[1][1]);
-        expect(box.width).toBe(116); // exact 2 * TILE_SIZE (58)
-        expect(box.x).toBe(234 + minCol * 58);
-        expect(box.x + box.width).toBe(234 + (maxCol + 1) * 58);
+        // Covers both of its cells fully and is never narrower than 2 tiles (58 px each)
+        expect(box.x).toBeLessThanOrEqual(234 + minCol * 58);
+        expect(box.x + box.width).toBeGreaterThanOrEqual(234 + (maxCol + 1) * 58);
+        expect(box.width).toBeGreaterThanOrEqual(116);
+        // Stays inside the canvas and clear of every corner drone box
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(1280);
+        for (const corner of cornerBoxes) {
+          const overlaps = box.x < corner.x + corner.width && box.x + box.width > corner.x &&
+            box.y < corner.y + corner.height && box.y + box.height > corner.y;
+          expect(overlaps).toBe(false);
+        }
+      }
+      // Same-side boxes keep at least BOX_GAP between them
+      for (const side of ['N', 'S']) {
+        const row = nsBoxes.filter(({ sys }) => sys.side === side).map(({ box }) => box).sort((a, b) => a.x - b.x);
+        for (let i = 1; i < row.length; i++) {
+          expect(row[i].x - (row[i - 1].x + row[i - 1].width)).toBeGreaterThanOrEqual(8 - 0.5);
+        }
       }
 
       const eng = new EngineerController(vi.fn());

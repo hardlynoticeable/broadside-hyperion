@@ -166,6 +166,48 @@ export class SoundSynth {
   }
 
   /**
+   * Soft sine ping (about 740 Hz plus a quiet fifth) played once per flash beat while idle
+   * Engineering drones are waiting to be dragged onto a damaged system.
+   */
+  playDroneRepairPrompt() {
+    const ctx = this.initContext();
+    if (!ctx || this.muted) return false;
+
+    try {
+      const now = ctx.currentTime || 0;
+      // Never stack: a ping still sounding blocks the next one (beats are 1.2 s apart, pings last 0.25 s).
+      if (this._dronePromptUntil !== undefined && now < this._dronePromptUntil) return false;
+      this._dronePromptUntil = now + 0.26;
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.0001, now);
+      if (typeof master.gain.linearRampToValueAtTime === 'function') {
+        master.gain.linearRampToValueAtTime(0.05, now + 0.01);
+      } else {
+        master.gain.setValueAtTime(0.05, now + 0.01);
+      }
+      master.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+      master.connect(this.dest(ctx));
+
+      const partials = [[740, 1.0], [1110, 0.3]];
+      for (const [freq, level] of partials) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(level, now);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
    * Urgent descending fault chirp when a ship subsystem suffers thermal failure.
    */
   playSystemFailedAlert() {

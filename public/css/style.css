@@ -1082,6 +1082,10 @@ html, body {
   stroke-width: 1.5;
 }
 
+.rcs-hull-line {
+  fill: none;
+}
+
 .rcs-hull-line,
 .rcs-nozzle {
   stroke: rgba(148, 163, 184, 0.5);

@@ -196,6 +196,202 @@ export const SUBSYSTEM_SHORT_LABELS = {
   weapons_railgun: 'RAILGUN',
 };
 
+/** Corner drone rects for geometry limits: on 14x10 grids both the 204x116 and default 204x104 variants. */
+function getDroneCornerRects(cw, ch, droneW) {
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    if (cw <= CANVAS_WIDTH) {
+      out.push(getCornerDroneBoxRect(i, cw, ch, droneW ?? 204));
+      out.push(getCornerDroneBoxRect(i, cw, ch, null));
+    } else {
+      out.push(getCornerDroneBoxRect(i, cw, ch, droneW));
+    }
+  }
+  return out;
+}
+
+const NS_EXTENT_CACHE = new WeakMap();
+
+/**
+ * Horizontal extents of every N/S perimeter box. Each box covers both of its cells (never narrower than
+ * `nsBoxW`, centred on the cells at minimum size), then grows outward to fill the free space: neighbours
+ * on the same side split the gap between them at the midpoint leaving `boxGap` px, and the outermost boxes
+ * extend until `boxGap` px before the corner drone boxes or the canvas edge. Pure and deterministic.
+ */
+function getNorthSouthExtents(gridOffsetX, gridOffsetY, tileSize, dims) {
+  const gridRows = dims?.gridRows ?? GRID_ROWS;
+  const gridCols = dims?.gridCols ?? GRID_COLS;
+  const nsBoxW = dims?.nsBoxW ?? NS_BOX_W;
+  const nsBoxH = dims?.nsBoxH ?? NS_BOX_H;
+  const boxGap = dims?.boxGap ?? BOX_GAP;
+  const isDualDims = gridCols > GRID_COLS;
+  const list = Array.isArray(dims?.externalSystems)
+    ? dims.externalSystems
+    : (isDualDims ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const cw = dims?.canvasWidth ?? (isDualDims ? DREADNOUGHT_CANVAS_WIDTH : CANVAS_WIDTH);
+  const ch = dims?.canvasHeight ?? (isDualDims ? DREADNOUGHT_CANVAS_HEIGHT : CANVAS_HEIGHT);
+  const droneW = dims?.droneBoxW ?? null;
+
+  const sig = `${gridOffsetX},${gridOffsetY},${tileSize},${gridRows},${gridCols},${nsBoxW},${nsBoxH},${boxGap},${cw},${ch},${droneW}`;
+  let entry = NS_EXTENT_CACHE.get(list);
+  if (entry && entry.sig === sig) return entry.map;
+
+  const corners = getDroneCornerRects(cw, ch, droneW);
+
+  const map = new Map();
+  for (const side of ['N', 'S']) {
+    const y0 = side === 'N' ? gridOffsetY - boxGap - nsBoxH : gridOffsetY + gridRows * tileSize + boxGap;
+    const y1 = y0 + nsBoxH;
+    const boxes = list
+      .filter((s) => s.side === side && Array.isArray(s.cells) && s.cells.length >= 2)
+      .map((s) => {
+        const midCol = (s.cells[0][1] + s.cells[1][1]) / 2 + 0.5;
+        const c = gridOffsetX + midCol * tileSize;
+        return { key: s.key, L0: c - nsBoxW / 2, R0: c + nsBoxW / 2, c };
+      })
+      .sort((a, b) => a.c - b.c);
+    const overlapping = corners.filter((cr) => cr.y < y1 && cr.y + cr.height > y0);
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      let left;
+      let right;
+      if (i === 0) {
+        let bound = boxGap;
+        for (const cr of overlapping) {
+          if (cr.x + cr.width <= b.L0 + 1e-6) bound = Math.max(bound, cr.x + cr.width + boxGap);
+        }
+        left = Math.min(b.L0, bound);
+      } else {
+        const mid = (boxes[i - 1].R0 + b.L0) / 2;
+        left = Math.min(b.L0, mid + boxGap / 2);
+      }
+      if (i === boxes.length - 1) {
+        let bound = cw - boxGap;
+        for (const cr of overlapping) {
+          if (cr.x >= b.R0 - 1e-6) bound = Math.min(bound, cr.x - boxGap);
+        }
+        right = Math.max(b.R0, bound);
+      } else {
+        const mid = (b.R0 + boxes[i + 1].L0) / 2;
+        right = Math.max(b.R0, mid - boxGap / 2);
+      }
+      map.set(`${side}|${b.key}`, { x: left, width: right - left });
+    }
+  }
+  NS_EXTENT_CACHE.set(list, { sig, map });
+  return map;
+}
+
+const EW_EXTENT_CACHE = new WeakMap();
+const WE_TALL_MIN = 150;
+const WE_MAX_H = 260;
+
+/**
+ * Vertical extents of every W/E perimeter box (x and width stay as before). Per side the boxes share the
+ * span between the corner drone boxes they overlap horizontally (or the canvas edges), keeping `boxGap`
+ * between neighbours and covering their cells; heights are balanced by maximising the minimum height.
+ * Pure and deterministic.
+ */
+function getEastWestExtents(gridOffsetX, gridOffsetY, tileSize, dims) {
+  const gridRows = dims?.gridRows ?? GRID_ROWS;
+  const gridCols = dims?.gridCols ?? GRID_COLS;
+  const weBoxW = dims?.weBoxW ?? WE_BOX_W;
+  const weBoxH = dims?.weBoxH ?? WE_BOX_H;
+  const boxGap = dims?.boxGap ?? BOX_GAP;
+  const isDualDims = gridCols > GRID_COLS;
+  const list = Array.isArray(dims?.externalSystems)
+    ? dims.externalSystems
+    : (isDualDims ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const cw = dims?.canvasWidth ?? (isDualDims ? DREADNOUGHT_CANVAS_WIDTH : CANVAS_WIDTH);
+  const ch = dims?.canvasHeight ?? (isDualDims ? DREADNOUGHT_CANVAS_HEIGHT : CANVAS_HEIGHT);
+  const droneW = dims?.droneBoxW ?? null;
+
+  const sig = `${gridOffsetX},${gridOffsetY},${tileSize},${gridRows},${gridCols},${weBoxW},${weBoxH},${boxGap},${cw},${ch},${droneW}`;
+  const entry = EW_EXTENT_CACHE.get(list);
+  if (entry && entry.sig === sig) return entry.map;
+
+  const corners = getDroneCornerRects(cw, ch, droneW);
+
+  const map = new Map();
+  for (const side of ['W', 'E']) {
+    const x0 = side === 'W' ? gridOffsetX - boxGap - weBoxW : gridOffsetX + gridCols * tileSize + boxGap;
+    const x1 = x0 + weBoxW;
+    const boxes = list
+      .filter((s) => s.side === side && Array.isArray(s.cells) && s.cells.length >= 2)
+      .map((s) => {
+        const midRow = (s.cells[0][0] + s.cells[1][0]) / 2 + 0.5;
+        const c = gridOffsetY + midRow * tileSize;
+        return { key: s.key, c, lo: c - weBoxH / 2, hi: c + weBoxH / 2 };
+      })
+      .sort((a, b) => a.c - b.c);
+    if (!boxes.length) continue;
+    let spanTop = boxGap;
+    let spanBot = ch - boxGap;
+    const obstacles = corners.slice();
+    const nsMap = getNorthSouthExtents(gridOffsetX, gridOffsetY, tileSize, dims);
+    for (const s of list) {
+      if (s.side !== 'N' && s.side !== 'S') continue;
+      const e = nsMap.get(s.side + '|' + s.key);
+      if (!e) continue;
+      const nsH = dims?.nsBoxH ?? NS_BOX_H;
+      const ny = s.side === 'N' ? gridOffsetY - boxGap - nsH : gridOffsetY + gridRows * tileSize + boxGap;
+      obstacles.push({ x: e.x, y: ny, width: e.width, height: nsH });
+    }
+    for (const cr of obstacles) {
+      if (!(cr.x < x1 && cr.x + cr.width > x0)) continue;
+      if (cr.y + cr.height / 2 < ch / 2) spanTop = Math.max(spanTop, cr.y + cr.height + boxGap);
+      else spanBot = Math.min(spanBot, cr.y - boxGap);
+    }
+    spanTop = Math.min(spanTop, boxes[0].lo);
+    spanBot = Math.max(spanBot, boxes[boxes.length - 1].hi);
+
+    const place = (m) => {
+      const out = [];
+      let prevEnd = null;
+      for (const b of boxes) {
+        const s = prevEnd === null ? spanTop : prevEnd + boxGap;
+        if (s > b.lo + 1e-6) return null;
+        const e = Math.max(s + m, b.hi);
+        out.push({ s, e });
+        prevEnd = e;
+      }
+      return prevEnd <= spanBot + 1e-6 ? out : null;
+    };
+
+    let placed = place(weBoxH);
+    if (placed) {
+      let lo = weBoxH;
+      let hi = WE_MAX_H;
+      for (let it = 0; it < 40; it++) {
+        const mid = (lo + hi) / 2;
+        const p = place(mid);
+        if (p) { lo = mid; placed = p; } else hi = mid;
+      }
+      placed = place(Math.floor(lo + 1e-6)) || placed;
+      // Grow the outermost boxes to the span edges (capped), then trim any overlong box toward its cells.
+      placed[0].s = spanTop;
+      placed[placed.length - 1].e = Math.max(placed[placed.length - 1].e, spanBot);
+    }
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      let top = placed ? placed[i].s : b.lo;
+      let bot = placed ? placed[i].e : b.hi;
+      if (bot - top > WE_MAX_H) {
+        const centre = (b.lo + b.hi) / 2;
+        let t = centre - WE_MAX_H / 2;
+        t = Math.max(top, Math.min(t, b.lo));
+        let e = t + WE_MAX_H;
+        if (e < b.hi) { e = b.hi; t = e - WE_MAX_H; }
+        top = t;
+        bot = Math.min(e, bot);
+      }
+      map.set(`${side}|${b.key}`, { y: top, height: bot - top });
+    }
+  }
+  EW_EXTENT_CACHE.set(list, { sig, map });
+  return map;
+}
+
 /**
  * Computes bounding rectangle for an external perimeter box protruding outside the conduit border.
  *
@@ -218,35 +414,39 @@ export function getPerimeterBoxRect(sys, gridOffsetX = GRID_OFFSET_X, gridOffset
   const side = sys.side;
   if (side === 'N') {
     const midCol = (sys.cells[0][1] + sys.cells[1][1]) / 2 + 0.5;
+    const ext = getNorthSouthExtents(gridOffsetX, gridOffsetY, tileSize, dims).get('N|' + sys.key);
     return {
-      x: gridOffsetX + midCol * tileSize - nsBoxW / 2,
+      x: ext ? ext.x : gridOffsetX + midCol * tileSize - nsBoxW / 2,
       y: gridOffsetY - boxGap - nsBoxH,
-      width: nsBoxW,
+      width: ext ? ext.width : nsBoxW,
       height: nsBoxH,
     };
   } else if (side === 'S') {
     const midCol = (sys.cells[0][1] + sys.cells[1][1]) / 2 + 0.5;
+    const ext = getNorthSouthExtents(gridOffsetX, gridOffsetY, tileSize, dims).get('S|' + sys.key);
     return {
-      x: gridOffsetX + midCol * tileSize - nsBoxW / 2,
+      x: ext ? ext.x : gridOffsetX + midCol * tileSize - nsBoxW / 2,
       y: gridOffsetY + gridRows * tileSize + boxGap,
-      width: nsBoxW,
+      width: ext ? ext.width : nsBoxW,
       height: nsBoxH,
     };
   } else if (side === 'W') {
     const midRow = (sys.cells[0][0] + sys.cells[1][0]) / 2 + 0.5;
+    const ext = getEastWestExtents(gridOffsetX, gridOffsetY, tileSize, dims).get('W|' + sys.key);
     return {
       x: gridOffsetX - boxGap - weBoxW,
-      y: gridOffsetY + midRow * tileSize - weBoxH / 2,
+      y: ext ? ext.y : gridOffsetY + midRow * tileSize - weBoxH / 2,
       width: weBoxW,
-      height: weBoxH,
+      height: ext ? ext.height : weBoxH,
     };
   } else if (side === 'E') {
     const midRow = (sys.cells[0][0] + sys.cells[1][0]) / 2 + 0.5;
+    const ext = getEastWestExtents(gridOffsetX, gridOffsetY, tileSize, dims).get('E|' + sys.key);
     return {
       x: gridOffsetX + gridCols * tileSize + boxGap,
-      y: gridOffsetY + midRow * tileSize - weBoxH / 2,
+      y: ext ? ext.y : gridOffsetY + midRow * tileSize - weBoxH / 2,
       width: weBoxW,
-      height: weBoxH,
+      height: ext ? ext.height : weBoxH,
     };
   }
   return null;
@@ -694,6 +894,47 @@ export function isTileIonScrambled(alert, row, col) {
   return alert.tiles.some(t => t && t.row === row && t.col === col);
 }
 
+export const REPAIR_PROMPT_PERIOD_SEC = 1.2;
+
+/**
+ * Pure trigger for the "drag to repair system" drone prompt.
+ * Active when the drone bay works, at least one enabled perimeter system is damaged with no drone moving or
+ * repairing to it, and at least one drone is available (idle, not stalled). Only available drones flash.
+ *
+ * @param {object} args
+ * @param {Array} args.drones
+ * @param {Array} args.externalSystems
+ * @param {object} args.powerMap
+ * @param {function(string): boolean} args.isDisabled
+ * @param {function(string): number} args.getHealth
+ * @returns {{ active: boolean, availableIds: Array }}
+ */
+export function getDroneRepairPromptState({ drones, externalSystems, powerMap, isDisabled, getHealth }) {
+  const off = { active: false, availableIds: [] };
+  if (powerMap && powerMap.reactorOnline === false) return off;
+  const list = Array.isArray(drones) ? drones.slice(0, 4) : [];
+  const availableIds = [];
+  const covered = new Set();
+  for (const d of list) {
+    if (!d) continue;
+    if (d.state === 'idle' && !d.stalled) availableIds.push(d.id);
+    else if ((d.state === 'moving' || d.state === 'repairing') && d.target) {
+      covered.add(resolveDroneTargetSystemKey(d.target));
+    }
+  }
+  if (availableIds.length === 0) return off;
+  let needsRepair = false;
+  for (const sys of externalSystems || []) {
+    if (!sys || (isDisabled && isDisabled(sys.key))) continue;
+    if (covered.has(sys.key)) continue;
+    if (getHealth(sys.key) < 100) {
+      needsRepair = true;
+      break;
+    }
+  }
+  return needsRepair ? { active: true, availableIds } : off;
+}
+
 /**
  * Resolves current health percentage [0, 100] for an external subsystem hardware component.
  *
@@ -885,6 +1126,215 @@ export function getComponentHealthColor(hp) {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
+/* ---- Visual-only canvas helpers (every optional API is guarded for minimal mock contexts) ---- */
+function vfxHas(ctx, fn) {
+  return Boolean(ctx) && typeof ctx[fn] === 'function';
+}
+function vfxSave(ctx) {
+  if (vfxHas(ctx, 'save')) ctx.save();
+}
+function vfxRestore(ctx) {
+  if (vfxHas(ctx, 'restore')) ctx.restore();
+}
+function vfxStops(grad, stops) {
+  if (grad && typeof grad.addColorStop === 'function') {
+    for (const [o, c] of stops) grad.addColorStop(Math.max(0, Math.min(1, o)), c);
+  }
+  return grad;
+}
+function vfxLinear(ctx, x0, y0, x1, y1, stops) {
+  if (!vfxHas(ctx, 'createLinearGradient')) return null;
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  if (!g || typeof g.addColorStop !== 'function') return null;
+  return vfxStops(g, stops);
+}
+function vfxRadial(ctx, x, y, r0, r1, stops) {
+  if (!vfxHas(ctx, 'createRadialGradient')) return null;
+  const g = ctx.createRadialGradient(x, y, r0, x, y, r1);
+  if (!g || typeof g.addColorStop !== 'function') return null;
+  return vfxStops(g, stops);
+}
+function vfxChamferPath(ctx, x, y, w, h, c) {
+  if (!vfxHas(ctx, 'beginPath') || !vfxHas(ctx, 'moveTo') || !vfxHas(ctx, 'lineTo') || !vfxHas(ctx, 'closePath')) {
+    return false;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + c, y);
+  ctx.lineTo(x + w - c, y);
+  ctx.lineTo(x + w, y + c);
+  ctx.lineTo(x + w, y + h - c);
+  ctx.lineTo(x + w - c, y + h);
+  ctx.lineTo(x + c, y + h);
+  ctx.lineTo(x, y + h - c);
+  ctx.lineTo(x, y + c);
+  ctx.closePath();
+  return true;
+}
+function vfxArcSegments(ctx, cx, cy, r, startAngle, count, span) {
+  if (!vfxHas(ctx, 'arc')) return;
+  for (let k = 0; k < count; k++) {
+    const a = startAngle + (k * Math.PI * 2) / count;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a, a + span);
+    ctx.stroke();
+  }
+}
+const CONDUIT_FLANGE_COLORS = {
+  '#3b82f6': 'rgba(96, 165, 250, 0.6)',
+  '#22c55e': 'rgba(74, 222, 128, 0.6)',
+};
+const CONDUIT_PORTS = {
+  straight: [['N', 'S'], ['E', 'W']],
+  elbow: [['N', 'E'], ['E', 'S'], ['S', 'W'], ['W', 'N']],
+  t_split: [['N', 'S', 'E'], ['W', 'E', 'S'], ['N', 'S', 'W'], ['W', 'E', 'N']],
+};
+
+function vfxPolygon(ctx, cx, cy, s, pts) {
+  if (!vfxHas(ctx, 'beginPath') || !vfxHas(ctx, 'moveTo') || !vfxHas(ctx, 'lineTo') || !vfxHas(ctx, 'closePath')) {
+    return false;
+  }
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i++) {
+    const px = cx + pts[i][0] * s;
+    const py = cy + pts[i][1] * s;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  return true;
+}
+const MACH_BOLT_PTS = [[2.5, -8], [-4, 1], [-0.5, 1], [-2.5, 8], [4, -2], [0.5, -2]];
+const MACH_DROP_PTS = [[0, -8], [4.5, -1.5], [5.5, 2], [4, 5], [0, 6.5], [-4, 5], [-5.5, 2], [-4.5, -1.5]];
+
+function measureLabel(ctx, text, px) {
+  if (ctx && typeof ctx.measureText === 'function') {
+    ctx.font = `bold ${px}px monospace`;
+    const m = ctx.measureText(text);
+    if (m && Number.isFinite(m.width)) return m.width;
+  }
+  return text.length * px * 0.62;
+}
+
+/**
+ * Fits a full system label: target font first, then wrap at a space, then shrink toward `floor`,
+ * with fillText's maxWidth left as the last resort.
+ */
+function fitHeaderLabel(ctx, label, target, floor, maxW, maxLines) {
+  const text = String(label || '');
+  const splits = [];
+  if (maxLines >= 2) {
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === ' ') splits.push([text.slice(0, i), text.slice(i + 1)]);
+    }
+  }
+  const bestSplit = (px) => {
+    let best = null;
+    for (const [a, b] of splits) {
+      const w = Math.max(measureLabel(ctx, a, px), measureLabel(ctx, b, px));
+      if (!best || w < best.w) best = { lines: [a, b], w };
+    }
+    return best;
+  };
+  for (let px = target; px >= floor; px--) {
+    if (measureLabel(ctx, text, px) <= maxW) return { lines: [text], px, fit: true };
+    const best = bestSplit(px);
+    if (best && best.w <= maxW) return { lines: best.lines, px, fit: true };
+  }
+  const last = splits.length ? bestSplit(floor) : null;
+  return { lines: last ? last.lines : [text], px: floor, fit: false };
+}
+
+/**
+ * Layout of a W/E box. Boxes >= WE_TALL_MIN tall use the vertical layout (rotated label column on the outer
+ * edge, two vertical pressure tubes, lamp + mechanism row on top); shorter boxes keep the compact layout.
+ * Shared by the draw, machinery (static + live) and overlay code so nothing disagrees.
+ */
+function getWEBoxLayout(box, side) {
+  const W = box.width;
+  const H = box.height;
+  if (H < WE_TALL_MIN) {
+    return {
+      tall: false,
+      lampX: box.x + W - 10 - 21,
+      lampY: box.y + 28,
+      mech: W >= 190 ? { mx: box.x + 125, my: box.y + 28, R: 17 } : null,
+    };
+  }
+  const west = side === 'W';
+  const cx0 = west ? box.x + 46 : box.x + 14;
+  const cx1 = west ? box.x + W - 14 : box.x + W - 46;
+  const cw = cx1 - cx0;
+  const lampX = west ? cx1 - 21 : cx0 + 21;
+  const lampY = box.y + 28;
+  const m0 = west ? cx0 : lampX + 21 + 6;
+  const m1 = west ? lampX - 21 - 6 : cx1;
+  const R = Math.min(22, (m1 - m0) / 2);
+  return {
+    tall: true,
+    west,
+    cx0,
+    cx1,
+    cw,
+    lampX,
+    lampY,
+    mech: R >= 12 ? { mx: (m0 + m1) / 2, my: lampY, R } : null,
+    labelCX: west ? box.x + 26 : box.x + W - 26,
+    labelLen: H - 24,
+    statusY: box.y + 58,
+    pctY: box.y + H - 17,
+    pctPx: 16,
+    tubeW: cw >= 130 ? 26 : 22,
+    pwrCX: cx0 + cw * 0.22,
+    colCX: cx0 + cw * 0.78,
+    tubeTop: box.y + 68,
+    tubeBot: box.y + H - 32,
+    glyphY: box.y + H - 17,
+    glyphDX: -16,
+    pctDX: 10,
+  };
+}
+
+function getBoxLampCenter(box, side) {
+  if (side === 'W' || side === 'E') {
+    const L = getWEBoxLayout(box, side);
+    return { x: L.lampX, y: L.lampY };
+  }
+  return { x: box.x + box.width - 5 - 17, y: box.y + 24 };
+}
+
+/** Chooses the machine-bay mechanism for a perimeter system key (prefix fallbacks for dual-grid keys). */
+function getMachineryKind(key) {
+  const k = String(key || '');
+  if (k === 'main_drive') return 'turbine';
+  if (k === 'rcs_thrusters') return 'rcs';
+  if (k.startsWith('shields_')) return 'shield';
+  if (k === 'weapons_railgun') return 'railgun';
+  if (k === 'weapons_torpedo') return 'torpedo';
+  if (k.startsWith('weapons_flak')) return 'flak';
+  if (k.startsWith('weapons_laser')) return 'laser';
+  if (k === 'hyperspace') return 'warp';
+  return 'turbine';
+}
+
+/** Machine-bay mechanisms (centre + radius) of a box; wide N/S boxes get a longer bay. */
+function getMachineryLayouts(box, isWE, side) {
+  if (isWE) {
+    const mech = getWEBoxLayout(box, side).mech;
+    return mech ? [mech] : [];
+  }
+  if (box.width < 190) return [{ mx: box.x + box.width * 0.38, my: box.y + 34, R: 22 }];
+  const R = 18;
+  const lampLeft = box.x + box.width - 5 - 34;
+  const list = [{ mx: lampLeft - 14 - R, my: box.y + 26, R }];
+  if (box.width >= 300) list.push({ mx: lampLeft - 14 - R - 2 * R - 16, my: box.y + 26, R });
+  return list;
+}
+
+/** Docking cradle rail rect for a corner drone box. */
+function getDroneCradleRect(box) {
+  return { x: box.x + 12, y: box.y + 60, w: box.width - 24, h: 10 };
+}
+
 export class EngineerController {
   /**
    * @param {object} [options={}]
@@ -912,6 +1362,8 @@ export class EngineerController {
 
     this._animTime = 0;
     this.animTime = 0;
+    this._repairPromptStart = null;
+    this._repairPromptBeat = -1;
     this._rafId = null;
     this._forceRenderNextRaf = false;
 
@@ -965,6 +1417,10 @@ export class EngineerController {
       weBoxW: this.weBoxW,
       weBoxH: this.weBoxH,
       boxGap: this.boxGap,
+      externalSystems: this.externalSystems,
+      canvasWidth: this.canvasWidth,
+      canvasHeight: this.canvasHeight,
+      droneBoxW: this.droneBoxW,
     };
   }
 
@@ -2414,6 +2870,21 @@ export class EngineerController {
       return null;
     }
     const half = DOT_SPRITE_SIZE / 2;
+    // Soft halo first (explicitly unshadowed: the sprite must record exactly one shadowed draw)
+    if (typeof sCtx.createRadialGradient === 'function') {
+      const halo = sCtx.createRadialGradient(half, half, 0, half, half, half);
+      if (halo && typeof halo.addColorStop === 'function') {
+        const rgb = carrierType === 'coolant' ? '34, 197, 94' : '239, 68, 68';
+        halo.addColorStop(0, `rgba(${rgb}, 0.38)`);
+        halo.addColorStop(0.5, `rgba(${rgb}, 0.12)`);
+        halo.addColorStop(1, `rgba(${rgb}, 0)`);
+        sCtx.shadowBlur = 0;
+        sCtx.fillStyle = halo;
+        sCtx.beginPath();
+        sCtx.arc(half, half, half, 0, Math.PI * 2);
+        sCtx.fill();
+      }
+    }
     sCtx.beginPath();
     sCtx.arc(half, half, DOT_RADIUS, 0, Math.PI * 2);
     sCtx.fillStyle = color;
@@ -2520,6 +2991,77 @@ export class EngineerController {
   }
 
   /**
+   * Whether idle drones should currently flash with the "drag to repair system" prompt.
+   * Requires a live match (snapshot state 'playing') and an unblocked Engineering seat.
+   *
+   * @returns {{ active: boolean, availableIds: Array }}
+   */
+  _getRepairPrompt() {
+    const off = { active: false, availableIds: [] };
+    if (!this.latestSnapshot || this.latestSnapshot.state !== 'playing') return off;
+    if (this._isBlockedByState()) return off;
+    return getDroneRepairPromptState({
+      drones: this.drones,
+      externalSystems: this.externalSystems || [],
+      powerMap: this.powerMap,
+      isDisabled: (k) => this.isSystemDisabled(k),
+      getHealth: (k) => this.getComponentHealth(k),
+    });
+  }
+
+  /** Repair-prompt phase [0, 1) within the current beat (0 = flash onset). */
+  _repairPromptPhase() {
+    const start = this._repairPromptStart ?? 0;
+    const t = Math.max(0, (this._animTime || 0) - start) / REPAIR_PROMPT_PERIOD_SEC;
+    return t - Math.floor(t);
+  }
+
+  /**
+   * Plays the soft prompt tone once per beat onset while the prompt is active. Reset when it turns off so the
+   * first flash after damage sounds immediately. Called from the render path only (never from the static bake).
+   */
+  _tickRepairPrompt(prompt) {
+    if (!prompt || !prompt.active) {
+      this._repairPromptStart = null;
+      this._repairPromptBeat = -1;
+      return;
+    }
+    if (this._repairPromptStart == null) {
+      this._repairPromptStart = this._animTime || 0;
+      this._repairPromptBeat = -1;
+    }
+    const beat = Math.floor(Math.max(0, (this._animTime || 0) - this._repairPromptStart) / REPAIR_PROMPT_PERIOD_SEC);
+    if (beat !== this._repairPromptBeat) {
+      this._repairPromptBeat = beat;
+      if (this.isActive) this.sound?.playDroneRepairPrompt?.();
+    }
+  }
+
+  /**
+   * Live pass: pulsing amber glow (bright border + soft additive fill, no shadowBlur) on each available drone card.
+   */
+  _drawRepairPromptLive(ctx, prompt) {
+    if (!prompt || !prompt.active) return;
+    const phase = this._repairPromptPhase();
+    const env = 0.12 + 0.88 * Math.exp(-phase * 3.4);
+    const drones = this.drones || [];
+    for (let i = 0; i < drones.length && i < 4; i++) {
+      const drone = drones[i];
+      if (!drone || !prompt.availableIds.includes(drone.id)) continue;
+      const box = getCornerDroneBoxRect(i, this.canvasWidth, this.canvasHeight, this.droneBoxW);
+      vfxSave(ctx);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(251, 191, 36, ${(0.2 * env).toFixed(3)})`;
+      ctx.fillRect(box.x, box.y, box.width, box.height);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = `rgba(251, 191, 36, ${(0.35 + 0.65 * env).toFixed(3)})`;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(box.x + 1, box.y + 1, box.width - 2, box.height - 2);
+      vfxRestore(ctx);
+    }
+  }
+
+  /**
    * Computes a compact state signature for the offscreen static layer.
    * Excludes continuous animation phase (_animTime), reactor/coolant source tile pulses,
    * and drone movement coordinates (currentPos) so the static layer only re-bakes on real state changes.
@@ -2569,7 +3111,7 @@ export class EngineerController {
         : (d.target || '');
       key += `${d.id},${d.state},${d.stalled ? 1 : 0},${d.targetType || ''},${tgt};`;
     }
-    key += '|';
+    key += `|rp${this._getRepairPrompt().active ? 1 : 0}|`;
 
     const tiles = this.grid?.tiles;
     if (tiles) {
@@ -2628,6 +3170,8 @@ export class EngineerController {
       }
     }
 
+    this._drawPerimeterMachineryLive(ctx);
+
     // Subtle non-blurred pulsing warning ring for critically damaged (<= 50% HP) perimeter systems
     const pulseAlpha = 0.2 + 0.45 * (0.5 + 0.5 * Math.sin((this._animTime || 0) * 6));
     const boxDims = this._getBoxDims();
@@ -2639,10 +3183,10 @@ export class EngineerController {
       const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion, boxDims);
       if (!box) continue;
       const isWE = sys.side === 'W' || sys.side === 'E';
-      const padX = isWE ? 10 : 6;
       const dotRadius = isWE ? 21 : 17;
-      const dotX = box.x + box.width - (isWE ? padX : 5) - dotRadius;
-      const dotY = isWE ? box.y + 28 : box.y + 24;
+      const lampC = getBoxLampCenter(box, sys.side);
+      const dotX = lampC.x;
+      const dotY = lampC.y;
 
       ctx.save();
       ctx.strokeStyle = getComponentHealthColor(hp);
@@ -2671,6 +3215,64 @@ export class EngineerController {
         ctx.restore();
       }
     }
+
+    // Scanner sweep: soft cyan band travelling left -> right across the matrix bounds only (7 s period)
+    const gridW = this.gridCols * size;
+    const gridH = this.gridRows * size;
+    const bandW = 70;
+    const frac = (((this._animTime || 0) / 7) % 1 + 1) % 1;
+    const bandX = offX - bandW + frac * (gridW + bandW);
+    const x0 = Math.max(offX, bandX);
+    const x1 = Math.min(offX + gridW, bandX + bandW);
+    if (x1 > x0) {
+      const g = vfxLinear(ctx, bandX, 0, bandX + bandW, 0, [
+        [0, 'rgba(56, 189, 248, 0)'],
+        [0.5, 'rgba(56, 189, 248, 0.07)'],
+        [1, 'rgba(56, 189, 248, 0)'],
+      ]);
+      if (g) {
+        vfxSave(ctx);
+        ctx.fillStyle = g;
+        ctx.fillRect(x0, offY, x1 - x0, gridH);
+        vfxRestore(ctx);
+      }
+    }
+  }
+
+  /**
+   * Visual-only frame dressing: cyan L corner brackets just outside a rectangle plus per-tile edge ticks.
+   */
+  _drawFrameDecor(ctx, rx, ry, rw, rh, size) {
+    vfxSave(ctx);
+    ctx.lineCap = 'butt';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+    ctx.lineWidth = 3;
+    const o = 4;
+    const L = 22;
+    const x0 = rx - o;
+    const y0 = ry - o;
+    const x1 = rx + rw + o;
+    const y1 = ry + rh + o;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + L); ctx.lineTo(x0, y0); ctx.lineTo(x0 + L, y0);
+    ctx.moveTo(x1 - L, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + L);
+    ctx.moveTo(x1, y1 - L); ctx.lineTo(x1, y1); ctx.lineTo(x1 - L, y1);
+    ctx.moveTo(x0 + L, y1); ctx.lineTo(x0, y1); ctx.lineTo(x0, y1 - L);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = rx; x <= rx + rw + 0.5; x += size) {
+      ctx.moveTo(x, ry); ctx.lineTo(x, ry - 4);
+      ctx.moveTo(x, ry + rh); ctx.lineTo(x, ry + rh + 4);
+    }
+    for (let y = ry; y <= ry + rh + 0.5; y += size) {
+      ctx.moveTo(rx, y); ctx.lineTo(rx - 4, y);
+      ctx.moveTo(rx + rw, y); ctx.lineTo(rx + rw + 4, y);
+    }
+    ctx.stroke();
+    vfxRestore(ctx);
   }
 
   /**
@@ -2681,6 +3283,7 @@ export class EngineerController {
     ctx.lineWidth = 2;
     if (!this.isDualGrid) {
       ctx.strokeRect(offX, offY, this.gridCols * size, this.gridRows * size);
+      this._drawFrameDecor(ctx, offX, offY, this.gridCols * size, this.gridRows * size, size);
       return;
     }
 
@@ -2690,6 +3293,8 @@ export class EngineerController {
     // Left 10x11 sub-grid border + Right 10x11 sub-grid border
     ctx.strokeRect(offX, offY, bCol * size, gridH);
     ctx.strokeRect(offX + (bCol + 1) * size, offY, (this.gridCols - bCol - 1) * size, gridH);
+    this._drawFrameDecor(ctx, offX, offY, bCol * size, gridH, size);
+    this._drawFrameDecor(ctx, offX + (bCol + 1) * size, offY, (this.gridCols - bCol - 1) * size, gridH, size);
 
     // Bridge corridor top/bottom collars in seam column 10
     ctx.strokeStyle = '#475569';
@@ -2740,7 +3345,8 @@ export class EngineerController {
         sCtx.clearRect(0, 0, W, H);
         this._isBakingStatic = true;
         try {
-          // 1. Draw External Perimeter System Boxes & Stubs
+          // 1. Draw External Perimeter System Boxes & Stubs (machinery housings first, text and tubes on top)
+          this.drawPerimeterMachinery(sCtx);
           this.drawPerimeterSystems(sCtx);
 
           // 2. Draw 4 Corner Drone Boxes
@@ -2768,10 +3374,15 @@ export class EngineerController {
 
       ctx.drawImage(staticLayer.canvas, 0, 0);
       this._drawDynamicOverlays(ctx);
+      const repairPrompt = this._getRepairPrompt();
+      this._tickRepairPrompt(repairPrompt);
+      this._drawRepairPromptLive(ctx, repairPrompt);
     } else {
       // Fallback direct draw for headless / mock canvas contexts without drawImage
+      this.drawPerimeterMachinery(ctx);
       this.drawPerimeterSystems(ctx);
       this.drawCornerDroneBoxes(ctx);
+      this._tickRepairPrompt(this._getRepairPrompt());
 
       for (let r = 0; r < this.gridRows; r++) {
         const row = this.grid.tiles[r];
@@ -2808,6 +3419,14 @@ export class EngineerController {
 
     // 4. Draw Dual Power & Coolant Circulation Dots (using cached polylines & deduplicated segments)
     const flow = this._getCachedFlowData();
+    // Keep the dots out of the perimeter boxes: clip to the grid rect expanded by the box gap
+    vfxSave(ctx);
+    if (typeof ctx.beginPath === 'function' && typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
+      const cg = this.boxGap || 0;
+      ctx.beginPath();
+      ctx.rect(offX - cg, offY - cg, this.gridCols * size + 2 * cg, this.gridRows * size + 2 * cg);
+      ctx.clip();
+    }
     this.drawCirculationDots(
       ctx,
       flow.dualRes.powerPolylines,
@@ -2817,6 +3436,7 @@ export class EngineerController {
       this._animTime,
       flow.dotSegments
     );
+    vfxRestore(ctx);
 
     // 5. Draw Active Repair Drones on grid
     if (this.drones) {
@@ -2943,8 +3563,10 @@ export class EngineerController {
       }
 
       // 2. Box background & border
-      ctx.fillStyle = '#0b1120';
-      ctx.fillRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+      if (!this._machineryBase) {
+        ctx.fillStyle = '#0b1120';
+        ctx.fillRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+      }
 
       if (isBoosted) {
         if (isDisconnected) {
@@ -2966,6 +3588,12 @@ export class EngineerController {
         ctx.lineWidth = 1.5;
       }
       ctx.strokeRect(box.x + 2, box.y + 2, box.width - 4, box.height - 4);
+      this._drawPanelDressing(ctx, box.x + 2, box.y + 2, box.width - 4, box.height - 4, 8, sys.side, {
+        accent: isBoosted
+          ? (isDisconnected ? '#b45309' : (isPowerPoolThrottled ? '#fb923c' : '#f59e0b'))
+          : (isPowerActive ? '#3b82f6' : (isCoolantActive ? '#22c55e' : '#1e293b')),
+        glow: isBoosted,
+      });
 
       // Drop target hover/drag highlight
       if (this.draggedDrone?.isDragging) {
@@ -2982,24 +3610,68 @@ export class EngineerController {
       }
 
       // 3. Header & Status lines on the left + large 2-line-tall HP dot on the upper right
-      const padX = isWE ? 10 : 6;
-      const leftX = box.x + padX;
+      const weLayout = isWE ? getWEBoxLayout(box, sys.side) : null;
+      const tallWE = Boolean(weLayout?.tall);
+      const textPadX = isWE ? 14 : 7;
+      let leftX = box.x + textPadX;
       const dotRadius = isWE ? 21 : 17;
-      const dotX = box.x + box.width - (isWE ? padX : 5) - dotRadius;
-      const dotY = isWE ? box.y + 28 : box.y + 24;
-      const maxLeftTextW = Math.max(20, dotX - dotRadius - leftX - (isWE ? 6 : 4));
+      const lamp = getBoxLampCenter(box, sys.side);
+      const dotX = lamp.x;
+      const dotY = lamp.y;
+      let maxLeftTextW = Math.max(20, dotX - dotRadius - leftX - (isWE ? 6 : 4));
+      if (isWE && !tallWE && box.width >= 190) maxLeftTextW = Math.min(maxLeftTextW, box.x + 100 - leftX);
+      const wideNS = !isWE && box.width >= 190;
 
-      // Line 1: Component label
-      const headerY = isWE ? box.y + 18 : box.y + 16;
-      ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
+      // Line 1: full component label (fit: target font, wrap at a space, shrink to the floor, maxWidth last)
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(sys.short || sys.label, leftX, headerY, maxLeftTextW);
+      let statusY;
+      if (tallWE) {
+        leftX = weLayout.cx0;
+        maxLeftTextW = weLayout.cw;
+        statusY = weLayout.statusY;
+        const label = sys.label || sys.short;
+        const canRotate = typeof ctx.translate === 'function' && typeof ctx.rotate === 'function' &&
+          typeof ctx.save === 'function' && typeof ctx.restore === 'function';
+        if (canRotate) {
+          let px = 20;
+          while (px > 13 && measureLabel(ctx, label, px) > weLayout.labelLen) px--;
+          ctx.save();
+          ctx.translate(weLayout.labelCX, box.y + box.height / 2);
+          ctx.rotate(weLayout.west ? -Math.PI / 2 : Math.PI / 2);
+          ctx.font = `bold ${px}px monospace`;
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, 0, 0, weLayout.labelLen);
+          ctx.restore();
+        } else {
+          ctx.font = 'bold 17px monospace';
+          ctx.fillText(label, weLayout.cx0, box.y + 18, 60);
+        }
+      } else {
+        const target = isWE ? 17 : (wideNS ? 18 : 13);
+        const hdr = fitHeaderLabel(ctx, sys.label || sys.short, target, 12, maxLeftTextW, wideNS ? 1 : 2);
+        ctx.font = `bold ${hdr.px}px monospace`;
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if (hdr.lines.length === 1) {
+          ctx.fillText(hdr.lines[0], leftX, isWE ? box.y + 18 : box.y + 16, maxLeftTextW);
+          statusY = isWE ? box.y + 39 : box.y + 34;
+        } else {
+          const y1 = isWE ? box.y + 13 : box.y + 14;
+          const y2 = isWE ? box.y + 31 : box.y + 26;
+          ctx.fillText(hdr.lines[0], leftX, y1, maxLeftTextW);
+          ctx.fillText(hdr.lines[1], leftX, y2, maxLeftTextW);
+          statusY = isWE ? box.y + 47 : box.y + 39;
+        }
+      }
 
       // Line 2: Status strip (left-aligned underneath component label)
-      const statusY = isWE ? box.y + 37 : box.y + 33;
-      ctx.font = isWE ? 'bold 11px monospace' : 'bold 9px monospace';
+      ctx.font = isWE ? 'bold 13px monospace' : (wideNS ? 'bold 13px monospace' : 'bold 11px monospace');
+      ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
 
@@ -3076,26 +3748,27 @@ export class EngineerController {
       ctx.stroke();
 
       ctx.fillStyle = '#0b1120';
-      ctx.font = isWE ? 'bold 13px monospace' : 'bold 10px monospace';
+      ctx.font = isWE ? 'bold 14px monospace' : 'bold 11px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`${hp}%`, dotX, dotY, dotRadius * 1.75);
       ctx.restore();
 
-      // 5. Dual Scale Bars (PWR & COL)
-      const barH = 14;
-      const trackX = isWE ? box.x + 40 : box.x + 28;
-      const trackW = isWE ? (box.width - 40 - 54) : (box.width - 28 - 34);
-      const pwrY = isWE ? box.y + 55 : box.y + 49;
-      const colY = isWE ? box.y + 81 : box.y + 73;
+      // 5. Dual pressure-tube bars (the power bolt / coolant droplet glyphs come from drawPerimeterMachinery)
+      if (tallWE) {
+        this._drawVerticalGauges(ctx, box, weLayout, { pwr, col, safeLimit, isUnsafe });
+        continue;
+      }
+      const barH = 16;
+      const trackX = isWE ? box.x + 34 : box.x + 24;
+      const pctW = isWE ? 46 : (wideNS ? 46 : 34);
+      const pctRight = box.x + box.width - (isWE ? 10 : 6);
+      const trackW = Math.max(20, pctRight - pctW - 4 - trackX);
+      const pwrY = isWE ? box.y + 55 : box.y + 47;
+      const colY = isWE ? box.y + 77 : box.y + 67;
+      const pctFont = isWE ? 'bold 17px monospace' : (wideNS ? 'bold 17px monospace' : 'bold 13px monospace');
 
-      // PWR Bar
-      ctx.font = isWE ? 'bold 12px monospace' : 'bold 10px monospace';
-      ctx.fillStyle = '#3b82f6';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('PWR', box.x + (isWE ? 8 : 5), pwrY + barH / 2);
-
+      // PWR tube
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(trackX, pwrY, trackW, barH);
       ctx.strokeStyle = '#1e293b';
@@ -3114,6 +3787,8 @@ export class EngineerController {
         ctx.fillStyle = '#ef4444';
         ctx.fillRect(trackX + trackW * safeRatio, pwrY, trackW * (pwrRatio - safeRatio), barH);
       }
+      this._drawBarDressing(ctx, trackX, pwrY, trackW, barH, trackW * pwrRatio);
+      this._drawTubeCaps(ctx, trackX, pwrY, trackW, barH);
 
       const tick70X = trackX + trackW * (0.70 / 1.20);
       ctx.strokeStyle = '#64748b';
@@ -3132,19 +3807,13 @@ export class EngineerController {
       ctx.stroke();
 
       const pwrPct = Math.round(pwr * 100);
-      ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
+      ctx.font = pctFont;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = isUnsafe ? '#ef4444' : (pwr > 1.0 ? '#fbbf24' : (pwr > 0 ? '#3b82f6' : '#64748b'));
-      ctx.fillText(`${pwrPct}%`, box.x + box.width - (isWE ? 6 : 5), pwrY + barH / 2);
+      ctx.fillText(`${pwrPct}%`, pctRight, pwrY + barH / 2, pctW);
 
-      // COL Bar
-      ctx.font = isWE ? 'bold 12px monospace' : 'bold 10px monospace';
-      ctx.fillStyle = '#22c55e';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('COL', box.x + (isWE ? 8 : 5), colY + barH / 2);
-
+      // COL tube
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(trackX, colY, trackW, barH);
       ctx.strokeStyle = '#1e293b';
@@ -3156,6 +3825,8 @@ export class EngineerController {
         ctx.fillStyle = col > 1.0 ? '#f59e0b' : '#22c55e';
         ctx.fillRect(trackX, colY, trackW * colRatio, barH);
       }
+      this._drawBarDressing(ctx, trackX, colY, trackW, barH, trackW * colRatio);
+      this._drawTubeCaps(ctx, trackX, colY, trackW, barH);
 
       ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 1;
@@ -3172,12 +3843,776 @@ export class EngineerController {
       ctx.stroke();
 
       const colPct = Math.round(col * 100);
-      ctx.font = isWE ? 'bold 15px monospace' : 'bold 11px monospace';
+      ctx.font = pctFont;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = col > 1.0 ? '#fbbf24' : (col > 0 ? '#22c55e' : '#64748b');
-      ctx.fillText(`${colPct}%`, box.x + box.width - (isWE ? 6 : 5), colY + barH / 2);
+      ctx.fillText(`${colPct}%`, pctRight, colY + barH / 2, pctW);
     }
+    this._machineryBase = false;
+  }
+
+  /**
+   * Visual-only chamfered gradient panel overlay + optional state accent strip on the edge facing away
+   * from the grid (`side`: N top, S bottom, W left, E right) + static-bake-only glow.
+   */
+  _drawPanelDressing(ctx, x, y, w, h, cut, side, opts) {
+    vfxSave(ctx);
+    const g = vfxLinear(ctx, x, y, x, y + h, [
+      [0, 'rgba(71, 85, 105, 0.32)'],
+      [0.5, 'rgba(15, 23, 42, 0.12)'],
+      [1, 'rgba(0, 0, 0, 0.28)'],
+    ]);
+    if (g && vfxChamferPath(ctx, x, y, w, h, cut) && vfxHas(ctx, 'fill')) {
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+    if (vfxChamferPath(ctx, x, y, w, h, cut) && vfxHas(ctx, 'stroke')) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    if (opts?.glow && this._isBakingStatic === true && opts.accent) {
+      ctx.shadowColor = opts.accent;
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = opts.accent;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, w, h);
+      ctx.shadowBlur = 0;
+    }
+    if (opts?.accent && side) {
+      ctx.fillStyle = opts.accent;
+      if (side === 'N') ctx.fillRect(x + cut, y, w - 2 * cut, 3);
+      else if (side === 'S') ctx.fillRect(x + cut, y + h - 3, w - 2 * cut, 3);
+      else if (side === 'W') ctx.fillRect(x, y + cut, 3, h - 2 * cut);
+      else if (side === 'E') ctx.fillRect(x + w - 3, y + cut, 3, h - 2 * cut);
+    }
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Vertical pressure tubes (tall W/E boxes): power left, coolant right, filling bottom-up with horizontal
+   * 70% / 100% ticks. Percent text above each tube; the bolt / droplet glyphs below come from the machinery pass.
+   */
+  _drawVerticalGauges(ctx, box, L, d) {
+    const { pwr, col, safeLimit, isUnsafe } = d;
+    const top = L.tubeTop;
+    const bot = L.tubeBot;
+    const th = bot - top;
+    const tw = L.tubeW;
+    const pctMaxW = L.cw >= 130 ? 36 : 30;
+    const frac70 = 0.70 / 1.20;
+    const frac100 = 1.00 / 1.20;
+
+    const drawTick = (tx, frac, style, lw) => {
+      const ty = bot - th * frac;
+      ctx.strokeStyle = style;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(tx - 2, ty);
+      ctx.lineTo(tx + tw + 2, ty);
+      ctx.stroke();
+    };
+
+    // PWR tube
+    let tx = L.pwrCX - tw / 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fillRect(tx, top, tw, th);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tx, top, tw, th);
+    const clampedPwr = Math.max(0, Math.min(1.20, pwr));
+    const safePart = Math.min(clampedPwr, Math.min(1.0, safeLimit));
+    const safeRatio = safePart / 1.20;
+    const pwrRatio = clampedPwr / 1.20;
+    if (safeRatio > 0) {
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(tx, bot - th * safeRatio, tw, th * safeRatio);
+    }
+    if (pwrRatio > safeRatio + 1e-6) {
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(tx, bot - th * pwrRatio, tw, th * (pwrRatio - safeRatio));
+    }
+    this._drawTubeDressingV(ctx, tx, top, tw, th, th * pwrRatio);
+    drawTick(tx, frac70, '#64748b', 1);
+    drawTick(tx, frac100, '#ffffff', 1.5);
+    ctx.font = `bold ${L.pctPx}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isUnsafe ? '#ef4444' : (pwr > 1.0 ? '#fbbf24' : (pwr > 0 ? '#3b82f6' : '#64748b'));
+    ctx.fillText(`${Math.round(pwr * 100)}%`, L.pwrCX + L.pctDX, L.pctY, pctMaxW);
+
+    // COL tube
+    tx = L.colCX - tw / 2;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fillRect(tx, top, tw, th);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tx, top, tw, th);
+    const colRatio = Math.max(0, Math.min(1.0, col / 1.20));
+    if (colRatio > 0) {
+      ctx.fillStyle = col > 1.0 ? '#f59e0b' : '#22c55e';
+      ctx.fillRect(tx, bot - th * colRatio, tw, th * colRatio);
+    }
+    this._drawTubeDressingV(ctx, tx, top, tw, th, th * colRatio);
+    drawTick(tx, frac70, '#64748b', 1);
+    drawTick(tx, frac100, '#ffffff', 1.5);
+    ctx.font = `bold ${L.pctPx}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = col > 1.0 ? '#fbbf24' : (col > 0 ? '#22c55e' : '#64748b');
+    ctx.fillText(`${Math.round(col * 100)}%`, L.colCX + L.pctDX, L.pctY, pctMaxW);
+  }
+
+  /** Visual-only sheen, end caps and 10% segment lines for a vertical tube. */
+  _drawTubeDressingV(ctx, x, y, w, h, fillH) {
+    vfxSave(ctx);
+    if (fillH > 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(x, y + h - fillH, w / 2, fillH);
+    }
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fillRect(x + 2, y + 1, 3, h - 2);
+    if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i < 10; i++) {
+        const ty = y + (h * i) / 10;
+        ctx.moveTo(x, ty);
+        ctx.lineTo(x + w, ty);
+      }
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(x - 1, y - 3, w + 2, 3);
+    ctx.fillRect(x - 1, y + h, w + 2, 3);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x - 1, y - 3, w + 2, 1);
+    ctx.fillRect(x - 1, y + h + 2, w + 2, 1);
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Visual-only glossy sheen on a bar fill plus faint 10% segment ticks across the track.
+   */
+  _drawBarDressing(ctx, x, y, trackW, barH, fillW) {
+    vfxSave(ctx);
+    if (fillW > 0) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(x, y, fillW, barH / 2);
+    }
+    if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i < 10; i++) {
+        const tx = x + (trackW * i) / 10;
+        ctx.moveTo(tx, y);
+        ctx.lineTo(tx, y + barH);
+      }
+      ctx.stroke();
+    }
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Visual-only glass end caps + reflection for a pressure-tube bar (fillRect only).
+   */
+  _drawTubeCaps(ctx, x, y, trackW, barH) {
+    vfxSave(ctx);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.fillRect(x, y + 1, trackW, 3);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(x - 3, y - 1, 3, barH + 2);
+    ctx.fillRect(x + trackW, y - 1, 3, barH + 2);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x - 3, y - 1, 1, barH + 2);
+    ctx.fillRect(x + trackW + 2, y - 1, 1, barH + 2);
+    vfxRestore(ctx);
+  }
+
+  _getBoostedSet() {
+    const arr = this.grid?.boostedSystems || this.powerMap?.boostedSystems || this.ship?.grid?.boostedSystems || [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  }
+
+  _getMachineryState(sys, powerMap, coolantMap, boostedSet) {
+    const pwr = powerMap[sys.key] || 0;
+    const col = coolantMap[sys.key] || 0;
+    const hp = this.getComponentHealth(sys.key);
+    const flags = getSubsystemThermalFlags(this.ship, sys.key);
+    const failed = Boolean(flags.failed) || hp <= 0;
+    return {
+      pwr,
+      col,
+      hp,
+      failed,
+      hot: Boolean(flags.overheated),
+      boosted: boostedSet.has(sys.key),
+      active: pwr > 0 && !failed,
+    };
+  }
+
+  /**
+   * Static machinery pass for every enabled perimeter system: armored housing, fins, hazard stripes,
+   * machine-bay skeleton, pipe couplings with valve wheels and the power / coolant glyphs.
+   * Runs BEFORE drawPerimeterSystems so its text, lamp and tubes draw on top. Visual only.
+   */
+  drawPerimeterMachinery(ctx) {
+    if (!ctx) return;
+    const offX = this.gridOffsetX;
+    const offY = this.gridOffsetY;
+    const size = this.tileSize;
+    const powerMap = this.powerMap || {};
+    const coolantMap = this.coolantMap || powerMap.coolantMap || powerMap.coolant || {};
+    const boostedSet = this._getBoostedSet();
+    const boxDims = this._getBoxDims();
+    for (const sys of this.externalSystems) {
+      if (this.isSystemDisabled(sys.key)) continue;
+      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion, boxDims);
+      if (!box) continue;
+      const st = this._getMachineryState(sys, powerMap, coolantMap, boostedSet);
+      vfxSave(ctx);
+      this._drawMachineHousing(ctx, sys, box, st);
+      this._drawMachineMechanismStatic(ctx, sys, box, st);
+      this._drawMachineCouplings(ctx, sys, box, st, offX, offY, size, boxDims.boxGap);
+      this._drawResourceGlyphs(ctx, sys, box, st);
+      vfxRestore(ctx);
+    }
+    this._machineryBase = vfxHas(ctx, 'fillRect');
+  }
+
+  _drawMachineHousing(ctx, sys, box, st) {
+    const isWE = sys.side === 'W' || sys.side === 'E';
+    const x = box.x + 2;
+    const y = box.y + 2;
+    const w = box.width - 4;
+    const h = box.height - 4;
+    ctx.fillStyle = '#0b1120';
+    ctx.fillRect(x, y, w, h);
+    const g = vfxLinear(ctx, x, y, x, y + h, [
+      [0, 'rgba(100, 116, 139, 0.22)'],
+      [0.5, 'rgba(30, 41, 59, 0.10)'],
+      [1, 'rgba(0, 0, 0, 0.30)'],
+    ]);
+    if (g) {
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, w, h);
+    }
+
+    // Heat-sink fins on the edge facing away from the grid
+    const T = 6;
+    let bx = x + 8;
+    let by = y + 1;
+    let bw = w - 16;
+    let bh = T;
+    if (sys.side === 'S') by = y + h - T - 1;
+    else if (sys.side === 'W') { bx = x + 1; by = y + 8; bw = T; bh = h - 16; }
+    else if (sys.side === 'E') { bx = x + w - T - 1; by = y + 8; bw = T; bh = h - 16; }
+    const hot = st.hot;
+    ctx.fillStyle = hot ? '#3b0d0d' : '#0f172a';
+    ctx.fillRect(bx, by, bw, bh);
+    if (hot) {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.38)';
+      ctx.fillRect(bx, by, bw, bh);
+    }
+    if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+      ctx.strokeStyle = hot ? '#f87171' : '#475569';
+      ctx.lineWidth = 2;
+      if (hot && this._isBakingStatic === true) {
+        ctx.shadowColor = '#ef4444';
+        ctx.shadowBlur = 8;
+      }
+      ctx.beginPath();
+      if (isWE) {
+        for (let fy = by + 2; fy < by + bh - 1; fy += 5) {
+          ctx.moveTo(bx + 1, fy);
+          ctx.lineTo(bx + bw - 1, fy);
+        }
+      } else {
+        for (let fx = bx + 2; fx < bx + bw - 1; fx += 5) {
+          ctx.moveTo(fx, by + 1);
+          ctx.lineTo(fx, by + bh - 1);
+        }
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+
+    // Hazard stripes (boosted systems) along the grid-facing inner edge
+    if (st.boosted) {
+      let hx = x + 10;
+      let hy = y + h - 6;
+      let hw = w - 20;
+      let hh = 4;
+      if (sys.side === 'S') hy = y + 2;
+      else if (sys.side === 'W') { hx = x + w - 6; hy = y + 10; hw = 4; hh = h - 20; }
+      else if (sys.side === 'E') { hx = x + 2; hy = y + 10; hw = 4; hh = h - 20; }
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(hx, hy, hw, hh);
+      if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        if (isWE) {
+          for (let o = 0; o < hh - 4; o += 8) {
+            ctx.moveTo(hx, hy + o + 4);
+            ctx.lineTo(hx + 4, hy + o);
+          }
+        } else {
+          for (let o = 0; o < hw - 4; o += 8) {
+            ctx.moveTo(hx + o, hy + 4);
+            ctx.lineTo(hx + o + 4, hy);
+          }
+        }
+        ctx.stroke();
+      }
+    }
+
+    // Corner rivets
+    const rv = [[x + 7, y + 7], [x + w - 10, y + 7], [x + 7, y + h - 10], [x + w - 10, y + h - 10]];
+    for (const [px, py] of rv) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.fillRect(px, py, 3, 3);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+      ctx.fillRect(px, py, 1, 1);
+    }
+
+    // Lamp bezel: ring plus six bolts around the HP lamp
+    if (vfxHas(ctx, 'arc') && vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'stroke')) {
+      const dr = isWE ? 21 : 17;
+      const lc = getBoxLampCenter(box, sys.side);
+      const dx = lc.x;
+      const dy = lc.y;
+      ctx.strokeStyle = st.failed ? 'rgba(239, 68, 68, 0.7)' : 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(dx, dy, dr + 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(203, 213, 225, 0.7)';
+      for (let k = 0; k < 6; k++) {
+        const a = (Math.PI / 3) * k + Math.PI / 6;
+        ctx.fillRect(dx + Math.cos(a) * (dr + 2.5) - 1, dy + Math.sin(a) * (dr + 2.5) - 1, 2, 2);
+      }
+    }
+  }
+
+  _drawMachineMechanismStatic(ctx, sys, box, st) {
+    if (!vfxHas(ctx, 'beginPath') || !vfxHas(ctx, 'moveTo') || !vfxHas(ctx, 'lineTo') || !vfxHas(ctx, 'stroke')) return;
+    const isWE = sys.side === 'W' || sys.side === 'E';
+    const kind = getMachineryKind(sys.key);
+    for (const { mx, my, R } of getMachineryLayouts(box, isWE, sys.side)) {
+    ctx.strokeStyle = st.failed ? 'rgba(239, 68, 68, 0.38)' : 'rgba(148, 163, 184, 0.26)';
+    ctx.lineWidth = 1.5;
+    if (vfxHas(ctx, 'arc')) {
+      ctx.beginPath();
+      ctx.arc(mx, my, R, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(mx, my, R * 0.16, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    if (kind === 'railgun') {
+      ctx.moveTo(mx - R, my - R * 0.35);
+      ctx.lineTo(mx + R, my - R * 0.35);
+      ctx.moveTo(mx - R, my + R * 0.35);
+      ctx.lineTo(mx + R, my + R * 0.35);
+      for (let i = 0; i <= 6; i++) {
+        const tx = mx - R + (2 * R * i) / 6;
+        ctx.moveTo(tx, my - R * 0.35 - 3);
+        ctx.lineTo(tx, my + R * 0.35 + 3);
+      }
+    } else {
+      for (let k = 0; k < 4; k++) {
+        const a = (Math.PI / 2) * k;
+        ctx.moveTo(mx + Math.cos(a) * R * 0.88, my + Math.sin(a) * R * 0.88);
+        ctx.lineTo(mx + Math.cos(a) * R * 1.0, my + Math.sin(a) * R * 1.0);
+      }
+    }
+    ctx.stroke();
+    if (kind === 'shield' && vfxHas(ctx, 'arc')) {
+      ctx.beginPath();
+      ctx.arc(mx, my + R * 0.6, R * 0.9, -Math.PI * 0.85, -Math.PI * 0.15);
+      ctx.stroke();
+    }
+    }
+  }
+
+  _drawMachineCouplings(ctx, sys, box, st, offX, offY, size, gap) {
+    const flow = st.pwr > 0 ? '#60a5fa' : (st.col > 0 ? '#4ade80' : '#475569');
+    const hasArc = vfxHas(ctx, 'arc');
+    const hasPath = vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke');
+    let idx = 0;
+    for (const [cr, cc] of sys.cells) {
+      const cx = offX + cc * size + size / 2;
+      const cy = offY + cr * size + size / 2;
+      const sgn = idx === 0 ? 1 : -1;
+      idx++;
+      let rx;
+      let ry;
+      let rw;
+      let rh;
+      let wx;
+      let wy;
+      let sx0;
+      let sy0;
+      let sx1;
+      let sy1;
+      let fx;
+      let fy;
+      let fw;
+      let fh;
+      if (sys.side === 'N' || sys.side === 'S') {
+        const north = sys.side === 'N';
+        rx = cx - 8; rw = 16; rh = 8;
+        ry = north ? box.y + box.height - 8 : box.y;
+        wx = cx + sgn * 11;
+        wy = north ? box.y + box.height + gap / 2 : box.y - gap / 2;
+        sx0 = cx + sgn * 3; sy0 = wy; sx1 = cx + sgn * 8; sy1 = wy;
+        fx = rx + 1; fw = rw - 2; fh = 2;
+        fy = north ? ry + rh - 2 : ry;
+      } else {
+        const west = sys.side === 'W';
+        ry = cy - 8; rh = 16; rw = 8;
+        rx = west ? box.x + box.width - 8 : box.x;
+        wy = cy + sgn * 11;
+        wx = west ? box.x + box.width + gap / 2 : box.x - gap / 2;
+        sx0 = wx; sy0 = cy + sgn * 3; sx1 = wx; sy1 = cy + sgn * 8;
+        fy = ry + 1; fh = rh - 2; fw = 2;
+        fx = west ? rx + rw - 2 : rx;
+      }
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+      ctx.fillStyle = flow;
+      ctx.fillRect(fx, fy, fw, fh);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
+      if (sys.side === 'N' || sys.side === 'S') {
+        ctx.fillRect(rx + 2, ry + 2, 2, 2);
+        ctx.fillRect(rx + rw - 4, ry + 2, 2, 2);
+      } else {
+        ctx.fillRect(rx + 2, ry + 2, 2, 2);
+        ctx.fillRect(rx + 2, ry + rh - 4, 2, 2);
+      }
+      if (hasPath) {
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx0, sy0);
+        ctx.lineTo(sx1, sy1);
+        ctx.stroke();
+        if (hasArc) {
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.85)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(wx, wy, 3, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(wx - 3, wy - 3);
+          ctx.lineTo(wx + 3, wy + 3);
+          ctx.moveTo(wx - 3, wy + 3);
+          ctx.lineTo(wx + 3, wy - 3);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  _drawResourceGlyphs(ctx, sys, box, st) {
+    if (!vfxHas(ctx, 'fill')) return;
+    const isWE = sys.side === 'W' || sys.side === 'E';
+    const WL = isWE ? getWEBoxLayout(box, sys.side) : null;
+    const gxP = WL?.tall ? WL.pwrCX + WL.glyphDX : box.x + (isWE ? 21 : 14);
+    const gxC = WL?.tall ? WL.colCX + WL.glyphDX : gxP;
+    const pwrY = WL?.tall ? WL.glyphY : (isWE ? box.y + 55 : box.y + 47) + 8;
+    const colY = WL?.tall ? WL.glyphY : (isWE ? box.y + 77 : box.y + 67) + 8;
+    const s = isWE ? 1.15 : 1.0;
+    vfxSave(ctx);
+    ctx.fillStyle = st.pwr > 1.0 ? '#fbbf24' : (st.pwr > 0 ? '#60a5fa' : '#475569');
+    if (vfxPolygon(ctx, gxP, pwrY, s, MACH_BOLT_PTS)) ctx.fill();
+    ctx.fillStyle = st.col > 0 ? '#4ade80' : '#475569';
+    if (vfxPolygon(ctx, gxC, colY, s, MACH_DROP_PTS)) ctx.fill();
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Live machine-bay mechanisms (one per enabled perimeter system) plus drone-bay indicator lights.
+   * Strokes only, additive compositing, no shadowBlur, no text. Motion speed follows the system's power.
+   */
+  _drawPerimeterMachineryLive(ctx) {
+    if (!ctx || !vfxHas(ctx, 'beginPath') || !vfxHas(ctx, 'stroke') || !vfxHas(ctx, 'moveTo') || !vfxHas(ctx, 'lineTo')) return;
+    const t = this._animTime || 0;
+    if (!this._machPhase) this._machPhase = {};
+    let dt = t - (this._machLastT === undefined ? t : this._machLastT);
+    this._machLastT = t;
+    if (!(dt > 0) || dt > 0.2) dt = 0;
+
+    const offX = this.gridOffsetX;
+    const offY = this.gridOffsetY;
+    const size = this.tileSize;
+    const powerMap = this.powerMap || {};
+    const coolantMap = this.coolantMap || powerMap.coolantMap || powerMap.coolant || {};
+    const boostedSet = this._getBoostedSet();
+    const boxDims = this._getBoxDims();
+
+    vfxSave(ctx);
+    ctx.globalCompositeOperation = 'lighter';
+    for (const sys of this.externalSystems) {
+      if (this.isSystemDisabled(sys.key)) continue;
+      const box = getPerimeterBoxRect(sys, offX, offY, size, this.protrusion, boxDims);
+      if (!box) continue;
+      const st = this._getMachineryState(sys, powerMap, coolantMap, boostedSet);
+      const isWE = sys.side === 'W' || sys.side === 'E';
+      const layouts = getMachineryLayouts(box, isWE, sys.side);
+      const kind = getMachineryKind(sys.key);
+      const speed = st.active ? Math.min(1.2, st.pwr) : 0;
+      const rate = { turbine: 14, rcs: 0, shield: 1.0, laser: 2.5, railgun: 5, torpedo: 1.2, flak: 9, warp: 2.2 }[kind] || 4;
+      const ph = (this._machPhase[sys.key] || 0) + dt * rate * speed;
+      this._machPhase[sys.key] = ph;
+      let rgb = '100, 116, 139';
+      let alpha = 0.34;
+      if (st.active) {
+        rgb = st.boosted ? '251, 191, 36' : (st.hot ? '248, 113, 113' : '125, 211, 252');
+        alpha = 0.2 + 0.2 * Math.min(1, st.pwr);
+      }
+      for (let li = 0; li < layouts.length; li++) {
+        const L = layouts[li];
+        this._drawMechanismLive(ctx, kind, L.mx, L.my, L.R, li === 0 ? ph : -ph, t, st, rgb, alpha);
+      }
+    }
+    this._drawDroneBaysLive(ctx, t);
+    vfxRestore(ctx);
+  }
+
+  _drawMechanismLive(ctx, kind, mx, my, R, ph, t, st, rgb, alpha) {
+    const hasArc = vfxHas(ctx, 'arc');
+    const TAU = Math.PI * 2;
+    const col = `rgba(${rgb}, ${alpha})`;
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 2;
+    switch (kind) {
+      case 'rcs': {
+        if (!hasArc) break;
+        const pulse = st.active ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
+        ctx.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const a = k * (Math.PI / 2) + Math.PI / 4;
+          const px = mx + Math.cos(a) * R * 0.55;
+          const py = my + Math.sin(a) * R * 0.55;
+          const rr = R * (0.13 + 0.1 * pulse * (0.6 + 0.4 * Math.sin(k * 1.9 + t * 7)));
+          ctx.moveTo(px + rr, py);
+          ctx.arc(px, py, rr, 0, TAU);
+        }
+        ctx.stroke();
+        break;
+      }
+      case 'shield': {
+        if (!hasArc) break;
+        for (let k = 0; k < 3; k++) {
+          const f = (((ph * 0.35 + k / 3) % 1) + 1) % 1;
+          ctx.strokeStyle = `rgba(${rgb}, ${alpha * (1 - f) * 1.7})`;
+          ctx.beginPath();
+          ctx.arc(mx, my + R * 0.5, R * (0.2 + 0.85 * f), -Math.PI * 0.9, -Math.PI * 0.1);
+          ctx.stroke();
+        }
+        break;
+      }
+      case 'laser': {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = ph + (k * TAU) / 6;
+          const px = mx + Math.cos(a) * R * 0.6;
+          const py = my + Math.sin(a) * R * 0.6;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.lineTo(mx + Math.cos(ph) * R * 0.6, my + Math.sin(ph) * R * 0.6);
+        ctx.stroke();
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          const a = -ph * 1.6 + (k * TAU) / 3;
+          const px = mx + Math.cos(a) * R * 0.32;
+          const py = my + Math.sin(a) * R * 0.32;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.lineTo(mx + Math.cos(-ph * 1.6) * R * 0.32, my + Math.sin(-ph * 1.6) * R * 0.32);
+        ctx.stroke();
+        break;
+      }
+      case 'railgun': {
+        if (typeof ctx.fillRect !== 'function') break;
+        const segW = (2 * R) / 6;
+        const idx = Math.floor(ph) % 6;
+        const prev = (idx + 5) % 6;
+        for (const [i, a] of [[idx, alpha * 2.2], [prev, alpha * 1.0]]) {
+          ctx.fillStyle = `rgba(${rgb}, ${Math.min(0.9, a)})`;
+          ctx.fillRect(mx - R + i * segW + 1, my - R * 0.35 - 2, segW - 2, 4);
+          ctx.fillRect(mx - R + i * segW + 1, my + R * 0.35 - 2, segW - 2, 4);
+        }
+        break;
+      }
+      case 'torpedo': {
+        if (!hasArc) break;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = ph + (k * TAU) / 6;
+          const px = mx + Math.cos(a) * R * 0.58;
+          const py = my + Math.sin(a) * R * 0.58;
+          ctx.moveTo(px + R * 0.2, py);
+          ctx.arc(px, py, R * 0.2, 0, TAU);
+        }
+        ctx.stroke();
+        break;
+      }
+      case 'flak': {
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = ph + (k * TAU) / 6;
+          ctx.moveTo(mx + Math.cos(a) * R * 0.3, my + Math.sin(a) * R * 0.3);
+          ctx.lineTo(mx + Math.cos(a) * R * 0.78, my + Math.sin(a) * R * 0.78);
+        }
+        ctx.stroke();
+        break;
+      }
+      case 'warp': {
+        if (!hasArc) break;
+        ctx.lineWidth = 2.5;
+        for (let ring = 0; ring < 2; ring++) {
+          const rr = ring === 0 ? R * 0.88 : R * 0.52;
+          const dir = ring === 0 ? 1 : -1;
+          ctx.beginPath();
+          for (let k = 0; k < 3; k++) {
+            const a = dir * ph * (ring === 0 ? 1 : 1.5) + (k * TAU) / 3;
+            ctx.moveTo(mx + Math.cos(a) * rr, my + Math.sin(a) * rr);
+            ctx.arc(mx, my, rr, a, a + 1.3);
+          }
+          ctx.stroke();
+        }
+        break;
+      }
+      default: {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = ph + (k * Math.PI) / 3;
+          ctx.moveTo(mx + Math.cos(a) * R * 0.22, my + Math.sin(a) * R * 0.22);
+          ctx.lineTo(mx + Math.cos(a) * R * 0.85, my + Math.sin(a) * R * 0.85);
+        }
+        ctx.stroke();
+        break;
+      }
+    }
+  }
+
+  _drawDroneBaysLive(ctx, t) {
+    const drones = this.drones || [];
+    if (typeof ctx.fillRect !== 'function') return;
+    for (let i = 0; i < drones.length && i < 4; i++) {
+      const d = drones[i];
+      if (!d) continue;
+      const box = getCornerDroneBoxRect(i, this.canvasWidth, this.canvasHeight, this.droneBoxW);
+      const cr = getDroneCradleRect(box);
+      let rgb = '74, 222, 128';
+      let rate = 2;
+      if (d.stalled) { rgb = '239, 68, 68'; rate = 6; }
+      else if (d.state === 'moving') { rgb = '56, 189, 248'; rate = 5; }
+      else if (d.state === 'repairing') { rgb = '74, 222, 128'; rate = 7; }
+      else if (d.state === 'returning') { rgb = '245, 158, 11'; rate = 4; }
+      const on = Math.sin(t * rate) > 0 ? 0.85 : 0.25;
+      ctx.fillStyle = `rgba(${rgb}, ${on})`;
+      ctx.fillRect(cr.x + 4, cr.y + 3, 4, 4);
+      ctx.fillRect(cr.x + cr.w - 8, cr.y + 3, 4, 4);
+    }
+  }
+
+  /**
+   * Static docking cradle, open/closed clamps and bay hatch for a corner drone box (visual only).
+   */
+  _drawDroneBay(ctx, box, drone) {
+    const idle = drone.state === 'idle' && !drone.stalled;
+    const cr = getDroneCradleRect(box);
+    vfxSave(ctx);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(cr.x, cr.y, cr.w, cr.h);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(cr.x + 0.5, cr.y + 0.5, cr.w - 1, cr.h - 1);
+    // Clamps: closed jaws when the drone is docked, open stubs while it is away
+    const jaw = idle ? 22 : 8;
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(cr.x, cr.y - 2, 5, cr.h + 4);
+    ctx.fillRect(cr.x + cr.w - 5, cr.y - 2, 5, cr.h + 4);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(cr.x + 5, cr.y - 2, jaw, 3);
+    ctx.fillRect(cr.x + 5, cr.y + cr.h - 1, jaw, 3);
+    ctx.fillRect(cr.x + cr.w - 5 - jaw, cr.y - 2, jaw, 3);
+    ctx.fillRect(cr.x + cr.w - 5 - jaw, cr.y + cr.h - 1, jaw, 3);
+    // Hazard chevrons on the cradle floor
+    if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+      ctx.strokeStyle = idle ? '#f59e0b' : '#475569';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const midX = cr.x + cr.w / 2;
+      for (let o = -24; o <= 16; o += 8) {
+        ctx.moveTo(midX + o, cr.y + cr.h - 2);
+        ctx.lineTo(midX + o + 4, cr.y + 2);
+      }
+      ctx.stroke();
+    }
+    if (idle) {
+      this._drawDroneEmblem(ctx, cr.x + cr.w / 2, cr.y + cr.h / 2, 6, '#38bdf8');
+      // Bay hatch: two armored doors with a centre seam, where the RECALL button appears when away
+      const hx = box.x + 12;
+      const hy = box.y + box.height - 30;
+      const hw = box.width - 24;
+      const hh = 22;
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(hx, hy, hw / 2 - 1, hh);
+      ctx.fillRect(hx + hw / 2 + 1, hy, hw / 2 - 1, hh);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(hx + 0.5, hy + 0.5, hw / 2 - 2, hh - 1);
+      ctx.strokeRect(hx + hw / 2 + 1.5, hy + 0.5, hw / 2 - 2, hh - 1);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.5)';
+      ctx.fillRect(hx + 4, hy + 4, 2, 2);
+      ctx.fillRect(hx + hw / 2 - 6, hy + 4, 2, 2);
+      ctx.fillRect(hx + hw / 2 + 5, hy + 4, 2, 2);
+      ctx.fillRect(hx + hw - 6, hy + 4, 2, 2);
+      ctx.fillRect(hx + 4, hy + hh - 6, 2, 2);
+      ctx.fillRect(hx + hw - 6, hy + hh - 6, 2, 2);
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.fillRect(hx + hw / 2 - 1, hy + 2, 2, hh - 4);
+    }
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Visual-only hexagon drone emblem for the corner drone panels.
+   */
+  _drawDroneEmblem(ctx, cx, cy, r, color) {
+    if (!vfxHas(ctx, 'beginPath') || !vfxHas(ctx, 'moveTo') || !vfxHas(ctx, 'lineTo') || !vfxHas(ctx, 'closePath')) return;
+    vfxSave(ctx);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i + Math.PI / 6;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+    vfxRestore(ctx);
   }
 
   /**
@@ -3187,6 +4622,7 @@ export class EngineerController {
     const W = this.canvasWidth;
     const H = this.canvasHeight;
     const drones = this.drones || [];
+    const repairPrompt = this._getRepairPrompt();
 
     for (let i = 0; i < drones.length && i < 4; i++) {
       const drone = drones[i];
@@ -3209,13 +4645,19 @@ export class EngineerController {
         ctx.lineWidth = 1.5;
       }
       ctx.strokeRect(box.x, box.y, box.width, box.height);
+      this._drawPanelDressing(ctx, box.x, box.y, box.width, box.height, 8, null, {
+        accent: isSelected ? '#f59e0b' : (isDraggingThis ? '#38bdf8' : null),
+        glow: false,
+      });
+      this._drawDroneEmblem(ctx, box.x + 105, box.y + 22, 8, isSelected ? '#f59e0b' : '#38bdf8');
+      this._drawDroneBay(ctx, box, drone);
 
       // Header row
-      ctx.font = 'bold 15px monospace';
+      ctx.font = 'bold 16px monospace';
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`DRONE ${drone.id}`, box.x + 12, box.y + 22);
+      ctx.fillText(`DRONE ${drone.id}`, box.x + 12, box.y + 22, 88);
 
       // Status badge on right
       let stateText = 'IDLE';
@@ -3234,18 +4676,25 @@ export class EngineerController {
         stateColor = '#f59e0b';
       }
 
-      ctx.font = 'bold 11px monospace';
+      ctx.font = 'bold 13px monospace';
       ctx.fillStyle = stateColor;
       ctx.textAlign = 'right';
-      ctx.fillText(stateText, box.x + box.width - 12, box.y + 22);
+      ctx.fillText(stateText, box.x + box.width - 12, box.y + 22, 56);
 
       // Target line
-      ctx.font = 'bold 12px monospace';
+      ctx.font = 'bold 14px monospace';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       if (drone.state === 'idle') {
-        ctx.fillStyle = '#64748b';
-        ctx.fillText('DRAG TO SYSTEM', box.x + 12, box.y + 48);
+        if (repairPrompt.active && !drone.stalled && repairPrompt.availableIds.includes(drone.id)) {
+          const fit = fitHeaderLabel(ctx, 'DRAG TO REPAIR SYSTEM', 14, 11, box.width - 24, 1);
+          ctx.font = `bold ${fit.px}px monospace`;
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillText(fit.lines[0], box.x + 12, box.y + 48, box.width - 24);
+        } else {
+          ctx.fillStyle = '#64748b';
+          ctx.fillText('DRAG TO SYSTEM', box.x + 12, box.y + 48, box.width - 24);
+        }
       } else {
         let tgtName = 'UNKNOWN';
         if (drone.targetType === 'subsystem' && drone.target) {
@@ -3256,7 +4705,7 @@ export class EngineerController {
           tgtName = String(drone.target).toUpperCase();
         }
         ctx.fillStyle = '#38bdf8';
-        ctx.fillText(`TARGET: ${tgtName}`, box.x + 12, box.y + 48);
+        ctx.fillText(`TARGET: ${tgtName}`, box.x + 12, box.y + 48, box.width - 24);
       }
 
       // Recall button sub-rect at bottom
@@ -3274,7 +4723,7 @@ export class EngineerController {
         ctx.lineWidth = 1;
         ctx.strokeRect(recallRect.x, recallRect.y, recallRect.width, recallRect.height);
 
-        ctx.font = 'bold 12px monospace';
+        ctx.font = 'bold 13px monospace';
         ctx.fillStyle = '#f87171';
         ctx.textAlign = 'center';
         ctx.fillText('RECALL', recallRect.x + recallRect.width / 2, recallRect.y + recallRect.height / 2);
@@ -3285,7 +4734,7 @@ export class EngineerController {
         ctx.lineWidth = 1;
         ctx.strokeRect(recallRect.x, recallRect.y, recallRect.width, recallRect.height);
 
-        ctx.font = 'bold 12px monospace';
+        ctx.font = 'bold 13px monospace';
         ctx.fillStyle = '#fbbf24';
         ctx.textAlign = 'center';
         ctx.fillText('RECALLING', recallRect.x + recallRect.width / 2, recallRect.y + recallRect.height / 2);
@@ -3363,6 +4812,118 @@ export class EngineerController {
   }
 
   /**
+   * Visual-only tile plate: vertical gradient, 1px inner bevel and 4 corner rivets.
+   */
+  _drawTilePlate(ctx, x, y, size) {
+    vfxSave(ctx);
+    const g = vfxLinear(ctx, x, y, x, y + size, [
+      [0, 'rgba(148, 163, 184, 0.07)'],
+      [1, 'rgba(0, 0, 0, 0.18)'],
+    ]);
+    if (g) {
+      ctx.fillStyle = g;
+      ctx.fillRect(x + 1, y + 1, size - 2, size - 2);
+    }
+    if (vfxHas(ctx, 'beginPath') && vfxHas(ctx, 'moveTo') && vfxHas(ctx, 'lineTo') && vfxHas(ctx, 'stroke')) {
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(x + 1.5, y + size - 1.5);
+      ctx.lineTo(x + 1.5, y + 1.5);
+      ctx.lineTo(x + size - 1.5, y + 1.5);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(x + size - 1.5, y + 1.5);
+      ctx.lineTo(x + size - 1.5, y + size - 1.5);
+      ctx.lineTo(x + 1.5, y + size - 1.5);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.fillRect(x + 3, y + 3, 2, 2);
+    ctx.fillRect(x + size - 5, y + 3, 2, 2);
+    ctx.fillRect(x + 3, y + size - 5, 2, 2);
+    ctx.fillRect(x + size - 5, y + size - 5, 2, 2);
+    vfxRestore(ctx);
+  }
+
+  /**
+   * Live reactor / coolant core effects (gradients + additive compositing only, never shadowBlur).
+   * `under` = halo behind the core; otherwise rings and hot core on top of it.
+   */
+  _drawSourceFx(ctx, kind, cx, cy, size, under, meltdown) {
+    const t = this._animTime || 0;
+    vfxSave(ctx);
+    ctx.globalCompositeOperation = 'lighter';
+    if (kind === 'reactor') {
+      if (under) {
+        const a = meltdown
+          ? Math.max(0.25, 0.65 + 0.35 * Math.sin(t * 20))
+          : 0.34 + 0.1 * Math.sin(t * 2);
+        const g = vfxRadial(ctx, cx, cy, size * 0.12, size * 0.9, [
+          [0, meltdown ? `rgba(255, 60, 40, ${a})` : `rgba(255, 140, 70, ${a})`],
+          [0.55, `rgba(220, 38, 38, ${a * 0.45})`],
+          [1, 'rgba(220, 38, 38, 0)'],
+        ]);
+        if (g && vfxHas(ctx, 'arc')) {
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, size * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(254, 202, 202, 0.7)';
+        vfxArcSegments(ctx, cx, cy, size * 0.42, t * 0.9, 6, 0.55);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+        vfxArcSegments(ctx, cx, cy, size * 0.3, -t * 1.4, 5, 0.6);
+        const g = vfxRadial(ctx, cx, cy, 0, size * 0.22, [
+          [0, 'rgba(255, 250, 200, 0.85)'],
+          [0.6, 'rgba(253, 186, 116, 0.35)'],
+          [1, 'rgba(253, 186, 116, 0)'],
+        ]);
+        if (g && vfxHas(ctx, 'arc')) {
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, size * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    } else if (under) {
+      const a = 0.3 + 0.08 * Math.sin(t * 1.7);
+      const g = vfxRadial(ctx, cx, cy, size * 0.12, size * 0.9, [
+        [0, `rgba(94, 234, 212, ${a})`],
+        [0.55, `rgba(34, 197, 94, ${a * 0.45})`],
+        [1, 'rgba(34, 197, 94, 0)'],
+      ]);
+      if (g && vfxHas(ctx, 'arc')) {
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, size * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(167, 243, 208, 0.7)';
+      vfxArcSegments(ctx, cx, cy, size * 0.27, t * 1.6, 3, 1.2);
+      const g = vfxRadial(ctx, cx, cy, 0, size * 0.2, [
+        [0, 'rgba(224, 255, 250, 0.75)'],
+        [1, 'rgba(224, 255, 250, 0)'],
+      ]);
+      if (g && vfxHas(ctx, 'arc')) {
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, size * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    vfxRestore(ctx);
+  }
+
+  /**
    * Draws a single conduit tile on the 14x10 matrix.
    */
   drawTile(ctx, tile, x, y, size) {
@@ -3373,6 +4934,7 @@ export class EngineerController {
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 1;
     ctx.strokeRect(x + 0.5, y + 0.5, size - 1, size - 1);
+    this._drawTilePlate(ctx, x, y, size);
 
     const cx = x + size / 2;
     const cy = y + size / 2;
@@ -3393,6 +4955,8 @@ export class EngineerController {
       case 'reactor': {
         this.drawSourceConnectors(ctx, x, y, size, this.getSourcePortStates(tile));
         const pulse = 0.8 + 0.2 * Math.sin(this._animTime * 4);
+        const fxMeltdown = Boolean(this.ship?.reactorMeltdown?.inDanger);
+        this._drawSourceFx(ctx, 'reactor', cx, cy, size, true, fxMeltdown);
         ctx.fillStyle = `rgba(220, 38, 38, ${pulse})`;
         ctx.beginPath();
         ctx.arc(cx, cy, size * 0.36, 0, Math.PI * 2);
@@ -3401,6 +4965,7 @@ export class EngineerController {
         ctx.strokeStyle = '#ef4444';
         ctx.lineWidth = 2;
         ctx.stroke();
+        this._drawSourceFx(ctx, 'reactor', cx, cy, size, false, fxMeltdown);
 
         const rStatus = Array.isArray(this.powerMap?.reactorCoolingStatus)
           ? this.powerMap.reactorCoolingStatus.find(r => r && r.row === tile.row && r.col === tile.col)
@@ -3468,6 +5033,7 @@ export class EngineerController {
       case 'coolant': {
         this.drawSourceConnectors(ctx, x, y, size, this.getSourcePortStates(tile));
         const pulse = 0.8 + 0.2 * Math.sin(this._animTime * 3);
+        this._drawSourceFx(ctx, 'coolant', cx, cy, size, true, false);
         ctx.fillStyle = `rgba(34, 197, 94, ${pulse})`;
         ctx.beginPath();
         ctx.arc(cx, cy, size * 0.36, 0, Math.PI * 2);
@@ -3476,6 +5042,7 @@ export class EngineerController {
         ctx.strokeStyle = '#22c55e';
         ctx.lineWidth = 2;
         ctx.stroke();
+        this._drawSourceFx(ctx, 'coolant', cx, cy, size, false, false);
 
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 8px monospace';
@@ -3547,93 +5114,154 @@ export class EngineerController {
     }
   }
 
+  /**
+   * Visual-only conduit dressing: soft housing rim (drawn first), then after the core strokes a highlight,
+   * static-bake-only glow and flange collars at every open port. `trace` rebuilds the conduit path.
+   */
+  _conduitRim(ctx, trace) {
+    trace();
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.18)';
+    ctx.lineWidth = 11;
+    ctx.stroke();
+  }
+
+  _conduitFinish(ctx, cx, cy, size, ports, trace, color, live) {
+    vfxSave(ctx);
+    if (live && this._isBakingStatic === true) {
+      trace();
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    trace();
+    ctx.strokeStyle = live ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = live
+      ? (CONDUIT_FLANGE_COLORS[color] || 'rgba(148, 163, 184, 0.5)')
+      : 'rgba(100, 116, 139, 0.4)';
+    const h = size / 2;
+    for (const p of ports) {
+      if (p === 'N') ctx.fillRect(cx - 6, cy - h, 12, 3);
+      else if (p === 'S') ctx.fillRect(cx - 6, cy + h - 3, 12, 3);
+      else if (p === 'E') ctx.fillRect(cx + h - 3, cy - 6, 3, 12);
+      else if (p === 'W') ctx.fillRect(cx - h, cy - 6, 3, 12);
+    }
+    vfxRestore(ctx);
+  }
+
   drawStraightConduit(ctx, cx, cy, size, orientation, color, isPowered, isCoolant) {
+    const trace = () => {
+      ctx.beginPath();
+      if (orientation === 0) {
+        ctx.moveTo(cx, cy - size / 2);
+        ctx.lineTo(cx, cy + size / 2);
+      } else {
+        ctx.moveTo(cx - size / 2, cy);
+        ctx.lineTo(cx + size / 2, cy);
+      }
+    };
+    this._conduitRim(ctx, trace);
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 8;
-    ctx.beginPath();
-    if (orientation === 0) {
-      ctx.moveTo(cx, cy - size / 2);
-      ctx.lineTo(cx, cy + size / 2);
-    } else {
-      ctx.moveTo(cx - size / 2, cy);
-      ctx.lineTo(cx + size / 2, cy);
-    }
+    trace();
     ctx.stroke();
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     ctx.stroke();
+    this._conduitFinish(ctx, cx, cy, size, CONDUIT_PORTS.straight[orientation === 0 ? 0 : 1], trace, color, isPowered || isCoolant);
   }
 
   drawElbowConduit(ctx, cx, cy, size, orientation, color, isPowered, isCoolant) {
+    const trace = () => {
+      ctx.beginPath();
+      if (orientation === 0) {
+        ctx.moveTo(cx, cy - size / 2);
+        ctx.quadraticCurveTo(cx, cy, cx + size / 2, cy);
+      } else if (orientation === 1) {
+        ctx.moveTo(cx + size / 2, cy);
+        ctx.quadraticCurveTo(cx, cy, cx, cy + size / 2);
+      } else if (orientation === 2) {
+        ctx.moveTo(cx, cy + size / 2);
+        ctx.quadraticCurveTo(cx, cy, cx - size / 2, cy);
+      } else {
+        ctx.moveTo(cx - size / 2, cy);
+        ctx.quadraticCurveTo(cx, cy, cx, cy - size / 2);
+      }
+    };
+    this._conduitRim(ctx, trace);
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 8;
-    ctx.beginPath();
-    if (orientation === 0) {
-      ctx.moveTo(cx, cy - size / 2);
-      ctx.quadraticCurveTo(cx, cy, cx + size / 2, cy);
-    } else if (orientation === 1) {
-      ctx.moveTo(cx + size / 2, cy);
-      ctx.quadraticCurveTo(cx, cy, cx, cy + size / 2);
-    } else if (orientation === 2) {
-      ctx.moveTo(cx, cy + size / 2);
-      ctx.quadraticCurveTo(cx, cy, cx - size / 2, cy);
-    } else {
-      ctx.moveTo(cx - size / 2, cy);
-      ctx.quadraticCurveTo(cx, cy, cx, cy - size / 2);
-    }
+    trace();
     ctx.stroke();
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     ctx.stroke();
+    const oi = orientation === 0 || orientation === 1 || orientation === 2 ? orientation : 3;
+    this._conduitFinish(ctx, cx, cy, size, CONDUIT_PORTS.elbow[oi], trace, color, isPowered || isCoolant);
   }
 
   drawTSplitConduit(ctx, cx, cy, size, orientation, color, isPowered, isCoolant) {
+    const trace = () => {
+      ctx.beginPath();
+      if (orientation === 0) {
+        ctx.moveTo(cx, cy - size / 2);
+        ctx.lineTo(cx, cy + size / 2);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + size / 2, cy);
+      } else if (orientation === 1) {
+        ctx.moveTo(cx - size / 2, cy);
+        ctx.lineTo(cx + size / 2, cy);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy + size / 2);
+      } else if (orientation === 2) {
+        ctx.moveTo(cx, cy - size / 2);
+        ctx.lineTo(cx, cy + size / 2);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - size / 2, cy);
+      } else {
+        ctx.moveTo(cx - size / 2, cy);
+        ctx.lineTo(cx + size / 2, cy);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx, cy - size / 2);
+      }
+    };
+    this._conduitRim(ctx, trace);
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 8;
-    ctx.beginPath();
-    if (orientation === 0) {
-      ctx.moveTo(cx, cy - size / 2);
-      ctx.lineTo(cx, cy + size / 2);
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + size / 2, cy);
-    } else if (orientation === 1) {
-      ctx.moveTo(cx - size / 2, cy);
-      ctx.lineTo(cx + size / 2, cy);
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx, cy + size / 2);
-    } else if (orientation === 2) {
-      ctx.moveTo(cx, cy - size / 2);
-      ctx.lineTo(cx, cy + size / 2);
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx - size / 2, cy);
-    } else {
-      ctx.moveTo(cx - size / 2, cy);
-      ctx.lineTo(cx + size / 2, cy);
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx, cy - size / 2);
-    }
+    trace();
     ctx.stroke();
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     ctx.stroke();
+    const oi = orientation === 0 || orientation === 1 || orientation === 2 ? orientation : 3;
+    this._conduitFinish(ctx, cx, cy, size, CONDUIT_PORTS.t_split[oi], trace, color, isPowered || isCoolant);
   }
 
   drawCrossBridge(ctx, cx, cy, size, color, isPowered, isCoolant) {
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - size / 2);
+      ctx.lineTo(cx, cy + size / 2);
+      ctx.moveTo(cx - size / 2, cy);
+      ctx.lineTo(cx + size / 2, cy);
+    };
+    this._conduitRim(ctx, trace);
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - size / 2);
-    ctx.lineTo(cx, cy + size / 2);
-    ctx.moveTo(cx - size / 2, cy);
-    ctx.lineTo(cx + size / 2, cy);
+    trace();
     ctx.stroke();
 
     ctx.strokeStyle = color;
     ctx.lineWidth = 3;
     ctx.stroke();
+    this._conduitFinish(ctx, cx, cy, size, ['N', 'E', 'S', 'W'], trace, color, isPowered || isCoolant);
   }
 
   drawCapacitor(ctx, cx, cy, size, tile, color) {
@@ -3743,6 +5371,27 @@ export class EngineerController {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(`${drone.id}`, 0, 0);
+
+    // Visual extras: additive halo + rotating rotor ring
+    const t = this._animTime || 0;
+    const rgb = isSelected ? '245, 158, 11' : (drone.stalled ? '239, 68, 68' : '6, 182, 212');
+    const prevComp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = vfxRadial(ctx, 0, 0, 4, 24, [
+      [0, `rgba(${rgb}, 0.38)`],
+      [1, `rgba(${rgb}, 0)`],
+    ]);
+    if (halo) {
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = prevComp === undefined ? 'source-over' : prevComp;
+    ctx.strokeStyle = `rgba(${rgb}, 0.85)`;
+    ctx.lineWidth = 2;
+    const spin = drone.stalled ? t * 0.6 : t * 4;
+    vfxArcSegments(ctx, 0, 0, 14, spin, 2, 1.1);
 
     ctx.restore();
   }

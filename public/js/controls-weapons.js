@@ -43,6 +43,7 @@ import {
   getHullDescriptor,
   hullHasShields,
 } from '../../shared/hulls/hull-registry.js';
+import { applyHullDiagramLayout } from './hull-diagram.js';
 import {
   MANUAL_AIM_HEARTBEAT_SEC,
   MANUAL_RAILGUN_LONG_PRESS_SEC,
@@ -5618,6 +5619,10 @@ export class WeaponsController {
     const report = buildEnemyDamageReport(enemy, myShip);
 
     const svg = document.getElementById('enemy-ship-diagram');
+    const enemyHullKey = enemy?.hullClass || enemy?.shipClass;
+    if (enemyHullKey) {
+      applyHullDiagramLayout(svg, enemyHullKey, { prefix: 'enemy' });
+    }
     const signalMsgEl = document.getElementById('enemy-diagram-signal-msg');
     const hullPctEl = document.getElementById('enemy-hull-pct');
     const hullOutlineEl = document.getElementById('enemy-hull-outline');

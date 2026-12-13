@@ -400,12 +400,14 @@ export class WeaponSystem {
 
     // Homing Torpedoes
     this.torpedoType = torpedoModule;
-    let initialMag = hull.maxTorpedoes || 8;
+    let maxMag = hull.maxTorpedoes || 8;
     if (torpedoModule === 'swarm_missiles') {
-      initialMag = 16;
+      maxMag = 16;
     }
-    this.magazine = initialMag;
-    this.maxMagazine = initialMag;
+    this.maxMagazine = maxMag;
+    this.magazine = this.hullClass === 'nx01'
+      ? Math.round(maxMag * (2 / 3))
+      : maxMag;
     this.torpedoCooldown = 0;
     this.torpedoCooldownSec = hull.torpedoCooldownSec ?? (
       this.hullClass === 'corvette'

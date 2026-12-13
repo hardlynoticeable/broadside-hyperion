@@ -17,6 +17,7 @@ import {
   getHullFtlLabel,
   toWireHullKey,
 } from '../../shared/hulls/hull-registry.js';
+import { applyHullDiagramLayout } from './hull-diagram.js';
 
 function isTextEntryElement(el) {
   if (!el) return false;
@@ -2362,6 +2363,9 @@ export class HelmController {
     }
 
     // 3. RCS Thrusters Nozzles (10 banks: 6 original + 4 pitch)
+    const helmDiagramEl = document.getElementById('rcs-ship-diagram');
+    applyHullDiagramLayout(helmDiagramEl, ship.hullClass || ship.shipClass, { prefix: 'helm' });
+
     const nozzleKeys = [
       'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard', 'dorsalRoll', 'ventralRoll',
       'bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral'
@@ -2400,7 +2404,6 @@ export class HelmController {
       ship.shields?.hasShields !== false &&
       (!ship.hullClass || hullHasShields(ship.hullClass));
     const rcsPanelEl = typeof document.querySelector === 'function' ? document.querySelector('.rcs-panel') : null;
-    const helmDiagramEl = document.getElementById('rcs-ship-diagram');
     const helmShieldStatusEl = document.getElementById('helm-shield-status');
     rcsPanelEl?.classList?.toggle?.('no-shields', !hasShields);
     helmDiagramEl?.classList?.toggle?.('no-shields', !hasShields);

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
+import {
+  updateMunitionsDerelict,
+  DERELICT_RESUPPLY_RANGE_M,
+  DERELICT_RESUPPLY_INTERVAL_SEC,
+} from '../../src/world/sector-generator.js';
 
 const DT = 1 / 60;
 
@@ -37,6 +42,9 @@ describe('NX-01 torpedoes from the Gunnery target box', () => {
     const room = makeRoom();
     placeAhead(room);
     const nx = room.ships.alpha;
+    const startMag = nx.weapons.magazine;
+    expect(nx.weapons.maxMagazine).toBe(125);
+    expect(startMag).toBe(Math.round(125 * (2 / 3)));
     expect(nx.weapons.torpedoTubes).toHaveLength(6);
     expect(nx.weapons.torpedoTubeCooldowns).toHaveLength(6);
 
@@ -45,12 +53,12 @@ describe('NX-01 torpedoes from the Gunnery target box', () => {
       room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
       room.step(DT);
     }
-    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 6);
+    expect(nx.weapons.magazine).toBe(startMag - 6);
     expect(nx.weapons.torpedoThermal.failed).toBe(false);
 
     // 7th press immediately is blocked because all 6 tubes are reloading
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
-    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 6);
+    expect(nx.weapons.magazine).toBe(startMag - 6);
 
     // Advance 15 seconds (covers 10s reload even at 70% default grid power) -> tubes reload and fire again
     for (let tick = 0; tick < 60 * 15; tick++) {
@@ -59,7 +67,7 @@ describe('NX-01 torpedoes from the Gunnery target box', () => {
       room.projectiles.length = 0;
     }
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, targetType: 'enemy', targetId: 'omega' });
-    expect(nx.weapons.magazine).toBe(nx.weapons.maxMagazine - 7);
+    expect(nx.weapons.magazine).toBe(startMag - 7);
   });
 
   it('starts each tube 10s reload immediately upon firing independently', () => {
@@ -172,5 +180,30 @@ describe('NX-01 AI gunner torpedoes', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe('NX-01 starting torpedo complement and depot resupply', () => {
+  it('starts at two-thirds of its complement (83 / 125) and resupplies to 100% (125) at the depot', () => {
+    const room = makeRoom();
+    const nx = room.ships.alpha;
+    expect(nx.weapons.maxMagazine).toBe(125);
+    expect(nx.weapons.magazine).toBe(83);
+
+    const depot = {
+      id: 'derelict_test',
+      pos: { x: nx.body.pos.x, y: nx.body.pos.y, z: nx.body.pos.z || 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      resupplyRange: DERELICT_RESUPPLY_RANGE_M,
+      resupplyInterval: DERELICT_RESUPPLY_INTERVAL_SEC,
+      progressByShip: {},
+      destroyed: false,
+    };
+
+    const neededForFull = nx.weapons.maxMagazine - nx.weapons.magazine; // 42
+    for (let sec = 0; sec < neededForFull; sec++) {
+      updateMunitionsDerelict(depot, [nx], DERELICT_RESUPPLY_INTERVAL_SEC);
+    }
+    expect(nx.weapons.magazine).toBe(125);
   });
 });

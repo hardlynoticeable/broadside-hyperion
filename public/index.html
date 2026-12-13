@@ -256,32 +256,32 @@
             <path id="helm-shield-starboard" class="helm-shield-arc" data-quadrant="starboard" d="M 202.7 58.9 A 108 134 0 0 1 202.7 231.1"/>
             <path id="helm-shield-aft" class="helm-shield-arc" data-quadrant="aft" d="M 189.4 247.6 A 108 134 0 0 1 50.6 247.6"/>
             <path id="helm-shield-port" class="helm-shield-arc" data-quadrant="port" d="M 37.3 231.1 A 108 134 0 0 1 37.3 58.9"/>
-            <g transform="translate(10,14)">
-            <polygon class="rcs-hull" points="110,14 132,36 148,62 152,140 152,200 140,238 80,238 68,200 68,140 72,62 88,36"/>
-            <line class="rcs-hull-line" x1="110" y1="30" x2="110" y2="226"/>
+          <g transform="translate(10,14)">
+            <path id="helm-hull-outline" class="rcs-hull" d="M 110 18 L 126 18 L 134 34 L 136 50 L 135 81 L 136 112 L 136 128 L 117 144 L 113 159 L 117 175 L 144 191 L 152 207 L 152 222 L 151 238 L 69 238 L 68 222 L 68 207 L 76 191 L 103 175 L 107 159 L 103 144 L 84 128 L 84 112 L 85 81 L 84 50 L 86 34 L 94 18 Z"/>
+            <path id="helm-hull-detail" class="rcs-hull-line" d="M 110 24 L 110 232 M 85 126 L 135 126"/>
             <!-- Lateral nozzle marks -->
-            <line class="rcs-nozzle" x1="72" y1="62" x2="62" y2="62"/>
-            <line class="rcs-nozzle" x1="148" y1="62" x2="158" y2="62"/>
-            <line class="rcs-nozzle" x1="68" y1="206" x2="58" y2="206"/>
-            <line class="rcs-nozzle" x1="152" y1="206" x2="162" y2="206"/>
-            <circle id="rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="72" cy="62" r="6"><title>Bow Port</title></circle>
-            <circle id="rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="148" cy="62" r="6"><title>Bow Starboard</title></circle>
-            <circle id="rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="68" cy="206" r="6"><title>Stern Port</title></circle>
-            <circle id="rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="152" cy="206" r="6"><title>Stern Starboard</title></circle>
+            <line id="rcs-nozzle-bowPort" class="rcs-nozzle" x1="98.6" y1="49.2" x2="88.6" y2="49.2"/>
+            <line id="rcs-nozzle-bowStarboard" class="rcs-nozzle" x1="121.4" y1="49.2" x2="131.4" y2="49.2"/>
+            <line id="rcs-nozzle-sternPort" class="rcs-nozzle" x1="77.6" y1="217.8" x2="67.6" y2="217.8"/>
+            <line id="rcs-nozzle-sternStarboard" class="rcs-nozzle" x1="142.4" y1="217.8" x2="152.4" y2="217.8"/>
+            <circle id="rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="98.6" cy="49.2" r="5.5"><title>Bow Port</title></circle>
+            <circle id="rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="121.4" cy="49.2" r="5.5"><title>Bow Starboard</title></circle>
+            <circle id="rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="77.6" cy="217.8" r="5.5"><title>Stern Port</title></circle>
+            <circle id="rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="142.4" cy="217.8" r="5.5"><title>Stern Starboard</title></circle>
             <!-- Pitch jets (centreline, bow and stern) -->
-            <circle id="rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="50" r="5"><title>Bow Dorsal</title></circle>
-            <circle id="rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="50" r="5"><title>Bow Ventral</title></circle>
-            <text class="rcs-label" x="101" y="66" text-anchor="middle">D</text>
-            <text class="rcs-label" x="119" y="66" text-anchor="middle">V</text>
-            <circle id="rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="218" r="5"><title>Stern Dorsal</title></circle>
-            <circle id="rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="218" r="5"><title>Stern Ventral</title></circle>
-            <text class="rcs-label" x="101" y="234" text-anchor="middle">D</text>
-            <text class="rcs-label" x="119" y="234" text-anchor="middle">V</text>
+            <circle id="rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="52.8" r="4.5"><title>Bow Dorsal</title></circle>
+            <circle id="rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="52.8" r="4.5"><title>Bow Ventral</title></circle>
+            <text id="rcs-label-bowDorsal" class="rcs-label" x="101" y="66.8" text-anchor="middle">D</text>
+            <text id="rcs-label-bowVentral" class="rcs-label" x="119" y="66.8" text-anchor="middle">V</text>
+            <circle id="rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="217.8" r="4.5"><title>Stern Dorsal</title></circle>
+            <circle id="rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="217.8" r="4.5"><title>Stern Ventral</title></circle>
+            <text id="rcs-label-sternDorsal" class="rcs-label" x="101" y="231.8" text-anchor="middle">D</text>
+            <text id="rcs-label-sternVentral" class="rcs-label" x="119" y="231.8" text-anchor="middle">V</text>
             <!-- Roll jets (amidships) -->
-            <circle id="rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="94" cy="130" r="5"><title>Dorsal Roll</title></circle>
-            <circle id="rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="126" cy="130" r="5"><title>Ventral Roll</title></circle>
-            <text class="rcs-label" x="94" y="146" text-anchor="middle">R+</text>
-            <text class="rcs-label" x="126" y="146" text-anchor="middle">R-</text>
+            <circle id="rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="84.0" cy="58.3" r="5"><title>Dorsal Roll</title></circle>
+            <circle id="rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="136.0" cy="58.3" r="5"><title>Ventral Roll</title></circle>
+            <text id="rcs-label-dorsalRoll" class="rcs-label" x="84.0" y="73.3" text-anchor="middle">R+</text>
+            <text id="rcs-label-ventralRoll" class="rcs-label" x="136.0" y="73.3" text-anchor="middle">R-</text>
           </g>
           </svg>
           <div id="helm-shield-status" class="helm-shield-status hidden">NO SHIELDS</div>
@@ -607,44 +607,44 @@
               <path id="enemy-shield-aft" class="helm-shield-arc enemy-shield-arc" data-quadrant="aft" d="M 189.4 247.6 A 108 134 0 0 1 50.6 247.6"/>
               <path id="enemy-shield-port" class="helm-shield-arc enemy-shield-arc" data-quadrant="port" d="M 37.3 231.1 A 108 134 0 0 1 37.3 58.9"/>
               <g transform="translate(10,14)">
-                <polygon id="enemy-hull-outline" class="rcs-hull enemy-rcs-hull" points="110,14 132,36 148,62 152,140 152,200 140,238 80,238 68,200 68,140 72,62 88,36"/>
-                <line class="rcs-hull-line" x1="110" y1="30" x2="110" y2="226"/>
+                <path id="enemy-hull-outline" class="rcs-hull enemy-rcs-hull" d="M 110 18 L 126 18 L 134 34 L 136 50 L 135 81 L 136 112 L 136 128 L 117 144 L 113 159 L 117 175 L 144 191 L 152 207 L 152 222 L 151 238 L 69 238 L 68 222 L 68 207 L 76 191 L 103 175 L 107 159 L 103 144 L 84 128 L 84 112 L 85 81 L 84 50 L 86 34 L 94 18 Z"/>
+                <path id="enemy-hull-detail" class="rcs-hull-line" d="M 110 24 L 110 232 M 85 126 L 135 126"/>
                 <!-- Lateral RCS nozzle marks -->
-                <line class="rcs-nozzle" x1="72" y1="62" x2="62" y2="62"/>
-                <line class="rcs-nozzle" x1="148" y1="62" x2="158" y2="62"/>
-                <line class="rcs-nozzle" x1="68" y1="206" x2="58" y2="206"/>
-                <line class="rcs-nozzle" x1="152" y1="206" x2="162" y2="206"/>
+                <line id="enemy-rcs-nozzle-bowPort" class="rcs-nozzle" x1="98.6" y1="49.2" x2="88.6" y2="49.2"/>
+                <line id="enemy-rcs-nozzle-bowStarboard" class="rcs-nozzle" x1="121.4" y1="49.2" x2="131.4" y2="49.2"/>
+                <line id="enemy-rcs-nozzle-sternPort" class="rcs-nozzle" x1="77.6" y1="217.8" x2="67.6" y2="217.8"/>
+                <line id="enemy-rcs-nozzle-sternStarboard" class="rcs-nozzle" x1="142.4" y1="217.8" x2="152.4" y2="217.8"/>
                 <!-- Lateral RCS jets -->
-                <circle id="enemy-rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="72" cy="62" r="6"><title>Enemy Bow Port RCS</title></circle>
-                <circle id="enemy-rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="148" cy="62" r="6"><title>Enemy Bow Starboard RCS</title></circle>
-                <circle id="enemy-rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="68" cy="206" r="6"><title>Enemy Stern Port RCS</title></circle>
-                <circle id="enemy-rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="152" cy="206" r="6"><title>Enemy Stern Starboard RCS</title></circle>
+                <circle id="enemy-rcs-bowPort" class="rcs-light nominal" data-nozzle="bowPort" cx="98.6" cy="49.2" r="5.5"><title>Enemy Bow Port RCS</title></circle>
+                <circle id="enemy-rcs-bowStarboard" class="rcs-light nominal" data-nozzle="bowStarboard" cx="121.4" cy="49.2" r="5.5"><title>Enemy Bow Starboard RCS</title></circle>
+                <circle id="enemy-rcs-sternPort" class="rcs-light nominal" data-nozzle="sternPort" cx="77.6" cy="217.8" r="5.5"><title>Enemy Stern Port RCS</title></circle>
+                <circle id="enemy-rcs-sternStarboard" class="rcs-light nominal" data-nozzle="sternStarboard" cx="142.4" cy="217.8" r="5.5"><title>Enemy Stern Starboard RCS</title></circle>
                 <!-- Bow pitch RCS jets -->
-                <circle id="enemy-rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="46" r="5"><title>Enemy Bow Dorsal RCS</title></circle>
-                <circle id="enemy-rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="46" r="5"><title>Enemy Bow Ventral RCS</title></circle>
-                <text class="rcs-label" x="101" y="60" text-anchor="middle">D</text>
-                <text class="rcs-label" x="119" y="60" text-anchor="middle">V</text>
+                <circle id="enemy-rcs-bow-dorsal" class="rcs-light nominal" data-nozzle="bowDorsal" cx="101" cy="52.8" r="4.5"><title>Enemy Bow Dorsal RCS</title></circle>
+                <circle id="enemy-rcs-bow-ventral" class="rcs-light nominal" data-nozzle="bowVentral" cx="119" cy="52.8" r="4.5"><title>Enemy Bow Ventral RCS</title></circle>
+                <text id="enemy-rcs-label-bowDorsal" class="rcs-label" x="101" y="66.8" text-anchor="middle">D</text>
+                <text id="enemy-rcs-label-bowVentral" class="rcs-label" x="119" y="66.8" text-anchor="middle">V</text>
                 <!-- Enemy Weapon Status Indicators (rounded squares, same OK/DMG/OFF/firing semantics) -->
-                <rect id="enemy-wpn-railgun" class="rcs-light enemy-weapon-light nominal" data-weapon="railgun" x="86.5" y="76.5" width="11" height="11" rx="2"><title>Enemy Railgun</title></rect>
-                <text id="enemy-wpn-railgun-label" class="rcs-label enemy-weapon-label" x="92" y="97" text-anchor="middle">RG</text>
-                <rect id="enemy-wpn-laser" class="rcs-light enemy-weapon-light nominal" data-weapon="laser" x="122.5" y="76.5" width="11" height="11" rx="2"><title>Enemy Pulse Lasers</title></rect>
-                <text id="enemy-wpn-laser-label" class="rcs-label enemy-weapon-label" x="128" y="97" text-anchor="middle">LAS</text>
-                <rect id="enemy-wpn-torpedo" class="rcs-light enemy-weapon-light nominal" data-weapon="torpedo" x="86.5" y="108.5" width="11" height="11" rx="2"><title>Enemy Torpedo Tube</title></rect>
-                <text id="enemy-wpn-torpedo-label" class="rcs-label enemy-weapon-label" x="92" y="129" text-anchor="middle">TRP</text>
-                <rect id="enemy-wpn-flak" class="rcs-light enemy-weapon-light nominal" data-weapon="flak" x="122.5" y="108.5" width="11" height="11" rx="2"><title>Enemy Flak</title></rect>
-                <text id="enemy-wpn-flak-label" class="rcs-label enemy-weapon-label" x="128" y="129" text-anchor="middle">FLK</text>
+                <rect id="enemy-wpn-railgun" class="rcs-light enemy-weapon-light nominal" data-weapon="railgun" x="90.5" y="80.5" width="11" height="11" rx="2"><title>Enemy Railgun</title></rect>
+                <text id="enemy-wpn-railgun-label" class="rcs-label enemy-weapon-label" x="96" y="86" text-anchor="middle">RG</text>
+                <rect id="enemy-wpn-laser" class="rcs-light enemy-weapon-light nominal" data-weapon="laser" x="118.5" y="80.5" width="11" height="11" rx="2"><title>Enemy Pulse Lasers</title></rect>
+                <text id="enemy-wpn-laser-label" class="rcs-label enemy-weapon-label" x="124" y="86" text-anchor="middle">LAS</text>
+                <rect id="enemy-wpn-torpedo" class="rcs-light enemy-weapon-light nominal" data-weapon="torpedo" x="90.5" y="106.5" width="11" height="11" rx="2"><title>Enemy Torpedo Tube</title></rect>
+                <text id="enemy-wpn-torpedo-label" class="rcs-label enemy-weapon-label" x="96" y="112" text-anchor="middle">TRP</text>
+                <rect id="enemy-wpn-flak" class="rcs-light enemy-weapon-light nominal" data-weapon="flak" x="118.5" y="106.5" width="11" height="11" rx="2"><title>Enemy Flak</title></rect>
+                <text id="enemy-wpn-flak-label" class="rcs-label enemy-weapon-label" x="124" y="112" text-anchor="middle">FLK</text>
                 <!-- Roll RCS jets -->
-                <circle id="enemy-rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="94" cy="152" r="5"><title>Enemy Dorsal Roll RCS</title></circle>
-                <circle id="enemy-rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="126" cy="152" r="5"><title>Enemy Ventral Roll RCS</title></circle>
-                <text class="rcs-label" x="94" y="167" text-anchor="middle">R+</text>
-                <text class="rcs-label" x="126" y="167" text-anchor="middle">R-</text>
+                <circle id="enemy-rcs-dorsalRoll" class="rcs-light nominal" data-nozzle="dorsalRoll" cx="84.0" cy="58.3" r="5"><title>Enemy Dorsal Roll RCS</title></circle>
+                <circle id="enemy-rcs-ventralRoll" class="rcs-light nominal" data-nozzle="ventralRoll" cx="136.0" cy="58.3" r="5"><title>Enemy Ventral Roll RCS</title></circle>
+                <text id="enemy-rcs-label-dorsalRoll" class="rcs-label" x="84.0" y="73.3" text-anchor="middle">R+</text>
+                <text id="enemy-rcs-label-ventralRoll" class="rcs-label" x="136.0" y="73.3" text-anchor="middle">R-</text>
                 <!-- Stern pitch RCS jets -->
-                <circle id="enemy-rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="206" r="5"><title>Enemy Stern Dorsal RCS</title></circle>
-                <circle id="enemy-rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="206" r="5"><title>Enemy Stern Ventral RCS</title></circle>
-                <text class="rcs-label" x="101" y="221" text-anchor="middle">D</text>
-                <text class="rcs-label" x="119" y="221" text-anchor="middle">V</text>
+                <circle id="enemy-rcs-stern-dorsal" class="rcs-light nominal" data-nozzle="sternDorsal" cx="101" cy="217.8" r="4.5"><title>Enemy Stern Dorsal RCS</title></circle>
+                <circle id="enemy-rcs-stern-ventral" class="rcs-light nominal" data-nozzle="sternVentral" cx="119" cy="217.8" r="4.5"><title>Enemy Stern Ventral RCS</title></circle>
+                <text id="enemy-rcs-label-sternDorsal" class="rcs-label" x="101" y="231.8" text-anchor="middle">D</text>
+                <text id="enemy-rcs-label-sternVentral" class="rcs-label" x="119" y="231.8" text-anchor="middle">V</text>
                 <!-- Stern Main Drive status bar -->
-                <rect id="enemy-main-drive" class="rcs-light enemy-drive-light nominal" x="96" y="234" width="28" height="6" rx="2"><title>Enemy Main Drive</title></rect>
+                <rect id="enemy-main-drive" class="rcs-light enemy-drive-light nominal" x="88" y="235" width="44" height="6" rx="2"><title>Enemy Main Drive</title></rect>
               </g>
               <text id="enemy-diagram-signal-msg" class="enemy-diagram-signal-msg hidden" x="120" y="148" text-anchor="middle">NO SIGNAL</text>
             </svg>
@@ -723,7 +723,7 @@
 
   <!-- LOBBY & DRYDOCK MODAL OVERLAY (STAR TREK LCARS CONSOLE) -->
   <div id="lobby-overlay" class="modal-overlay active" role="dialog" aria-modal="true" aria-labelledby="lobby-title">
-    <div class="modal-window glass-card lcars-window" data-lcars-view="outfitting">
+    <div class="modal-window glass-card lcars-window" data-lcars-view="outfitting" data-drydock-screen="mode">
       <div class="modal-header lcars-header">
         <div class="lcars-elbow-top" aria-hidden="true">
           <span class="lcars-elbow-code">LCARS 47-810</span>
@@ -738,10 +738,8 @@
           </div>
           <div class="lcars-header-controls">
             <div class="modal-header-actions">
-              <button id="btn-ship-info" class="lcars-nav-pill lcars-pill-specs" type="button">SHIP SPECS</button>
               <a id="lcars-link-spectate" href="/spectate" target="_blank" rel="noopener" class="lcars-nav-pill lcars-pill-spectate">SPECTATE</a>
               <button id="btn-install-app" class="btn-hud-action btn-install-app hidden" type="button">INSTALL APP</button>
-              <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Close Lobby">GO TO STATION</button>
             </div>
           </div>
         </div>
@@ -757,12 +755,23 @@
         </div>
 
         <div class="lcars-main-content">
-          <!-- Player Callsign Identification & Sliding Display Drawer -->
+          <!-- Persistent Top Bar: Callsign, Stage Breadcrumb & Sliding Display Drawer -->
           <div class="callsign-bar">
             <div class="lcars-callsign-group">
               <label for="player-name-input" class="callsign-label">PLAYER CALLSIGN:</label>
               <input type="text" id="player-name-input" class="input-text" placeholder="Commander" maxlength="16" value="Commander">
             </div>
+
+            <div id="drydock-stage-nav" class="drydock-stage-nav">
+              <div class="drydock-stage-steps" role="navigation" aria-label="Drydock Stages">
+                <span class="drydock-stage-step" data-stage="mode">01 MODE</span>
+                <span class="drydock-stage-step" data-stage="fleet">02 FLEET</span>
+                <span class="drydock-stage-step" data-stage="ship">03 SHIP OUTFIT</span>
+              </div>
+              <button id="btn-back-to-modes" class="lcars-nav-pill lcars-pill-back" type="button">BACK TO MODES</button>
+              <button id="btn-back-to-fleet" class="lcars-nav-pill lcars-pill-back" type="button">CHANGE SHIP</button>
+            </div>
+
             <div id="graphics-settings" class="graphics-settings lcars-graphics-drawer" data-open="false">
               <button id="btn-toggle-graphics-drawer" class="lcars-graphics-trigger" type="button" aria-expanded="false" aria-controls="lcars-graphics-tray">
                 <span class="lcars-pill-code">SYS</span>
@@ -796,19 +805,234 @@
             <button id="btn-dismiss-ios-hint" class="btn-dismiss-hint" type="button">DISMISS</button>
           </div>
 
-          <!-- Drydock Fleet Add / Count Bar -->
-          <div id="drydock-fleet-bar" class="drydock-fleet-bar">
+          <!-- SCREEN 1: MODE SELECTION -->
+          <section id="drydock-screen-mode" class="drydock-screen drydock-screen-mode" aria-label="Mission Mode Selection">
+            <div class="lcars-section-divider" aria-hidden="true"><span>01 // SELECT MISSION PROFILE</span></div>
+            <div class="drydock-mode-grid">
+              <button id="btn-mode-teams" class="drydock-mode-card lcars-mode-teams" data-mode-choice="teams" type="button">
+                <div class="drydock-mode-card-head">
+                  <span class="drydock-mode-code">MOD-01</span>
+                  <span class="drydock-mode-tag">ALLIANCE COMBAT</span>
+                </div>
+                <span class="drydock-mode-title">TEAMS</span>
+                <span class="drydock-mode-desc">Multi-ship fleet combat across alliances (Alpha / Omega / Sigma).</span>
+                <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
+              </button>
+
+              <button id="btn-mode-ffa" class="drydock-mode-card lcars-mode-ffa" data-mode-choice="ffa" type="button">
+                <div class="drydock-mode-card-head">
+                  <span class="drydock-mode-code">MOD-02</span>
+                  <span class="drydock-mode-tag">2 - 6 VESSELS</span>
+                </div>
+                <span class="drydock-mode-title">FREE-FOR-ALL</span>
+                <span class="drydock-mode-desc">Every ship for itself (2-6 vessels).</span>
+                <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
+              </button>
+
+              <button id="btn-mode-kobayashi" class="drydock-mode-card lcars-mode-kobayashi" data-mode-choice="kobayashi_maru" type="button">
+                <div class="drydock-mode-card-head">
+                  <span class="drydock-mode-code">MOD-03</span>
+                  <span class="drydock-mode-tag">CO-OP RESCUE</span>
+                </div>
+                <span class="drydock-mode-title">KOBAYASHI MARU</span>
+                <span class="drydock-mode-desc">Cooperative rescue scenario (1-3 Alpha ships vs hostile waves).</span>
+                <span class="drydock-mode-cta">ENTER FLEET STAGING</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- SCREEN 2: FLEET STAGING -->
+          <section id="drydock-screen-fleet" class="drydock-screen drydock-screen-fleet" aria-label="Fleet Staging">
+            <div id="drydock-back-confirm" class="drydock-back-confirm hidden" role="alertdialog" aria-live="polite">
+              <span class="drydock-back-confirm-code">ALERT</span>
+              <span class="drydock-back-confirm-text">RETURN ALL DRYDOCK VIEWERS TO MODE SELECTION?</span>
+              <div class="drydock-back-confirm-actions">
+                <button id="btn-confirm-back-modes" class="lcars-nav-pill lcars-pill-confirm" type="button">CONFIRM</button>
+                <button id="btn-cancel-back-modes" class="lcars-nav-pill lcars-pill-cancel" type="button">CANCEL</button>
+              </div>
+            </div>
+
+            <div id="drydock-fleet-bar" class="drydock-fleet-bar">
+              <span id="fleet-ship-count" class="drydock-ship-count">2 / 6 SHIPS</span>
+              <div class="drydock-add-ship-group">
+                <button id="btn-add-ship-alpha" class="btn-lobby-secondary btn-add-ship lcars-add-alpha" type="button">+ ADD ALPHA SHIP</button>
+                <button id="btn-add-ship-omega" class="btn-lobby-secondary btn-add-ship lcars-add-omega" type="button">+ ADD OMEGA SHIP</button>
+                <button id="btn-add-ship-sigma" class="btn-lobby-secondary btn-add-ship lcars-add-sigma" type="button">+ ADD SIGMA SHIP</button>
+                <button id="btn-add-ship-ffa" class="btn-lobby-secondary btn-add-ship lcars-add-ffa" type="button">+ ADD VESSEL</button>
+              </div>
+              <div class="drydock-fleet-settings">
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-ai-bots" checked>
+                  <span class="toggle-switch"></span>
+                  <span class="toggle-text">AI AUTO-CREW</span>
+                </label>
+                <label class="toggle-control">
+                  <input type="checkbox" id="toggle-friendly-fire" checked>
+                  <span class="toggle-switch"></span>
+                  <span class="toggle-text">FRIENDLY FIRE</span>
+                </label>
+                <div class="lcars-callsign-group">
+                  <label for="arena-preset-select" class="callsign-label">ARENA:</label>
+                  <select id="arena-preset-select" class="select-box">
+                    <option value="duel">DUEL (5.6 KM)</option>
+                    <option value="fleet" selected>FLEET (7.9 KM)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="lcars-section-divider" aria-hidden="true"><span>02 // FLEET STAGING ROSTER</span></div>
+            <div id="fleet-staging-roster" class="fleet-staging-grid"></div>
+
+            <div id="drydock-unassigned-players" class="drydock-unassigned-bar">
+              <span class="unassigned-label">UNDEPLOYED PLAYERS</span>
+              <div id="drydock-unassigned-list" class="unassigned-list">
+                <span class="unassigned-empty">NO UNDEPLOYED PLAYERS</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- SCREEN 3: DEPLOYED SHIP OUTFITTING & ROLES -->
+          <section id="drydock-screen-ship" class="drydock-screen drydock-screen-ship" aria-label="Ship Outfitting and Crew Stations">
+            <div class="ship-screen-header">
+              <div class="ship-header-identity">
+                <h3 id="deployed-ship-title" class="deployed-ship-title">UNS HYPERION</h3>
+                <span id="deployed-ship-alliance" class="lcars-ship-badge lcars-ship-alpha">ALPHA ALLIANCE</span>
+              </div>
+              <div class="ship-header-actions">
+                <button id="btn-ship-info" class="lcars-nav-pill lcars-pill-specs" type="button">SHIP INFO</button>
+                <button id="btn-change-ship" class="lcars-nav-pill lcars-pill-change-ship" type="button">CHANGE SHIP</button>
+              </div>
+            </div>
+
+            <div class="ship-screen-grid">
+              <div class="ship-stations-panel">
+                <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS (TAP TO CLAIM OR TRADE)</span></div>
+                <div id="ship-station-slots" class="station-slots">
+                  <button class="btn-station-slot btn-ship-station-slot" data-station="helm" type="button">
+                    <span class="ship-slot-role">HELM</span>
+                    <span class="slot-occupant">UNASSIGNED (AI)</span>
+                  </button>
+                  <button class="btn-station-slot btn-ship-station-slot" data-station="weapons" type="button">
+                    <span class="ship-slot-role">GUNNERY</span>
+                    <span class="slot-occupant">UNASSIGNED (AI)</span>
+                  </button>
+                  <button class="btn-station-slot btn-ship-station-slot" data-station="engineer" type="button">
+                    <span class="ship-slot-role">ENGINEERING</span>
+                    <span class="slot-occupant">UNASSIGNED (AI)</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="ship-outfitting-panel">
+                <div class="lcars-section-divider" aria-hidden="true"><span>SHIP OUTFITTING</span></div>
+                <div class="ship-outfitting-rows">
+                  <div class="ship-outfit-row" data-lcars-code="01" data-lcars-tone="amber">
+                    <label for="ship-hull-select">HULL CLASS:</label>
+                    <select id="ship-hull-select" class="select-box">
+                      <option value="corvette">ROCINANTE (CORVETTE / 600 HP)</option>
+                      <option value="frigate" selected>NEBULON-B (FRIGATE / 1200 HP)</option>
+                      <option value="dreadnought">YAMATO (DREADNOUGHT / 2400 HP)</option>
+                      <option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>
+                      <option value="nx01">NX-01 ENTERPRISE (NX-CLASS / 1800 HP)</option>
+                    </select>
+                  </div>
+                  <div class="ship-outfit-row" data-lcars-code="02" data-lcars-tone="sky">
+                    <label for="ship-mod-helm">HELM MODULE:</label>
+                    <select id="ship-mod-helm" class="select-box">
+                      <option value="overdrive_rcs" selected>OVERDRIVE RCS (+35% THRUST)</option>
+                      <option value="reinforced_prow">REINFORCED PROW (+150% RAM DAMAGE)</option>
+                      <option value="reaction_wheel">REACTION WHEEL (INTERNAL TORQUE)</option>
+                    </select>
+                  </div>
+                  <div class="ship-outfit-row" data-lcars-code="03" data-lcars-tone="lilac">
+                    <label for="ship-mod-weapons">GUNNERY MODULE:</label>
+                    <select id="ship-mod-weapons" class="select-box">
+                      <option value="heavy_torpedoes" selected>HEAVY TORPEDOES (400 DMG)</option>
+                      <option value="emp_torpedoes">EMP TORPEDOES (GRID BLACKOUT)</option>
+                      <option value="swarm_missiles">SWARM MISSILES (16 MISSILES)</option>
+                    </select>
+                  </div>
+                  <div class="ship-outfit-row" data-lcars-code="04" data-lcars-tone="periwinkle">
+                    <label for="ship-mod-engineer">ENGINEERING MODULE:</label>
+                    <select id="ship-mod-engineer" class="select-box">
+                      <option value="standard_drones" selected>STANDARD DRONES (3 DRONES)</option>
+                      <option value="turbo_drones">TURBO DRONES (2 HIGH-SPEED)</option>
+                      <option value="capacitor_batteries">CAPACITOR BATTERIES (+2.0 POOL SURGE)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Star Trek TNG MSD Starship Technical Database Panel -->
+          <section id="lcars-ship-info-panel" class="lcars-ship-info-panel hidden" aria-label="Starship Technical Database">
+            <div class="lcars-msd-toolbar">
+              <div class="lcars-msd-pill-group" role="group" aria-label="Hull Class Selection">
+                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="corvette" type="button">ROCINANTE (CORVETTE)</button>
+                <button class="lcars-msd-pill lcars-msd-hull-pill active" data-msd-hull="frigate" type="button">NEBULON-B (FRIGATE)</button>
+                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="dreadnought" type="button">YAMATO (DREADNOUGHT)</button>
+              </div>
+              <div class="lcars-msd-pill-group" role="group" aria-label="Team Livery Selection">
+                <button class="lcars-msd-pill lcars-msd-team-pill active" data-msd-team="alpha" type="button">ALPHA LIVERY</button>
+                <button class="lcars-msd-pill lcars-msd-team-pill" data-msd-team="omega" type="button">OMEGA LIVERY</button>
+              </div>
+              <span id="msd-loadout-context" class="lcars-msd-context-badge">BASELINE HULL</span>
+              <button id="btn-close-ship-info" class="lcars-msd-pill lcars-msd-return" type="button">RETURN TO DRYDOCK</button>
+            </div>
+
+            <div class="lcars-msd-grid">
+              <div class="lcars-msd-left">
+                <div id="ship-info-viewport" class="lcars-msd-viewport">
+                  <canvas id="ship-info-canvas" tabindex="0" aria-label="Interactive 3D ship model"></canvas>
+                  <span id="msd-viewport-class-tag" class="msd-viewport-class-tag">EF-76 // NEBULON-B (FRIGATE)</span>
+                  <span id="msd-viewport-hint" class="msd-viewport-hint">DRAG: ORBIT 360 // WHEEL OR PINCH: ZOOM // DBL-CLICK: RESET</span>
+                  <div id="msd-viewport-fallback" class="msd-viewport-fallback hidden" role="status">3D OPTICS OFFLINE - WEBGL CONTEXT UNAVAILABLE</div>
+                </div>
+
+                <div class="lcars-msd-cam-bar" role="group" aria-label="3D Camera Controls">
+                  <button class="lcars-msd-pill lcars-msd-view-pill active" data-msd-view="iso" type="button">ISO</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="bow" type="button">BOW</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="port" type="button">PORT</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="starboard" type="button">STBD</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="dorsal" type="button">DORSAL</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="ventral" type="button">VENTRAL</button>
+                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="stern" type="button">STERN</button>
+                  <button id="btn-msd-autorotate" class="lcars-msd-pill lcars-msd-toggle-pill active" type="button" aria-pressed="true">SPIN</button>
+                  <button id="btn-msd-shields" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">SHIELDS</button>
+                  <button id="btn-msd-drives" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">DRIVES</button>
+                </div>
+
+                <div id="msd-stat-bars" class="lcars-msd-bars" aria-label="Tactical Performance Ratings"></div>
+              </div>
+
+              <div class="lcars-msd-right">
+                <div class="lcars-msd-cat-bar" role="tablist" aria-label="Technical Dossier Categories">
+                  <button class="lcars-msd-pill lcars-msd-cat-pill active" data-msd-cat="all" type="button">ALL SPECS</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="hull" type="button">HULL &amp; SHIELDS</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="propulsion" type="button">PROPULSION</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="armament" type="button">ARMAMENT</button>
+                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="engineering" type="button">ENGINEERING</button>
+                </div>
+                <div id="msd-dossier-body" class="lcars-msd-dossier"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Hidden Compatibility Bridge for DrydockLcarsController / legacy alpha-omega selectors -->
+          <div id="drydock-legacy-compat" class="teams-container hidden drydock-legacy-compat" aria-hidden="true">
             <span id="drydock-ship-count" class="drydock-ship-count">2 / 6 SHIPS</span>
-            <button id="btn-add-ship-alpha" class="btn-lobby-secondary btn-add-ship" type="button">+ ADD ALPHA SHIP</button>
-            <button id="btn-add-ship-omega" class="btn-lobby-secondary btn-add-ship" type="button">+ ADD OMEGA SHIP</button>
-          </div>
+            <select id="match-mode-select" class="select-box">
+              <option value="1v1" selected>1V1 DUEL</option>
+              <option value="2v2">2V2 SQUAD</option>
+              <option value="3v3">3V3 FLEET</option>
+              <option value="ffa">FFA (4 SHIPS)</option>
+              <option value="coop">CO-OP RAID</option>
+              <option value="wave_raid">WAVE RAID (OUTPOST)</option>
+            </select>
+            <div id="multi-ship-roster" class="multi-ship-roster hidden"></div>
 
-          <!-- Multi-Ship Dynamic Roster (2v2 / 3v3 / FFA / Co-Op / Custom Fleet) -->
-          <div id="multi-ship-roster" class="multi-ship-roster hidden"></div>
-
-          <!-- Dual Team Stations & Drydock Cards -->
-          <div class="teams-container">
-            <!-- TEAM ALPHA CARD -->
             <div class="team-card alpha-team-card">
               <div class="team-card-header">
                 <h3 class="team-title text-team-alpha">UNS HYPERION (ALPHA)</h3>
@@ -817,10 +1041,6 @@
                   <span class="team-badge badge-alpha">TERRAN SECTOR COMMAND</span>
                 </div>
               </div>
-
-              <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
-
-              <!-- Station Assignment Buttons -->
               <div class="station-slots">
                 <button class="btn-station-slot" data-team="alpha" data-station="helm" type="button">
                   <span class="slot-role">HELM</span>
@@ -835,10 +1055,6 @@
                   <span class="slot-occupant">UNASSIGNED (AI)</span>
                 </button>
               </div>
-
-              <div class="lcars-section-divider" aria-hidden="true"><span>SHIP OUTFITTING</span></div>
-
-              <!-- Team Alpha Drydock Customizer -->
               <div class="drydock-options">
                 <div class="drydock-row" data-lcars-group="alpha" data-lcars-code="01" data-lcars-tone="amber">
                   <label for="alpha-hull-select">HULL CLASS:</label>
@@ -877,7 +1093,6 @@
               </div>
             </div>
 
-            <!-- TEAM OMEGA CARD -->
             <div class="team-card omega-team-card">
               <div class="team-card-header">
                 <h3 class="team-title text-team-omega">KRS VANGUARD (OMEGA)</h3>
@@ -886,10 +1101,6 @@
                   <span class="team-badge badge-omega">KORATH COMBAT FLOTILLA</span>
                 </div>
               </div>
-
-              <div class="lcars-section-divider" aria-hidden="true"><span>CREW STATIONS</span></div>
-
-              <!-- Station Assignment Buttons -->
               <div class="station-slots">
                 <button class="btn-station-slot" data-team="omega" data-station="helm" type="button">
                   <span class="slot-role">HELM</span>
@@ -904,10 +1115,6 @@
                   <span class="slot-occupant">UNASSIGNED (AI)</span>
                 </button>
               </div>
-
-              <div class="lcars-section-divider" aria-hidden="true"><span>SHIP OUTFITTING</span></div>
-
-              <!-- Team Omega Drydock Customizer -->
               <div class="drydock-options">
                 <div class="drydock-row" data-lcars-group="omega" data-lcars-code="01" data-lcars-tone="coral">
                   <label for="omega-hull-select">HULL CLASS:</label>
@@ -946,100 +1153,21 @@
               </div>
             </div>
           </div>
-
-          <!-- Star Trek TNG MSD Starship Technical Database Panel -->
-          <section id="lcars-ship-info-panel" class="lcars-ship-info-panel hidden" aria-label="Starship Technical Database">
-            <div class="lcars-msd-toolbar">
-              <div class="lcars-msd-pill-group" role="group" aria-label="Hull Class Selection">
-                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="corvette" type="button">ROCINANTE (CORVETTE)</button>
-                <button class="lcars-msd-pill lcars-msd-hull-pill active" data-msd-hull="frigate" type="button">NEBULON-B (FRIGATE)</button>
-                <button class="lcars-msd-pill lcars-msd-hull-pill" data-msd-hull="dreadnought" type="button">YAMATO (DREADNOUGHT)</button>
-              </div>
-              <div class="lcars-msd-pill-group" role="group" aria-label="Team Livery Selection">
-                <button class="lcars-msd-pill lcars-msd-team-pill active" data-msd-team="alpha" type="button">ALPHA LIVERY</button>
-                <button class="lcars-msd-pill lcars-msd-team-pill" data-msd-team="omega" type="button">OMEGA LIVERY</button>
-              </div>
-              <span id="msd-loadout-context" class="lcars-msd-context-badge">BASELINE HULL</span>
-              <button id="btn-close-ship-info" class="lcars-msd-pill lcars-msd-return" type="button">RETURN TO DRYDOCK</button>
-            </div>
-
-            <div class="lcars-msd-grid">
-              <div class="lcars-msd-left">
-                <div id="ship-info-viewport" class="lcars-msd-viewport">
-                  <canvas id="ship-info-canvas" tabindex="0" aria-label="Interactive 3D ship model"></canvas>
-                  <span id="msd-viewport-class-tag" class="msd-viewport-class-tag">EF-76 // NEBULON-B (FRIGATE)</span>
-                  <span id="msd-viewport-hint" class="msd-viewport-hint">DRAG: ORBIT 360 // WHEEL OR PINCH: ZOOM // DBL-CLICK: RESET</span>
-                  <div id="msd-viewport-fallback" class="msd-viewport-fallback hidden" role="status">3D OPTICS OFFLINE — WEBGL CONTEXT UNAVAILABLE</div>
-                </div>
-
-                <div class="lcars-msd-cam-bar" role="group" aria-label="3D Camera Controls">
-                  <button class="lcars-msd-pill lcars-msd-view-pill active" data-msd-view="iso" type="button">ISO</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="bow" type="button">BOW</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="port" type="button">PORT</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="starboard" type="button">STBD</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="dorsal" type="button">DORSAL</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="ventral" type="button">VENTRAL</button>
-                  <button class="lcars-msd-pill lcars-msd-view-pill" data-msd-view="stern" type="button">STERN</button>
-                  <button id="btn-msd-autorotate" class="lcars-msd-pill lcars-msd-toggle-pill active" type="button" aria-pressed="true">SPIN</button>
-                  <button id="btn-msd-shields" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">SHIELDS</button>
-                  <button id="btn-msd-drives" class="lcars-msd-pill lcars-msd-toggle-pill" type="button" aria-pressed="false">DRIVES</button>
-                </div>
-
-                <div id="msd-stat-bars" class="lcars-msd-bars" aria-label="Tactical Performance Ratings"></div>
-              </div>
-
-              <div class="lcars-msd-right">
-                <div class="lcars-msd-cat-bar" role="tablist" aria-label="Technical Dossier Categories">
-                  <button class="lcars-msd-pill lcars-msd-cat-pill active" data-msd-cat="all" type="button">ALL SPECS</button>
-                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="hull" type="button">HULL &amp; SHIELDS</button>
-                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="propulsion" type="button">PROPULSION</button>
-                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="armament" type="button">ARMAMENT</button>
-                  <button class="lcars-msd-pill lcars-msd-cat-pill" data-msd-cat="engineering" type="button">ENGINEERING</button>
-                </div>
-                <div id="msd-dossier-body" class="lcars-msd-dossier"></div>
-              </div>
-            </div>
-          </section>
         </div>
       </div>
 
-      <!-- Match Launch & AI Controls -->
+      <!-- Match Launch & Bridge Return Controls -->
       <div class="lobby-footer lcars-footer">
         <div class="lcars-elbow-bottom" aria-hidden="true">
           <span class="lcars-elbow-code">DOC-1701</span>
         </div>
         <div class="lcars-footer-bar">
-          <label class="toggle-control">
-            <input type="checkbox" id="toggle-ai-bots" checked>
-            <span class="toggle-switch"></span>
-            <span class="toggle-text">AI AUTO-CREW BOTS (MAN UNATTENDED STATIONS)</span>
-          </label>
-          <label class="toggle-control">
-            <input type="checkbox" id="toggle-friendly-fire" checked>
-            <span class="toggle-switch"></span>
-            <span class="toggle-text">FRIENDLY FIRE</span>
-          </label>
-          <div class="lcars-callsign-group">
-            <label for="match-mode-select" class="callsign-label">MODE:</label>
-            <select id="match-mode-select" class="select-box">
-              <option value="1v1" selected>1V1 DUEL</option>
-              <option value="2v2">2V2 SQUAD</option>
-              <option value="3v3">3V3 FLEET</option>
-              <option value="ffa">FFA (4 SHIPS)</option>
-              <option value="coop">CO-OP RAID</option>
-              <option value="wave_raid">WAVE RAID (OUTPOST)</option>
-            </select>
-          </div>
-          <div class="lcars-callsign-group">
-            <label for="arena-preset-select" class="callsign-label">ARENA:</label>
-            <select id="arena-preset-select" class="select-box">
-              <option value="duel">DUEL (5.6 KM)</option>
-              <option value="fleet" selected>FLEET (7.9 KM)</option>
-            </select>
-          </div>
+          <span id="drydock-footer-status" class="drydock-footer-status">SELECT MODE OR DEPLOY TO A VESSEL</span>
           <div class="lcars-footer-spacer" aria-hidden="true"></div>
           <div class="lobby-action-buttons">
             <button id="btn-restart-match" class="btn-lobby-secondary" type="button">RESTART MATCH</button>
+            <button id="btn-enter-battle" class="btn-lobby-secondary btn-enter-battle" type="button">JOIN STATION</button>
+            <button id="btn-close-lobby" class="btn-close-modal" type="button" aria-label="Return to Bridge">RETURN TO BRIDGE</button>
             <button id="btn-start-match" class="btn-lobby-primary" type="button">LAUNCH MATCH</button>
           </div>
         </div>

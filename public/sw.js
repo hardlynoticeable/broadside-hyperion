@@ -37,6 +37,7 @@ const APP_SHELL_ASSETS = [
   '/js/pwa.js',
   '/js/drydock-lcars.js',
   '/js/ship-specs.js',
+  '/js/hull-diagram.js',
   '/js/ship-viewer-3d.js',
   '/js/drydock-ship-info.js',
   '/js/asteroid-fracture.js',

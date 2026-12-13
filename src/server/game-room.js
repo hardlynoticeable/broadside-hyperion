@@ -140,6 +140,12 @@ import { markWireImmutable, attachShipWireExtras } from './snapshot-delta.js';
 
 export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', '1v1v1', '2v2v2', 'ffa', 'coop', 'wave_raid', 'kobayashi_maru']);
 
+const DRYDOCK_MODE_CATEGORY_MAP = Object.freeze({
+  teams: '1v1',
+  ffa: 'ffa',
+  kobayashi_maru: 'kobayashi_maru',
+});
+
 /** Three-alliance team modes: ships per alliance. */
 const THREE_ALLIANCE_SIZES = { '1v1v1': 1, '2v2v2': 2 };
 
@@ -632,6 +638,7 @@ export class GameRoom {
     this.id = options.id || 'room_default';
     this._asteroidWireAnchors = new WeakMap();
     this.state = options.state || 'lobby'; // 'lobby' | 'playing' | 'gameover'
+    this.drydockStage = options.drydockStage || 'mode_select'; // 'mode_select' | 'fleet_staging'
     this.tick = 0;
     this.slowMoActive = false;
     this.slowMoTimer = 0.0;
@@ -967,8 +974,9 @@ export class GameRoom {
     const player = {
       id,
       name: name || 'Player_' + String(id).slice(0, 4),
-      team: options.team || 'alpha',
-      station: options.station || null,
+      team: options.team ?? null,
+      shipId: options.shipId ?? null,
+      station: options.station ?? null,
       isSpectator: Boolean(options.isSpectator),
     };
     this.players.set(id, player);
@@ -1006,7 +1014,7 @@ export class GameRoom {
       let hasHelmPlayer = false;
 
       for (const p of this.players.values()) {
-        if (!p.isSpectator && p.team === team) {
+        if (!p.isSpectator && (p.shipId || p.team) === team) {
           if (p.station === 'weapons') hasWeaponsPlayer = true;
           if (p.station === 'helm') hasHelmPlayer = true;
         }
@@ -1214,11 +1222,13 @@ export class GameRoom {
 
     if (hadSeat) {
       occupant.team = reqTeam;
+      occupant.shipId = reqTeam;
       occupant.station = reqStation;
     } else {
       occupant.station = null;
     }
     requester.team = req.team;
+    requester.shipId = req.team;
     requester.station = req.station;
     requester.isSpectator = false;
     if (this.musicOwnerId === requester.id || this.musicOwnerId === occupant.id) {
@@ -1445,6 +1455,37 @@ export class GameRoom {
     }
   }
 
+  _cancelStationRequestsForPlayer(playerId, reason = 'player changed deployment') {
+    if (this.stationRequests.size === 0) return;
+    for (const req of [...this.stationRequests.values()]) {
+      if (req.requesterId === playerId || req.occupantId === playerId) {
+        this.resolveStationRequest(req, 'cancelled', reason);
+      }
+    }
+  }
+
+  _cancelAllStationRequests(reason = 'returned to mode select') {
+    if (this.stationRequests.size === 0) return;
+    for (const req of [...this.stationRequests.values()]) {
+      this.resolveStationRequest(req, 'cancelled', reason);
+    }
+  }
+
+  _clearPlayersDeployment() {
+    for (const player of this.players.values()) {
+      if (!player.isSpectator) {
+        player.shipId = null;
+        player.team = null;
+        player.station = null;
+      }
+    }
+  }
+
+  _enterGameOver() {
+    this.state = 'gameover';
+    this.drydockStage = 'mode_select';
+  }
+
   /**
    * Switches match mode (1v1, 2v2, 3v3, ffa, coop) while in lobby.
    */
@@ -1480,6 +1521,114 @@ export class GameRoom {
       }
     }
     this.pruneStationRequests();
+    return true;
+  }
+
+  /**
+   * Selects a drydock mode category (or explicit MATCH_MODES key) and advances to 'fleet_staging'.
+   * Valid in 'lobby' (or resets from 'gameover' to 'lobby' first).
+   */
+  selectDrydockMode(category) {
+    const mappedMode = DRYDOCK_MODE_CATEGORY_MAP[category]
+      || (MATCH_MODES.includes(category) ? category : null);
+    if (!mappedMode) return false;
+
+    if (this.state === 'gameover' || this.state === 'game_over') {
+      this.resetRoomToModeSelect();
+    } else if (this.state !== 'lobby') {
+      return false;
+    }
+
+    if (!this.setMatchMode(mappedMode)) return false;
+    this.drydockStage = 'fleet_staging';
+    return true;
+  }
+
+  /**
+   * Returns lobby drydock to 'mode_select', unseating and undeploying non-spectator players.
+   */
+  returnToModeSelect() {
+    if (this.state !== 'lobby') return false;
+    this.drydockStage = 'mode_select';
+    this._clearPlayersDeployment();
+    this._cancelAllStationRequests('returned to mode select');
+    this.cleanUpVacatedStations();
+    return true;
+  }
+
+  /**
+   * Deploys a player onto a ship in 'fleet_staging' or mid-match ('playing').
+   */
+  deployPlayerToShip(playerId, shipId) {
+    const validState = (this.state === 'lobby' && this.drydockStage === 'fleet_staging') || this.state === 'playing';
+    if (!validState) return false;
+
+    const player = this.players.get(playerId);
+    if (!player || player.isSpectator || !shipId || !this.ships?.[shipId]) return false;
+
+    const ship = this.ships[shipId];
+    if (this.state === 'playing' && (ship.destroyed || (ship.hullHp !== undefined && ship.hullHp <= 0))) {
+      return false;
+    }
+
+    this._cancelStationRequestsForPlayer(playerId, 'player deployed to ship');
+    player.shipId = shipId;
+    player.team = shipId;
+    player.station = null;
+    player.isSpectator = false;
+    this.cleanUpVacatedStations();
+    return true;
+  }
+
+  /**
+   * Unseats a player from their station (returning to ship drydock) and optionally leaves the ship.
+   */
+  returnPlayerToDrydock(playerId, { leaveShip = false } = {}) {
+    const player = this.players.get(playerId);
+    if (!player) return false;
+
+    player.station = null;
+    if (leaveShip) {
+      player.shipId = null;
+      player.team = null;
+    }
+    this._cancelStationRequestsForPlayer(playerId, 'returned to drydock');
+    this.cleanUpVacatedStations();
+    return true;
+  }
+
+  /**
+   * Resets a finished room ('gameover') back to lobby 'mode_select', stopping replay and undeploying players.
+   */
+  resetRoomToModeSelect() {
+    if (this.state !== 'gameover' && this.state !== 'game_over') return false;
+    this.replayActive = false;
+    this.replayComplete = false;
+    this.replayBuffer = [];
+    this.replayFrames = [];
+    this.replayPass = 0;
+    this.replayCursor = 0;
+    this.replayElapsed = 0;
+    this._replayPendingEvents = [];
+    this.slowMoActive = false;
+    this.slowMoTimer = 0;
+    this.delayedFireActive = false;
+    this.delayedFireElapsed = 0;
+    this.winner = null;
+    this._replayFocus = null;
+    this.projectiles = [];
+    this.events = [];
+    this.recentEventsBuffer = [];
+    this.tick = 0;
+    this.waveRaid = null;
+    this.crisisManager = null;
+    this._crisisReactorBonuses = {};
+    this.state = 'lobby';
+    this.drydockStage = 'mode_select';
+    this._clearPlayersDeployment();
+    this._cancelAllStationRequests('room reset to mode select');
+    this.setMatchMode(this.matchMode, this.matchShipCount);
+    this.cleanUpVacatedStations();
     return true;
   }
 
@@ -2124,6 +2273,34 @@ export class GameRoom {
         return this.setMatchMode(msg.mode || msg.matchMode, msg.shipCount ?? null);
       }
 
+      case 'select_mode': {
+        return this.selectDrydockMode(msg.mode);
+      }
+
+      case 'back_to_mode_select': {
+        if (msg.confirmed !== true || this.state !== 'lobby') return false;
+        return this.returnToModeSelect();
+      }
+
+      case 'deploy_to_ship': {
+        if (!player || player.isSpectator) return false;
+        if (msg.name) player.name = String(msg.name);
+        return this.deployPlayerToShip(playerId, msg.shipId || msg.team);
+      }
+
+      case 'leave_ship': {
+        return this.returnPlayerToDrydock(playerId, { leaveShip: true });
+      }
+
+      case 'return_to_drydock': {
+        return this.returnPlayerToDrydock(playerId, { leaveShip: Boolean(msg.leaveShip) });
+      }
+
+      case 'return_to_mode_select': {
+        if (this.state !== 'gameover' && this.state !== 'game_over') return false;
+        return this.resetRoomToModeSelect();
+      }
+
       case 'add_ship': {
         return Boolean(this.addShipToLobby({ alliance: msg.alliance || null, hullClass: msg.hullClass || 'frigate' }));
       }
@@ -2169,6 +2346,7 @@ export class GameRoom {
       }
 
       case 'start_match': {
+        if (!player || player.isSpectator || !(player.shipId || player.team)) return false;
         return this.startMatch(msg.seed || Date.now());
       }
 
@@ -3505,7 +3683,7 @@ export class GameRoom {
           this.delayedFireElapsed = 0;
           this.slowMoActive = false;
         } else {
-          this.state = 'gameover';
+          this._enterGameOver();
           for (const s of Object.values(this.ships || {})) {
             this.clearShipActiveInputs(s);
           }
@@ -4693,7 +4871,7 @@ export class GameRoom {
               this.waveRaid.phase = 'defeat';
               this.waveRaid.banner = 'OUTPOST HYPERION DESTROYED';
               this.winner = 'omega';
-              this.state = 'gameover';
+              this._enterGameOver();
             }
             continue;
           }
@@ -5223,7 +5401,7 @@ export class GameRoom {
       this.slowMoTimer <= 0 &&
       (!this.hasPendingDelayedFire() || this.delayedFireElapsed >= DELAYED_FIRE_MAX_SEC)
     ) {
-      this.state = 'gameover';
+      this._enterGameOver();
       this.delayedFireActive = false;
       for (const s of Object.values(this.ships || {})) {
         this.clearShipActiveInputs(s);
@@ -6279,6 +6457,7 @@ export class GameRoom {
     return {
       id: this.id,
       state: this.state,
+      drydockStage: this.drydockStage,
       tick: this.tick,
       matchMode: this.matchMode,
       shipOrder: this.shipOrder,
@@ -6289,7 +6468,14 @@ export class GameRoom {
       winner: this.winner,
       aiEnabled: this.aiEnabled,
       friendlyFire: this.friendlyFire,
-      players: Array.from(this.players.values()),
+      players: Array.from(this.players.values(), (p) => ({
+        id: p.id,
+        name: p.name,
+        team: p.team ?? null,
+        shipId: p.shipId ?? null,
+        station: p.station ?? null,
+        isSpectator: Boolean(p.isSpectator),
+      })),
       drydock: { ...this.drydock, composition: this.getComposition() },
       replayFocus: this._replayFocus || null,
       ships: serializedShips,
@@ -6341,7 +6527,7 @@ export class GameRoom {
       wr.phase = 'defeat';
       wr.banner = wr.outpost?.destroyed ? 'OUTPOST HYPERION DESTROYED' : 'ALL HERO SHIPS LOST';
       this.winner = 'omega';
-      this.state = 'gameover';
+      this._enterGameOver();
       return;
     }
 
@@ -6395,7 +6581,7 @@ export class GameRoom {
           wr.phase = 'victory';
           wr.banner = 'OUTPOST HYPERION SECURED';
           this.winner = 'alpha';
-          this.state = 'gameover';
+          this._enterGameOver();
           this.emitEvent({ type: 'wave_raid_victory', wave: wr.wave });
         } else {
           wr.phase = 'intermission';

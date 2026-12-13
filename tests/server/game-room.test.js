@@ -116,9 +116,10 @@ describe('GameRoom — Lobby, Teams & Drydock Loadouts', () => {
     const lobbyRoom = new GameRoom({ id: 'lobby_test', seed: 101 });
     expect(lobbyRoom.state).toBe('lobby');
 
-    // 1. Newly added player switching stations defaults to team 'alpha' and claims station
+    // 1. Newly added player starts un-deployed; switching stations defaults to team 'alpha' and claims station
     const pNew = lobbyRoom.addPlayer('new_pilot', 'Viper');
-    expect(pNew.team).toBe('alpha');
+    expect(pNew.team).toBeNull();
+    expect(pNew.shipId).toBeNull();
     expect(pNew.station).toBeNull();
 
     lobbyRoom.handleClientMessage('new_pilot', {
