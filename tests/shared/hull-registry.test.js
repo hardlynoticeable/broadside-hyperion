@@ -224,3 +224,70 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
     });
   });
 });
+
+import {
+  LEGACY_HULL_ALIASES,
+  HULL_ID_TO_LEGACY,
+  toLegacyHullKey,
+  isHull,
+  hullCap,
+} from '../../shared/hulls/hull-registry.js';
+
+describe('W1.1: registry legacy aliases, isHull, hullCap and new descriptor flags', () => {
+  const LEGACY = ['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01'];
+  const CANON = ['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01'];
+  const INPUTS = [...LEGACY, ...CANON, undefined, null, 'bogus'];
+  const EXPECTED = {
+    rocinante: { hasTurrets: false, fixedBowRailgun: true, flakModel: 'single_pdc', staggeredVolleys: false, laserLabel: 'PULSE LASERS', mainGunLabel: 'RAILGUN', mainGunShort: 'RG', classTag: 'CORVETTE', targetRadius: 25, matrixTitle: '14x10 POWER CONDUIT MATRIX' },
+    nebulon_b: { hasTurrets: true, fixedBowRailgun: true, flakModel: 'single_pdc', staggeredVolleys: false, laserLabel: 'PULSE LASERS', mainGunLabel: 'RAILGUN', mainGunShort: 'RG', classTag: 'FRIGATE', targetRadius: 162, matrixTitle: '14x10 POWER CONDUIT MATRIX' },
+    yamato: { hasTurrets: true, fixedBowRailgun: true, flakModel: 'dual_casemate', staggeredVolleys: false, laserLabel: 'LASER TURRETS', mainGunLabel: 'MAIN GUN', mainGunShort: 'MG', classTag: 'DREADNOUGHT', targetRadius: 176, matrixTitle: 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX' },
+    galactica: { hasTurrets: true, fixedBowRailgun: false, flakModel: 'dual_pdc', staggeredVolleys: true, laserLabel: 'LASER TURRETS', mainGunLabel: 'RAILGUN', mainGunShort: 'RG', classTag: 'BATTLESTAR', targetRadius: 195, matrixTitle: 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX' },
+    nx01: { hasTurrets: true, fixedBowRailgun: false, flakModel: 'none', staggeredVolleys: false, laserLabel: 'PHASE CANNONS', mainGunLabel: 'RAILGUN', mainGunShort: 'RG', classTag: 'NX01', targetRadius: 112, matrixTitle: '14x10 POWER CONDUIT MATRIX' },
+  };
+
+  it('legacy aliases mirror the wire aliases and legacyKey equals wireKey', () => {
+    expect(LEGACY_HULL_ALIASES).toBe(WIRE_HULL_ALIASES);
+    expect(HULL_ID_TO_LEGACY).toBe(HULL_ID_TO_WIRE);
+    for (const id of CANON) expect(getHullDescriptor(id).legacyKey).toBe(getHullDescriptor(id).wireKey);
+    CANON.forEach((id, i) => {
+      expect(toLegacyHullKey(id)).toBe(LEGACY[i]);
+      expect(toLegacyHullKey(LEGACY[i])).toBe(LEGACY[i]);
+    });
+    expect(toLegacyHullKey('bogus')).toBe('frigate');
+  });
+
+  it('resolveHullKey honours an optional fallback', () => {
+    expect(resolveHullKey('bogus')).toBe('nebulon_b');
+    expect(resolveHullKey('bogus', 'yamato')).toBe('yamato');
+    expect(resolveHullKey(null, null)).toBe(null);
+    expect(resolveHullKey(' Battlestar ', 'yamato')).toBe('galactica');
+  });
+
+  it('isHull truth table over 13 inputs x 5 ids', () => {
+    for (const input of INPUTS) {
+      CANON.forEach((id, i) => {
+        const known = typeof input === 'string' && (LEGACY.includes(input) || CANON.includes(input));
+        const expected = known && resolveHullKey(input) === id;
+        expect(isHull(input, id), `${input} vs ${id}`).toBe(expected);
+        expect(isHull(input, LEGACY[i]), `${input} vs ${LEGACY[i]}`).toBe(expected);
+      });
+    }
+    expect(isHull('CORVETTE ', 'rocinante')).toBe(true);
+    expect(isHull('corvette', 'bogus')).toBe(false);
+  });
+
+  it('hullCap returns per-hull flags and the unknownValue for unknown hulls', () => {
+    for (const input of INPUTS) {
+      const known = typeof input === 'string' && (LEGACY.includes(input) || CANON.includes(input));
+      for (const path of Object.keys(EXPECTED.rocinante)) {
+        const fullPath = { classTag: 'ui.classTag', targetRadius: 'ui.targetRadius', matrixTitle: 'grid.matrixTitle' }[path] || `weapons.${path}`;
+        const got = hullCap(input, fullPath, '__unknown__');
+        if (known) expect(got, `${input} ${fullPath}`).toBe(EXPECTED[resolveHullKey(input)][path]);
+        else expect(got).toBe('__unknown__');
+      }
+    }
+    expect(hullCap('corvette', 'weapons.nope', 'x')).toBe('x');
+    expect(hullCap('yamato', 'shields.maxHpByQuad.fore', 0)).toBe(260);
+    for (const id of CANON) expect(getHullDescriptor(id).ui.targetRadius).toBe(getHullDescriptor(id).ui.bsgRadius);
+  });
+});

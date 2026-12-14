@@ -23,7 +23,7 @@ export const CANONICAL_HULL_IDS = Object.freeze([
   'nx01',
 ]);
 
-export const WIRE_HULL_ALIASES = Object.freeze({
+export const LEGACY_HULL_ALIASES = Object.freeze({
   corvette: 'rocinante',
   frigate: 'nebulon_b',
   dreadnought: 'yamato',
@@ -31,7 +31,7 @@ export const WIRE_HULL_ALIASES = Object.freeze({
   nx01: 'nx01',
 });
 
-export const HULL_ID_TO_WIRE = Object.freeze({
+export const HULL_ID_TO_LEGACY = Object.freeze({
   rocinante: 'corvette',
   nebulon_b: 'frigate',
   yamato: 'dreadnought',
@@ -39,10 +39,15 @@ export const HULL_ID_TO_WIRE = Object.freeze({
   nx01: 'nx01',
 });
 
+// Transitional aliases (same objects as the LEGACY_* ones).
+export const WIRE_HULL_ALIASES = LEGACY_HULL_ALIASES;
+export const HULL_ID_TO_WIRE = HULL_ID_TO_LEGACY;
+
 export const HULL_REGISTRY = deepFreeze({
   rocinante: {
     id: 'rocinante',
     wireKey: 'corvette',
+    legacyKey: 'corvette',
     name: 'ROCINANTE',
     roleTier: 'CORVETTE',
     classification: 'FAST ATTACK CORVETTE',
@@ -61,6 +66,13 @@ export const HULL_REGISTRY = deepFreeze({
       torpedoSpeedMult: 1.0,
       torpedoMax: 6,
       torpedoCooldownSec: 0,
+      hasTurrets: false,
+      fixedBowRailgun: true,
+      flakModel: 'single_pdc',
+      staggeredVolleys: false,
+      laserLabel: 'PULSE LASERS',
+      mainGunLabel: 'RAILGUN',
+      mainGunShort: 'RG',
     },
     grid: {
       topology: 'single_14x10',
@@ -69,6 +81,7 @@ export const HULL_REGISTRY = deepFreeze({
       isDualGrid: false,
       poolCap: 8.8,
       cssClass: '',
+      matrixTitle: '14x10 POWER CONDUIT MATRIX',
     },
     ftl: {
       enabled: false,
@@ -77,6 +90,8 @@ export const HULL_REGISTRY = deepFreeze({
     },
     ui: {
       bsgRadius: 25,
+      targetRadius: 25,
+      classTag: 'CORVETTE',
       pipScale: 1.15,
       diagramKey: 'corvette',
     },
@@ -84,6 +99,7 @@ export const HULL_REGISTRY = deepFreeze({
   nebulon_b: {
     id: 'nebulon_b',
     wireKey: 'frigate',
+    legacyKey: 'frigate',
     name: 'NEBULON-B',
     roleTier: 'FRIGATE',
     classification: 'EF76 ESCORT FRIGATE',
@@ -102,6 +118,13 @@ export const HULL_REGISTRY = deepFreeze({
       torpedoSpeedMult: 1.0,
       torpedoMax: 8,
       torpedoCooldownSec: 2.0,
+      hasTurrets: true,
+      fixedBowRailgun: true,
+      flakModel: 'single_pdc',
+      staggeredVolleys: false,
+      laserLabel: 'PULSE LASERS',
+      mainGunLabel: 'RAILGUN',
+      mainGunShort: 'RG',
     },
     grid: {
       topology: 'single_14x10',
@@ -110,6 +133,7 @@ export const HULL_REGISTRY = deepFreeze({
       isDualGrid: false,
       poolCap: 8.8,
       cssClass: '',
+      matrixTitle: '14x10 POWER CONDUIT MATRIX',
     },
     ftl: {
       enabled: true,
@@ -118,6 +142,8 @@ export const HULL_REGISTRY = deepFreeze({
     },
     ui: {
       bsgRadius: 162,
+      targetRadius: 162,
+      classTag: 'FRIGATE',
       pipScale: 3.8,
       diagramKey: 'frigate',
     },
@@ -125,6 +151,7 @@ export const HULL_REGISTRY = deepFreeze({
   yamato: {
     id: 'yamato',
     wireKey: 'dreadnought',
+    legacyKey: 'dreadnought',
     name: 'YAMATO',
     roleTier: 'DREADNOUGHT',
     classification: 'HEAVY DREADNOUGHT',
@@ -143,6 +170,13 @@ export const HULL_REGISTRY = deepFreeze({
       torpedoSpeedMult: 1.0,
       torpedoMax: 12,
       torpedoCooldownSec: 3.0,
+      hasTurrets: true,
+      fixedBowRailgun: true,
+      flakModel: 'dual_casemate',
+      staggeredVolleys: false,
+      laserLabel: 'LASER TURRETS',
+      mainGunLabel: 'MAIN GUN',
+      mainGunShort: 'MG',
     },
     grid: {
       topology: 'dual_21x11',
@@ -151,6 +185,7 @@ export const HULL_REGISTRY = deepFreeze({
       isDualGrid: true,
       poolCap: 12.8,
       cssClass: 'dreadnought-grid',
+      matrixTitle: 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX',
     },
     ftl: {
       enabled: true,
@@ -159,6 +194,8 @@ export const HULL_REGISTRY = deepFreeze({
     },
     ui: {
       bsgRadius: 176,
+      targetRadius: 176,
+      classTag: 'DREADNOUGHT',
       pipScale: 4.0,
       diagramKey: 'dreadnought',
     },
@@ -166,6 +203,7 @@ export const HULL_REGISTRY = deepFreeze({
   galactica: {
     id: 'galactica',
     wireKey: 'battlestar',
+    legacyKey: 'battlestar',
     name: 'GALACTICA',
     roleTier: 'BATTLESTAR',
     classification: 'HEAVY BATTLESTAR',
@@ -184,6 +222,13 @@ export const HULL_REGISTRY = deepFreeze({
       torpedoSpeedMult: 0.75,
       torpedoMax: 12,
       torpedoCooldownSec: 30.0,
+      hasTurrets: true,
+      fixedBowRailgun: false,
+      flakModel: 'dual_pdc',
+      staggeredVolleys: true,
+      laserLabel: 'LASER TURRETS',
+      mainGunLabel: 'RAILGUN',
+      mainGunShort: 'RG',
     },
     grid: {
       topology: 'dual_21x11',
@@ -192,6 +237,7 @@ export const HULL_REGISTRY = deepFreeze({
       isDualGrid: true,
       poolCap: 8.8,
       cssClass: 'dreadnought-grid',
+      matrixTitle: 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX',
     },
     ftl: {
       enabled: true,
@@ -200,6 +246,8 @@ export const HULL_REGISTRY = deepFreeze({
     },
     ui: {
       bsgRadius: 195,
+      targetRadius: 195,
+      classTag: 'BATTLESTAR',
       pipScale: 7.2,
       diagramKey: 'battlestar',
     },
@@ -207,6 +255,7 @@ export const HULL_REGISTRY = deepFreeze({
   nx01: {
     id: 'nx01',
     wireKey: 'nx01',
+    legacyKey: 'nx01',
     name: 'ENTERPRISE',
     roleTier: 'NX-CLASS',
     classification: 'NX-CLASS WARP CRUISER',
@@ -225,6 +274,13 @@ export const HULL_REGISTRY = deepFreeze({
       torpedoSpeedMult: 1.3,
       torpedoMax: 125,
       torpedoCooldownSec: 0,
+      hasTurrets: true,
+      fixedBowRailgun: false,
+      flakModel: 'none',
+      staggeredVolleys: false,
+      laserLabel: 'PHASE CANNONS',
+      mainGunLabel: 'RAILGUN',
+      mainGunShort: 'RG',
     },
     grid: {
       topology: 'single_14x10',
@@ -233,6 +289,7 @@ export const HULL_REGISTRY = deepFreeze({
       isDualGrid: false,
       poolCap: 8.8,
       cssClass: '',
+      matrixTitle: '14x10 POWER CONDUIT MATRIX',
     },
     ftl: {
       enabled: true,
@@ -241,6 +298,8 @@ export const HULL_REGISTRY = deepFreeze({
     },
     ui: {
       bsgRadius: 112,
+      targetRadius: 112,
+      classTag: 'NX01',
       pipScale: 2.9,
       diagramKey: 'nx01',
     },
@@ -265,13 +324,44 @@ export function isKnownHullKey(key) {
  * @param {string|null|undefined} key
  * @returns {'rocinante' | 'nebulon_b' | 'yamato' | 'galactica' | 'nx01'}
  */
-export function resolveHullKey(key) {
+export function resolveHullKey(key, fallback = 'nebulon_b') {
   if (typeof key === 'string') {
     const k = key.trim().toLowerCase();
     if (Object.hasOwn(HULL_REGISTRY, k)) return k;
-    if (Object.hasOwn(WIRE_HULL_ALIASES, k)) return WIRE_HULL_ALIASES[k];
+    if (Object.hasOwn(LEGACY_HULL_ALIASES, k)) return LEGACY_HULL_ALIASES[k];
   }
-  return 'nebulon_b';
+  return fallback;
+}
+
+/**
+ * Resolves any canonical hull ID or legacy alias to its legacy hull key.
+ * @param {string|null|undefined} key
+ */
+export function toLegacyHullKey(key) {
+  return HULL_ID_TO_LEGACY[resolveHullKey(key)];
+}
+
+/**
+ * True iff `key` is a known hull (canonical or legacy) resolving to canonical `id`
+ * (`id` may itself be canonical or legacy).
+ */
+export function isHull(key, id) {
+  if (!isKnownHullKey(key)) return false;
+  const want = resolveHullKey(id, null);
+  return want !== null && resolveHullKey(key) === want;
+}
+
+/**
+ * Dotted-path lookup into the hull descriptor; `unknownValue` when the hull is unknown.
+ */
+export function hullCap(key, path, unknownValue) {
+  if (!isKnownHullKey(key)) return unknownValue;
+  let cur = HULL_REGISTRY[resolveHullKey(key)];
+  for (const part of String(path).split('.')) {
+    if (cur === null || typeof cur !== 'object' || !Object.hasOwn(cur, part)) return unknownValue;
+    cur = cur[part];
+  }
+  return cur;
 }
 
 /**
