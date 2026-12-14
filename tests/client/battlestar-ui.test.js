@@ -22,15 +22,15 @@ import {
   EngineerController,
   SUBSYSTEM_LABELS,
   SUBSYSTEM_SHORT_LABELS,
-  BATTLESTAR_EXTERNAL_SYSTEMS,
+  GALACTICA_EXTERNAL_SYSTEMS,
   EXTERNAL_SYSTEMS,
   getComponentHealth,
 } from '../../public/js/controls-engineer.js';
 import {
   DEG,
-  BATTLESTAR_LASER_MAX_RANGE,
-  BATTLESTAR_LASER_SYSTEM_KEYS,
-  BATTLESTAR_TURRETS,
+  GALACTICA_LASER_MAX_RANGE,
+  GALACTICA_LASER_SYSTEM_KEYS,
+  GALACTICA_TURRETS,
 } from '../../public/js/galactica-spec.js';
 import {
   hasShipRailgun,
@@ -114,8 +114,8 @@ afterEach(() => {
   globalThis.window = origWindow;
 });
 
-function makeBattlestarSnapshot(overrides = {}) {
-  const turrets = BATTLESTAR_TURRETS.map((t, idx) => ({
+function makeGalacticaSnapshot(overrides = {}) {
+  const turrets = GALACTICA_TURRETS.map((t, idx) => ({
     id: t.id,
     systemKey: t.systemKey,
     yaw: 0,
@@ -168,7 +168,7 @@ function makeBattlestarSnapshot(overrides = {}) {
       magazine: 12,
       maxMagazine: 12,
       torpedoConeHalfAngle: 45 * DEG,
-      laserMaxRange: BATTLESTAR_LASER_MAX_RANGE,
+      laserMaxRange: GALACTICA_LASER_MAX_RANGE,
       turrets,
       flakSides: {
         port: { online: true, ready: true, health: 100, power: 1, coolant: 1, cooldown: 0, heat: 0, overheated: false, failed: false },
@@ -196,7 +196,7 @@ function makeBattlestarSnapshot(overrides = {}) {
       bridgeCol: 10,
       bridgeRows: [2, 5, 8],
       hullClass: 'battlestar',
-      externalSystems: BATTLESTAR_EXTERNAL_SYSTEMS.map(({ key, label, side, cells, droneAnchor }) => ({
+      externalSystems: GALACTICA_EXTERNAL_SYSTEMS.map(({ key, label, side, cells, droneAnchor }) => ({
         key, label, side, cells, droneAnchor,
       })),
       tiles: [],
@@ -248,7 +248,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
         key, label, side, cells, droneAnchor,
       })),
     };
-    const bsShip = makeBattlestarSnapshot();
+    const bsShip = makeGalacticaSnapshot();
 
     expect(eng._syncGridGeometry(frigateGrid)).toBe(true);
     expect(eng.externalSystems.map((s) => s.key)).toContain('weapons_railgun');
@@ -264,7 +264,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(eng.canvasHeight).toBe(820);
     expect(eng.gridRows).toBe(11);
     expect(eng.gridCols).toBe(21);
-    expect(eng.externalSystems.map((s) => s.key)).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS.map((s) => s.key));
+    expect(eng.externalSystems.map((s) => s.key)).toEqual(GALACTICA_EXTERNAL_SYSTEMS.map((s) => s.key));
     expect(eng.externalSystems.find((s) => s.key === 'weapons_laser_port_fwd').short).toBe('LSR PF');
 
     // Calling again with identical battlestar grid is a clean no-op
@@ -280,7 +280,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
   });
 
   it('gunnery-targeting enforces battlestar ranges, no railgun compatibility, 45° torpedo cone, and isMainGunShip', () => {
-    const bs = makeBattlestarSnapshot();
+    const bs = makeGalacticaSnapshot();
     const dread = { hullClass: 'dreadnought', weapons: { mainGun: { fixed: true } } };
 
     expect(hasShipRailgun(bs)).toBe(false);
@@ -319,8 +319,8 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     };
 
     const ctrl = new WeaponsController({ sendFn: () => {}, isActive: true });
-    const bs = makeBattlestarSnapshot();
-    const enemyBs = makeBattlestarSnapshot({ id: 'omega', team: 'omega', name: 'KRS VANGUARD' });
+    const bs = makeGalacticaSnapshot();
+    const enemyBs = makeGalacticaSnapshot({ id: 'omega', team: 'omega', name: 'KRS VANGUARD' });
 
     expect(ctrl.canChargeRailgun(bs)).toBe(false);
     expect(ctrl.canReleaseRailgun(bs)).toBe(false);
@@ -435,7 +435,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     };
 
     const helm = new HelmController({ sendFn: () => {}, isActive: true });
-    const bs = makeBattlestarSnapshot();
+    const bs = makeGalacticaSnapshot();
     const frigateEnemy = {
       id: 'omega',
       hullClass: 'frigate',
@@ -459,11 +459,11 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(elements.get('main-gun-align-banner').classList.contains('hidden')).toBe(true);
 
     // Threat warning returns inactive when enemy is battlestar (no railgun)
-    const bsEnemy = makeBattlestarSnapshot({
+    const bsEnemy = makeGalacticaSnapshot({
       id: 'omega',
       team: 'omega',
       pos: { x: 1000, y: 0, z: 0 },
-      weapons: { ...makeBattlestarSnapshot().weapons, charging: true, chargeProgress: 0.9 },
+      weapons: { ...makeGalacticaSnapshot().weapons, charging: true, chargeProgress: 0.9 },
     });
     const threat = evaluateRailgunThreat(bs, bsEnemy, { state: 'playing', replayActive: false });
     expect(threat.active).toBe(false);
@@ -497,7 +497,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     };
 
     const fakeClient = { team: 'alpha' };
-    const bs = makeBattlestarSnapshot();
+    const bs = makeGalacticaSnapshot();
     BroadsideClient.prototype.updateTopHUD.call(fakeClient, bs);
 
     expect(elements.get('hud-shields-summary').classList.contains('no-shields')).toBe(true);
@@ -549,7 +549,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     };
 
     const ctrl = new WeaponsController({ sendFn: () => {}, isActive: true });
-    const baseBs = makeBattlestarSnapshot();
+    const baseBs = makeGalacticaSnapshot();
     const cooledPowerMap = {
       ...baseBs.powerMap,
       coolantMap: {
@@ -563,7 +563,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
         weapons_torpedo: 1,
       },
     };
-    const bs = makeBattlestarSnapshot({ powerMap: cooledPowerMap });
+    const bs = makeGalacticaSnapshot({ powerMap: cooledPowerMap });
 
     const mkView = (id) => ({
       el: makeEl(id),
@@ -594,7 +594,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(laserBtn.btn.classList.contains('thermal-unsafe')).toBe(false);
 
     // 2) Cut all 5 laser battery keys -> NO POWER + .is-offline
-    const noLaserBs = makeBattlestarSnapshot({
+    const noLaserBs = makeGalacticaSnapshot({
       powerMap: {
         ...cooledPowerMap,
         weapons_laser_fore: 0,
@@ -628,7 +628,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(flakBtn.subSpan.textContent).not.toContain('UNSAFE');
 
     // 4) Unpowered both flak sides -> NO POWER + .is-offline (not false OUT OF FLAK ARC)
-    const noFlakBs = makeBattlestarSnapshot({
+    const noFlakBs = makeGalacticaSnapshot({
       powerMap: {
         ...cooledPowerMap,
         weapons_flak_port: 0,
@@ -640,7 +640,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(flakBtn.subSpan.textContent).toBe('NO POWER');
 
     // 5) checkFlakBearing gates per-side power when one side is unpowered
-    const portOnlyBs = makeBattlestarSnapshot({
+    const portOnlyBs = makeGalacticaSnapshot({
       powerMap: { ...cooledPowerMap, weapons_flak_starboard: 0 },
     });
     expect(checkFlakBearing(portOnlyBs, { x: 0, y: 150, z: 60 })).toEqual({
@@ -704,7 +704,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     };
 
     const fakeClient = {};
-    const bsBase = makeBattlestarSnapshot();
+    const bsBase = makeGalacticaSnapshot();
 
     // Jump reboot at t = 1.0s (< 2.0s Stage 1): blackout active, 2.0s / 3.5s timers
     BroadsideClient.prototype.updateHyperspaceUI.call(

@@ -2154,11 +2154,11 @@ export class HelmController {
 
     let label;
     if (threat.armed) {
-      label = threat.isDreadnought ? 'WMG ARMED' : 'RAILGUN ARMED';
+      label = threat.isYamato ? 'WMG ARMED' : 'RAILGUN ARMED';
     } else if (threat.inSights) {
-      label = threat.isDreadnought ? 'WMG LOCKING' : 'RAILGUN IN SIGHTS';
+      label = threat.isYamato ? 'WMG LOCKING' : 'RAILGUN IN SIGHTS';
     } else {
-      label = threat.isDreadnought ? 'WMG CHARGING' : 'RAILGUN CHARGE';
+      label = threat.isYamato ? 'WMG CHARGING' : 'RAILGUN CHARGE';
     }
     if (labelEl) labelEl.textContent = label;
     if (detailEl) {
@@ -2814,13 +2814,13 @@ export class HelmController {
     const state = this.latestSnapshot?.state;
     const stateAllowed = !state || state === 'playing' || state === 'lobby';
     const wireHull = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
-    const isDreadnought = wireHull === 'dreadnought';
-    const isCorvette = wireHull === 'corvette';
-    const isFrigate = wireHull === 'frigate';
+    const isYamato = wireHull === 'dreadnought';
+    const isRocinante = wireHull === 'corvette';
+    const isNebulon = wireHull === 'frigate';
     const hasRailgun = ship?.hasRailgun !== false &&
       ship?.weapons?.hasRailgun !== false &&
       (!ship?.hullClass || hullHasRailgun(ship.hullClass));
-    const isFixedBow = Boolean(hasRailgun && (isDreadnought || isCorvette || isFrigate || gun?.fixed));
+    const isFixedBow = Boolean(hasRailgun && (isYamato || isRocinante || isNebulon || gun?.fixed));
     const eligible = isFixedBow && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();
 
@@ -2829,7 +2829,7 @@ export class HelmController {
     if (eligible) {
       const requested = (ship.mainGunAlignRequest ?? 0) > 0;
       const charged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
-      const gunLabel = isDreadnought ? 'MAIN GUN' : 'RAILGUN';
+      const gunLabel = isYamato ? 'MAIN GUN' : 'RAILGUN';
       if (gun.inCone) {
         onBoresight = true;
         if (requested) text = `${gunLabel} ON BORESIGHT`;

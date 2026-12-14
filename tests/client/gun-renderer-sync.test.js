@@ -11,9 +11,9 @@ import {
   checkFlakBearing,
 } from '../../public/js/gunnery-targeting.js';
 import { WeaponsController } from '../../public/js/controls-weapons.js';
-import { CORVETTE_TORPEDO_TUBES, CORVETTE_FIXED_RAILGUN } from '../../public/js/rocinante-spec.js';
-import { FRIGATE_TORPEDO_TUBES, FRIGATE_FIXED_RAILGUN } from '../../public/js/nebulon-spec.js';
-import { DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
+import { ROCINANTE_TORPEDO_TUBES, ROCINANTE_FIXED_RAILGUN } from '../../public/js/rocinante-spec.js';
+import { NEBULON_TORPEDO_TUBES, NEBULON_FIXED_RAILGUN } from '../../public/js/nebulon-spec.js';
+import { YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 
 function headlessCanvas() {
   return {
@@ -91,17 +91,17 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
     const corv = renderer.createShipMesh3D('corvette', 'alpha');
     expect(corv.torpedoTubesGroup).toBeDefined();
     expect(corv.torpedoTubesGroup.parent).toBe(corv.hullRollGroup);
-    expect(corv.torpedoTubesGroup.children).toHaveLength(CORVETTE_TORPEDO_TUBES.tubes.length);
+    expect(corv.torpedoTubesGroup.children).toHaveLength(ROCINANTE_TORPEDO_TUBES.tubes.length);
 
     const frig = renderer.createShipMesh3D('frigate', 'alpha');
     expect(frig.torpedoTubesGroup).toBeDefined();
     expect(frig.torpedoTubesGroup.parent).toBe(frig.hullRollGroup);
-    expect(frig.torpedoTubesGroup.children).toHaveLength(FRIGATE_TORPEDO_TUBES.tubes.length);
+    expect(frig.torpedoTubesGroup.children).toHaveLength(NEBULON_TORPEDO_TUBES.tubes.length);
 
     const dread = renderer.createShipMesh3D('dreadnought', 'omega');
     expect(dread.torpedoTubesGroup).toBeDefined();
     expect(dread.torpedoTubesGroup.parent).toBe(dread.hullRollGroup);
-    expect(dread.torpedoTubesGroup.children).toHaveLength(DREADNOUGHT_TORPEDO_TUBES.tubes.length);
+    expect(dread.torpedoTubesGroup.children).toHaveLength(YAMATO_TORPEDO_TUBES.tubes.length);
   });
 
   it('syncShips3D applies authoritative ship.weapons.pdcs poses and falls back cleanly when pdcs is absent', () => {
@@ -269,14 +269,14 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
       type: 'railgun_fired',
       shipId: 'omega',
       pos: { x: 100, y: 20, z: 0 },
-      muzzlePos: { x: FRIGATE_FIXED_RAILGUN.muzzleX, y: 25, z: -57.75 },
+      muzzlePos: { x: NEBULON_FIXED_RAILGUN.muzzleX, y: 25, z: -57.75 },
       aimAngle: 0,
       aimPitch: 0,
     };
     renderer.syncParticles3D([rgFallbackEv], 0.016, false, null);
     active = activeSlots(renderer);
     expect(active).toHaveLength(1);
-    expect(active[0].mesh.position.x).toBeCloseTo(FRIGATE_FIXED_RAILGUN.muzzleX, 4);
+    expect(active[0].mesh.position.x).toBeCloseTo(NEBULON_FIXED_RAILGUN.muzzleX, 4);
     expect(active[0].mesh.position.y).toBeCloseTo(-25, 4);
     expect(active[0].mesh.position.z).toBeCloseTo(-57.75, 4);
 
@@ -285,12 +285,12 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
     const torpEv = {
       type: 'torpedo_launched',
       shipId: 'alpha',
-      tubePos: { x: CORVETTE_TORPEDO_TUBES.tubes[0].x, y: -15, z: 4 },
+      tubePos: { x: ROCINANTE_TORPEDO_TUBES.tubes[0].x, y: -15, z: 4 },
     };
     renderer.syncParticles3D([torpEv], 0.016, false, null);
     active = activeSlots(renderer);
     expect(active).toHaveLength(1);
-    expect(active[0].mesh.position.x).toBeCloseTo(CORVETTE_TORPEDO_TUBES.tubes[0].x, 4);
+    expect(active[0].mesh.position.x).toBeCloseTo(ROCINANTE_TORPEDO_TUBES.tubes[0].x, 4);
     expect(active[0].mesh.position.y).toBeCloseTo(15, 4);
     expect(active[0].mesh.position.z).toBeCloseTo(4, 4);
     expect(active[0].mesh.material.uniforms.uTint.value.getHex()).toBe(0xfbbf24);

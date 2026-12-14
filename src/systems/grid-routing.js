@@ -13,14 +13,14 @@ import {
   GRID_COLS,
   EXTERNAL_SYSTEMS,
   SUBSYSTEM_NODES,
-  BATTLESTAR_EXTERNAL_SYSTEMS,
-  BATTLESTAR_SUBSYSTEM_NODES,
+  GALACTICA_EXTERNAL_SYSTEMS,
+  GALACTICA_SUBSYSTEM_NODES,
   DEFAULT_GRID_LAYOUT,
-  DREADNOUGHT_GRID_ROWS,
-  DREADNOUGHT_GRID_COLS,
-  DREADNOUGHT_EXTERNAL_SYSTEMS,
-  DREADNOUGHT_SUBSYSTEM_NODES,
-  DREADNOUGHT_GRID_LAYOUT,
+  DUAL_GRID_ROWS,
+  DUAL_GRID_COLS,
+  YAMATO_EXTERNAL_SYSTEMS,
+  YAMATO_SUBSYSTEM_NODES,
+  DUAL_GRID_LAYOUT,
   parseLayoutCell,
 } from './conduit-grid.js';
 
@@ -136,8 +136,8 @@ function buildTopology(rows, cols, externalSystems, subsystemNodes, disabledSyst
 const LAYOUT_DEFAULTS = new WeakMap();
 
 function getLayoutDefaults(topo, grid) {
-  const isDual = topo.rows === DREADNOUGHT_GRID_ROWS && topo.cols === DREADNOUGHT_GRID_COLS;
-  const layout = grid?.defaultLayout || (isDual ? DREADNOUGHT_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
+  const isDual = topo.rows === DUAL_GRID_ROWS && topo.cols === DUAL_GRID_COLS;
+  const layout = grid?.defaultLayout || (isDual ? DUAL_GRID_LAYOUT : DEFAULT_GRID_LAYOUT);
   let entry = LAYOUT_DEFAULTS.get(layout);
   if (entry && entry.rows === topo.rows && entry.cols === topo.cols) return entry;
   const { rows, cols, cells } = topo;
@@ -161,11 +161,11 @@ function getLayoutDefaults(topo, grid) {
 function getTopology(grid) {
   const rows = grid?.rows || GRID_ROWS;
   const cols = grid?.cols || GRID_COLS;
-  const isDual = Boolean(grid?.isDualGrid || (rows === DREADNOUGHT_GRID_ROWS && cols === DREADNOUGHT_GRID_COLS));
+  const isDual = Boolean(grid?.isDualGrid || (rows === DUAL_GRID_ROWS && cols === DUAL_GRID_COLS));
   // Fallbacks only apply to grid-like objects missing their own config; the Battlestar shares the
   // Yamato's dual 21x11 topology but has its own 11-system perimeter list.
-  const isBattlestar = grid?.hullClass === 'battlestar';
-  const ext = grid?.externalSystems || (isBattlestar ? BATTLESTAR_EXTERNAL_SYSTEMS : (isDual ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS));
+  const isGalactica = grid?.hullClass === 'battlestar';
+  const ext = grid?.externalSystems || (isGalactica ? GALACTICA_EXTERNAL_SYSTEMS : (isDual ? YAMATO_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS));
   const disabledSet = grid?.disabledSystems instanceof Set ? grid.disabledSystems : null;
   const disabledKey = disabledSet && disabledSet.size > 0
     ? Array.from(disabledSet).sort().join(',')
@@ -175,7 +175,7 @@ function getTopology(grid) {
   const key = `${hullKey}:${rows}x${cols}:${extKey}:${disabledKey}`;
   let topo = TOPOLOGY_CACHE.get(key);
   if (!topo) {
-    const nodes = grid?.subsystemNodes || (isBattlestar ? BATTLESTAR_SUBSYSTEM_NODES : (isDual ? DREADNOUGHT_SUBSYSTEM_NODES : ext.map(s => s.key)));
+    const nodes = grid?.subsystemNodes || (isGalactica ? GALACTICA_SUBSYSTEM_NODES : (isDual ? YAMATO_SUBSYSTEM_NODES : ext.map(s => s.key)));
     topo = buildTopology(rows, cols, ext, nodes, disabledSet);
     TOPOLOGY_CACHE.set(key, topo);
   }

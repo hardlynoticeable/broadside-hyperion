@@ -26,19 +26,19 @@ export const WE_BOX_H = TILE_SIZE * 2;
 export const BOX_GAP = 8;
 export const PROTRUSION = 112;
 
-export const DREADNOUGHT_CANVAS_WIDTH = 1480;
-export const DREADNOUGHT_CANVAS_HEIGHT = 820;
-export const DREADNOUGHT_GRID_ROWS = 11;
-export const DREADNOUGHT_GRID_COLS = 21;
-export const DREADNOUGHT_TILE_SIZE = 44;
-export const DREADNOUGHT_BRIDGE_COL = 10;
-export const DREADNOUGHT_BRIDGE_ROWS = [2, 5, 8];
-export const DREADNOUGHT_NS_BOX_W = 120;
-export const DREADNOUGHT_NS_BOX_H = 122;
-export const DREADNOUGHT_WE_BOX_W = 160;
-export const DREADNOUGHT_WE_BOX_H = 116;
-export const DREADNOUGHT_BOX_GAP = 10;
-export const DREADNOUGHT_DRONE_BOX_W = 180;
+export const DUAL_GRID_CANVAS_WIDTH = 1480;
+export const DUAL_GRID_CANVAS_HEIGHT = 820;
+export const DUAL_GRID_ROWS = 11;
+export const DUAL_GRID_COLS = 21;
+export const DUAL_GRID_TILE_SIZE = 44;
+export const DUAL_GRID_BRIDGE_COL = 10;
+export const DUAL_GRID_BRIDGE_ROWS = [2, 5, 8];
+export const DUAL_GRID_NS_BOX_W = 120;
+export const DUAL_GRID_NS_BOX_H = 122;
+export const DUAL_GRID_WE_BOX_W = 160;
+export const DUAL_GRID_WE_BOX_H = 116;
+export const DUAL_GRID_BOX_GAP = 10;
+export const DUAL_GRID_DRONE_BOX_W = 180;
 
 export const DOT_SPACING = 28;
 export const DOT_SPEED = 48;
@@ -76,7 +76,7 @@ export const NX01_EXTERNAL_SYSTEMS = EXTERNAL_SYSTEMS.map((sys) => (
 /**
  * 16 perimeter systems arranged around the dual 10x11 joined Dreadnought matrix (21x11).
  */
-export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
+export const YAMATO_EXTERNAL_SYSTEMS = [
   { key: 'weapons_laser_f1', label: 'LASER FORE 1', short: 'LSR F1', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
   { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 4], [0, 5]], droneAnchor: { row: 0, col: 4.5 } },
   { key: 'weapons_laser_f2', label: 'LASER FORE 2', short: 'LSR F2', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
@@ -97,10 +97,10 @@ export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
 
 /**
  * Exact 11 perimeter systems for the Battlestar Galactica dual joined 21x11 conduit matrix
- * (mirrors BATTLESTAR_EXTERNAL_SYSTEMS in src/systems/conduit-grid.js; port systems on the left
+ * (mirrors GALACTICA_EXTERNAL_SYSTEMS in src/systems/conduit-grid.js; port systems on the left
  * sub-grid, starboard systems on the right sub-grid, North = bow, South = stern).
  */
-export const BATTLESTAR_EXTERNAL_SYSTEMS = [
+export const GALACTICA_EXTERNAL_SYSTEMS = [
   { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
   { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
   { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
@@ -227,9 +227,9 @@ function getNorthSouthExtents(gridOffsetX, gridOffsetY, tileSize, dims) {
   const isDualDims = gridCols > GRID_COLS;
   const list = Array.isArray(dims?.externalSystems)
     ? dims.externalSystems
-    : (isDualDims ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
-  const cw = dims?.canvasWidth ?? (isDualDims ? DREADNOUGHT_CANVAS_WIDTH : CANVAS_WIDTH);
-  const ch = dims?.canvasHeight ?? (isDualDims ? DREADNOUGHT_CANVAS_HEIGHT : CANVAS_HEIGHT);
+    : (isDualDims ? YAMATO_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const cw = dims?.canvasWidth ?? (isDualDims ? DUAL_GRID_CANVAS_WIDTH : CANVAS_WIDTH);
+  const ch = dims?.canvasHeight ?? (isDualDims ? DUAL_GRID_CANVAS_HEIGHT : CANVAS_HEIGHT);
   const droneW = dims?.droneBoxW ?? null;
 
   const sig = `${gridOffsetX},${gridOffsetY},${tileSize},${gridRows},${gridCols},${nsBoxW},${nsBoxH},${boxGap},${cw},${ch},${droneW}`;
@@ -301,9 +301,9 @@ function getEastWestExtents(gridOffsetX, gridOffsetY, tileSize, dims) {
   const isDualDims = gridCols > GRID_COLS;
   const list = Array.isArray(dims?.externalSystems)
     ? dims.externalSystems
-    : (isDualDims ? DREADNOUGHT_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
-  const cw = dims?.canvasWidth ?? (isDualDims ? DREADNOUGHT_CANVAS_WIDTH : CANVAS_WIDTH);
-  const ch = dims?.canvasHeight ?? (isDualDims ? DREADNOUGHT_CANVAS_HEIGHT : CANVAS_HEIGHT);
+    : (isDualDims ? YAMATO_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS);
+  const cw = dims?.canvasWidth ?? (isDualDims ? DUAL_GRID_CANVAS_WIDTH : CANVAS_WIDTH);
+  const ch = dims?.canvasHeight ?? (isDualDims ? DUAL_GRID_CANVAS_HEIGHT : CANVAS_HEIGHT);
   const droneW = dims?.droneBoxW ?? null;
 
   const sig = `${gridOffsetX},${gridOffsetY},${tileSize},${gridRows},${gridCols},${weBoxW},${weBoxH},${boxGap},${cw},${ch},${droneW}`;
@@ -465,7 +465,7 @@ export function getPerimeterBoxRect(sys, gridOffsetX = GRID_OFFSET_X, gridOffset
 export function getCornerDroneBoxRect(droneIndex, canvasWidth = CANVAS_WIDTH, canvasHeight = CANVAS_HEIGHT, boxWidth = null) {
   const index = Number(droneIndex) % 4;
   if (boxWidth != null || canvasWidth > CANVAS_WIDTH) {
-    const w = boxWidth ?? DREADNOUGHT_DRONE_BOX_W;
+    const w = boxWidth ?? DUAL_GRID_DRONE_BOX_W;
     const h = 116;
     const margin = 16;
     const topY = 20;
@@ -1433,11 +1433,11 @@ export class EngineerController {
     const hullDesc = hullClass ? getHullDescriptor(hullClass) : null;
     const isDual = Boolean(
       gridData?.isDualGrid ||
-      (gridData?.cols === DREADNOUGHT_GRID_COLS && gridData?.rows === DREADNOUGHT_GRID_ROWS) ||
+      (gridData?.cols === DUAL_GRID_COLS && gridData?.rows === DUAL_GRID_ROWS) ||
       hullDesc?.grid?.isDualGrid
     );
-    const targetRows = isDual ? DREADNOUGHT_GRID_ROWS : (gridData?.rows || hullDesc?.grid?.rows || GRID_ROWS);
-    const targetCols = isDual ? DREADNOUGHT_GRID_COLS : (gridData?.cols || hullDesc?.grid?.cols || GRID_COLS);
+    const targetRows = isDual ? DUAL_GRID_ROWS : (gridData?.rows || hullDesc?.grid?.rows || GRID_ROWS);
+    const targetCols = isDual ? DUAL_GRID_COLS : (gridData?.cols || hullDesc?.grid?.cols || GRID_COLS);
     const rawExternal = Array.isArray(gridData?.externalSystems) && gridData.externalSystems.length > 0
       ? gridData.externalSystems
       : null;
@@ -1451,22 +1451,22 @@ export class EngineerController {
     this._gridSignature = nextSignature;
     this.isDualGrid = isDual;
     if (isDual) {
-      this.canvasWidth = DREADNOUGHT_CANVAS_WIDTH;
-      this.canvasHeight = DREADNOUGHT_CANVAS_HEIGHT;
-      this.canvasSize = DREADNOUGHT_CANVAS_WIDTH;
-      this.gridRows = DREADNOUGHT_GRID_ROWS;
-      this.gridCols = DREADNOUGHT_GRID_COLS;
-      this.tileSize = DREADNOUGHT_TILE_SIZE;
-      this.gridOffsetX = (DREADNOUGHT_CANVAS_WIDTH - DREADNOUGHT_GRID_COLS * DREADNOUGHT_TILE_SIZE) / 2;
-      this.gridOffsetY = (DREADNOUGHT_CANVAS_HEIGHT - DREADNOUGHT_GRID_ROWS * DREADNOUGHT_TILE_SIZE) / 2;
-      this.bridgeCol = gridData?.bridgeCol ?? DREADNOUGHT_BRIDGE_COL;
-      this.bridgeRows = Array.isArray(gridData?.bridgeRows) ? gridData.bridgeRows : DREADNOUGHT_BRIDGE_ROWS;
-      this.nsBoxW = DREADNOUGHT_NS_BOX_W;
-      this.nsBoxH = DREADNOUGHT_NS_BOX_H;
-      this.weBoxW = DREADNOUGHT_WE_BOX_W;
-      this.weBoxH = DREADNOUGHT_WE_BOX_H;
-      this.boxGap = DREADNOUGHT_BOX_GAP;
-      this.droneBoxW = DREADNOUGHT_DRONE_BOX_W;
+      this.canvasWidth = DUAL_GRID_CANVAS_WIDTH;
+      this.canvasHeight = DUAL_GRID_CANVAS_HEIGHT;
+      this.canvasSize = DUAL_GRID_CANVAS_WIDTH;
+      this.gridRows = DUAL_GRID_ROWS;
+      this.gridCols = DUAL_GRID_COLS;
+      this.tileSize = DUAL_GRID_TILE_SIZE;
+      this.gridOffsetX = (DUAL_GRID_CANVAS_WIDTH - DUAL_GRID_COLS * DUAL_GRID_TILE_SIZE) / 2;
+      this.gridOffsetY = (DUAL_GRID_CANVAS_HEIGHT - DUAL_GRID_ROWS * DUAL_GRID_TILE_SIZE) / 2;
+      this.bridgeCol = gridData?.bridgeCol ?? DUAL_GRID_BRIDGE_COL;
+      this.bridgeRows = Array.isArray(gridData?.bridgeRows) ? gridData.bridgeRows : DUAL_GRID_BRIDGE_ROWS;
+      this.nsBoxW = DUAL_GRID_NS_BOX_W;
+      this.nsBoxH = DUAL_GRID_NS_BOX_H;
+      this.weBoxW = DUAL_GRID_WE_BOX_W;
+      this.weBoxH = DUAL_GRID_WE_BOX_H;
+      this.boxGap = DUAL_GRID_BOX_GAP;
+      this.droneBoxW = DUAL_GRID_DRONE_BOX_W;
     } else {
       this.canvasWidth = CANVAS_WIDTH;
       this.canvasHeight = CANVAS_HEIGHT;
@@ -1494,11 +1494,11 @@ export class EngineerController {
         short: sys.short || SUBSYSTEM_SHORT_LABELS[sys.key] || sys.label || sys.key,
       }));
     } else if (wireHull === 'battlestar') {
-      this.externalSystems = BATTLESTAR_EXTERNAL_SYSTEMS;
+      this.externalSystems = GALACTICA_EXTERNAL_SYSTEMS;
     } else if (wireHull === 'nx01' && !isDual) {
       this.externalSystems = NX01_EXTERNAL_SYSTEMS;
     } else if (isDual) {
-      this.externalSystems = DREADNOUGHT_EXTERNAL_SYSTEMS;
+      this.externalSystems = YAMATO_EXTERNAL_SYSTEMS;
     } else {
       this.externalSystems = EXTERNAL_SYSTEMS;
     }
@@ -1511,7 +1511,7 @@ export class EngineerController {
       if (canvas) {
         if (canvas.width !== this.canvasWidth) canvas.width = this.canvasWidth;
         if (canvas.height !== this.canvasHeight) canvas.height = this.canvasHeight;
-        canvas.classList?.toggle?.('dreadnought-grid', isDual);
+        canvas.classList?.toggle?.('dual-grid', isDual);
       }
       const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
       if (titleEl) {
@@ -3287,8 +3287,8 @@ export class EngineerController {
       return;
     }
 
-    const bCol = this.bridgeCol ?? DREADNOUGHT_BRIDGE_COL;
-    const bRows = Array.isArray(this.bridgeRows) ? this.bridgeRows : DREADNOUGHT_BRIDGE_ROWS;
+    const bCol = this.bridgeCol ?? DUAL_GRID_BRIDGE_COL;
+    const bRows = Array.isArray(this.bridgeRows) ? this.bridgeRows : DUAL_GRID_BRIDGE_ROWS;
     const gridH = this.gridRows * size;
     // Left 10x11 sub-grid border + Right 10x11 sub-grid border
     ctx.strokeRect(offX, offY, bCol * size, gridH);

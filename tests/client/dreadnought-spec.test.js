@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { DEG, TURRET_ON_TARGET_TOL, TURRET_ELEV_EPS, bodyToWorld, worldToBody, wrapAngle, turretDesired, getEffectiveElevBounds, clampToArc, slewToward, turretBodyDir, angleBetween, clampDirToCone } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES, DREADNOUGHT_SHIELD_CAPSULE, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, TURRET_LASER_DAMAGE, TURRET_LASER_HEAT, TURRET_LASER_COOLDOWN, TURRET_LASER_OVERHEAT_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
+import { YAMATO_TURRETS, YAMATO_TURRET_TRUNNION, YAMATO_MAIN_GUN, YAMATO_TORPEDO_TUBES, YAMATO_SHIELD_CAPSULE, YAMATO_TURRET_YAW_SLEW, YAMATO_TURRET_ELEV_SLEW, YAMATO_TURRET_LASER_DAMAGE, YAMATO_TURRET_LASER_HEAT, YAMATO_TURRET_LASER_COOLDOWN, YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN, YAMATO_TURRET_LASER_LIFETIME, YAMATO_LASER_MAX_RANGE, YAMATO_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
 
 // Deterministic PRNG so the random-pose cases are reproducible.
 function makeRng(seed) {
@@ -21,8 +21,8 @@ const randPose = () => ({
 });
 const randVec = () => ({ x: randRange(-50, 50), y: randRange(-50, 50), z: randRange(-50, 50) });
 
-const fore = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_f1');
-const aft = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_a1');
+const fore = YAMATO_TURRETS.find((t) => t.id === 'laser_f1');
+const aft = YAMATO_TURRETS.find((t) => t.id === 'laser_a1');
 
 describe('yamato-spec frame helpers', () => {
   it('worldToBody is the exact inverse of bodyToWorld for 20 random poses', () => {
@@ -150,10 +150,10 @@ describe('dreadnought turret arcs', () => {
 
   it('slewToward moves by at most the rate times dt and returns a new object', () => {
     const state = { yaw: 0, elev: 0 };
-    const next = slewToward(state, { yaw: 1, elev: -1 }, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, 0.1);
+    const next = slewToward(state, { yaw: 1, elev: -1 }, YAMATO_TURRET_YAW_SLEW, YAMATO_TURRET_ELEV_SLEW, 0.1);
     expect(next).not.toBe(state);
-    expect(next.yaw).toBeCloseTo(TURRET_YAW_SLEW * 0.1, 12);
-    expect(next.elev).toBeCloseTo(-TURRET_ELEV_SLEW * 0.1, 12);
+    expect(next.yaw).toBeCloseTo(YAMATO_TURRET_YAW_SLEW * 0.1, 12);
+    expect(next.elev).toBeCloseTo(-YAMATO_TURRET_ELEV_SLEW * 0.1, 12);
     expect(state).toEqual({ yaw: 0, elev: 0 });
   });
 
@@ -204,9 +204,9 @@ describe('dreadnought vector helpers', () => {
 
 describe('dreadnought constants', () => {
   it('every turret mount lies inside the shield capsule', () => {
-    const { radius, tipHalfLength } = DREADNOUGHT_SHIELD_CAPSULE;
+    const { radius, tipHalfLength } = YAMATO_SHIELD_CAPSULE;
     const half = tipHalfLength - radius;
-    for (const m of DREADNOUGHT_TURRETS) {
+    for (const m of YAMATO_TURRETS) {
       const clampedX = Math.min(half, Math.max(-half, m.x));
       const dist = Math.hypot(m.x - clampedX, m.y, m.z);
       expect(dist).toBeLessThanOrEqual(radius);
@@ -214,24 +214,24 @@ describe('dreadnought constants', () => {
   });
 
   it('exposes the agreed main gun, trunnion and laser numbers', () => {
-    expect(DREADNOUGHT_TURRETS).toHaveLength(5);
-    expect(DREADNOUGHT_MAIN_GUN.baseDamage).toBe(1750);
-    expect(DREADNOUGHT_MAIN_GUN.chargeTime).toBe(4.0);
-    expect(DREADNOUGHT_MAIN_GUN.cooldown).toBe(5.0);
-    expect(DREADNOUGHT_TURRET_TRUNNION.main).toHaveLength(3);
-    expect(DREADNOUGHT_TURRET_TRUNNION.secondary).toHaveLength(3);
+    expect(YAMATO_TURRETS).toHaveLength(5);
+    expect(YAMATO_MAIN_GUN.baseDamage).toBe(1750);
+    expect(YAMATO_MAIN_GUN.chargeTime).toBe(4.0);
+    expect(YAMATO_MAIN_GUN.cooldown).toBe(5.0);
+    expect(YAMATO_TURRET_TRUNNION.main).toHaveLength(3);
+    expect(YAMATO_TURRET_TRUNNION.secondary).toHaveLength(3);
     expect(TURRET_ON_TARGET_TOL).toBeCloseTo(2 * DEG, 12);
-    expect(TURRET_LASER_DAMAGE).toBe(21.6);
-    expect(TURRET_LASER_HEAT).toBe(12.0);
-    expect(TURRET_LASER_COOLDOWN).toBe(0.5);
-    expect(TURRET_LASER_OVERHEAT_COOLDOWN).toBe(1.3);
-    expect(TURRET_LASER_LIFETIME).toBe(1.5);
-    expect(DREADNOUGHT_LASER_MAX_RANGE).toBe(1800);
-    expect(DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
-    expect(DREADNOUGHT_TORPEDO_TUBES.tubes).toEqual([
+    expect(YAMATO_TURRET_LASER_DAMAGE).toBe(21.6);
+    expect(YAMATO_TURRET_LASER_HEAT).toBe(12.0);
+    expect(YAMATO_TURRET_LASER_COOLDOWN).toBe(0.5);
+    expect(YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN).toBe(1.3);
+    expect(YAMATO_TURRET_LASER_LIFETIME).toBe(1.5);
+    expect(YAMATO_LASER_MAX_RANGE).toBe(1800);
+    expect(YAMATO_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(YAMATO_TORPEDO_TUBES.tubes).toEqual([
       { id: 'torp_port', x: 167, y: -5, z: 6 },
       { id: 'torp_stbd', x: 167, y: 5, z: 6 },
     ]);
-    expect(DREADNOUGHT_TURRETS.map(t => t.systemKey)).toEqual(DREADNOUGHT_LASER_SYSTEM_KEYS);
+    expect(YAMATO_TURRETS.map(t => t.systemKey)).toEqual(YAMATO_LASER_SYSTEM_KEYS);
   });
 });

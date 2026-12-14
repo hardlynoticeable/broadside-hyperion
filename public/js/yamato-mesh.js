@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import { YAMATO_MODEL } from './yamato-model-data.js';
-import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_TORPEDO_TUBES } from './yamato-spec.js';
+import { YAMATO_SCALE, YAMATO_SHIELD_CAPSULE, YAMATO_TURRET_BARRELS, YAMATO_TORPEDO_TUBES } from './yamato-spec.js';
 
 // ---------------------------------------------------------------------------
 // Decoding
@@ -148,7 +148,7 @@ const _barbetteGeos = {};
  */
 export function getYamatoBarrelGeometry(type) {
   if (!_barrelGeos[type]) {
-    const S = DREADNOUGHT_SCALE;
+    const S = YAMATO_SCALE;
     const b = YAMATO_MODEL.templates[type].barrels;
     const isMain = type === 'main';
     const rBreech = (isMain ? 0.48 : 0.33) * S;
@@ -187,7 +187,7 @@ export function getYamatoBarrelGeometry(type) {
  */
 export function getYamatoMuzzleTipsGeometry(type) {
   if (!_muzzleTipGeos[type]) {
-    const S = DREADNOUGHT_SCALE;
+    const S = YAMATO_SCALE;
     const b = YAMATO_MODEL.templates[type].barrels;
     const isMain = type === 'main';
     const rTip = (isMain ? 0.34 : 0.24) * S;
@@ -211,7 +211,7 @@ export function getYamatoMuzzleTipsGeometry(type) {
  */
 export function getYamatoBarbetteGeometry(type) {
   if (!_barbetteGeos[type]) {
-    const S = DREADNOUGHT_SCALE;
+    const S = YAMATO_SCALE;
     const isMain = type === 'main';
     const topR = (isMain ? 2.35 : 1.50) * S;
     const botR = (isMain ? 2.65 : 1.72) * S;
@@ -413,7 +413,7 @@ export function buildYamatoTurrets(houseMaterial, barrelMaterials, muzzleTipMate
     }
     yawGroup.add(elevGroup);
 
-    const specBarrels = DREADNOUGHT_TURRET_BARRELS[def.type] || tmpl.barrels;
+    const specBarrels = YAMATO_TURRET_BARRELS[def.type] || tmpl.barrels;
     const muzzleLocal = new THREE.Vector3(specBarrels.length, 0, 0);
     elevGroup.userData.muzzleLocal = muzzleLocal.clone();
 
@@ -436,7 +436,7 @@ export function buildYamatoTurrets(houseMaterial, barrelMaterials, muzzleTipMate
 let _yamatoTorpGeos = null;
 function getYamatoTorpedoTubeGeometries() {
   if (_yamatoTorpGeos) return _yamatoTorpGeos;
-  const S = DREADNOUGHT_SCALE;
+  const S = YAMATO_SCALE;
   const shroud = new THREE.BoxGeometry(2.0 * S, 0.72 * S, 0.56 * S);
   const aperture = new THREE.CylinderGeometry(0.24 * S, 0.24 * S, 0.14 * S, 8);
   aperture.rotateZ(-Math.PI / 2);
@@ -445,17 +445,17 @@ function getYamatoTorpedoTubeGeometries() {
 }
 
 /**
- * Builds subtle Yamato bow torpedo shutter apertures at `DREADNOUGHT_TORPEDO_TUBES.tubes`
+ * Builds subtle Yamato bow torpedo shutter apertures at `YAMATO_TORPEDO_TUBES.tubes`
  * (`x: 167, y: ±5, z: 6` physics -> `(x, -y, z)` Three.js), with all geometry at `x <= 167`
  * so `±45°` forward torpedo cones clear completely.
  */
 export function buildYamatoTorpedoTubes(tubeMat, glowMat) {
   const g = getYamatoTorpedoTubeGeometries();
-  const S = DREADNOUGHT_SCALE;
+  const S = YAMATO_SCALE;
   const group = new THREE.Group();
   group.name = 'yamatoTorpedoTubes';
 
-  for (const tube of DREADNOUGHT_TORPEDO_TUBES.tubes) {
+  for (const tube of YAMATO_TORPEDO_TUBES.tubes) {
     const portGroup = new THREE.Group();
     portGroup.name = `yamatoTorp_${tube.id}`;
     portGroup.position.set(tube.x, -tube.y, tube.z);
@@ -599,8 +599,8 @@ const _capsuleCache = new Map();
  * half (split at the y = 0 plane), `fore` / `aft` = 0..45 degree spherical caps.
  * Cached by `radius:tipHalfLength` and shared across ships.
  */
-export function getCapsuleShieldGeometries(spec = DREADNOUGHT_SHIELD_CAPSULE) {
-  const s = spec || DREADNOUGHT_SHIELD_CAPSULE;
+export function getCapsuleShieldGeometries(spec = YAMATO_SHIELD_CAPSULE) {
+  const s = spec || YAMATO_SHIELD_CAPSULE;
   const R = s.radius;
   const key = `${R}:${s.tipHalfLength}`;
   const cached = _capsuleCache.get(key);

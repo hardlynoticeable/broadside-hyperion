@@ -6,13 +6,13 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { NEBULON_MODEL } from '../../public/js/nebulon-model-data.js';
 import {
-  FRIGATE_SCALE,
-  FRIGATE_TURRETS,
-  FRIGATE_TURRET_TRUNNION,
-  FRIGATE_TURRET_BARRELS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_PDC_MOUNTS,
+  NEBULON_SCALE,
+  NEBULON_TURRETS,
+  NEBULON_TURRET_TRUNNION,
+  NEBULON_TURRET_BARRELS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_PDC_MOUNTS,
 } from '../../public/js/nebulon-spec.js';
 import {
   decodeNebulonMesh,
@@ -61,7 +61,7 @@ function nearestTriangleDistance(geometry, px, py, pz) {
   return best;
 }
 
-function makeFrigateShip(extra = {}) {
+function makeNebulonShip(extra = {}) {
   return {
     id: 'alpha',
     team: 'alpha',
@@ -188,25 +188,25 @@ describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {
     const hullGeo = getNebulonHullGeometry();
 
     // 4 articulated laser turrets
-    expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(FRIGATE_TURRETS.length);
-    for (const def of FRIGATE_TURRETS) {
+    expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(NEBULON_TURRETS.length);
+    for (const def of NEBULON_TURRETS) {
       const t = mesh.nebulonTurrets[def.id];
       expect(t).toBeDefined();
       expect(t.mountGroup.parent).toBe(mesh.hullRollGroup);
       expect(t.yawGroup.parent).toBe(t.mountGroup);
       expect(t.elevGroup.parent).toBe(t.yawGroup);
-      // Base pivot sits at turret mount origin (0,0,0) in yawGroup; trunnion elevates at FRIGATE_TURRET_TRUNNION.nebulon
+      // Base pivot sits at turret mount origin (0,0,0) in yawGroup; trunnion elevates at NEBULON_TURRET_TRUNNION.nebulon
       expect(t.yawGroup.position.length()).toBe(0);
-      expect(t.elevGroup.position.x).toBeCloseTo(FRIGATE_TURRET_TRUNNION.nebulon[0], 4);
-      expect(t.elevGroup.position.y).toBeCloseTo(FRIGATE_TURRET_TRUNNION.nebulon[1], 4);
-      expect(t.elevGroup.position.z).toBeCloseTo(FRIGATE_TURRET_TRUNNION.nebulon[2], 4);
+      expect(t.elevGroup.position.x).toBeCloseTo(NEBULON_TURRET_TRUNNION.nebulon[0], 4);
+      expect(t.elevGroup.position.y).toBeCloseTo(NEBULON_TURRET_TRUNNION.nebulon[1], 4);
+      expect(t.elevGroup.position.z).toBeCloseTo(NEBULON_TURRET_TRUNNION.nebulon[2], 4);
     }
 
     // 4 flak PD turrets
-    expect(mesh.nebulonPdcs).toHaveLength(FRIGATE_PDC_MOUNTS.length);
-    for (let i = 0; i < FRIGATE_PDC_MOUNTS.length; i++) {
+    expect(mesh.nebulonPdcs).toHaveLength(NEBULON_PDC_MOUNTS.length);
+    for (let i = 0; i < NEBULON_PDC_MOUNTS.length; i++) {
       const pdc = mesh.nebulonPdcs[i];
-      expect(pdc.id).toBe(FRIGATE_PDC_MOUNTS[i].id);
+      expect(pdc.id).toBe(NEBULON_PDC_MOUNTS[i].id);
       expect(pdc.group.parent).toBe(mesh.hullRollGroup);
       expect(pdc.azimuthGroup.parent).toBe(pdc.group);
       expect(pdc.elevGroup.parent).toBe(pdc.azimuthGroup);
@@ -215,22 +215,22 @@ describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {
     // Fixed chin railgun
     expect(mesh.userData.fixedMainGun).toBe(true);
     expect(mesh.railgunGroup.parent).toBe(mesh.hullRollGroup);
-    expect(mesh.railgunGroup.position.x).toBeCloseTo(FRIGATE_FIXED_RAILGUN.x, 3);
-    expect(mesh.railgunGroup.position.z).toBeCloseTo(FRIGATE_FIXED_RAILGUN.z, 3);
+    expect(mesh.railgunGroup.position.x).toBeCloseTo(NEBULON_FIXED_RAILGUN.x, 3);
+    expect(mesh.railgunGroup.position.z).toBeCloseTo(NEBULON_FIXED_RAILGUN.z, 3);
     expect(mesh.railgunGroup.barrelTipLocal).toBeInstanceOf(THREE.Vector3);
-    expect(mesh.railgunGroup.barrelTipLocal.x).toBeCloseTo(3.125 * FRIGATE_SCALE, 6);
+    expect(mesh.railgunGroup.barrelTipLocal.x).toBeCloseTo(3.125 * NEBULON_SCALE, 6);
     expect(mesh.railgunGroup.barrelTipLocal.x).toBeCloseTo(
-      FRIGATE_FIXED_RAILGUN.muzzleX - FRIGATE_FIXED_RAILGUN.x,
+      NEBULON_FIXED_RAILGUN.muzzleX - NEBULON_FIXED_RAILGUN.x,
       6
     );
 
     // 2 bow torpedo tubes (relocated at x = 150.5, y = +-10, z = 20, geometry at x <= 150.5)
     expect(mesh.torpedoTubesGroup).toBeDefined();
     expect(mesh.torpedoTubesGroup.parent).toBe(mesh.hullRollGroup);
-    expect(mesh.torpedoTubesGroup.children).toHaveLength(FRIGATE_TORPEDO_TUBES.tubes.length);
+    expect(mesh.torpedoTubesGroup.children).toHaveLength(NEBULON_TORPEDO_TUBES.tubes.length);
     mesh.updateMatrixWorld(true);
-    for (let i = 0; i < FRIGATE_TORPEDO_TUBES.tubes.length; i++) {
-      const spec = FRIGATE_TORPEDO_TUBES.tubes[i];
+    for (let i = 0; i < NEBULON_TORPEDO_TUBES.tubes.length; i++) {
+      const spec = NEBULON_TORPEDO_TUBES.tubes[i];
       const port = mesh.torpedoTubesGroup.children[i];
       expect(port.position.x).toBeCloseTo(spec.x, 5);
       expect(port.position.y).toBeCloseTo(-spec.y, 5);
@@ -283,7 +283,7 @@ describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {
 
     mesh.updateMatrixWorld(true);
     const muzzleLocal = getNebulonTurretMuzzleLocal(fwdDorsal);
-    const tipWorld = new THREE.Vector3(FRIGATE_TURRET_BARRELS.nebulon.length, 0, 0).applyMatrix4(
+    const tipWorld = new THREE.Vector3(NEBULON_TURRET_BARRELS.nebulon.length, 0, 0).applyMatrix4(
       fwdDorsal.elevGroup.matrixWorld
     );
     expect(muzzleLocal.distanceTo(tipWorld)).toBeLessThan(1e-4);
@@ -301,7 +301,7 @@ describe('Nebulon-B Frigate syncShips3D animations', () => {
     ];
     renderer.syncShips3D(
       {
-        alpha: makeFrigateShip({
+        alpha: makeNebulonShip({
           weapons: {
             railgunAngle: 1.2,
             railgunPitch: -0.3,
@@ -327,7 +327,7 @@ describe('Nebulon-B Frigate syncShips3D animations', () => {
 
   it('tracks incoming enemy torpedoes within 1200m with the 4 flak PD turrets while ignoring friendly torpedoes', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const ship = makeFrigateShip();
+    const ship = makeNebulonShip();
     renderer.syncShips3D({ alpha: ship }, { projectiles: [] }, 0.016);
     const mesh = renderer.shipMeshes.get('alpha');
 

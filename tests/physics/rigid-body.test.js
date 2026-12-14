@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import {
   HULL_CLASSES,
-  CORVETTE_SCALE,
-  FRIGATE_SCALE,
-  DREADNOUGHT_SCALE,
+  ROCINANTE_SCALE,
+  NEBULON_SCALE,
+  YAMATO_SCALE,
   getThrusterMounts,
   MAX_PITCH_RAD,
   MAX_GIMBAL_RAD,
@@ -24,11 +24,11 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(ship.mass).toBe(1000);
       expect(ship.length).toBe(46);
       expect(ship.width).toBe(23);
-      expect(ship.inertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)), 1);
+      expect(ship.inertia).toBeCloseTo(ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)), 1);
       expect(ship.armor).toBe(40);
       expect(ship.maxHullHp).toBe(600);
       expect(ship.hullHp).toBe(600);
-      expect(ship.rollInertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)), 1);
+      expect(ship.rollInertia).toBeCloseTo(ROCINANTE_SCALE * ((1 / 6) * 1000 * (20 * 20)), 1);
       expect(ship.rollAngle).toBe(0);
       expect(ship.rollOmega).toBe(0);
       expect(ship.rollState).toBe(0);
@@ -47,9 +47,9 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(frigate.hullHp).toBe(1200);
       expect(frigate.rcsThrust).toBe(42000);
       expect(frigate.mainThrust).toBe(210000);
-      expect(frigate.inertia).toBeCloseTo(FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)), 1);
+      expect(frigate.inertia).toBeCloseTo(NEBULON_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)), 1);
       expect(frigate.armor).toBe(75);
-      expect(frigate.rollInertia).toBeCloseTo(FRIGATE_SCALE * 240000, 1);
+      expect(frigate.rollInertia).toBeCloseTo(NEBULON_SCALE * 240000, 1);
       expect(frigate.maxManualYawRate).toBe(0.68);
       expect(frigate.maxManualPitchRate).toBe(0.56);
       expect(frigate.maxManualRollRate).toBe(1.05);
@@ -57,10 +57,10 @@ describe('RigidBody Physics & Dynamics', () => {
       const dread = new RigidBody('dreadnought');
       expect(dread.mass).toBe(5120);
       expect(dread.length).toBe(333);
-      expect(dread.width).toBeCloseTo(20 * DREADNOUGHT_SCALE, 6);
-      expect(dread.inertia).toBeCloseTo(DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)), 1);
+      expect(dread.width).toBeCloseTo(20 * YAMATO_SCALE, 6);
+      expect(dread.inertia).toBeCloseTo(YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)), 1);
       expect(dread.armor).toBe(120);
-      expect(dread.rollInertia).toBeCloseTo(DREADNOUGHT_SCALE * 860000, 1);
+      expect(dread.rollInertia).toBeCloseTo(YAMATO_SCALE * 860000, 1);
     });
   });
 
@@ -588,7 +588,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(ship.vel.z).toBe(-15);
       expect(ship.pitch).toBe(0.2);
       expect(ship.pitchOmega).toBe(0.1);
-      expect(ship.pitchInertia).toBeCloseTo(CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)), 1);
+      expect(ship.pitchInertia).toBeCloseTo(ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)), 1);
       expect(ship.thrusters.bowDorsal).toBeDefined();
       expect(ship.thrusters.bowVentral).toBeDefined();
       expect(ship.thrusters.sternDorsal).toBeDefined();

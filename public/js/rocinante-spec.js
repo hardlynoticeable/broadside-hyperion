@@ -10,32 +10,32 @@ import { turretDesired, clampToArc, turretBodyDir } from './turret-math.js';
 
 export const DEG = Math.PI / 180;
 
-export const CORVETTE_SCALE = 46 / 40;
+export const ROCINANTE_SCALE = 46 / 40;
 
-export const CORVETTE_DIMS = Object.freeze({ L: 46, W: 23, H: 13.8 });
+export const ROCINANTE_DIMS = Object.freeze({ L: 46, W: 23, H: 13.8 });
 
-export const CORVETTE_HAS_LASERS = false;
+export const ROCINANTE_HAS_LASERS = false;
 
-export const CORVETTE_HAS_HYPERSPACE = false;
+export const ROCINANTE_HAS_HYPERSPACE = false;
 
-export const CORVETTE_TORPEDO_COOLDOWN_SEC = 0;
+export const ROCINANTE_TORPEDO_COOLDOWN_SEC = 0;
 
-export const CORVETTE_TORPEDO_TUBES = Object.freeze({
+export const ROCINANTE_TORPEDO_TUBES = Object.freeze({
   coneHalfAngle: 45 * DEG,
   tubes: Object.freeze([
-    Object.freeze({ id: 'torp_port', x: 20.2 * CORVETTE_SCALE, y: -1.3 * CORVETTE_SCALE, z: -1.7 * CORVETTE_SCALE }),
-    Object.freeze({ id: 'torp_stbd', x: 20.2 * CORVETTE_SCALE, y: 1.3 * CORVETTE_SCALE, z: -1.7 * CORVETTE_SCALE }),
+    Object.freeze({ id: 'torp_port', x: 20.2 * ROCINANTE_SCALE, y: -1.3 * ROCINANTE_SCALE, z: -1.7 * ROCINANTE_SCALE }),
+    Object.freeze({ id: 'torp_stbd', x: 20.2 * ROCINANTE_SCALE, y: 1.3 * ROCINANTE_SCALE, z: -1.7 * ROCINANTE_SCALE }),
   ]),
 });
 
-export const CORVETTE_FIXED_RAILGUN = Object.freeze({
-  id: 'corvette_railgun',
-  x: 16.5 * CORVETTE_SCALE,
+export const ROCINANTE_FIXED_RAILGUN = Object.freeze({
+  id: 'rocinante_railgun',
+  x: 16.5 * ROCINANTE_SCALE,
   y: 0,
-  z: -1.7 * CORVETTE_SCALE,
-  muzzleX: 20.15 * CORVETTE_SCALE,
+  z: -1.7 * ROCINANTE_SCALE,
+  muzzleX: 20.15 * ROCINANTE_SCALE,
   muzzleY: 0,
-  muzzleZ: -1.7 * CORVETTE_SCALE,
+  muzzleZ: -1.7 * ROCINANTE_SCALE,
   coneHalfAngle: 10 * DEG,
   chargeTime: 0.90,
   cooldown: 1.875,
@@ -47,12 +47,12 @@ export const CORVETTE_FIXED_RAILGUN = Object.freeze({
   isWaveMotionGun: false,
 });
 
-export const CORVETTE_PDC_MOUNTS = Object.freeze([
+export const ROCINANTE_PDC_MOUNTS = Object.freeze([
   Object.freeze({
     id: 'pdc_dorsal_aft',
-    x: -8.4 * CORVETTE_SCALE,
+    x: -8.4 * ROCINANTE_SCALE,
     y: 0,
-    z: 4.5 * CORVETTE_SCALE,
+    z: 4.5 * ROCINANTE_SCALE,
     normal: Object.freeze([0, 0, 1]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -66,9 +66,9 @@ export const CORVETTE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'pdc_ventral_aft',
-    x: -8.4 * CORVETTE_SCALE,
+    x: -8.4 * ROCINANTE_SCALE,
     y: 0,
-    z: -4.6 * CORVETTE_SCALE,
+    z: -4.6 * ROCINANTE_SCALE,
     normal: Object.freeze([0, 0, -1]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -86,8 +86,8 @@ export const CORVETTE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'pdc_port_mid',
-    x: 1.3 * CORVETTE_SCALE,
-    y: -5.6 * CORVETTE_SCALE,
+    x: 1.3 * ROCINANTE_SCALE,
+    y: -5.6 * ROCINANTE_SCALE,
     z: 0,
     normal: Object.freeze([0, -1, 0]),
     restDir: Object.freeze([1, 0, 0]),
@@ -99,8 +99,8 @@ export const CORVETTE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'pdc_stbd_mid',
-    x: 1.3 * CORVETTE_SCALE,
-    y: 5.6 * CORVETTE_SCALE,
+    x: 1.3 * ROCINANTE_SCALE,
+    y: 5.6 * ROCINANTE_SCALE,
     z: 0,
     normal: Object.freeze([0, 1, 0]),
     restDir: Object.freeze([1, 0, 0]),
@@ -112,9 +112,9 @@ export const CORVETTE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'pdc_port_fwd',
-    x: 11.5 * CORVETTE_SCALE,
-    y: -3.35 * CORVETTE_SCALE,
-    z: 0.1 * CORVETTE_SCALE,
+    x: 11.5 * ROCINANTE_SCALE,
+    y: -3.35 * ROCINANTE_SCALE,
+    z: 0.1 * ROCINANTE_SCALE,
     normal: Object.freeze([0.24, -0.97, 0]),
     restDir: Object.freeze([0.97, -0.24, 0]),
     restYaw: 0,
@@ -128,9 +128,9 @@ export const CORVETTE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'pdc_stbd_fwd',
-    x: 11.5 * CORVETTE_SCALE,
-    y: 3.35 * CORVETTE_SCALE,
-    z: 0.1 * CORVETTE_SCALE,
+    x: 11.5 * ROCINANTE_SCALE,
+    y: 3.35 * ROCINANTE_SCALE,
+    z: 0.1 * ROCINANTE_SCALE,
     normal: Object.freeze([0.24, 0.97, 0]),
     restDir: Object.freeze([0.97, 0.24, 0]),
     restYaw: 0,

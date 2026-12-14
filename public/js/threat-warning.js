@@ -85,9 +85,9 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
     return { active: false };
   }
 
-  const isDreadnought = enemyShip.hullClass === 'dreadnought';
-  const isFixedBow = Boolean(isDreadnought || enemyShip.hullClass === 'corvette' || w.mainGun?.fixed || w.mainGun);
-  const maxRange = Number(w.railgunMaxRange) || (isDreadnought ? 6750 : 4500);
+  const isYamato = enemyShip.hullClass === 'dreadnought';
+  const isFixedBow = Boolean(isYamato || enemyShip.hullClass === 'corvette' || w.mainGun?.fixed || w.mainGun);
+  const maxRange = Number(w.railgunMaxRange) || (isYamato ? 6750 : 4500);
 
   const myPos = myShip.pos;
   const enemyPos = enemyShip.pos;
@@ -131,7 +131,7 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
   const sightErrRad = Math.min(losErr, leadErr);
   const sightErrDeg = (sightErrRad * 180) / Math.PI;
   const sightProximity = Math.pow(1 - clamp((sightErrDeg - 2.5) / 57.5, 0, 1), 2.2);
-  const inSights = sightErrDeg <= (isDreadnought ? 4.0 : 5.0);
+  const inSights = sightErrDeg <= (isYamato ? 4.0 : 5.0);
 
   const beepIntervalMs = Math.round(1050 - 955 * sightProximity);
   const toneHz = isArmed ? 1360 : Math.round(520 + 660 * chargeProgress);
@@ -143,7 +143,7 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
 
   return {
     active: true,
-    isDreadnought,
+    isYamato,
     chargeProgress,
     armed: isArmed,
     sightErrRad,

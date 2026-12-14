@@ -3,18 +3,18 @@ import * as THREE from 'three';
 import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import {
   EngineerController,
-  DREADNOUGHT_CANVAS_WIDTH,
-  DREADNOUGHT_CANVAS_HEIGHT,
-  DREADNOUGHT_GRID_ROWS,
-  DREADNOUGHT_GRID_COLS,
-  DREADNOUGHT_TILE_SIZE,
-  DREADNOUGHT_NS_BOX_W,
-  DREADNOUGHT_NS_BOX_H,
-  DREADNOUGHT_WE_BOX_W,
-  DREADNOUGHT_WE_BOX_H,
-  DREADNOUGHT_BOX_GAP,
-  DREADNOUGHT_DRONE_BOX_W,
-  DREADNOUGHT_EXTERNAL_SYSTEMS,
+  DUAL_GRID_CANVAS_WIDTH,
+  DUAL_GRID_CANVAS_HEIGHT,
+  DUAL_GRID_ROWS,
+  DUAL_GRID_COLS,
+  DUAL_GRID_TILE_SIZE,
+  DUAL_GRID_NS_BOX_W,
+  DUAL_GRID_NS_BOX_H,
+  DUAL_GRID_WE_BOX_W,
+  DUAL_GRID_WE_BOX_H,
+  DUAL_GRID_BOX_GAP,
+  DUAL_GRID_DRONE_BOX_W,
+  YAMATO_EXTERNAL_SYSTEMS,
   CANVAS_WIDTH,
   CANVAS_HEIGHT,
   getPerimeterBoxRect,
@@ -170,52 +170,52 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     expect(eng.gridRows).toBe(10);
     expect(eng.gridCols).toBe(14);
     expect(dom.canvas.width).toBe(1280);
-    expect(dom.canvas.classList.contains('dreadnought-grid')).toBe(false);
+    expect(dom.canvas.classList.contains('dual-grid')).toBe(false);
     expect(dom.titleEl.textContent).toBe('14x10 POWER CONDUIT MATRIX');
 
     const dn = makeShipFromGrid('dreadnought');
     eng.updateHUD(dn);
     expect(eng.isDualGrid).toBe(true);
-    expect(eng.canvasWidth).toBe(DREADNOUGHT_CANVAS_WIDTH);
-    expect(eng.canvasHeight).toBe(DREADNOUGHT_CANVAS_HEIGHT);
-    expect(eng.gridRows).toBe(DREADNOUGHT_GRID_ROWS);
-    expect(eng.gridCols).toBe(DREADNOUGHT_GRID_COLS);
-    expect(eng.tileSize).toBe(DREADNOUGHT_TILE_SIZE);
+    expect(eng.canvasWidth).toBe(DUAL_GRID_CANVAS_WIDTH);
+    expect(eng.canvasHeight).toBe(DUAL_GRID_CANVAS_HEIGHT);
+    expect(eng.gridRows).toBe(DUAL_GRID_ROWS);
+    expect(eng.gridCols).toBe(DUAL_GRID_COLS);
+    expect(eng.tileSize).toBe(DUAL_GRID_TILE_SIZE);
     expect(eng.externalSystems).toHaveLength(16);
     expect(dom.canvas.width).toBe(1480);
     expect(dom.canvas.height).toBe(820);
-    expect(dom.canvas.classList.contains('dreadnought-grid')).toBe(true);
+    expect(dom.canvas.classList.contains('dual-grid')).toBe(true);
     expect(dom.titleEl.textContent).toBe('DUAL 10x11 DREADNOUGHT CONDUIT MATRIX');
 
     // Switching back restores 1280x820 standard matrix
     eng.updateHUD(frig);
     expect(eng.isDualGrid).toBe(false);
     expect(dom.canvas.width).toBe(1280);
-    expect(dom.canvas.classList.contains('dreadnought-grid')).toBe(false);
+    expect(dom.canvas.classList.contains('dual-grid')).toBe(false);
     expect(dom.titleEl.textContent).toBe('14x10 POWER CONDUIT MATRIX');
   });
 
   it('all 16 Dreadnought perimeter boxes and 4 corner drone boxes fit inside 1480x820 with zero overlap', () => {
-    const offX = (DREADNOUGHT_CANVAS_WIDTH - DREADNOUGHT_GRID_COLS * DREADNOUGHT_TILE_SIZE) / 2;
-    const offY = (DREADNOUGHT_CANVAS_HEIGHT - DREADNOUGHT_GRID_ROWS * DREADNOUGHT_TILE_SIZE) / 2;
+    const offX = (DUAL_GRID_CANVAS_WIDTH - DUAL_GRID_COLS * DUAL_GRID_TILE_SIZE) / 2;
+    const offY = (DUAL_GRID_CANVAS_HEIGHT - DUAL_GRID_ROWS * DUAL_GRID_TILE_SIZE) / 2;
     const dims = {
-      gridRows: DREADNOUGHT_GRID_ROWS,
-      gridCols: DREADNOUGHT_GRID_COLS,
-      nsBoxW: DREADNOUGHT_NS_BOX_W,
-      nsBoxH: DREADNOUGHT_NS_BOX_H,
-      weBoxW: DREADNOUGHT_WE_BOX_W,
-      weBoxH: DREADNOUGHT_WE_BOX_H,
-      boxGap: DREADNOUGHT_BOX_GAP,
+      gridRows: DUAL_GRID_ROWS,
+      gridCols: DUAL_GRID_COLS,
+      nsBoxW: DUAL_GRID_NS_BOX_W,
+      nsBoxH: DUAL_GRID_NS_BOX_H,
+      weBoxW: DUAL_GRID_WE_BOX_W,
+      weBoxH: DUAL_GRID_WE_BOX_H,
+      boxGap: DUAL_GRID_BOX_GAP,
     };
 
-    const rects = DREADNOUGHT_EXTERNAL_SYSTEMS.map(sys => ({
+    const rects = YAMATO_EXTERNAL_SYSTEMS.map(sys => ({
       name: sys.key,
-      ...getPerimeterBoxRect(sys, offX, offY, DREADNOUGHT_TILE_SIZE, 112, dims),
+      ...getPerimeterBoxRect(sys, offX, offY, DUAL_GRID_TILE_SIZE, 112, dims),
     }));
     for (let i = 0; i < 4; i++) {
       rects.push({
         name: `drone_${i}`,
-        ...getCornerDroneBoxRect(i, DREADNOUGHT_CANVAS_WIDTH, DREADNOUGHT_CANVAS_HEIGHT, DREADNOUGHT_DRONE_BOX_W),
+        ...getCornerDroneBoxRect(i, DUAL_GRID_CANVAS_WIDTH, DUAL_GRID_CANVAS_HEIGHT, DUAL_GRID_DRONE_BOX_W),
       });
     }
 
@@ -223,8 +223,8 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     for (const r of rects) {
       expect(r.x).toBeGreaterThanOrEqual(0);
       expect(r.y).toBeGreaterThanOrEqual(0);
-      expect(r.x + r.width).toBeLessThanOrEqual(DREADNOUGHT_CANVAS_WIDTH);
-      expect(r.y + r.height).toBeLessThanOrEqual(DREADNOUGHT_CANVAS_HEIGHT);
+      expect(r.x + r.width).toBeLessThanOrEqual(DUAL_GRID_CANVAS_WIDTH);
+      expect(r.y + r.height).toBeLessThanOrEqual(DUAL_GRID_CANVAS_HEIGHT);
     }
     for (let i = 0; i < rects.length; i++) {
       for (let j = i + 1; j < rects.length; j++) {
@@ -334,7 +334,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     expect(byLabel['FLAK CANNONS']).toEqual({ label: 'FLAK CANNONS', status: 'warning', text: 'PORT OFFLINE' });
 
     // Pips keep single status state plus turret-disabled / turret-overheated modifiers
-    wc.updateDreadnoughtPanel(baseDn, baseDn.weapons);
+    wc.updateTurretPanel(baseDn, baseDn.weapons);
     expect(dom.pips[0].classList.contains('turret-disabled')).toBe(true);
     expect(dom.pips[1].classList.contains('turret-overheated')).toBe(true);
 
@@ -449,14 +449,14 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     const rightCoolant = dn.grid.tiles[7][16];
 
     expect(() => {
-      eng.drawTile(ctx, leftReactor, 100, 100, DREADNOUGHT_TILE_SIZE);
-      eng.drawTile(ctx, rightCoolant, 200, 200, DREADNOUGHT_TILE_SIZE);
+      eng.drawTile(ctx, leftReactor, 100, 100, DUAL_GRID_TILE_SIZE);
+      eng.drawTile(ctx, rightCoolant, 200, 200, DUAL_GRID_TILE_SIZE);
     }).not.toThrow();
 
     expect(fillRectCalls.some(c => c.color === '#22c55e')).toBe(true);
     expect(fillRectCalls.some(c => c.color === '#334155')).toBe(true);
     // Reactor cooling dot positioned in top-right corner (x + size - 6, y + 6)
-    expect(arcCalls.some(a => a[0] === 100 + DREADNOUGHT_TILE_SIZE - 6 && a[1] === 100 + 6 && a[2] === 3.5)).toBe(true);
+    expect(arcCalls.some(a => a[0] === 100 + DUAL_GRID_TILE_SIZE - 6 && a[1] === 100 + 6 && a[2] === 3.5)).toBe(true);
 
     eng.destroy();
   });

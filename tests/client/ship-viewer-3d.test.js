@@ -382,9 +382,9 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
 
   it('frames, orbits, and toggles battlestar (Galactica 600m) with 36 turrets, 4 PDCs, 4 drives, and 0 shields', () => {
     const dDread = computeCameraDistance('dreadnought', 1.0, 42);
-    const dBattlestar = computeCameraDistance('battlestar', 1.0, 42);
-    expect(dBattlestar).toBeGreaterThan(dDread);
-    expect(dBattlestar).toBeGreaterThan(600);
+    const dGalactica = computeCameraDistance('battlestar', 1.0, 42);
+    expect(dGalactica).toBeGreaterThan(dDread);
+    expect(dGalactica).toBeGreaterThan(600);
     expect(computeCameraDistance('battlestar', 0.55, 42)).toBeLessThan(8000);
 
     const galGeo = getGalacticaHullGeometry();
@@ -395,7 +395,7 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
     viewer.open('battlestar', 'alpha');
 
     expect(viewer.getState().hullClass).toBe('battlestar');
-    expect(viewer._camera.position.y).toBeCloseTo(-dBattlestar, 4);
+    expect(viewer._camera.position.y).toBeCloseTo(-dGalactica, 4);
 
     const mesh = viewer._activeMesh;
     expect(Object.keys(mesh.galacticaTurrets).length).toBe(36);

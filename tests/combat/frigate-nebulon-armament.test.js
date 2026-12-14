@@ -1,17 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEG,
-  FRIGATE_DIMS,
-  FRIGATE_TURRETS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_LASER_MAX_RANGE,
-  FRIGATE_TURRET_LASER_DAMAGE,
-  FRIGATE_TURRET_LASER_COOLDOWN,
-  FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
-  FRIGATE_TURRET_LASER_LIFETIME,
-  FRIGATE_TURRET_TRUNNION,
-  FRIGATE_TURRET_BARRELS,
+  NEBULON_DIMS,
+  NEBULON_TURRETS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_LASER_MAX_RANGE,
+  NEBULON_TURRET_LASER_DAMAGE,
+  NEBULON_TURRET_LASER_COOLDOWN,
+  NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
+  NEBULON_TURRET_LASER_LIFETIME,
+  NEBULON_TURRET_TRUNNION,
+  NEBULON_TURRET_BARRELS,
   getTorpedoConeAlignment,
 } from '../../public/js/nebulon-spec.js';
 import { turretDesired, clampToArc, turretBodyDir, getMountFrame, bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
@@ -35,7 +35,7 @@ const FULL_FRIG_POWER = {
 };
 
 function getMount(id) {
-  return FRIGATE_TURRETS.find((m) => m.id === id);
+  return NEBULON_TURRETS.find((m) => m.id === id);
 }
 
 function makeRoom(seed = 313) {
@@ -52,8 +52,8 @@ function makeRoom(seed = 313) {
 
 describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
   it('verifies all 4 turret mounts with generalized turretDesired, clampToArc, and turretBodyDir', () => {
-    expect(FRIGATE_DIMS).toEqual({ L: 300, W: 80, H: 120 });
-    expect(FRIGATE_TURRETS.map((m) => m.id)).toEqual([
+    expect(NEBULON_DIMS).toEqual({ L: 300, W: 80, H: 120 });
+    expect(NEBULON_TURRETS.map((m) => m.id)).toEqual([
       'laser_fwd_dorsal',
       'laser_fwd_ventral',
       'laser_broadside_port',
@@ -133,11 +133,11 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
     body.id = 'alpha';
     const w = new WeaponSystem('frigate');
     expect(w.turrets).toHaveLength(4);
-    expect(w.laserMaxRange).toBe(FRIGATE_LASER_MAX_RANGE);
-    expect(FRIGATE_LASER_MAX_RANGE).toBe(1600);
-    expect(FRIGATE_TURRET_LASER_DAMAGE).toBe(14);
-    expect(FRIGATE_TURRET_LASER_COOLDOWN).toBe(0.35);
-    expect(LASER_MUZZLE_SPEED * FRIGATE_TURRET_LASER_LIFETIME).toBeCloseTo(1600, 6);
+    expect(w.laserMaxRange).toBe(NEBULON_LASER_MAX_RANGE);
+    expect(NEBULON_LASER_MAX_RANGE).toBe(1600);
+    expect(NEBULON_TURRET_LASER_DAMAGE).toBe(14);
+    expect(NEBULON_TURRET_LASER_COOLDOWN).toBe(0.35);
+    expect(LASER_MUZZLE_SPEED * NEBULON_TURRET_LASER_LIFETIME).toBeCloseTo(1600, 6);
 
     const pose = { angle: body.angle, pitch: body.pitch, rollAngle: body.rollAngle };
 
@@ -158,8 +158,8 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
       expect(p.speed * p.lifetime).toBeCloseTo(1600, 6);
       const t = w.turrets.find((tr) => tr.id === p.turretId);
       const m = t.mount;
-      const tr = FRIGATE_TURRET_TRUNNION[m.kind];
-      const len = FRIGATE_TURRET_BARRELS[m.kind].length;
+      const tr = NEBULON_TURRET_TRUNNION[m.kind];
+      const len = NEBULON_TURRET_BARRELS[m.kind].length;
       const { u, v, n } = getMountFrame(m);
       const bdir = turretBodyDir(t.yaw, t.elev, m);
       const cy = Math.cos(t.yaw), sy = Math.sin(t.yaw);
@@ -199,7 +199,7 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
     }
     const ohVolley = w.fireLaserVolley(body, stbdYaw, FULL_FRIG_POWER, stbdPitch);
     expect(ohVolley.projectiles[0].damage).toBeCloseTo(7, 6);
-    expect(w.cooldown).toBeCloseTo(FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN, 6);
+    expect(w.cooldown).toBeCloseTo(NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN, 6);
   });
 
   it('shares weapons_laser 14x10 power, coolant, hardware health, and drone repair across all 4 turrets', () => {
@@ -241,8 +241,8 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
 
 describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
   it('uses +/-9 deg cone (18 deg total), 1.35s charge, 2.5s cooldown, 360 dmg, and isWaveMotionGun: false', () => {
-    expect(FRIGATE_FIXED_RAILGUN).toEqual(expect.objectContaining({
-      id: 'frigate_railgun',
+    expect(NEBULON_FIXED_RAILGUN).toEqual(expect.objectContaining({
+      id: 'nebulon_railgun',
       coneHalfAngle: 9 * DEG,
       chargeTime: 1.35,
       cooldown: 2.5,
@@ -286,9 +286,9 @@ describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
     expect(angleBetween(slug.vel, nose)).toBeCloseTo(9 * DEG, 5);
 
     const chinMuzzle = bodyToWorld({
-      x: FRIGATE_FIXED_RAILGUN.muzzleX,
-      y: FRIGATE_FIXED_RAILGUN.muzzleY,
-      z: FRIGATE_FIXED_RAILGUN.muzzleZ,
+      x: NEBULON_FIXED_RAILGUN.muzzleX,
+      y: NEBULON_FIXED_RAILGUN.muzzleY,
+      z: NEBULON_FIXED_RAILGUN.muzzleZ,
     }, body);
     expect(slug.pos.x).toBeCloseTo(10 + chinMuzzle.x, 6);
     expect(slug.pos.y).toBeCloseTo(20 + chinMuzzle.y, 6);
@@ -308,8 +308,8 @@ describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
 
 describe('Nebulon-B Frigate +/-45 deg Forward Torpedo Arc & Bow Tubes', () => {
   it('enforces +/-45 deg bow cone, alternates port/stbd tube origins, and homes in 3D post-launch', () => {
-    expect(FRIGATE_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
-    expect(FRIGATE_TORPEDO_TUBES.tubes).toHaveLength(2);
+    expect(NEBULON_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(NEBULON_TORPEDO_TUBES.tubes).toHaveLength(2);
 
     const body = new RigidBody('frigate', { x: 50, y: -30, z: 10, angle: 0.25, pitch: 0.08 });
     body.rollAngle = 0.3;
@@ -333,7 +333,7 @@ describe('Nebulon-B Frigate +/-45 deg Forward Torpedo Arc & Bow Tubes', () => {
     // Accepts <= 45 deg and alternates port/stbd bow tube origins
     const t1 = w.launchTorpedo(body, body.angle + 30 * DEG, 'omega', 1.0, body.pitch);
     expect(t1).not.toBeNull();
-    const portOrigin = bodyToWorld(FRIGATE_TORPEDO_TUBES.tubes[0], pose);
+    const portOrigin = bodyToWorld(NEBULON_TORPEDO_TUBES.tubes[0], pose);
     expect(t1.pos.x).toBeCloseTo(50 + portOrigin.x, 6);
     expect(t1.pos.y).toBeCloseTo(-30 + portOrigin.y, 6);
     expect(t1.pos.z).toBeCloseTo(10 + portOrigin.z, 6);
@@ -341,7 +341,7 @@ describe('Nebulon-B Frigate +/-45 deg Forward Torpedo Arc & Bow Tubes', () => {
     w.torpedoCooldown = 0;
     const t2 = w.launchTorpedo(body, body.angle - 35 * DEG, 'omega', 1.0, body.pitch);
     expect(t2).not.toBeNull();
-    const stbdOrigin = bodyToWorld(FRIGATE_TORPEDO_TUBES.tubes[1], pose);
+    const stbdOrigin = bodyToWorld(NEBULON_TORPEDO_TUBES.tubes[1], pose);
     expect(t2.pos.x).toBeCloseTo(50 + stbdOrigin.x, 6);
     expect(t2.pos.y).toBeCloseTo(-30 + stbdOrigin.y, 6);
     expect(t2.pos.z).toBeCloseTo(10 + stbdOrigin.z, 6);

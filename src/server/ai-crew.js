@@ -20,8 +20,8 @@ import { getQuadrantForAngle } from '../combat/shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { getHyperspaceRebootDurations, getHyperspaceJumpDistanceBand, shipHasHyperspace } from '../systems/hyperspace.js';
 import { worldToBody } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
-import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
+import { YAMATO_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
+import { GALACTICA_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
 import {
   getHullDescriptor,
@@ -33,7 +33,7 @@ import {
 } from '../../shared/hulls/hull-registry.js';
 
 const DEG = Math.PI / 180;
-const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
+const PER_TURRET_LASER_SYSTEM_KEYS = [...YAMATO_LASER_SYSTEM_KEYS, ...GALACTICA_LASER_SYSTEM_KEYS];
 
 function shipHasLasers(ship) {
   if (ship?.weapons?.hasLasers === false) return false;
@@ -1085,10 +1085,10 @@ function presentationAngle(side, angleToEnemy, rollState) {
  * Computes normalized battery strength (0..1.2) across a set of Battlestar laser system keys,
  * weighting turret hardware health and power allocation.
  */
-function getBattlestarBatteryScore(ship, systemKeys) {
+function getGalacticaBatteryScore(ship, systemKeys) {
   const pm = ship?.powerMap;
   const hasPerTurretKeys = Boolean(
-    pm && typeof pm === 'object' && BATTLESTAR_LASER_SYSTEM_KEYS.some(k => k in pm)
+    pm && typeof pm === 'object' && GALACTICA_LASER_SYSTEM_KEYS.some(k => k in pm)
   );
   const turrets = Array.isArray(ship?.weapons?.turrets) ? ship.weapons.turrets : null;
   let total = 0;
@@ -1225,9 +1225,9 @@ export function choosePresentedSide(state, ship, foreCritical, urgent, broadside
     return 'fore';
   }
   if (ship?.hullClass === 'battlestar' || !shipHasShields(ship)) {
-    const portScore = getBattlestarBatteryScore(ship, ['weapons_laser_port_fwd', 'weapons_laser_port_aft']);
-    const stbdScore = getBattlestarBatteryScore(ship, ['weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft']);
-    const foreScore = getBattlestarBatteryScore(ship, ['weapons_laser_fore']);
+    const portScore = getGalacticaBatteryScore(ship, ['weapons_laser_port_fwd', 'weapons_laser_port_aft']);
+    const stbdScore = getGalacticaBatteryScore(ship, ['weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft']);
+    const foreScore = getGalacticaBatteryScore(ship, ['weapons_laser_fore']);
     const scores = { port: portScore, starboard: stbdScore, fore: foreScore, aft: 0 };
 
     const broadsidesCrippled = Math.max(portScore, stbdScore) < 0.25;
@@ -1457,8 +1457,8 @@ export class AIHelm {
       body.cancelAutoDodge?.();
     }
     const doctrine = getHullFlightDoctrine(ship);
-    const isDreadnought = ship?.hullClass === 'dreadnought';
-    const isBattlestar = ship?.hullClass === 'battlestar';
+    const isYamato = ship?.hullClass === 'dreadnought';
+    const isGalactica = ship?.hullClass === 'battlestar';
     const hasShields = shipHasShields(ship);
     const hasRailgun = shipHasRailgun(ship);
     const hasFixedMainGun = Boolean(hasRailgun && ship.weapons?.mainGun);
@@ -1669,7 +1669,7 @@ export class AIHelm {
       const tactical = evaluateTacticalSituation(ship, enemyShip, roomState);
       // Heavy capital hulls turn slowly: do not start the drive from rest until the nose is roughly on the
       // steering target, otherwise they build speed in the wrong direction and chase it in circles.
-      const dreadAligned = (target) => (!isDreadnought && !isBattlestar) || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
+      const dreadAligned = (target) => (!isYamato && !isGalactica) || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
 
       const dx = enemyShip.body.pos.x - body.pos.x;
       const dy = enemyShip.body.pos.y - body.pos.y;
@@ -1714,8 +1714,8 @@ export class AIHelm {
           : ((tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio) ||
              (foreHp < 35 && (portHp > 60 || stbdHp > 60))));
 
-      const dreadWmgActive = isDreadnought && railgunOperational && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && distEnemy >= AI_DREAD_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
-      const broadsideOnly = Boolean(doctrine.broadsideOnly) || (isDreadnought && (!dreadWmgActive || foreShieldCritical));
+      const dreadWmgActive = isYamato && railgunOperational && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && distEnemy >= AI_DREAD_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
+      const broadsideOnly = Boolean(doctrine.broadsideOnly) || (isYamato && (!dreadWmgActive || foreShieldCritical));
       const preferBow = doctrine.preferBowFacing && hasFixedMainGun && tactical.stance !== 'evasive_regen';
 
       // Presented broadside, committed with hysteresis (replaces per-tick flipping)
@@ -1875,7 +1875,7 @@ export class AIHelm {
 
         if (currentSpeed <= 0.5) {
           forward = dreadAligned(desiredAngle)
-            ? (isBattlestar ? (distEnemy > 1050 ? 0.35 : 0.0) : (distEnemy > 900 ? 0.85 : 0.35))
+            ? (isGalactica ? (distEnemy > 1050 ? 0.35 : 0.0) : (distEnemy > 900 ? 0.85 : 0.35))
             : 0.0;
         } else {
           if (vClosing > 25 * SHIP_PACING_SCALE) {
@@ -1894,14 +1894,14 @@ export class AIHelm {
           }
 
           const aimDiff = normalizeAngle(desiredAngle - body.angle);
-          const holdSpeedCap = isBattlestar ? 35 * SHIP_PACING_SCALE : 65 * SHIP_PACING_SCALE;
+          const holdSpeedCap = isGalactica ? 35 * SHIP_PACING_SCALE : 65 * SHIP_PACING_SCALE;
           if (
             Math.abs(aimDiff) < 0.6 &&
             currentSpeed < holdSpeedCap &&
             vClosing < 20 * SHIP_PACING_SCALE &&
-            (!isBattlestar || distEnemy < 1050)
+            (!isGalactica || distEnemy < 1050)
           ) {
-            forward = isBattlestar ? 0.25 : 0.35;
+            forward = isGalactica ? 0.25 : 0.35;
           } else {
             forward = 0.0;
           }
@@ -1910,7 +1910,7 @@ export class AIHelm {
 
       // Strafe pushes along body +Y, which points partly up/down while the deck is rolled toward the
       // enemy. The heavy hull has no use for it, and it sinks the ship out of the enemy's plane.
-      if (isDreadnought && Math.abs(Math.sin(body.rollAngle || 0)) > 0.15) {
+      if (isYamato && Math.abs(Math.sin(body.rollAngle || 0)) > 0.15) {
         strafe = 0;
       }
 
@@ -1950,7 +1950,7 @@ export class AIHelm {
           helmState.mainGunRun = true;
         } else {
           helmState.mainGunRun = false;
-          if (isDreadnought) {
+          if (isYamato) {
             dreadRollTarget = computeDeckRollTarget({ x: uLosX, y: uLosY, z: uLosZ }, body);
           }
         }
@@ -1958,8 +1958,8 @@ export class AIHelm {
 
       // 2bb. Battlestar Hyperspace Jump Closing: when kited outside 1800 m laser range, trigger jump to close distance.
       let hyperspaceJumpAlign = false;
-      if (isBattlestar) ship.aiHyperspaceIntent = null;
-      if (isBattlestar && !cover) {
+      if (isGalactica) ship.aiHyperspaceIntent = null;
+      if (isGalactica && !cover) {
         if (ship.hyperspace?.state === 'charging') {
           if (distEnemy <= 1350 && (ship.hyperspace.charge ?? 0) < 0.90) {
             ship.hyperspace.state = 'ready';
@@ -1982,11 +1982,11 @@ export class AIHelm {
 
       // 2c. Forward torpedo-tube alignment (Corvette/Frigate/Battlestar ±45° cone): bring bow within ±40° when torpedoes are ready.
       // Dreadnought preserves its broadside + deck-roll posture between Wave Motion Gun runs.
-      const torpSwingRange = isBattlestar ? 2200 : 1800;
-      const torpInRange = isBattlestar ? (distEnemy < torpSwingRange) : (distEnemy <= torpSwingRange);
+      const torpSwingRange = isGalactica ? 2200 : 1800;
+      const torpInRange = isGalactica ? (distEnemy < torpSwingRange) : (distEnemy <= torpSwingRange);
       const torpReadyForSwing =
         !cover &&
-        !isDreadnought &&
+        !isYamato &&
         !helmState.mainGunRun &&
         !hyperspaceJumpAlign &&
         (ship.weapons?.torpedoConeHalfAngle || 0) > 0 &&
@@ -1994,7 +1994,7 @@ export class AIHelm {
         (ship.weapons.torpedoCooldown ?? 0) <= 0 &&
         (ship.weapons.torpedoHardware?.health ?? 100) > 0 &&
         !ship.weapons.torpedoThermal?.failed &&
-        (!isBattlestar || (!ship.inNebula && !enemyShip.inNebula)) &&
+        (!isGalactica || (!ship.inNebula && !enemyShip.inNebula)) &&
         torpInRange &&
         (ship.powerMap?.weapons_torpedo || 0) > 0;
 
@@ -2008,10 +2008,10 @@ export class AIHelm {
         if (runLosCache) {
           const absBowErr = Math.abs(normalizeAngle(angleToEnemy - body.angle));
           if (absBowErr > 40 * DEG) {
-            if (isBattlestar) helmState.torpBowAlign = true;
+            if (isGalactica) helmState.torpBowAlign = true;
             desiredAngle = angleToEnemy;
             desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
-          } else if (isBattlestar && helmState.torpBowAlign) {
+          } else if (isGalactica && helmState.torpBowAlign) {
             desiredAngle = angleToEnemy;
             desiredPitch = Math.max(-MAX_PITCH_RAD, Math.min(MAX_PITCH_RAD, Math.atan2(dz, Math.max(1, distXY))));
           }
@@ -2032,7 +2032,7 @@ export class AIHelm {
       let facingLateral = null;
       let oppositeLateral = null;
 
-      if (isDreadnought) {
+      if (isYamato) {
         // PD roll hold on the deck-toward-enemy angle; never the 180 deg shield roll
         const rollErr = normalizeAngle(dreadRollTarget - (body.rollAngle || 0));
         const rollRate = body.rollOmega || 0;
@@ -2085,7 +2085,7 @@ export class AIHelm {
     // 3b. Smooth the tactical aim: the helm slews toward its target at a bounded rate, so a
     // flipping target cannot snap the heading. Hazard escapes, shield-collapse responses,
     // and main-gun runs snap at once (the turn controller still limits the actual rotation rate).
-    const racing = urgent || emergencyNav || helmState.mainGunRun || (isBattlestar && ship.hyperspace?.state === 'charging');
+    const racing = urgent || emergencyNav || helmState.mainGunRun || (isGalactica && ship.hyperspace?.state === 'charging');
     if (racing) {
       helmState.aimYaw = desiredAngle;
       helmState.aimPitch = desiredPitch;
@@ -2112,7 +2112,7 @@ export class AIHelm {
     // P-D steering modulated by hull doctrine (calm vs racing authority).
     let omegaYaw = body.omega || 0;
     let pitchRate = body.pitchOmega ?? body.pitchRate ?? 0;
-    if (isDreadnought) {
+    if (isYamato) {
       // Damp in the same (ship body) frame as the errors, so a rolled hull does not couple yaw into pitch
       const worldYawRate = omegaYaw * cosP;
       omegaYaw = worldYawRate * cosR - pitchRate * sinR;
@@ -2931,16 +2931,16 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   const powerMap = ship.powerMap || grid.lastPowerMap || {};
   const powerSides = powerMap.powerSides;
   const coolantMap = powerMap.coolantMap ?? powerMap.coolant;
-  const isDreadnought = ship.hullClass === 'dreadnought' || grid.hullClass === 'dreadnought';
-  const isBattlestar = ship.hullClass === 'battlestar' || grid.hullClass === 'battlestar';
+  const isYamato = ship.hullClass === 'dreadnought' || grid.hullClass === 'dreadnought';
+  const isGalactica = ship.hullClass === 'battlestar' || grid.hullClass === 'battlestar';
   const hasShields = shipHasShields(ship);
   const hasRailgun = shipHasRailgun(ship);
   const helmState = ship.aiHelmState || null;
   const tactical = ship.aiTactical || evaluateTacticalSituation(ship, enemyShip, roomState);
 
   const canBoostSystem = (key, { urgent = false } = {}) => {
-    if ((isBattlestar || !hasShields) && key.startsWith('shields_')) return false;
-    if ((isBattlestar || !hasRailgun) && key === 'weapons_railgun') return false;
+    if ((isGalactica || !hasShields) && key.startsWith('shields_')) return false;
+    if ((isGalactica || !hasRailgun) && key === 'weapons_railgun') return false;
     if (!gridNodes.includes(key) || grid.disabledSystems?.has(key)) return false;
     if (!isSystemHardwareHealthy(ship, key)) return false;
     if (powerSides && key in powerSides && (powerSides[key] ?? 0) < 1) return false;
@@ -3130,7 +3130,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
     hasLOS
   ) {
     const torpBoosted = currentBoosts.has('weapons_torpedo');
-    const torpMaxRange = (isBattlestar ? 2200 : 1500) + (torpBoosted ? 150 : 0);
+    const torpMaxRange = (isGalactica ? 2200 : 1500) + (torpBoosted ? 150 : 0);
     if (distEnemy <= torpMaxRange) {
       let inCone = true;
       if ((weapons.torpedoConeHalfAngle ?? 0) > 0 && body?.pos) {
@@ -3164,13 +3164,13 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   if (shipHasLasers(ship) && weapons && enemyKnown && hasLOS) {
     const isDreadTurrets =
       Array.isArray(weapons.turrets) &&
-      weapons.turrets.some(t => DREADNOUGHT_LASER_SYSTEM_KEYS.includes(t.systemKey));
-    const isBattlestarTurrets =
+      weapons.turrets.some(t => YAMATO_LASER_SYSTEM_KEYS.includes(t.systemKey));
+    const isGalacticaTurrets =
       !isDreadTurrets &&
       Array.isArray(weapons.turrets) &&
-      weapons.turrets.some(t => BATTLESTAR_LASER_SYSTEM_KEYS.includes(t.systemKey));
-    const isPerTurret = isDreadTurrets || isBattlestarTurrets;
-    const hullTurretKeys = isDreadTurrets ? DREADNOUGHT_LASER_SYSTEM_KEYS : BATTLESTAR_LASER_SYSTEM_KEYS;
+      weapons.turrets.some(t => GALACTICA_LASER_SYSTEM_KEYS.includes(t.systemKey));
+    const isPerTurret = isDreadTurrets || isGalacticaTurrets;
+    const hullTurretKeys = isDreadTurrets ? YAMATO_LASER_SYSTEM_KEYS : GALACTICA_LASER_SYSTEM_KEYS;
     const anyLaserBoosted = isPerTurret
       ? hullTurretKeys.some(k => currentBoosts.has(k))
       : currentBoosts.has('weapons_laser');
@@ -3204,7 +3204,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
           if (addedTurrets >= 2) break;
           if (tryAdd(t.systemKey)) addedTurrets++;
         }
-      } else if (isBattlestarTurrets) {
+      } else if (isGalacticaTurrets) {
         // Group bearing turrets by systemKey and prioritize 2+ side keys and highest bearing count (broadside 8-gun pods or fore 4-gun battery)
         const groupStats = new Map();
         for (const t of weapons.turrets) {
@@ -3237,7 +3237,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   const rcsBoosted = currentBoosts.has('rcs_thrusters');
   const absAngleDiff = Math.abs(helmState?.angleDiff ?? 0);
   const needRcs =
-    (!isDreadnought && !isBattlestar && enemyKnown && Boolean(enemyShip.weapons?.charging) && (enemyShip.weapons?.chargeProgress ?? 0) > 0.35 && distEnemy < 2400) ||
+    (!isYamato && !isGalactica && enemyKnown && Boolean(enemyShip.weapons?.charging) && (enemyShip.weapons?.chargeProgress ?? 0) > 0.35 && distEnemy < 2400) ||
     (Boolean(body?.manualRollCommanded) && urgentShieldCollapse) ||
     absAngleDiff > (rcsBoosted ? 0.25 : 0.65) ||
     (Boolean(helmState?.mainGunRun) && absAngleDiff > (rcsBoosted ? 0.10 : 0.20));

@@ -16,11 +16,11 @@
 import * as THREE from 'three';
 import { GALACTICA_MODEL } from './galactica-model-data.js';
 import {
-  BATTLESTAR_TURRETS,
-  BATTLESTAR_TURRET_TRUNNION,
-  BATTLESTAR_TURRET_BARRELS,
-  BATTLESTAR_TORPEDO_TUBES,
-  BATTLESTAR_PDC_MOUNTS,
+  GALACTICA_TURRETS,
+  GALACTICA_TURRET_TRUNNION,
+  GALACTICA_TURRET_BARRELS,
+  GALACTICA_TORPEDO_TUBES,
+  GALACTICA_PDC_MOUNTS,
 } from './galactica-spec.js';
 
 // ---------------------------------------------------------------------------
@@ -188,7 +188,7 @@ export function getGalacticaTurretBarrelGeometry(kind = 'broadside_pd') {
   const k = kind === 'fore_heavy' ? 'fore_heavy' : 'broadside_pd';
   if (_barrelGeos[k]) return _barrelGeos[k];
 
-  const spec = BATTLESTAR_TURRET_BARRELS[k];
+  const spec = GALACTICA_TURRET_BARRELS[k];
   const len = spec.length;
   const offsets = spec.offsets;
   const rBase = k === 'fore_heavy' ? 0.42 : 0.25;
@@ -222,7 +222,7 @@ export function getGalacticaTurretMuzzleGeometry(kind = 'broadside_pd') {
   const k = kind === 'fore_heavy' ? 'fore_heavy' : 'broadside_pd';
   if (_muzzleGeos[k]) return _muzzleGeos[k];
 
-  const spec = BATTLESTAR_TURRET_BARRELS[k];
+  const spec = GALACTICA_TURRET_BARRELS[k];
   const len = spec.length;
   const offsets = spec.offsets;
   const rTip = (k === 'fore_heavy' ? 0.42 : 0.25) * 0.60;
@@ -346,7 +346,7 @@ function _syncGalacticaInstancedMatrices(turrets, dirtyIds = null) {
 }
 
 /**
- * Builds the 36 Battlestar Galactica laser turrets matching `BATTLESTAR_TURRETS`.
+ * Builds the 36 Battlestar Galactica laser turrets matching `GALACTICA_TURRETS`.
  * When `opts.instanced === true`, turret nodes are lightweight THREE.Groups (0 Mesh children)
  * and shared InstancedMeshes (up to 6 total across house/barrel/muzzle for both kinds) are
  * attached to non-enumerable `turrets._instancedGroup`.
@@ -357,9 +357,9 @@ export function buildGalacticaTurrets(houseMat, barrelMat, muzzleMat = null, opt
   const turrets = {};
   const byKind = { broadside_pd: [], fore_heavy: [] };
 
-  for (const def of BATTLESTAR_TURRETS) {
+  for (const def of GALACTICA_TURRETS) {
     const kind = def.kind === 'fore_heavy' ? 'fore_heavy' : 'broadside_pd';
-    const trunnion = BATTLESTAR_TURRET_TRUNNION[kind];
+    const trunnion = GALACTICA_TURRET_TRUNNION[kind];
 
     const mountGroup = new THREE.Group();
     mountGroup.name = `galacticaTurretMount_${def.id}`;
@@ -497,7 +497,7 @@ export function applyGalacticaTurretPoses(turrets, turretStates) {
  */
 export function getGalacticaTurretMuzzleLocal(turret, target = new THREE.Vector3()) {
   const kind = turret.kind === 'fore_heavy' ? 'fore_heavy' : 'broadside_pd';
-  const len = BATTLESTAR_TURRET_BARRELS[kind].length;
+  const len = GALACTICA_TURRET_BARRELS[kind].length;
   const az = turret.azimuthGroup || turret.yawGroup;
   turret.mountGroup.updateMatrix();
   az.updateMatrix();
@@ -540,7 +540,7 @@ function getGalacticaPdcGeometries() {
 }
 
 /**
- * Builds the 4 articulated Flak Point Defense turrets matching `BATTLESTAR_PDC_MOUNTS`.
+ * Builds the 4 articulated Flak Point Defense turrets matching `GALACTICA_PDC_MOUNTS`.
  * Matches the `{ id, mount, group, baseGroup, azimuthGroup, elevGroup, barrelTipLocal }` contract.
  */
 export function buildGalacticaPdcs(baseMat, houseMat, barrelMat, muzzleMat = null) {
@@ -549,7 +549,7 @@ export function buildGalacticaPdcs(baseMat, houseMat, barrelMat, muzzleMat = nul
   const mMat = muzzleMat || barrelMat;
   const list = [];
 
-  for (const mount of BATTLESTAR_PDC_MOUNTS) {
+  for (const mount of GALACTICA_PDC_MOUNTS) {
     const group = new THREE.Group();
     group.name = `pdc_${mount.id}`;
     group.position.set(mount.x, -mount.y, mount.z);
@@ -602,16 +602,16 @@ function getTorpedoTubeGeometries() {
 }
 
 /**
- * Builds the twin bow torpedo launcher ports at `BATTLESTAR_TORPEDO_TUBES.tubes`.
+ * Builds the twin bow torpedo launcher ports at `GALACTICA_TORPEDO_TUBES.tubes`.
  * All geometry sits aft (`x <= tube.x - 0.1`) so the `±45°` forward torpedo cones clear cleanly.
  */
 export function buildGalacticaTorpedoTubes(housingMat, portMat) {
   const g = getTorpedoTubeGeometries();
   const group = new THREE.Group();
   group.name = 'galacticaTorpedoTubes';
-  group.userData.tubes = BATTLESTAR_TORPEDO_TUBES.tubes.map((t) => ({ ...t }));
+  group.userData.tubes = GALACTICA_TORPEDO_TUBES.tubes.map((t) => ({ ...t }));
 
-  for (const tube of BATTLESTAR_TORPEDO_TUBES.tubes) {
+  for (const tube of GALACTICA_TORPEDO_TUBES.tubes) {
     const portGroup = new THREE.Group();
     portGroup.name = `galacticaTorp_${tube.id}`;
     portGroup.position.set(tube.x, -tube.y, tube.z);

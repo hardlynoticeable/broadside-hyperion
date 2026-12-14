@@ -8,50 +8,50 @@
 
 export const DEG = Math.PI / 180;
 
-export const FRIGATE_SCALE = 300 / 60;
+export const NEBULON_SCALE = 300 / 60;
 
-export const FRIGATE_DIMS = Object.freeze({ L: 300, W: 80, H: 120 });
+export const NEBULON_DIMS = Object.freeze({ L: 300, W: 80, H: 120 });
 
-export const FRIGATE_SHIELD_CAPSULE = Object.freeze({ radius: 62, tipHalfLength: 162 });
+export const NEBULON_SHIELD_CAPSULE = Object.freeze({ radius: 62, tipHalfLength: 162 });
 
-export const FRIGATE_TURRET_YAW_SLEW = 65 * DEG;
-export const FRIGATE_TURRET_ELEV_SLEW = 50 * DEG;
-export const FRIGATE_TURRET_ON_TARGET_TOL = 2 * DEG;
-export const FRIGATE_TURRET_ELEV_EPS = 1 * DEG;
+export const NEBULON_TURRET_YAW_SLEW = 65 * DEG;
+export const NEBULON_TURRET_ELEV_SLEW = 50 * DEG;
+export const NEBULON_TURRET_ON_TARGET_TOL = 2 * DEG;
+export const NEBULON_TURRET_ELEV_EPS = 1 * DEG;
 
-export const FRIGATE_TURRET_LASER_DAMAGE = 14;
-export const FRIGATE_TURRET_LASER_HEAT = 8.5;
-export const FRIGATE_TURRET_LASER_COOLDOWN = 0.35;
-export const FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN = 0.9;
-export const FRIGATE_LASER_MAX_RANGE = 1600;
-export const FRIGATE_TURRET_LASER_LIFETIME = 1600 / 1200;
+export const NEBULON_TURRET_LASER_DAMAGE = 14;
+export const NEBULON_TURRET_LASER_HEAT = 8.5;
+export const NEBULON_TURRET_LASER_COOLDOWN = 0.35;
+export const NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN = 0.9;
+export const NEBULON_LASER_MAX_RANGE = 1600;
+export const NEBULON_TURRET_LASER_LIFETIME = 1600 / 1200;
 
-export const FRIGATE_TURRET_TRUNNION = Object.freeze({
-  nebulon: Object.freeze([0.22 * FRIGATE_SCALE, 0, 0.38 * FRIGATE_SCALE]),
+export const NEBULON_TURRET_TRUNNION = Object.freeze({
+  nebulon: Object.freeze([0.22 * NEBULON_SCALE, 0, 0.38 * NEBULON_SCALE]),
 });
 
-export const FRIGATE_TURRET_BARRELS = Object.freeze({
+export const NEBULON_TURRET_BARRELS = Object.freeze({
   nebulon: Object.freeze({
-    length: 1.55 * FRIGATE_SCALE,
-    offsets: Object.freeze([-0.24 * FRIGATE_SCALE, 0.24 * FRIGATE_SCALE]),
+    length: 1.55 * NEBULON_SCALE,
+    offsets: Object.freeze([-0.24 * NEBULON_SCALE, 0.24 * NEBULON_SCALE]),
   }),
 });
 
-export const FRIGATE_LASER_SYSTEM_KEYS = Object.freeze(['weapons_laser']);
+export const NEBULON_LASER_SYSTEM_KEYS = Object.freeze(['weapons_laser']);
 
 /**
  * 4 rapid-fire twin-barrel laser turrets in physics body frame (+X bow, +Y starboard, +Z dorsal).
  * Turret `(yaw, elev)` are expressed in the surface-normal tangent frame `(u, v, n)`:
  *   n = normalize(normal), u = normalize(restDir projected perp to n), v = n x u.
  */
-export const FRIGATE_TURRETS = Object.freeze([
+export const NEBULON_TURRETS = Object.freeze([
   Object.freeze({
     id: 'laser_fwd_dorsal',
     systemKey: 'weapons_laser',
     kind: 'nebulon',
-    x: 24.87 * FRIGATE_SCALE,
+    x: 24.87 * NEBULON_SCALE,
     y: 0,
-    z: 8.22 * FRIGATE_SCALE,
+    z: 8.22 * NEBULON_SCALE,
     normal: Object.freeze([0, 0, 1]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -64,7 +64,7 @@ export const FRIGATE_TURRETS = Object.freeze([
     id: 'laser_fwd_ventral',
     systemKey: 'weapons_laser',
     kind: 'nebulon',
-    x: 26.56 * FRIGATE_SCALE,
+    x: 26.56 * NEBULON_SCALE,
     y: 0,
     z: -51.43,
     normal: Object.freeze([0, 0, -1]),
@@ -79,9 +79,9 @@ export const FRIGATE_TURRETS = Object.freeze([
     id: 'laser_broadside_port',
     systemKey: 'weapons_laser',
     kind: 'nebulon',
-    x: 17.5 * FRIGATE_SCALE,
-    y: -3.62 * FRIGATE_SCALE,
-    z: 5.2 * FRIGATE_SCALE,
+    x: 17.5 * NEBULON_SCALE,
+    y: -3.62 * NEBULON_SCALE,
+    z: 5.2 * NEBULON_SCALE,
     normal: Object.freeze([0, -1, 0]),
     restDir: Object.freeze([1, 0, 0]),
     aimConeDir: Object.freeze([0.258819, -0.965926, 0]),
@@ -96,9 +96,9 @@ export const FRIGATE_TURRETS = Object.freeze([
     id: 'laser_broadside_stbd',
     systemKey: 'weapons_laser',
     kind: 'nebulon',
-    x: 17.5 * FRIGATE_SCALE,
-    y: 3.62 * FRIGATE_SCALE,
-    z: 5.2 * FRIGATE_SCALE,
+    x: 17.5 * NEBULON_SCALE,
+    y: 3.62 * NEBULON_SCALE,
+    z: 5.2 * NEBULON_SCALE,
     normal: Object.freeze([0, 1, 0]),
     restDir: Object.freeze([1, 0, 0]),
     aimConeDir: Object.freeze([0.258819, 0.965926, 0]),
@@ -112,14 +112,14 @@ export const FRIGATE_TURRETS = Object.freeze([
 ]);
 
 /** Fixed chin railgun: fires forward along ship +X within a 9° half-angle cone. */
-export const FRIGATE_FIXED_RAILGUN = Object.freeze({
-  id: 'frigate_railgun',
-  x: 24.5 * FRIGATE_SCALE,
+export const NEBULON_FIXED_RAILGUN = Object.freeze({
+  id: 'nebulon_railgun',
+  x: 24.5 * NEBULON_SCALE,
   y: 0,
-  z: -11.55 * FRIGATE_SCALE,
-  muzzleX: 27.625 * FRIGATE_SCALE,
+  z: -11.55 * NEBULON_SCALE,
+  muzzleX: 27.625 * NEBULON_SCALE,
   muzzleY: 0,
-  muzzleZ: -11.55 * FRIGATE_SCALE,
+  muzzleZ: -11.55 * NEBULON_SCALE,
   coneHalfAngle: 9 * DEG,
   chargeTime: 1.35,
   cooldown: 2.5,
@@ -132,9 +132,9 @@ export const FRIGATE_FIXED_RAILGUN = Object.freeze({
 });
 
 /** Twin bow torpedo launcher ports. */
-export const FRIGATE_TORPEDO_COOLDOWN_SEC = 2.0;
+export const NEBULON_TORPEDO_COOLDOWN_SEC = 2.0;
 
-export const FRIGATE_TORPEDO_TUBES = Object.freeze({
+export const NEBULON_TORPEDO_TUBES = Object.freeze({
   coneHalfAngle: 45 * DEG,
   tubes: Object.freeze([
     Object.freeze({ id: 'torp_port', x: 150.5, y: -10.0, z: 20.0 }),
@@ -143,12 +143,12 @@ export const FRIGATE_TORPEDO_TUBES = Object.freeze({
 });
 
 /** 4 Flak PD turrets on midsection spar & hull faces (180° hemispherical arcs via normal). */
-export const FRIGATE_PDC_MOUNTS = Object.freeze([
+export const NEBULON_PDC_MOUNTS = Object.freeze([
   Object.freeze({
     id: 'flak_dorsal',
-    x: -0.94 * FRIGATE_SCALE,
+    x: -0.94 * NEBULON_SCALE,
     y: 0,
-    z: 8.16 * FRIGATE_SCALE,
+    z: 8.16 * NEBULON_SCALE,
     normal: Object.freeze([0, 0, 1]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -163,9 +163,9 @@ export const FRIGATE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'flak_ventral',
-    x: 0.19 * FRIGATE_SCALE,
+    x: 0.19 * NEBULON_SCALE,
     y: 0,
-    z: 4.12 * FRIGATE_SCALE,
+    z: 4.12 * NEBULON_SCALE,
     normal: Object.freeze([0, 0, -1]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -181,9 +181,9 @@ export const FRIGATE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'flak_port',
-    x: -1.0 * FRIGATE_SCALE,
-    y: -1.27 * FRIGATE_SCALE,
-    z: 6.1 * FRIGATE_SCALE,
+    x: -1.0 * NEBULON_SCALE,
+    y: -1.27 * NEBULON_SCALE,
+    z: 6.1 * NEBULON_SCALE,
     normal: Object.freeze([0, -1, 0]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -203,9 +203,9 @@ export const FRIGATE_PDC_MOUNTS = Object.freeze([
   }),
   Object.freeze({
     id: 'flak_stbd',
-    x: -1.0 * FRIGATE_SCALE,
-    y: 1.27 * FRIGATE_SCALE,
-    z: 6.1 * FRIGATE_SCALE,
+    x: -1.0 * NEBULON_SCALE,
+    y: 1.27 * NEBULON_SCALE,
+    z: 6.1 * NEBULON_SCALE,
     normal: Object.freeze([0, 1, 0]),
     restDir: Object.freeze([1, 0, 0]),
     restYaw: 0,
@@ -278,7 +278,7 @@ export function wrapAngle(a) {
 
 /**
  * Computes whether a world-space aim direction or target position falls within the
- * frigate's forward torpedo launch cone (`FRIGATE_TORPEDO_TUBES.coneHalfAngle`).
+ * frigate's forward torpedo launch cone (`NEBULON_TORPEDO_TUBES.coneHalfAngle`).
  *
  * Supports:
  *   - `getTorpedoConeAlignment(bodyPose, aimAngle, aimPitch)`
@@ -318,7 +318,7 @@ export function getTorpedoConeAlignment(bodyPose = {}, aimAngleOrTargetPos = 0, 
 
   const dot = Math.min(1, Math.max(-1, forwardWorld.x * ax + forwardWorld.y * ay + forwardWorld.z * az));
   const angle = Math.acos(dot);
-  const coneHalfAngle = FRIGATE_TORPEDO_TUBES.coneHalfAngle;
+  const coneHalfAngle = NEBULON_TORPEDO_TUBES.coneHalfAngle;
   return {
     inCone: angle <= coneHalfAngle,
     angle,

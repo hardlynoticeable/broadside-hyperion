@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   KM_CONFIG, createKmState, createCivilianTransport, isHoldingStation, stepKmTransfers, stepKmWaves,
   planWave, damageTransport, recordHostileDestroyed, markHeroDestroyed, withdrawHero,
-  stepCorvetteWithdrawal, computeKmScore, getKmRating, evaluateKmEnd, serializeKm, serializeTransport,
+  stepRocinanteWithdrawal, computeKmScore, getKmRating, evaluateKmEnd, serializeKm, serializeTransport,
 } from '../../src/systems/kobayashi-maru.js';
 import { createPrng, hashStr } from '../../public/js/asteroid-fracture.js';
 
@@ -158,14 +158,14 @@ describe('Kobayashi Maru module', () => {
     const s = createKmState({ seed: 1, heroIds: [{ id: 'c', hullClass: 'corvette' }] });
     const inBand = { id: 'c', hullClass: 'corvette', pos: { x: 7000, y: 0, z: 0 } };
     let ev = [];
-    for (let i = 0; i < 49; i++) ev = ev.concat(stepCorvetteWithdrawal(s, inBand, 0.1, 7875));
+    for (let i = 0; i < 49; i++) ev = ev.concat(stepRocinanteWithdrawal(s, inBand, 0.1, 7875));
     expect(ev).toEqual([]);
-    ev = stepCorvetteWithdrawal(s, inBand, 0.2, 7875);
+    ev = stepRocinanteWithdrawal(s, inBand, 0.2, 7875);
     expect(ev[0].type).toBe('km_hero_withdrawn');
     const s2 = createKmState({ seed: 1, heroIds: [{ id: 'c', hullClass: 'corvette' }] });
-    stepCorvetteWithdrawal(s2, inBand, 4, 7875);
-    stepCorvetteWithdrawal(s2, { ...inBand, pos: { x: 100, y: 0, z: 0 } }, 1, 7875);
-    expect(stepCorvetteWithdrawal(s2, inBand, 4, 7875)).toEqual([]);
+    stepRocinanteWithdrawal(s2, inBand, 4, 7875);
+    stepRocinanteWithdrawal(s2, { ...inBand, pos: { x: 100, y: 0, z: 0 } }, 1, 7875);
+    expect(stepRocinanteWithdrawal(s2, inBand, 4, 7875)).toEqual([]);
   });
 
   it('score math and rating thresholds are exact', () => {

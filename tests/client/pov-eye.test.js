@@ -5,9 +5,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { SpaceRenderer, getPovEyeOffsets } from '../../public/js/renderer.js';
-import { CORVETTE_SCALE } from '../../public/js/rocinante-spec.js';
-import { FRIGATE_SCALE, FRIGATE_SHIELD_CAPSULE } from '../../public/js/nebulon-spec.js';
-import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE } from '../../public/js/yamato-spec.js';
+import { ROCINANTE_SCALE } from '../../public/js/rocinante-spec.js';
+import { NEBULON_SCALE, NEBULON_SHIELD_CAPSULE } from '../../public/js/nebulon-spec.js';
+import { YAMATO_SCALE, YAMATO_SHIELD_CAPSULE } from '../../public/js/yamato-spec.js';
 import { getCapsuleShieldGeometries } from '../../public/js/yamato-mesh.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { shipPointHit } from '../../src/physics/hull-shape.js';
@@ -23,7 +23,7 @@ function headlessCanvas() {
   };
 }
 
-const CORVETTE_SHIELD_RADIUS = Math.round(28 * CORVETTE_SCALE * 10) / 10; // 32.2
+const ROCINANTE_SHIELD_RADIUS = Math.round(28 * ROCINANTE_SCALE * 10) / 10; // 32.2
 
 function capsuleAxisDistance(x, y, z, spec) {
   const segHalf = spec.tipHalfLength - spec.radius;
@@ -34,16 +34,16 @@ function capsuleAxisDistance(x, y, z, spec) {
 describe('getPovEyeOffsets', () => {
   it('returns the command-deck eyes per hull class', () => {
     expect(getPovEyeOffsets('corvette')).toEqual({
-      helm: { x: 16.8 * CORVETTE_SCALE, z: 2.6 * CORVETTE_SCALE },
-      weapons: { x: 16.0 * CORVETTE_SCALE, z: 3.2 * CORVETTE_SCALE },
+      helm: { x: 16.8 * ROCINANTE_SCALE, z: 2.6 * ROCINANTE_SCALE },
+      weapons: { x: 16.0 * ROCINANTE_SCALE, z: 3.2 * ROCINANTE_SCALE },
     });
     expect(getPovEyeOffsets('frigate')).toEqual({
-      helm: { x: 25.0 * FRIGATE_SCALE, z: 8.6 * FRIGATE_SCALE },
-      weapons: { x: 23.8 * FRIGATE_SCALE, z: 9.4 * FRIGATE_SCALE },
+      helm: { x: 25.0 * NEBULON_SCALE, z: 8.6 * NEBULON_SCALE },
+      weapons: { x: 23.8 * NEBULON_SCALE, z: 9.4 * NEBULON_SCALE },
     });
     expect(getPovEyeOffsets('dreadnought')).toEqual({
-      helm: { x: -6.5 * DREADNOUGHT_SCALE, z: 19.5 * DREADNOUGHT_SCALE },
-      weapons: { x: -9 * DREADNOUGHT_SCALE, z: 20.8 * DREADNOUGHT_SCALE },
+      helm: { x: -6.5 * YAMATO_SCALE, z: 19.5 * YAMATO_SCALE },
+      weapons: { x: -9 * YAMATO_SCALE, z: 20.8 * YAMATO_SCALE },
     });
   });
 });
@@ -59,20 +59,20 @@ describe('POV camera eyes sit on the command deck inside the shield', () => {
     const helm = renderer.camera3d.position;
     expect(helm.x).toBeCloseTo(offsets.helm.x, 3);
     expect(helm.z).toBeCloseTo(offsets.helm.z, 3);
-    expect(Math.hypot(helm.x, helm.y, helm.z)).toBeLessThan(CORVETTE_SHIELD_RADIUS);
+    expect(Math.hypot(helm.x, helm.y, helm.z)).toBeLessThan(ROCINANTE_SHIELD_RADIUS);
     expect(shipPointHit(body, { x: helm.x, y: -helm.y, z: helm.z }, 0)).toBe(true);
 
     renderer.updateWeaponsCamera3D(ship, 0, 0, 1);
     const weapons = renderer.camera3d.position;
     expect(weapons.x).toBeCloseTo(offsets.weapons.x, 3);
     expect(weapons.z).toBeCloseTo(offsets.weapons.z, 3);
-    expect(Math.hypot(weapons.x, weapons.y, weapons.z)).toBeLessThan(CORVETTE_SHIELD_RADIUS);
+    expect(Math.hypot(weapons.x, weapons.y, weapons.z)).toBeLessThan(ROCINANTE_SHIELD_RADIUS);
     expect(shipPointHit(body, { x: weapons.x, y: -weapons.y, z: weapons.z }, 0)).toBe(true);
   });
 
   for (const [hullClass, spec] of [
-    ['frigate', FRIGATE_SHIELD_CAPSULE],
-    ['dreadnought', DREADNOUGHT_SHIELD_CAPSULE],
+    ['frigate', NEBULON_SHIELD_CAPSULE],
+    ['dreadnought', YAMATO_SHIELD_CAPSULE],
   ]) {
     it(`${hullClass}: helm and weapons cameras match offsets and lie strictly inside the shield capsule`, () => {
       const renderer = new SpaceRenderer(headlessCanvas());
@@ -106,9 +106,9 @@ describe('POV camera eyes sit on the command deck inside the shield', () => {
 
 describe('getCapsuleShieldGeometries caching', () => {
   it('caches Frigate and Dreadnought capsule shield geometries separately by spec', () => {
-    const frigA = getCapsuleShieldGeometries(FRIGATE_SHIELD_CAPSULE);
+    const frigA = getCapsuleShieldGeometries(NEBULON_SHIELD_CAPSULE);
     const frigB = getCapsuleShieldGeometries({ radius: 62, tipHalfLength: 162 });
-    const dreadA = getCapsuleShieldGeometries(DREADNOUGHT_SHIELD_CAPSULE);
+    const dreadA = getCapsuleShieldGeometries(YAMATO_SHIELD_CAPSULE);
     const dreadB = getCapsuleShieldGeometries({ radius: 52.33, tipHalfLength: 176.01 });
 
     expect(frigA).toBe(frigB);

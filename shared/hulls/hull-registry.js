@@ -184,7 +184,7 @@ export const HULL_REGISTRY = deepFreeze({
       cols: 21,
       isDualGrid: true,
       poolCap: 12.8,
-      cssClass: 'dreadnought-grid',
+      cssClass: 'dual-grid',
       matrixTitle: 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX',
     },
     ftl: {
@@ -236,7 +236,7 @@ export const HULL_REGISTRY = deepFreeze({
       cols: 21,
       isDualGrid: true,
       poolCap: 8.8,
-      cssClass: 'dreadnought-grid',
+      cssClass: 'dual-grid',
       matrixTitle: 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX',
     },
     ftl: {

@@ -6,10 +6,10 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { SpaceRenderer, MUZZLE_FLASH_POOL } from '../../public/js/renderer.js';
 import {
-  CORVETTE_SCALE,
-  CORVETTE_PDC_MOUNTS,
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_TORPEDO_TUBES,
+  ROCINANTE_SCALE,
+  ROCINANTE_PDC_MOUNTS,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_TORPEDO_TUBES,
 } from '../../public/js/rocinante-spec.js';
 import {
   ROCI_VERTEX_COMMON,
@@ -200,12 +200,12 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     expect(hull.material.emissiveIntensity).toBeGreaterThan(0.5);
   });
 
-  it('builds 6 PDC turret groups matching CORVETTE_PDC_MOUNTS, tracks an incoming torpedo, and flashes on flak_burst', () => {
+  it('builds 6 PDC turret groups matching ROCINANTE_PDC_MOUNTS, tracks an incoming torpedo, and flashes on flak_burst', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
     const mesh = renderer.createShipMesh3D('corvette', 'alpha');
     expect(Array.isArray(mesh.rocinantePdcs)).toBe(true);
     expect(mesh.rocinantePdcs.length).toBe(6);
-    expect(mesh.rocinantePdcs.map((p) => p.id)).toEqual(CORVETTE_PDC_MOUNTS.map((m) => m.id));
+    expect(mesh.rocinantePdcs.map((p) => p.id)).toEqual(ROCINANTE_PDC_MOUNTS.map((m) => m.id));
 
     for (const pdc of mesh.rocinantePdcs) {
       expect(pdc.group.parent).toBe(mesh.hullRollGroup);
@@ -254,8 +254,8 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
     const mesh = renderer.createShipMesh3D('corvette', 'omega');
     expect(mesh.userData.fixedMainGun).toBe(true);
-    expect(mesh.railgunGroup.position.x).toBeCloseTo(CORVETTE_FIXED_RAILGUN.x, 3);
-    expect(mesh.railgunGroup.position.z).toBeCloseTo(CORVETTE_FIXED_RAILGUN.z, 3);
+    expect(mesh.railgunGroup.position.x).toBeCloseTo(ROCINANTE_FIXED_RAILGUN.x, 3);
+    expect(mesh.railgunGroup.position.z).toBeCloseTo(ROCINANTE_FIXED_RAILGUN.z, 3);
     expect(mesh.railgunGroup.children.length).toBeGreaterThanOrEqual(3);
 
     const corvetteShip = {
@@ -295,21 +295,21 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     expect(synced.railgunGroup.rotation.z).toBe(0);
     expect(synced.railgunGroup.barrelTipLocal).toBeInstanceOf(THREE.Vector3);
     expect(synced.railgunGroup.barrelTipLocal.x).toBeCloseTo(
-      CORVETTE_FIXED_RAILGUN.muzzleX - CORVETTE_FIXED_RAILGUN.x,
+      ROCINANTE_FIXED_RAILGUN.muzzleX - ROCINANTE_FIXED_RAILGUN.x,
       6
     );
-    expect(synced.railgunGroup.barrelTipLocal.x).toBeCloseTo(3.65 * CORVETTE_SCALE, 6);
+    expect(synced.railgunGroup.barrelTipLocal.x).toBeCloseTo(3.65 * ROCINANTE_SCALE, 6);
     expect(renderer.waveMotionFx).toBeFalsy();
   });
 
-  it('builds bow cheek torpedo tube apertures at CORVETTE_TORPEDO_TUBES with all geometry at x <= muzzleX', () => {
+  it('builds bow cheek torpedo tube apertures at ROCINANTE_TORPEDO_TUBES with all geometry at x <= muzzleX', () => {
     const mat = createRocinanteHullMaterial('alpha');
     const torpGroup = buildRocinanteTorpedoTubes(mat, mat);
-    expect(torpGroup.children).toHaveLength(CORVETTE_TORPEDO_TUBES.tubes.length);
+    expect(torpGroup.children).toHaveLength(ROCINANTE_TORPEDO_TUBES.tubes.length);
     torpGroup.updateMatrixWorld(true);
 
-    for (let i = 0; i < CORVETTE_TORPEDO_TUBES.tubes.length; i++) {
-      const spec = CORVETTE_TORPEDO_TUBES.tubes[i];
+    for (let i = 0; i < ROCINANTE_TORPEDO_TUBES.tubes.length; i++) {
+      const spec = ROCINANTE_TORPEDO_TUBES.tubes[i];
       const port = torpGroup.children[i];
       expect(port.position.x).toBeCloseTo(spec.x, 5);
       expect(port.position.y).toBeCloseTo(-spec.y, 5);

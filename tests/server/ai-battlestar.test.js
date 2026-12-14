@@ -17,7 +17,7 @@ import {
   shouldJumpToCloseDistance,
   HULL_FLIGHT_DOCTRINES,
 } from '../../src/server/ai-crew.js';
-import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
+import { GALACTICA_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 
 const DT = 1 / 60;
 const DEG = Math.PI / 180;
@@ -240,7 +240,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
   });
 
   describe('AIWeapons: no railgun, 5-group laser batteries, 2x bow torpedoes, dual flak & targeting', () => {
-    it('never charges/fires railgun and handles all 5 BATTLESTAR_LASER_SYSTEM_KEYS', () => {
+    it('never charges/fires railgun and handles all 5 GALACTICA_LASER_SYSTEM_KEYS', () => {
       const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
@@ -349,7 +349,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
       const targetKey = selectOptimalSubsystemTarget(alpha, omega, 'railgun_sniper');
       expect(targetKey).not.toBe('weapons_railgun');
       expect(targetKey.startsWith('shields_')).toBe(false);
-      expect([...BATTLESTAR_LASER_SYSTEM_KEYS, 'mainDrive', 'weapons_flak_port', 'weapons_flak_starboard', 'hyperspace']).toContain(targetKey);
+      expect([...GALACTICA_LASER_SYSTEM_KEYS, 'mainDrive', 'weapons_flak_port', 'weapons_flak_starboard', 'hyperspace']).toContain(targetKey);
     });
   });
 

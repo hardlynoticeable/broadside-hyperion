@@ -8,21 +8,21 @@
 
 import { DEG } from './turret-math.js';
 
-export const DREADNOUGHT_SCALE = 333 / 140;
+export const YAMATO_SCALE = 333 / 140;
 
 /**
  * Movable laser turrets. Pivots are in the physics body frame (metres).
  * restYaw is the heading of the turret at rest (fore 0, aft PI).
  * Yaw is limited to +/- 100 deg (200 deg total) around restYaw; elevation is 0..90 deg.
  */
-export const DREADNOUGHT_TURRETS = Object.freeze([
+export const YAMATO_TURRETS = Object.freeze([
   Object.freeze({
     id: 'laser_f1',
     systemKey: 'weapons_laser_f1',
     kind: 'main',
-    x: 17.618 * DREADNOUGHT_SCALE,
+    x: 17.618 * YAMATO_SCALE,
     y: 0,
-    z: 5.893 * DREADNOUGHT_SCALE,
+    z: 5.893 * YAMATO_SCALE,
     restYaw: 0,
     yawHalfArc: 100 * DEG,
     elevMin: 2 * DEG,
@@ -36,9 +36,9 @@ export const DREADNOUGHT_TURRETS = Object.freeze([
     id: 'laser_f2',
     systemKey: 'weapons_laser_f2',
     kind: 'main',
-    x: 8.188 * DREADNOUGHT_SCALE,
+    x: 8.188 * YAMATO_SCALE,
     y: 0,
-    z: 6.941 * DREADNOUGHT_SCALE,
+    z: 6.941 * YAMATO_SCALE,
     restYaw: 0,
     yawHalfArc: 100 * DEG,
     elevMin: 2 * DEG,
@@ -52,9 +52,9 @@ export const DREADNOUGHT_TURRETS = Object.freeze([
     id: 'laser_f3',
     systemKey: 'weapons_laser_f3',
     kind: 'secondary',
-    x: -0.256 * DREADNOUGHT_SCALE,
+    x: -0.256 * YAMATO_SCALE,
     y: 0,
-    z: 10.084 * DREADNOUGHT_SCALE,
+    z: 10.084 * YAMATO_SCALE,
     restYaw: 0,
     yawHalfArc: 100 * DEG,
     elevMin: 2 * DEG,
@@ -67,9 +67,9 @@ export const DREADNOUGHT_TURRETS = Object.freeze([
     id: 'laser_a1',
     systemKey: 'weapons_laser_a1',
     kind: 'secondary',
-    x: -33.684 * DREADNOUGHT_SCALE,
+    x: -33.684 * YAMATO_SCALE,
     y: 0,
-    z: 10.084 * DREADNOUGHT_SCALE,
+    z: 10.084 * YAMATO_SCALE,
     restYaw: Math.PI,
     yawHalfArc: 100 * DEG,
     elevMin: 2 * DEG,
@@ -84,9 +84,9 @@ export const DREADNOUGHT_TURRETS = Object.freeze([
     id: 'laser_a2',
     systemKey: 'weapons_laser_a2',
     kind: 'main',
-    x: -42.123 * DREADNOUGHT_SCALE,
+    x: -42.123 * YAMATO_SCALE,
     y: 0,
-    z: 6.941 * DREADNOUGHT_SCALE,
+    z: 6.941 * YAMATO_SCALE,
     restYaw: Math.PI,
     yawHalfArc: 100 * DEG,
     elevMin: 2 * DEG,
@@ -100,7 +100,7 @@ export const DREADNOUGHT_TURRETS = Object.freeze([
   }),
 ]);
 
-export const DREADNOUGHT_LASER_SYSTEM_KEYS = Object.freeze([
+export const YAMATO_LASER_SYSTEM_KEYS = Object.freeze([
   'weapons_laser_f1',
   'weapons_laser_f2',
   'weapons_laser_f3',
@@ -108,7 +108,7 @@ export const DREADNOUGHT_LASER_SYSTEM_KEYS = Object.freeze([
   'weapons_laser_a2',
 ]);
 
-export const DREADNOUGHT_FLAK_SYSTEM_KEYS = Object.freeze([
+export const YAMATO_FLAK_SYSTEM_KEYS = Object.freeze([
   'weapons_flak_port',
   'weapons_flak_starboard',
 ]);
@@ -117,9 +117,9 @@ export const DREADNOUGHT_FLAK_SYSTEM_KEYS = Object.freeze([
  * Barrel trunnion offset from the turret pivot, in the turret's own frame
  * (+X = current firing yaw projected horizontally, +Z up).
  */
-export const DREADNOUGHT_TURRET_TRUNNION = Object.freeze({
-  main: Object.freeze([0.693 * DREADNOUGHT_SCALE, 0, 0.354 * DREADNOUGHT_SCALE]),
-  secondary: Object.freeze([0.901 * DREADNOUGHT_SCALE, 0, 0.585 * DREADNOUGHT_SCALE]),
+export const YAMATO_TURRET_TRUNNION = Object.freeze({
+  main: Object.freeze([0.693 * YAMATO_SCALE, 0, 0.354 * YAMATO_SCALE]),
+  secondary: Object.freeze([0.901 * YAMATO_SCALE, 0, 0.585 * YAMATO_SCALE]),
 });
 
 /**
@@ -127,23 +127,23 @@ export const DREADNOUGHT_TURRET_TRUNNION = Object.freeze({
  * per turret kind, from YAMATO_MODEL.templates[kind].barrels. A laser bolt spawns at the CENTRE
  * barrel muzzle: trunnion + barrel direction * length.
  */
-export const DREADNOUGHT_TURRET_BARRELS = Object.freeze({
+export const YAMATO_TURRET_BARRELS = Object.freeze({
   main: Object.freeze({
-    length: 8.844 * DREADNOUGHT_SCALE,
-    offsets: Object.freeze([-1.257 * DREADNOUGHT_SCALE, 0, 1.257 * DREADNOUGHT_SCALE]),
+    length: 8.844 * YAMATO_SCALE,
+    offsets: Object.freeze([-1.257 * YAMATO_SCALE, 0, 1.257 * YAMATO_SCALE]),
   }),
   secondary: Object.freeze({
-    length: 5.057 * DREADNOUGHT_SCALE,
-    offsets: Object.freeze([-0.838 * DREADNOUGHT_SCALE, 0, 0.838 * DREADNOUGHT_SCALE]),
+    length: 5.057 * YAMATO_SCALE,
+    offsets: Object.freeze([-0.838 * YAMATO_SCALE, 0, 0.838 * YAMATO_SCALE]),
   }),
 });
 
 /** Fixed Wave Motion Gun (bow railgun). Not movable: the ship must face the target. */
-export const DREADNOUGHT_MAIN_GUN = Object.freeze({
+export const YAMATO_MAIN_GUN = Object.freeze({
   id: 'main_gun',
-  x: 70 * DREADNOUGHT_SCALE,
+  x: 70 * YAMATO_SCALE,
   y: 0,
-  z: 4.988 * DREADNOUGHT_SCALE,
+  z: 4.988 * YAMATO_SCALE,
   coneHalfAngle: 2 * DEG,
   chargeTime: 4.0,
   cooldown: 5.0,
@@ -158,21 +158,21 @@ export const DREADNOUGHT_MAIN_GUN = Object.freeze({
  * Capsule hit volume along body X through the centre of mass.
  * Segment half-length = tipHalfLength - radius.
  */
-export const DREADNOUGHT_SHIELD_CAPSULE = Object.freeze({
-  radius: Math.round(22 * DREADNOUGHT_SCALE * 100) / 100,
-  tipHalfLength: Math.round(74 * DREADNOUGHT_SCALE * 100) / 100,
+export const YAMATO_SHIELD_CAPSULE = Object.freeze({
+  radius: Math.round(22 * YAMATO_SCALE * 100) / 100,
+  tipHalfLength: Math.round(74 * YAMATO_SCALE * 100) / 100,
 });
 
-export const TURRET_YAW_SLEW = 40 * DEG;
-export const TURRET_ELEV_SLEW = 30 * DEG;
-export const TURRET_LASER_DAMAGE = 21.6;
-export const TURRET_LASER_HEAT = 12.0;
-export const TURRET_LASER_COOLDOWN = 0.5;
-export const TURRET_LASER_OVERHEAT_COOLDOWN = 1.3;
-export const TURRET_LASER_LIFETIME = 1.5;
-export const DREADNOUGHT_LASER_MAX_RANGE = 1800;
-export const DREADNOUGHT_TORPEDO_COOLDOWN_SEC = 3.0;
-export const DREADNOUGHT_TORPEDO_TUBES = Object.freeze({
+export const YAMATO_TURRET_YAW_SLEW = 40 * DEG;
+export const YAMATO_TURRET_ELEV_SLEW = 30 * DEG;
+export const YAMATO_TURRET_LASER_DAMAGE = 21.6;
+export const YAMATO_TURRET_LASER_HEAT = 12.0;
+export const YAMATO_TURRET_LASER_COOLDOWN = 0.5;
+export const YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN = 1.3;
+export const YAMATO_TURRET_LASER_LIFETIME = 1.5;
+export const YAMATO_LASER_MAX_RANGE = 1800;
+export const YAMATO_TORPEDO_COOLDOWN_SEC = 3.0;
+export const YAMATO_TORPEDO_TUBES = Object.freeze({
   coneHalfAngle: 45 * DEG,
   tubes: Object.freeze([
     Object.freeze({ id: 'torp_port', x: 167, y: -5, z: 6 }),

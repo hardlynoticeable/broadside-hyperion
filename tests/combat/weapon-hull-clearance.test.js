@@ -10,18 +10,18 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 
 import { DEG, clampToArc, turretBodyDir, turretDesired } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
+import { YAMATO_TURRETS, YAMATO_TURRET_BARRELS, YAMATO_MAIN_GUN, YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
-  FRIGATE_TURRETS,
-  FRIGATE_TURRET_BARRELS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_PDC_MOUNTS,
+  NEBULON_TURRETS,
+  NEBULON_TURRET_BARRELS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_PDC_MOUNTS,
 } from '../../public/js/nebulon-spec.js';
 import {
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_TORPEDO_TUBES,
-  CORVETTE_PDC_MOUNTS,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_TORPEDO_TUBES,
+  ROCINANTE_PDC_MOUNTS,
 } from '../../public/js/rocinante-spec.js';
 import {
   getRocinanteHullGeometry,
@@ -46,10 +46,10 @@ import {
   buildYamatoTorpedoTubes,
 } from '../../public/js/yamato-mesh.js';
 import {
-  BATTLESTAR_TURRETS,
-  BATTLESTAR_TURRET_BARRELS,
-  BATTLESTAR_TORPEDO_TUBES,
-  BATTLESTAR_PDC_MOUNTS,
+  GALACTICA_TURRETS,
+  GALACTICA_TURRET_BARRELS,
+  GALACTICA_TORPEDO_TUBES,
+  GALACTICA_PDC_MOUNTS,
 } from '../../public/js/galactica-spec.js';
 import {
   getGalacticaHullGeometry,
@@ -239,9 +239,9 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     const hits = [];
 
     // Full sweep with neighbor turrets at rest (0 deg)
-    for (const mount of DREADNOUGHT_TURRETS) {
+    for (const mount of YAMATO_TURRETS) {
       const t = turrets[mount.id];
-      const barrelLen = DREADNOUGHT_TURRET_BARRELS[mount.kind].length;
+      const barrelLen = YAMATO_TURRET_BARRELS[mount.kind].length;
       const others = [
         hull,
         torpedoTubes,
@@ -273,13 +273,13 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
 
     // Elevated neighbor turrets at 30 deg & 60 deg (when tracking targets at elev >= neighborElev)
     for (const neighborElevDeg of [30, 60]) {
-      for (const mount of DREADNOUGHT_TURRETS) {
+      for (const mount of YAMATO_TURRETS) {
         const t = turrets[mount.id];
-        const barrelLen = DREADNOUGHT_TURRET_BARRELS[mount.kind].length;
+        const barrelLen = YAMATO_TURRET_BARRELS[mount.kind].length;
         const neighborMeshes = Object.values(turrets).filter((x) => x !== t).map((x) => x.yawGroup);
         applyYamatoTurretPoses(
           turrets,
-          DREADNOUGHT_TURRETS.filter((x) => x.id !== mount.id).map((x) => ({
+          YAMATO_TURRETS.filter((x) => x.id !== mount.id).map((x) => ({
             id: x.id,
             yaw: x.restYaw,
             elev: neighborElevDeg * DEG,
@@ -309,9 +309,9 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     const { root, hull, railgun, torpedoTubes, turrets, pdcTurrets } = buildNebulonAssembly();
     const rc = createRaycaster();
     const hits = [];
-    const barrelLen = FRIGATE_TURRET_BARRELS.nebulon.length;
+    const barrelLen = NEBULON_TURRET_BARRELS.nebulon.length;
 
-    for (const mount of FRIGATE_TURRETS) {
+    for (const mount of NEBULON_TURRETS) {
       const t = turrets[mount.id];
       const others = [
         hull,
@@ -350,7 +350,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     {
       const { root, hull, drive, railgun, torpedoTubes, pdcTurrets } = buildRocinanteAssembly();
       const corvHits = [];
-      for (const mount of CORVETTE_PDC_MOUNTS) {
+      for (const mount of ROCINANTE_PDC_MOUNTS) {
         const pdc = pdcTurrets.find((p) => p.id === mount.id);
         const others = [
           hull,
@@ -384,7 +384,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     {
       const { root, hull, railgun, torpedoTubes, turrets, pdcTurrets } = buildNebulonAssembly();
       const frigHits = [];
-      for (const mount of FRIGATE_PDC_MOUNTS) {
+      for (const mount of NEBULON_PDC_MOUNTS) {
         const pdc = pdcTurrets.find((p) => p.id === mount.id);
         const others = [
           hull,
@@ -423,11 +423,11 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
       const { hull, drive, railgun, torpedoTubes, pdcTurrets } = buildRocinanteAssembly();
       const targets = [hull, drive, railgun, torpedoTubes, ...pdcTurrets.map((p) => p.group)];
       const origin = new THREE.Vector3(
-        CORVETTE_FIXED_RAILGUN.muzzleX,
-        -CORVETTE_FIXED_RAILGUN.muzzleY,
-        CORVETTE_FIXED_RAILGUN.muzzleZ
+        ROCINANTE_FIXED_RAILGUN.muzzleX,
+        -ROCINANTE_FIXED_RAILGUN.muzzleY,
+        ROCINANTE_FIXED_RAILGUN.muzzleZ
       );
-      expect(sweepForwardCone(rc, origin, 10, CORVETTE_FIXED_RAILGUN.slugRadius, targets, 'corvette_rg')).toEqual([]);
+      expect(sweepForwardCone(rc, origin, 10, ROCINANTE_FIXED_RAILGUN.slugRadius, targets, 'corvette_rg')).toEqual([]);
     }
 
     // Frigate fixed chin railgun (±9°, r = 6)
@@ -441,11 +441,11 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
         ...pdcTurrets.map((p) => p.group),
       ];
       const origin = new THREE.Vector3(
-        FRIGATE_FIXED_RAILGUN.muzzleX,
-        -FRIGATE_FIXED_RAILGUN.muzzleY,
-        FRIGATE_FIXED_RAILGUN.muzzleZ
+        NEBULON_FIXED_RAILGUN.muzzleX,
+        -NEBULON_FIXED_RAILGUN.muzzleY,
+        NEBULON_FIXED_RAILGUN.muzzleZ
       );
-      expect(sweepForwardCone(rc, origin, 9, FRIGATE_FIXED_RAILGUN.slugRadius, targets, 'frigate_rg')).toEqual([]);
+      expect(sweepForwardCone(rc, origin, 9, NEBULON_FIXED_RAILGUN.slugRadius, targets, 'frigate_rg')).toEqual([]);
     }
 
     // Dreadnought fixed Wave Motion Gun (±2°, r = 9)
@@ -453,11 +453,11 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
       const { hull, torpedoTubes, flak, turrets } = buildYamatoAssembly();
       const targets = [hull, torpedoTubes, flak, ...Object.values(turrets).map((t) => t.yawGroup)];
       const origin = new THREE.Vector3(
-        DREADNOUGHT_MAIN_GUN.x,
-        -DREADNOUGHT_MAIN_GUN.y,
-        DREADNOUGHT_MAIN_GUN.z
+        YAMATO_MAIN_GUN.x,
+        -YAMATO_MAIN_GUN.y,
+        YAMATO_MAIN_GUN.z
       );
-      expect(sweepForwardCone(rc, origin, 2, DREADNOUGHT_MAIN_GUN.slugRadius, targets, 'yamato_wmg')).toEqual([]);
+      expect(sweepForwardCone(rc, origin, 2, YAMATO_MAIN_GUN.slugRadius, targets, 'yamato_wmg')).toEqual([]);
     }
   });
 
@@ -468,7 +468,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     {
       const { hull, drive, railgun, torpedoTubes, pdcTurrets } = buildRocinanteAssembly();
       const targets = [hull, drive, railgun, torpedoTubes, ...pdcTurrets.map((p) => p.group)];
-      for (const tube of CORVETTE_TORPEDO_TUBES.tubes) {
+      for (const tube of ROCINANTE_TORPEDO_TUBES.tubes) {
         const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
         expect(sweepForwardCone(rc, origin, 45, 3, targets, `corvette_${tube.id}`)).toEqual([]);
       }
@@ -484,7 +484,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
         ...Object.values(turrets).map((t) => t.group),
         ...pdcTurrets.map((p) => p.group),
       ];
-      for (const tube of FRIGATE_TORPEDO_TUBES.tubes) {
+      for (const tube of NEBULON_TORPEDO_TUBES.tubes) {
         const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
         expect(sweepForwardCone(rc, origin, 45, 3, targets, `frigate_${tube.id}`)).toEqual([]);
       }
@@ -494,7 +494,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     {
       const { hull, torpedoTubes, flak, turrets } = buildYamatoAssembly();
       const targets = [hull, torpedoTubes, flak, ...Object.values(turrets).map((t) => t.yawGroup)];
-      for (const tube of DREADNOUGHT_TORPEDO_TUBES.tubes) {
+      for (const tube of YAMATO_TORPEDO_TUBES.tubes) {
         const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
         expect(sweepForwardCone(rc, origin, 45, 3, targets, `yamato_${tube.id}`)).toEqual([]);
       }
@@ -502,16 +502,16 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
   });
 
   it('f) Rejects known previously-blocked self-intersection directions via clampToArc', () => {
-    const yamatoA1 = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_a1');
+    const yamatoA1 = YAMATO_TURRETS.find((t) => t.id === 'laser_a1');
     expect(clampToArc(yamatoA1, yamatoA1.restYaw + 95 * DEG, 45 * DEG).inArc).toBe(false);
 
-    const yamatoA2 = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_a2');
+    const yamatoA2 = YAMATO_TURRETS.find((t) => t.id === 'laser_a2');
     expect(clampToArc(yamatoA2, yamatoA2.restYaw, 5 * DEG).inArc).toBe(false);
 
-    const rociVentralAft = CORVETTE_PDC_MOUNTS.find((m) => m.id === 'pdc_ventral_aft');
+    const rociVentralAft = ROCINANTE_PDC_MOUNTS.find((m) => m.id === 'pdc_ventral_aft');
     expect(clampToArc(rociVentralAft, rociVentralAft.restYaw, 10 * DEG).inArc).toBe(false);
 
-    const frigFlakVentral = FRIGATE_PDC_MOUNTS.find((m) => m.id === 'flak_ventral');
+    const frigFlakVentral = NEBULON_PDC_MOUNTS.find((m) => m.id === 'flak_ventral');
     expect(clampToArc(frigFlakVentral, frigFlakVentral.restYaw, 20 * DEG).inArc).toBe(false);
   });
 
@@ -521,9 +521,9 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     rc.far = 700;
     const hits = [];
 
-    for (const mount of BATTLESTAR_TURRETS) {
+    for (const mount of GALACTICA_TURRETS) {
       const t = turrets[mount.id];
-      const barrelLen = BATTLESTAR_TURRET_BARRELS[mount.kind].length;
+      const barrelLen = GALACTICA_TURRET_BARRELS[mount.kind].length;
       const others = [
         hull,
         torpedoTubes,
@@ -579,7 +579,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
     rc.far = 700;
     const hits = [];
 
-    for (const mount of BATTLESTAR_PDC_MOUNTS) {
+    for (const mount of GALACTICA_PDC_MOUNTS) {
       const pdc = pdcTurrets.find((p) => p.id === mount.id);
       const others = [
         hull,
@@ -621,14 +621,14 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
       ...pdcTurrets.map((p) => p.group),
     ];
 
-    for (const tube of BATTLESTAR_TORPEDO_TUBES.tubes) {
+    for (const tube of GALACTICA_TORPEDO_TUBES.tubes) {
       const origin = new THREE.Vector3(tube.x, -tube.y, tube.z);
       expect(sweepForwardCone(rc, origin, 45, 5, targets, `battlestar_${tube.id}`)).toEqual([]);
     }
   });
 
   it('j) Battlestar forward cannons reject > 10° off bow and broadsides reject ±18° bow/stern cones', () => {
-    const foreCannons = BATTLESTAR_TURRETS.filter((t) => t.kind === 'fore_heavy');
+    const foreCannons = GALACTICA_TURRETS.filter((t) => t.kind === 'fore_heavy');
     expect(foreCannons).toHaveLength(4);
     for (const mount of foreCannons) {
       // 11° off bow in yaw should be rejected
@@ -643,7 +643,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
       expect(clampToArc(mount, turretDesired(mount, { x: 1, y: 0, z: 0 })).inArc).toBe(true);
     }
 
-    const broadsides = BATTLESTAR_TURRETS.filter((t) => t.kind === 'broadside_pd');
+    const broadsides = GALACTICA_TURRETS.filter((t) => t.kind === 'broadside_pd');
     expect(broadsides).toHaveLength(32);
     for (const mount of broadsides) {
       const sideSign = mount.aimConeDir[1]; // -1 port, +1 stbd

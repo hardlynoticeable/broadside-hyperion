@@ -3,7 +3,7 @@ import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
 import { DEG, turretBodyDir, bodyToWorld, getEffectiveElevBounds, wrapAngle } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_TURRET_BARRELS } from '../../public/js/yamato-spec.js';
+import { YAMATO_TURRETS, YAMATO_TURRET_TRUNNION, YAMATO_TURRET_BARRELS } from '../../public/js/yamato-spec.js';
 
 const DT = 1 / 60;
 const POWER = { weapons_laser: 1, coolantMap: { weapons_laser: 1 } };
@@ -198,9 +198,9 @@ describe('Dreadnought laser turrets', () => {
     for (const p of out.projectiles) {
       const t = weapons.turrets.find((x) => x.id === p.turretId);
       const m = t.mount;
-      const tr = DREADNOUGHT_TURRET_TRUNNION[m.kind];
+      const tr = YAMATO_TURRET_TRUNNION[m.kind];
       const bd2 = turretBodyDir(t.yaw, t.elev);
-      const len = DREADNOUGHT_TURRET_BARRELS[m.kind].length;
+      const len = YAMATO_TURRET_BARRELS[m.kind].length;
       const w = bodyToWorld({
         x: m.x + tr[0] * Math.cos(t.yaw) + bd2.x * len,
         y: m.y + tr[0] * Math.sin(t.yaw) + bd2.y * len,
@@ -232,7 +232,7 @@ describe('Dreadnought laser turrets', () => {
   });
 
   it('turret mounts match the hull spec', () => {
-    expect(HULL_CLASSES.dreadnought.turrets).toBe(DREADNOUGHT_TURRETS);
+    expect(HULL_CLASSES.dreadnought.turrets).toBe(YAMATO_TURRETS);
   });
 });
 

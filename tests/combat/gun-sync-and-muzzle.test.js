@@ -2,22 +2,22 @@ import { describe, it, expect } from 'vitest';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import {
-  CORVETTE_ARMAMENT,
-  FRIGATE_ARMAMENT,
-  DREADNOUGHT_ARMAMENT,
+  ROCINANTE_ARMAMENT,
+  NEBULON_ARMAMENT,
+  YAMATO_ARMAMENT,
 } from '../../src/physics/constants.js';
 import {
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_TORPEDO_TUBES,
-  CORVETTE_PDC_MOUNTS,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_TORPEDO_TUBES,
+  ROCINANTE_PDC_MOUNTS,
 } from '../../public/js/rocinante-spec.js';
 import {
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_PDC_MOUNTS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_PDC_MOUNTS,
 } from '../../public/js/nebulon-spec.js';
 import { DEG, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, turretBodyDir, angleBetween } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
+import { YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import { GameRoom } from '../../src/server/game-room.js';
 import { AIWeapons } from '../../src/server/ai-crew.js';
 
@@ -35,9 +35,9 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     const corvSlug = corvW.releaseRailgun(corvBody, corvBody.angle, 1.0, corvBody.pitch);
     expect(corvSlug).not.toBeNull();
     const corvExpectedOffset = bodyToWorld({
-      x: CORVETTE_FIXED_RAILGUN.muzzleX,
-      y: CORVETTE_FIXED_RAILGUN.muzzleY,
-      z: CORVETTE_FIXED_RAILGUN.muzzleZ,
+      x: ROCINANTE_FIXED_RAILGUN.muzzleX,
+      y: ROCINANTE_FIXED_RAILGUN.muzzleY,
+      z: ROCINANTE_FIXED_RAILGUN.muzzleZ,
     }, corvBody);
     const corvExpected = {
       x: 100 + corvExpectedOffset.x,
@@ -53,7 +53,7 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(corvSlug.pos.y).toBeCloseTo(corvExpected.y, 6);
     expect(corvSlug.pos.z).toBeCloseTo(corvExpected.z, 6);
     // Must not spawn at the interior anchor
-    const corvAnchor = bodyToWorld({ x: CORVETTE_FIXED_RAILGUN.x, y: CORVETTE_FIXED_RAILGUN.y, z: CORVETTE_FIXED_RAILGUN.z }, corvBody);
+    const corvAnchor = bodyToWorld({ x: ROCINANTE_FIXED_RAILGUN.x, y: ROCINANTE_FIXED_RAILGUN.y, z: ROCINANTE_FIXED_RAILGUN.z }, corvBody);
     expect(Math.hypot(corvSlug.pos.x - (100 + corvAnchor.x), corvSlug.pos.y - (-50 + corvAnchor.y), corvSlug.pos.z - (25 + corvAnchor.z))).toBeGreaterThan(2);
 
     // Frigate
@@ -66,9 +66,9 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     const frigSlug = frigW.releaseRailgun(frigBody, frigBody.angle, 1.0, frigBody.pitch);
     expect(frigSlug).not.toBeNull();
     const frigExpectedOffset = bodyToWorld({
-      x: FRIGATE_FIXED_RAILGUN.muzzleX,
-      y: FRIGATE_FIXED_RAILGUN.muzzleY,
-      z: FRIGATE_FIXED_RAILGUN.muzzleZ,
+      x: NEBULON_FIXED_RAILGUN.muzzleX,
+      y: NEBULON_FIXED_RAILGUN.muzzleY,
+      z: NEBULON_FIXED_RAILGUN.muzzleZ,
     }, frigBody);
     const frigExpected = {
       x: -40 + frigExpectedOffset.x,
@@ -81,18 +81,18 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(frigSlug.pos.x).toBeCloseTo(frigExpected.x, 6);
     expect(frigSlug.pos.y).toBeCloseTo(frigExpected.y, 6);
     expect(frigSlug.pos.z).toBeCloseTo(frigExpected.z, 6);
-    const frigAnchor = bodyToWorld({ x: FRIGATE_FIXED_RAILGUN.x, y: FRIGATE_FIXED_RAILGUN.y, z: FRIGATE_FIXED_RAILGUN.z }, frigBody);
+    const frigAnchor = bodyToWorld({ x: NEBULON_FIXED_RAILGUN.x, y: NEBULON_FIXED_RAILGUN.y, z: NEBULON_FIXED_RAILGUN.z }, frigBody);
     expect(Math.hypot(frigSlug.pos.x - (-40 + frigAnchor.x), frigSlug.pos.y - (80 + frigAnchor.y), frigSlug.pos.z - (-10 + frigAnchor.z))).toBeGreaterThan(10);
   });
 
   it('wires torpedoTubes and +/-45 deg bow cone on Corvette, Frigate, and Dreadnought with getActiveTorpedoMuzzleWorld and tubePos', () => {
     for (const [hullArg, expectedTubes] of [
-      ['corvette', CORVETTE_TORPEDO_TUBES.tubes],
-      [CORVETTE_ARMAMENT, CORVETTE_TORPEDO_TUBES.tubes],
-      ['frigate', FRIGATE_TORPEDO_TUBES.tubes],
-      [FRIGATE_ARMAMENT, FRIGATE_TORPEDO_TUBES.tubes],
-      ['dreadnought', DREADNOUGHT_TORPEDO_TUBES.tubes],
-      [DREADNOUGHT_ARMAMENT, DREADNOUGHT_TORPEDO_TUBES.tubes],
+      ['corvette', ROCINANTE_TORPEDO_TUBES.tubes],
+      [ROCINANTE_ARMAMENT, ROCINANTE_TORPEDO_TUBES.tubes],
+      ['frigate', NEBULON_TORPEDO_TUBES.tubes],
+      [NEBULON_ARMAMENT, NEBULON_TORPEDO_TUBES.tubes],
+      ['dreadnought', YAMATO_TORPEDO_TUBES.tubes],
+      [YAMATO_ARMAMENT, YAMATO_TORPEDO_TUBES.tubes],
     ]) {
       const w = new WeaponSystem(hullArg);
       expect(w.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 9);
@@ -147,8 +147,8 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     const corvW = new WeaponSystem('corvette');
     const frigW = new WeaponSystem('frigate');
     const dreadW = new WeaponSystem('dreadnought');
-    expect(corvW.pdcs).toHaveLength(CORVETTE_PDC_MOUNTS.length);
-    expect(frigW.pdcs).toHaveLength(FRIGATE_PDC_MOUNTS.length);
+    expect(corvW.pdcs).toHaveLength(ROCINANTE_PDC_MOUNTS.length);
+    expect(frigW.pdcs).toHaveLength(NEBULON_PDC_MOUNTS.length);
     expect(dreadW.pdcs).toBeNull();
 
     const body = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
@@ -269,9 +269,9 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(rgEv.aimAngle).toBeCloseTo(0, 6);
     expect(rgEv.aimPitch).toBeCloseTo(0, 6);
     const corvMuzzle = bodyToWorld({
-      x: CORVETTE_FIXED_RAILGUN.muzzleX,
-      y: CORVETTE_FIXED_RAILGUN.muzzleY,
-      z: CORVETTE_FIXED_RAILGUN.muzzleZ,
+      x: ROCINANTE_FIXED_RAILGUN.muzzleX,
+      y: ROCINANTE_FIXED_RAILGUN.muzzleY,
+      z: ROCINANTE_FIXED_RAILGUN.muzzleZ,
     }, alpha.body);
     expect(rgEv.muzzlePos.x).toBeCloseTo(corvMuzzle.x, 6);
 
@@ -280,7 +280,7 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     const torpEv = room.events.find(e => e.type === 'torpedo_launched' && e.shipId === 'alpha');
     expect(torpEv).toBeDefined();
     expect(torpEv.tubePos).toBeDefined();
-    const corvTube0 = bodyToWorld(CORVETTE_TORPEDO_TUBES.tubes[0], alpha.body);
+    const corvTube0 = bodyToWorld(ROCINANTE_TORPEDO_TUBES.tubes[0], alpha.body);
     expect(torpEv.tubePos.x).toBeCloseTo(corvTube0.x, 5);
     expect(torpEv.tubePos.y).toBeCloseTo(corvTube0.y, 5);
 

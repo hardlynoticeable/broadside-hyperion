@@ -2668,7 +2668,7 @@ body.engineer-mode:not(.replay-mode) .pregame-station-banner {
   -webkit-user-select: none;
 }
 
-#engineer-grid-canvas.dreadnought-grid {
+#engineer-grid-canvas.dual-grid {
   width: min(100%, calc((100vh - 115px) * 1480 / 820));
   max-width: 1480px;
   aspect-ratio: 1480 / 820;
@@ -4560,7 +4560,7 @@ body.replay-mode #pregame-station-banner {
     aspect-ratio: 1280 / 820;
   }
 
-  #engineer-grid-canvas.dreadnought-grid {
+  #engineer-grid-canvas.dual-grid {
     aspect-ratio: 1480 / 820;
   }
 

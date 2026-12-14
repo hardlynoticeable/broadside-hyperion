@@ -10,13 +10,13 @@ export const DEG = Math.PI / 180;
 
 export const GALACTICA_SCALE = 1;
 
-export const BATTLESTAR_HYPERSPACE_REBOOT_SCALE = 0.5;
+export const GALACTICA_HYPERSPACE_REBOOT_SCALE = 0.5;
 
-export const BATTLESTAR_DIMS = Object.freeze({ L: 600, W: 248, H: 89 });
+export const GALACTICA_DIMS = Object.freeze({ L: 600, W: 248, H: 89 });
 
-export const BATTLESTAR_HIT_CAPSULE = Object.freeze({ radius: 112, tipHalfLength: 305 });
+export const GALACTICA_HIT_CAPSULE = Object.freeze({ radius: 112, tipHalfLength: 305 });
 
-export const BATTLESTAR_LASER_SYSTEM_KEYS = Object.freeze([
+export const GALACTICA_LASER_SYSTEM_KEYS = Object.freeze([
   'weapons_laser_fore',
   'weapons_laser_port_fwd',
   'weapons_laser_port_aft',
@@ -24,25 +24,25 @@ export const BATTLESTAR_LASER_SYSTEM_KEYS = Object.freeze([
   'weapons_laser_stbd_aft',
 ]);
 
-export const BATTLESTAR_FLAK_SYSTEM_KEYS = Object.freeze([
+export const GALACTICA_FLAK_SYSTEM_KEYS = Object.freeze([
   'weapons_flak_port',
   'weapons_flak_starboard',
 ]);
 
-export const BATTLESTAR_TURRET_YAW_SLEW = 55 * DEG;
-export const BATTLESTAR_TURRET_ELEV_SLEW = 45 * DEG;
-export const BATTLESTAR_TURRET_ON_TARGET_TOL = 2 * DEG;
-export const BATTLESTAR_TURRET_ELEV_EPS = 1 * DEG;
+export const GALACTICA_TURRET_YAW_SLEW = 55 * DEG;
+export const GALACTICA_TURRET_ELEV_SLEW = 45 * DEG;
+export const GALACTICA_TURRET_ON_TARGET_TOL = 2 * DEG;
+export const GALACTICA_TURRET_ELEV_EPS = 1 * DEG;
 
-export const BATTLESTAR_LASER_MAX_RANGE = 1800;
-export const BATTLESTAR_TURRET_LASER_LIFETIME = 1800 / 1200;
+export const GALACTICA_LASER_MAX_RANGE = 1800;
+export const GALACTICA_TURRET_LASER_LIFETIME = 1800 / 1200;
 
-export const BATTLESTAR_TURRET_TRUNNION = Object.freeze({
+export const GALACTICA_TURRET_TRUNNION = Object.freeze({
   fore_heavy: Object.freeze([0.8, 0, 1.4]),
   broadside_pd: Object.freeze([0.45, 0, 0.9]),
 });
 
-export const BATTLESTAR_TURRET_BARRELS = Object.freeze({
+export const GALACTICA_TURRET_BARRELS = Object.freeze({
   fore_heavy: Object.freeze({
     length: 8.5,
     offsets: Object.freeze([-1.0, 1.0]),
@@ -74,7 +74,7 @@ function makeForeCannon(id, x, y, z, normalZ, elevMinDeg, salvoGroup) {
     cooldown: 0.5,
     overheatCooldown: 1.3,
     heatPerShot: 12.0,
-    maxRange: BATTLESTAR_LASER_MAX_RANGE,
+    maxRange: GALACTICA_LASER_MAX_RANGE,
     salvoGroup,
     salvoModulo: 1,
   });
@@ -112,7 +112,7 @@ function makeBroadsideBattery(
     cooldown: 0.18,
     overheatCooldown: 0.45,
     heatPerShot: 4.0,
-    maxRange: BATTLESTAR_LASER_MAX_RANGE,
+    maxRange: GALACTICA_LASER_MAX_RANGE,
     salvoGroup,
     salvoModulo: 4,
   };
@@ -372,7 +372,7 @@ function buildQuadrantBatteries(prefix, systemKey, sideSign, dorsalSlice, ventra
  *   - 16 port broadside batteries (8 `weapons_laser_port_fwd`, 8 `weapons_laser_port_aft`; 4 dorsal + 4 ventral each)
  *   - 16 starboard broadside batteries (8 `weapons_laser_stbd_fwd`, 8 `weapons_laser_stbd_aft`; 4 dorsal + 4 ventral each)
  */
-export const BATTLESTAR_TURRETS = Object.freeze([
+export const GALACTICA_TURRETS = Object.freeze([
   // 4 Forward Heavy Laser Cannons on the alligator head
   makeForeCannon('laser_fore_dp', 250, -18, 0.30, 1, -9, 0),
   makeForeCannon('laser_fore_ds', 250, 18, 0.67, 1, -9, 1),
@@ -392,13 +392,13 @@ export const BATTLESTAR_TURRETS = Object.freeze([
   ...buildQuadrantBatteries('laser_sa', 'weapons_laser_stbd_aft', 1, STBD_DORSAL_MOUNTS.slice(0, 4), STBD_VENTRAL_MOUNTS.slice(0, 4)),
 ]);
 
-export const BATTLESTAR_TORPEDO_COOLDOWN_SEC = 30.0;
-export const BATTLESTAR_TORPEDO_MAX = 12;
-export const BATTLESTAR_TORPEDO_DAMAGE_MULT = 2.0;
-export const BATTLESTAR_TORPEDO_SPEED_MULT = 0.75;
+export const GALACTICA_TORPEDO_COOLDOWN_SEC = 30.0;
+export const GALACTICA_TORPEDO_MAX = 12;
+export const GALACTICA_TORPEDO_DAMAGE_MULT = 2.0;
+export const GALACTICA_TORPEDO_SPEED_MULT = 0.75;
 
 /** Twin bow torpedo launcher ports clearing the ±45° forward cone. */
-export const BATTLESTAR_TORPEDO_TUBES = Object.freeze({
+export const GALACTICA_TORPEDO_TUBES = Object.freeze({
   coneHalfAngle: 45 * DEG,
   tubes: Object.freeze([
     Object.freeze({ id: 'torp_port', x: 298.0, y: -12.0, z: -20.0 }),
@@ -407,7 +407,7 @@ export const BATTLESTAR_TORPEDO_TUBES = Object.freeze({
 });
 
 /** 4 Flak PD mounts on the Port & Starboard flight pod dorsal roofs & ventral bellies. */
-export const BATTLESTAR_PDC_MOUNTS = Object.freeze([
+export const GALACTICA_PDC_MOUNTS = Object.freeze([
   Object.freeze({
     id: 'flak_port_dorsal',
     systemKey: 'weapons_flak_port',

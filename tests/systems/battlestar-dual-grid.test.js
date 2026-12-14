@@ -3,19 +3,19 @@ import {
   ConduitGrid,
   BASE_RESOURCE_POOL,
   CAPACITOR_SURGE_POOL,
-  DREADNOUGHT_GRID_ROWS,
-  DREADNOUGHT_GRID_COLS,
-  DREADNOUGHT_BRIDGE_COL,
-  DREADNOUGHT_BRIDGE_ROWS,
-  DREADNOUGHT_GRID_LAYOUT,
-  DREADNOUGHT_REACTOR_POSITIONS,
-  DREADNOUGHT_COOLANT_POSITIONS,
-  DREADNOUGHT_CAPACITOR_POSITIONS,
-  DREADNOUGHT_EXTERNAL_SYSTEMS,
-  DREADNOUGHT_BASE_RESOURCE_POOL,
-  BATTLESTAR_EXTERNAL_SYSTEMS,
-  BATTLESTAR_SUBSYSTEM_NODES,
-  BATTLESTAR_BASE_RESOURCE_POOL,
+  DUAL_GRID_ROWS,
+  DUAL_GRID_COLS,
+  DUAL_GRID_BRIDGE_COL,
+  DUAL_GRID_BRIDGE_ROWS,
+  DUAL_GRID_LAYOUT,
+  DUAL_GRID_REACTOR_POSITIONS,
+  DUAL_GRID_COOLANT_POSITIONS,
+  DUAL_GRID_CAPACITOR_POSITIONS,
+  YAMATO_EXTERNAL_SYSTEMS,
+  YAMATO_BASE_RESOURCE_POOL,
+  GALACTICA_EXTERNAL_SYSTEMS,
+  GALACTICA_SUBSYSTEM_NODES,
+  GALACTICA_BASE_RESOURCE_POOL,
   HULL_REACTOR_CAPS,
   EXTERNAL_SYSTEMS,
   getGridConfigForHull,
@@ -27,9 +27,9 @@ import { GameRoom } from '../../src/server/game-room.js';
 import { AIEngineer } from '../../src/server/ai-crew.js';
 import {
   EngineerController,
-  BATTLESTAR_EXTERNAL_SYSTEMS as CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS,
-  DREADNOUGHT_CANVAS_WIDTH,
-  DREADNOUGHT_CANVAS_HEIGHT,
+  GALACTICA_EXTERNAL_SYSTEMS as CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS,
+  DUAL_GRID_CANVAS_WIDTH,
+  DUAL_GRID_CANVAS_HEIGHT,
 } from '../../public/js/controls-engineer.js';
 
 const DT = 1 / 60;
@@ -52,7 +52,7 @@ function expectParity(grid) {
   const pm = grid.solvePowerFlow();
   const ev = evaluateGridRouting(grid);
   expect(ev.reactorCooled).toBe(pm.reactorCooled);
-  for (const k of BATTLESTAR_SUBSYSTEM_NODES) {
+  for (const k of GALACTICA_SUBSYSTEM_NODES) {
     expect(ev.powerSides[k]).toBe(pm.powerSides[k]);
     expect(ev.coolantSides[k]).toBe(pm.coolantSides[k]);
   }
@@ -63,26 +63,26 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
   it('uses the dual 21x11 topology with 2 reactors, 2 coolant tanks, 2 capacitor slots and 3 col-10 bridges', () => {
     const cfg = getGridConfigForHull('battlestar');
     expect(cfg.isDualGrid).toBe(true);
-    expect(cfg.rows).toBe(DREADNOUGHT_GRID_ROWS);
-    expect(cfg.cols).toBe(DREADNOUGHT_GRID_COLS);
-    expect(cfg.layout).toBe(DREADNOUGHT_GRID_LAYOUT);
-    expect(cfg.externalSystems).toBe(BATTLESTAR_EXTERNAL_SYSTEMS);
+    expect(cfg.rows).toBe(DUAL_GRID_ROWS);
+    expect(cfg.cols).toBe(DUAL_GRID_COLS);
+    expect(cfg.layout).toBe(DUAL_GRID_LAYOUT);
+    expect(cfg.externalSystems).toBe(GALACTICA_EXTERNAL_SYSTEMS);
     expect(cfg.baseResourcePool).toBe(8.8);
 
     const grid = new ConduitGrid('battlestar', { engineer: 'capacitor_batteries' });
     expect(grid.isDualGrid).toBe(true);
     expect(grid.rows).toBe(11);
     expect(grid.cols).toBe(21);
-    expect(grid.bridgeCol).toBe(DREADNOUGHT_BRIDGE_COL);
-    expect(grid.bridgeRows).toEqual([...DREADNOUGHT_BRIDGE_ROWS]);
-    expect(grid.reactorPositions).toEqual(DREADNOUGHT_REACTOR_POSITIONS.map(p => ({ ...p })));
-    expect(grid.coolantPositions).toEqual(DREADNOUGHT_COOLANT_POSITIONS.map(p => ({ ...p })));
-    for (const p of DREADNOUGHT_REACTOR_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('reactor');
-    for (const p of DREADNOUGHT_COOLANT_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('coolant');
-    for (const p of DREADNOUGHT_CAPACITOR_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('capacitor');
+    expect(grid.bridgeCol).toBe(DUAL_GRID_BRIDGE_COL);
+    expect(grid.bridgeRows).toEqual([...DUAL_GRID_BRIDGE_ROWS]);
+    expect(grid.reactorPositions).toEqual(DUAL_GRID_REACTOR_POSITIONS.map(p => ({ ...p })));
+    expect(grid.coolantPositions).toEqual(DUAL_GRID_COOLANT_POSITIONS.map(p => ({ ...p })));
+    for (const p of DUAL_GRID_REACTOR_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('reactor');
+    for (const p of DUAL_GRID_COOLANT_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('coolant');
+    for (const p of DUAL_GRID_CAPACITOR_POSITIONS) expect(grid.getTile(p.row, p.col).type).toBe('capacitor');
     for (let r = 0; r < 11; r++) {
       const t = grid.getTile(r, 10);
-      if (DREADNOUGHT_BRIDGE_ROWS.includes(r)) {
+      if (DUAL_GRID_BRIDGE_ROWS.includes(r)) {
         expect(t.type).toBe('straight');
       } else {
         expect(t.type).toBe('void');
@@ -92,16 +92,16 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     const ser = grid.serialize();
     expect(ser.isDualGrid).toBe(true);
     expect(ser.hullClass).toBe('battlestar');
-    expect(ser.externalSystems.map(s => s.key)).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
+    expect(ser.externalSystems.map(s => s.key)).toEqual(GALACTICA_SUBSYSTEM_NODES);
   });
 
   it('places all 11 Galactica systems on Yamato perimeter slots, port systems on the port sub-grid and starboard on the starboard sub-grid', () => {
-    expect(BATTLESTAR_EXTERNAL_SYSTEMS).toHaveLength(11);
-    expect(BATTLESTAR_SUBSYSTEM_NODES.some(k => k.startsWith('shields_'))).toBe(false);
-    expect(BATTLESTAR_SUBSYSTEM_NODES).not.toContain('weapons_railgun');
+    expect(GALACTICA_EXTERNAL_SYSTEMS).toHaveLength(11);
+    expect(GALACTICA_SUBSYSTEM_NODES.some(k => k.startsWith('shields_'))).toBe(false);
+    expect(GALACTICA_SUBSYSTEM_NODES).not.toContain('weapons_railgun');
 
-    const yamatoSlots = new Set(DREADNOUGHT_EXTERNAL_SYSTEMS.map(s => `${s.side}:${JSON.stringify(s.cells)}`));
-    for (const sys of BATTLESTAR_EXTERNAL_SYSTEMS) {
+    const yamatoSlots = new Set(YAMATO_EXTERNAL_SYSTEMS.map(s => `${s.side}:${JSON.stringify(s.cells)}`));
+    for (const sys of GALACTICA_EXTERNAL_SYSTEMS) {
       const exp = EXPECTED_CELLS[sys.key];
       expect(exp, sys.key).toBeDefined();
       expect(sys.side).toBe(exp.side);
@@ -111,15 +111,15 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
 
       const cols = sys.cells.map(([, c]) => c);
       if (sys.key.includes('port')) {
-        expect(Math.max(...cols)).toBeLessThan(DREADNOUGHT_BRIDGE_COL);
+        expect(Math.max(...cols)).toBeLessThan(DUAL_GRID_BRIDGE_COL);
       }
       if (sys.key.includes('stbd') || sys.key.includes('starboard')) {
-        expect(Math.min(...cols)).toBeGreaterThan(DREADNOUGHT_BRIDGE_COL);
+        expect(Math.min(...cols)).toBeGreaterThan(DUAL_GRID_BRIDGE_COL);
       }
     }
 
     // Client mirror matches the server definition exactly
-    expect(CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS);
+    expect(CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
   });
 
   it('Turn 0 supplies 70% power and 70% coolant (1 side) to all 11 systems and cools both reactors', () => {
@@ -132,7 +132,7 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     expect(pm.reactorCoolingStatus.every(r => r.online && r.cooled)).toBe(true);
     expect(pm.powerConnectedCount).toBe(11);
     expect(pm.coolantConnectedCount).toBe(11);
-    for (const k of BATTLESTAR_SUBSYSTEM_NODES) {
+    for (const k of GALACTICA_SUBSYSTEM_NODES) {
       expect(pm.powerSides[k]).toBe(1);
       expect(pm.coolantSides[k]).toBe(1);
       expect(pm[k]).toBe(0.7);
@@ -143,8 +143,8 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
   });
 
   it('keeps the 8.8 reactor pool (4.4 per online reactor) and halves it when one reactor is lost', () => {
-    expect(BATTLESTAR_BASE_RESOURCE_POOL).toBe(8.8);
-    expect(BATTLESTAR_BASE_RESOURCE_POOL).toBe(BASE_RESOURCE_POOL);
+    expect(GALACTICA_BASE_RESOURCE_POOL).toBe(8.8);
+    expect(GALACTICA_BASE_RESOURCE_POOL).toBe(BASE_RESOURCE_POOL);
     expect(HULL_REACTOR_CAPS.battlestar).toBe(8.8);
     expect(HULL_CLASSES.battlestar.maxReactorPower).toBe(8.8);
 
@@ -170,7 +170,7 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     const grid = new ConduitGrid('battlestar', { engineer: 'capacitor_batteries' });
     grid.solvePowerFlow();
     let discharged = false;
-    for (const p of DREADNOUGHT_CAPACITOR_POSITIONS) {
+    for (const p of DUAL_GRID_CAPACITOR_POSITIONS) {
       const t = grid.getTile(p.row, p.col);
       t.charge = t.maxCharge || 20;
       if (grid.dischargeCapacitor(p.row, p.col)) discharged = true;
@@ -207,7 +207,7 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     const bsEval = evaluateGridRouting(bs);
     expect(Object.keys(dnEval.powerSides)).toContain('shields_fore');
     expect(Object.keys(dnEval.powerSides)).toHaveLength(16);
-    expect(Object.keys(bsEval.powerSides).sort()).toEqual([...BATTLESTAR_SUBSYSTEM_NODES].sort());
+    expect(Object.keys(bsEval.powerSides).sort()).toEqual([...GALACTICA_SUBSYSTEM_NODES].sort());
     // Re-evaluating the Yamato afterwards still uses Yamato topology
     expect(Object.keys(evaluateGridRouting(dn).powerSides)).toHaveLength(16);
   });
@@ -255,7 +255,7 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
 
   it('assigns drones to all 11 Galactica systems at their dual-grid anchors', () => {
     const grid = new ConduitGrid('battlestar');
-    for (const sys of BATTLESTAR_EXTERNAL_SYSTEMS) {
+    for (const sys of GALACTICA_EXTERNAL_SYSTEMS) {
       const dm = new DroneManager('standard_drones', { homePos: { row: 5, col: 10, x: 5, y: 10 } });
       expect(dm.assignToSubsystem(1, sys.key, grid), sys.key).toBe(true);
       expect(dm.drones[0].targetPos).toEqual({
@@ -275,28 +275,28 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     const wire = new ConduitGrid('battlestar').serialize();
     expect(eng._syncGridGeometry(wire)).toBe(true);
     expect(eng.isDualGrid).toBe(true);
-    expect(eng.canvasWidth).toBe(DREADNOUGHT_CANVAS_WIDTH);
-    expect(eng.canvasHeight).toBe(DREADNOUGHT_CANVAS_HEIGHT);
+    expect(eng.canvasWidth).toBe(DUAL_GRID_CANVAS_WIDTH);
+    expect(eng.canvasHeight).toBe(DUAL_GRID_CANVAS_HEIGHT);
     expect(eng.canvasWidth).toBe(1480);
     expect(eng.canvasHeight).toBe(820);
     expect(eng.gridRows).toBe(11);
     expect(eng.gridCols).toBe(21);
-    expect(eng.externalSystems.map(s => s.key)).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
+    expect(eng.externalSystems.map(s => s.key)).toEqual(GALACTICA_SUBSYSTEM_NODES);
 
     // Without an externalSystems list the battlestar fallback still wins over the Yamato list
     const eng2 = new EngineerController({ sendFn: () => {}, isActive: false });
     eng2._syncGridGeometry({ rows: 11, cols: 21, isDualGrid: true, hullClass: 'battlestar' });
-    expect(eng2.externalSystems.map(s => s.key)).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
+    expect(eng2.externalSystems.map(s => s.key)).toEqual(GALACTICA_SUBSYSTEM_NODES);
 
     // Switching to the Yamato rebuilds geometry with its own 16 systems
     expect(eng._syncGridGeometry(new ConduitGrid('dreadnought').serialize())).toBe(true);
-    expect(eng.externalSystems.map(s => s.key)).toEqual(DREADNOUGHT_EXTERNAL_SYSTEMS.map(s => s.key));
+    expect(eng.externalSystems.map(s => s.key)).toEqual(YAMATO_EXTERNAL_SYSTEMS.map(s => s.key));
   });
 
   it('leaves the Yamato, frigate and corvette grids unchanged', () => {
     const dn = new ConduitGrid('dreadnought');
-    expect(dn.externalSystems).toBe(DREADNOUGHT_EXTERNAL_SYSTEMS);
-    expect(dn.defaultReactorCap).toBe(DREADNOUGHT_BASE_RESOURCE_POOL);
+    expect(dn.externalSystems).toBe(YAMATO_EXTERNAL_SYSTEMS);
+    expect(dn.defaultReactorCap).toBe(YAMATO_BASE_RESOURCE_POOL);
     expect(dn.defaultReactorCap).toBe(12.8);
 
     for (const hull of ['frigate', 'corvette']) {

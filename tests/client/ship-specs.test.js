@@ -56,7 +56,7 @@ import {
 import {
   ConduitGrid,
   BASE_RESOURCE_POOL,
-  DREADNOUGHT_BASE_RESOURCE_POOL,
+  YAMATO_BASE_RESOURCE_POOL,
   SIDE_SUPPLY_RATIO,
   BOOST_TARGET_RATIO,
   CAPACITOR_SURGE_POOL,
@@ -84,17 +84,17 @@ import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
 import { NEBULON_MODEL } from '../../public/js/nebulon-model-data.js';
 import { GALACTICA_MODEL } from '../../public/js/galactica-model-data.js';
 import {
-  BATTLESTAR_DIMS,
-  BATTLESTAR_TURRETS,
-  BATTLESTAR_PDC_MOUNTS,
-  BATTLESTAR_TORPEDO_TUBES,
-  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
-  BATTLESTAR_TORPEDO_MAX,
-  BATTLESTAR_TORPEDO_DAMAGE_MULT,
-  BATTLESTAR_TORPEDO_SPEED_MULT,
-  BATTLESTAR_LASER_MAX_RANGE,
-  BATTLESTAR_TURRET_YAW_SLEW,
-  BATTLESTAR_TURRET_ELEV_SLEW,
+  GALACTICA_DIMS,
+  GALACTICA_TURRETS,
+  GALACTICA_PDC_MOUNTS,
+  GALACTICA_TORPEDO_TUBES,
+  GALACTICA_TORPEDO_COOLDOWN_SEC,
+  GALACTICA_TORPEDO_MAX,
+  GALACTICA_TORPEDO_DAMAGE_MULT,
+  GALACTICA_TORPEDO_SPEED_MULT,
+  GALACTICA_LASER_MAX_RANGE,
+  GALACTICA_TURRET_YAW_SLEW,
+  GALACTICA_TURRET_ELEV_SLEW,
 } from '../../public/js/galactica-spec.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -285,7 +285,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.engineering.reactors).toBe(gridCfg.reactorPositions.length);
       expect(spec.engineering.coolants).toBe(gridCfg.coolantPositions.length);
       expect(spec.engineering.capacitors).toBe(gridCfg.capacitorPositions.length);
-      const expectedPool = hullKey === 'dreadnought' ? DREADNOUGHT_BASE_RESOURCE_POOL : BASE_RESOURCE_POOL;
+      const expectedPool = hullKey === 'dreadnought' ? YAMATO_BASE_RESOURCE_POOL : BASE_RESOURCE_POOL;
       expect(spec.engineering.basePowerPool).toBe(expectedPool);
       expect(spec.engineering.totalSystems).toBe(grid.subsystemNodes.length);
       expect(spec.engineering.disabledSystems).toEqual(Array.from(grid.disabledSystems));
@@ -465,9 +465,9 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.displayName).toBe('GALACTICA (BATTLESTAR)');
 
     expect(spec.dimensions).toEqual({
-      length: BATTLESTAR_DIMS.L,
-      width: BATTLESTAR_DIMS.W,
-      height: BATTLESTAR_DIMS.H,
+      length: GALACTICA_DIMS.L,
+      width: GALACTICA_DIMS.W,
+      height: GALACTICA_DIMS.H,
     });
     expect(spec.mass).toBe(serverHull.mass);
     expect(spec.armor).toBe(serverHull.armor);
@@ -505,27 +505,27 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.propulsion.engineNozzleCount).toBe(GALACTICA_MODEL.engineNozzles.length);
 
     expect(spec.armament.lasers.equipped).toBe(true);
-    expect(spec.armament.lasers.count).toBe(BATTLESTAR_TURRETS.length);
+    expect(spec.armament.lasers.count).toBe(GALACTICA_TURRETS.length);
     expect(spec.armament.lasers.foreCount).toBe(4);
     expect(spec.armament.lasers.broadsideCount).toBe(32);
     expect(spec.armament.lasers.broadsidePerSide).toBe(16);
     expect(spec.armament.lasers.foreDamagePerBolt).toBe(21.6);
     expect(spec.armament.lasers.broadsideDamagePerBolt).toBe(5.4);
     expect(spec.armament.lasers.broadsideDpsPerSide).toBe(240);
-    expect(spec.armament.lasers.maxRange).toBe(BATTLESTAR_LASER_MAX_RANGE);
-    expect(spec.armament.lasers.yawSlewDegPerSec).toBeCloseTo(BATTLESTAR_TURRET_YAW_SLEW * RAD_TO_DEG, 6);
-    expect(spec.armament.lasers.elevSlewDegPerSec).toBeCloseTo(BATTLESTAR_TURRET_ELEV_SLEW * RAD_TO_DEG, 6);
+    expect(spec.armament.lasers.maxRange).toBe(GALACTICA_LASER_MAX_RANGE);
+    expect(spec.armament.lasers.yawSlewDegPerSec).toBeCloseTo(GALACTICA_TURRET_YAW_SLEW * RAD_TO_DEG, 6);
+    expect(spec.armament.lasers.elevSlewDegPerSec).toBeCloseTo(GALACTICA_TURRET_ELEV_SLEW * RAD_TO_DEG, 6);
 
     expect(spec.armament.railgun).toBeNull();
     expect(serverArmament.hasRailgun).toBe(false);
 
-    expect(spec.armament.flak.mountCount).toBe(BATTLESTAR_PDC_MOUNTS.length);
-    expect(spec.armament.torpedoes.tubeCount).toBe(BATTLESTAR_TORPEDO_TUBES.tubes.length);
-    expect(spec.armament.torpedoes.maxCapacity).toBe(BATTLESTAR_TORPEDO_MAX);
-    expect(spec.armament.torpedoes.cooldownSec).toBe(BATTLESTAR_TORPEDO_COOLDOWN_SEC);
-    expect(spec.armament.torpedoes.damageMultiplier).toBe(BATTLESTAR_TORPEDO_DAMAGE_MULT);
-    expect(spec.armament.torpedoes.speed).toBeCloseTo(TORPEDO_MUZZLE_SPEED * BATTLESTAR_TORPEDO_SPEED_MULT, 6);
-    expect(spec.armament.torpedoes.coneHalfDeg).toBeCloseTo(BATTLESTAR_TORPEDO_TUBES.coneHalfAngle * RAD_TO_DEG, 6);
+    expect(spec.armament.flak.mountCount).toBe(GALACTICA_PDC_MOUNTS.length);
+    expect(spec.armament.torpedoes.tubeCount).toBe(GALACTICA_TORPEDO_TUBES.tubes.length);
+    expect(spec.armament.torpedoes.maxCapacity).toBe(GALACTICA_TORPEDO_MAX);
+    expect(spec.armament.torpedoes.cooldownSec).toBe(GALACTICA_TORPEDO_COOLDOWN_SEC);
+    expect(spec.armament.torpedoes.damageMultiplier).toBe(GALACTICA_TORPEDO_DAMAGE_MULT);
+    expect(spec.armament.torpedoes.speed).toBeCloseTo(TORPEDO_MUZZLE_SPEED * GALACTICA_TORPEDO_SPEED_MULT, 6);
+    expect(spec.armament.torpedoes.coneHalfDeg).toBeCloseTo(GALACTICA_TORPEDO_TUBES.coneHalfAngle * RAD_TO_DEG, 6);
 
     expect(spec.engineering.gridRows).toBe(11);
     expect(spec.engineering.gridCols).toBe(21);

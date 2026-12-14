@@ -86,7 +86,7 @@ describe('Thermal Safety Hazard Scaling', () => {
     const { safeFraction } = getSafeControlFraction(1.2, 1.0);
     expect(0.80).toBeLessThanOrEqual(safeFraction);
 
-    function runFrigateMainDrive(throttle, durationSec = 20, dt = 1 / 60) {
+    function runNebulonMainDrive(throttle, durationSec = 20, dt = 1 / 60) {
       const ship = new RigidBody('frigate', { sasActive: false });
       ship.setMainDriveThrottle(throttle);
       const steps = Math.round(durationSec / dt);
@@ -109,9 +109,9 @@ describe('Thermal Safety Hazard Scaling', () => {
       };
     }
 
-    const safeRun = runFrigateMainDrive(0.80);
-    const slightRun = runFrigateMainDrive(0.85);
-    const fullRun = runFrigateMainDrive(1.0);
+    const safeRun = runNebulonMainDrive(0.80);
+    const slightRun = runNebulonMainDrive(0.85);
+    const fullRun = runNebulonMainDrive(1.0);
 
     expect(safeRun.failureChance).toBe(0);
     expect(safeRun.cumulativeFailureProb).toBe(0);

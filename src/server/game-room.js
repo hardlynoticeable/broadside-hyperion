@@ -126,7 +126,7 @@ import {
   recordHostileDestroyed,
   markHeroDestroyed,
   withdrawHero,
-  stepCorvetteWithdrawal,
+  stepRocinanteWithdrawal,
   evaluateKmEnd,
   serializeKm,
   serializeTransport,
@@ -6934,7 +6934,7 @@ export class GameRoom {
 
     const arenaRadius = this.sector?.arenaRadius || ARENA_RADIUS;
     for (const hero of liveAlpha) {
-      for (const wev of stepCorvetteWithdrawal(km, hero, dt, arenaRadius)) {
+      for (const wev of stepRocinanteWithdrawal(km, hero, dt, arenaRadius)) {
         this.emitEvent(wev);
         if (wev.type === 'km_hero_withdrawn') {
           hero.withdrawn = true;

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   HULL_CLASSES,
   SHIP_EXPLOSION_SPECS,
-  BATTLESTAR_ARMAMENT,
+  GALACTICA_ARMAMENT,
 } from '../../src/physics/constants.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import {
@@ -13,12 +13,12 @@ import {
   shipContactWith,
   shipShipContact,
 } from '../../src/physics/hull-shape.js';
-import { ShieldSystem, BATTLESTAR_QUADRANT_SUBSYSTEMS } from '../../src/combat/shields.js';
+import { ShieldSystem, GALACTICA_QUADRANT_SUBSYSTEMS } from '../../src/combat/shields.js';
 import {
   ConduitGrid,
   BASE_RESOURCE_POOL,
-  BATTLESTAR_EXTERNAL_SYSTEMS,
-  BATTLESTAR_SUBSYSTEM_NODES,
+  GALACTICA_EXTERNAL_SYSTEMS,
+  GALACTICA_SUBSYSTEM_NODES,
 } from '../../src/systems/conduit-grid.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 import { DroneManager } from '../../src/systems/drones.js';
@@ -28,8 +28,8 @@ import {
   applyTorpedoImpact,
 } from '../../src/combat/weapons.js';
 import {
-  BATTLESTAR_LASER_SYSTEM_KEYS,
-  BATTLESTAR_FLAK_SYSTEM_KEYS,
+  GALACTICA_LASER_SYSTEM_KEYS,
+  GALACTICA_FLAK_SYSTEM_KEYS,
 } from '../../public/js/galactica-spec.js';
 import { GameRoom } from '../../src/server/game-room.js';
 
@@ -191,8 +191,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('never picks shields_* or weapons_railgun as random impact subsystems on battlestar', () => {
-      for (const quad of Object.keys(BATTLESTAR_QUADRANT_SUBSYSTEMS)) {
-        for (const sub of BATTLESTAR_QUADRANT_SUBSYSTEMS[quad]) {
+      for (const quad of Object.keys(GALACTICA_QUADRANT_SUBSYSTEMS)) {
+        for (const sub of GALACTICA_QUADRANT_SUBSYSTEMS[quad]) {
           expect(sub.startsWith('shields_')).toBe(false);
           expect(sub).not.toBe('weapons_railgun');
         }
@@ -265,8 +265,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       const slug = w.releaseRailgun({ id: 'a', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } }, 0);
       expect(slug).toBeNull();
 
-      // Object-form construction with BATTLESTAR_ARMAMENT also resolves battlestar cleanly
-      const wObj = new WeaponSystem(BATTLESTAR_ARMAMENT);
+      // Object-form construction with GALACTICA_ARMAMENT also resolves battlestar cleanly
+      const wObj = new WeaponSystem(GALACTICA_ARMAMENT);
       expect(wObj.hullClass).toBe('battlestar');
       expect(wObj.hasRailgun).toBe(false);
       expect(wObj.turrets).toHaveLength(36);
@@ -281,7 +281,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(w.laserMaxRange).toBe(1800);
 
       const body = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
-      const fullPower = Object.fromEntries(BATTLESTAR_LASER_SYSTEM_KEYS.map(k => [k, 1.0]));
+      const fullPower = Object.fromEntries(GALACTICA_LASER_SYSTEM_KEYS.map(k => [k, 1.0]));
 
       // Slew straight ahead (0 rad, pitch -0.05 so both dorsal and ventral fore cannons converge)
       const fwdPitch = -0.05;
@@ -313,7 +313,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
     it('fires staggered 8-turret dorsal/ventral port/starboard broadside barrages (~240 DPS per hemisphere) and respects per-group power', () => {
       const body = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
-      const fullPower = Object.fromEntries(BATTLESTAR_LASER_SYSTEM_KEYS.map(k => [k, 1.0]));
+      const fullPower = Object.fromEntries(GALACTICA_LASER_SYSTEM_KEYS.map(k => [k, 1.0]));
       const aimAngle = -Math.PI / 2;
 
       for (const [aimPitch, expectedNormalZ] of [[20 * DEG, 1], [-20 * DEG, -1]]) {
@@ -532,8 +532,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(grid.cols).toBe(21);
       expect(grid.isDualGrid).toBe(true);
       expect(grid.defaultReactorCap).toBeCloseTo(BASE_RESOURCE_POOL, 6);
-      expect(grid.externalSystems).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS);
-      expect(grid.subsystemNodes).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
+      expect(grid.externalSystems).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
+      expect(grid.subsystemNodes).toEqual(GALACTICA_SUBSYSTEM_NODES);
       expect(grid.subsystemNodes).toHaveLength(11);
       expect(grid.subsystemNodes.some(k => k.startsWith('shields_'))).toBe(false);
       expect(grid.subsystemNodes).not.toContain('weapons_railgun');
@@ -543,14 +543,14 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(pm.reactorCooled).toBe(true);
       expect(pm.powerConnectedCount).toBe(11);
       expect(pm.coolantConnectedCount).toBe(11);
-      for (const sysKey of BATTLESTAR_SUBSYSTEM_NODES) {
+      for (const sysKey of GALACTICA_SUBSYSTEM_NODES) {
         expect(pm[sysKey]).toBeGreaterThan(0);
         expect(pm.coolantMap[sysKey]).toBeGreaterThan(0);
       }
 
       const ser = grid.serialize();
       expect(ser.hullClass).toBe('battlestar');
-      expect(ser.externalSystems).toEqual(BATTLESTAR_EXTERNAL_SYSTEMS);
+      expect(ser.externalSystems).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
     });
 
     it('isolates TOPOLOGY_CACHE between frigate (14x10) and battlestar (dual 21x11) grids', () => {
@@ -630,7 +630,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(bs.grid.rows).toBe(11);
       expect(bs.grid.cols).toBe(21);
       expect(bs.grid.isDualGrid).toBe(true);
-      expect(bs.grid.externalSystems.map(s => s.key)).toEqual(BATTLESTAR_SUBSYSTEM_NODES);
+      expect(bs.grid.externalSystems.map(s => s.key)).toEqual(GALACTICA_SUBSYSTEM_NODES);
 
       const replay = room.serializeReplayShip(room.ships.alpha);
       expect(replay.hasShields).toBe(false);

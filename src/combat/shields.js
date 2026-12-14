@@ -30,14 +30,14 @@ export const DEFAULT_QUADRANT_SUBSYSTEMS = {
   starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace'],
 };
 
-export const DREADNOUGHT_QUADRANT_SUBSYSTEMS = {
+export const YAMATO_QUADRANT_SUBSYSTEMS = {
   fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_laser_f1', 'weapons_laser_f2', 'weapons_laser_f3'],
   aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral', 'weapons_laser_a1', 'weapons_laser_a2'],
   port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_flak_port'],
   starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_flak_starboard'],
 };
 
-export const BATTLESTAR_QUADRANT_SUBSYSTEMS = {
+export const GALACTICA_QUADRANT_SUBSYSTEMS = {
   fore: ['bowPort', 'bowStarboard', 'bowDorsal', 'bowVentral', 'weapons_laser_fore', 'weapons_torpedo'],
   aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral'],
   port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_flak_port', 'weapons_laser_port_fwd', 'weapons_laser_port_aft'],
@@ -538,9 +538,9 @@ export class ShieldSystem {
     if (overflow > 0 || shieldDepleted) {
       const wireHull = this.hullClass ? toWireHullKey(this.hullClass) : null;
       const subsysMap = wireHull === 'dreadnought'
-        ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
+        ? YAMATO_QUADRANT_SUBSYSTEMS
         : (wireHull === 'battlestar'
-          ? BATTLESTAR_QUADRANT_SUBSYSTEMS
+          ? GALACTICA_QUADRANT_SUBSYSTEMS
           : (wireHull === 'nx01'
             ? NX01_QUADRANT_SUBSYSTEMS
             : DEFAULT_QUADRANT_SUBSYSTEMS));

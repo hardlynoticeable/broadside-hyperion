@@ -5,17 +5,17 @@ import {
   GRID_COLS,
   BASE_RESOURCE_POOL,
   SIDE_SUPPLY_RATIO,
-  DREADNOUGHT_GRID_ROWS,
-  DREADNOUGHT_GRID_COLS,
-  DREADNOUGHT_BRIDGE_COL,
-  DREADNOUGHT_BRIDGE_ROWS,
-  DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS,
-  DREADNOUGHT_BASE_RESOURCE_POOL,
-  DREADNOUGHT_REACTOR_POSITIONS,
-  DREADNOUGHT_COOLANT_POSITIONS,
-  DREADNOUGHT_CAPACITOR_POSITIONS,
-  DREADNOUGHT_EXTERNAL_SYSTEMS,
-  DREADNOUGHT_SUBSYSTEM_NODES,
+  DUAL_GRID_ROWS,
+  DUAL_GRID_COLS,
+  DUAL_GRID_BRIDGE_COL,
+  DUAL_GRID_BRIDGE_ROWS,
+  YAMATO_TOTAL_EXTERNAL_SYSTEMS,
+  YAMATO_BASE_RESOURCE_POOL,
+  DUAL_GRID_REACTOR_POSITIONS,
+  DUAL_GRID_COOLANT_POSITIONS,
+  DUAL_GRID_CAPACITOR_POSITIONS,
+  YAMATO_EXTERNAL_SYSTEMS,
+  YAMATO_SUBSYSTEM_NODES,
   HULL_REACTOR_CAPS,
   getGridConfigForHull,
 } from '../../src/systems/conduit-grid.js';
@@ -27,33 +27,33 @@ import {
 
 describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   it('defines two 10x11 sub-grids joined by 3 evenly spaced col-10 bridges and preserves 14x10 for frigate/corvette', () => {
-    expect(DREADNOUGHT_GRID_ROWS).toBe(11);
-    expect(DREADNOUGHT_GRID_COLS).toBe(21);
-    expect(DREADNOUGHT_BRIDGE_COL).toBe(10);
-    expect(DREADNOUGHT_BRIDGE_ROWS).toEqual([2, 5, 8]);
+    expect(DUAL_GRID_ROWS).toBe(11);
+    expect(DUAL_GRID_COLS).toBe(21);
+    expect(DUAL_GRID_BRIDGE_COL).toBe(10);
+    expect(DUAL_GRID_BRIDGE_ROWS).toEqual([2, 5, 8]);
     // 10x11 = 110 tiles per side (~78.6% of 14x10 = 140 tiles)
-    expect(DREADNOUGHT_BRIDGE_COL * DREADNOUGHT_GRID_ROWS).toBe(110);
-    expect(DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS).toBe(16);
-    expect(DREADNOUGHT_BASE_RESOURCE_POOL).toBe(12.8);
+    expect(DUAL_GRID_BRIDGE_COL * DUAL_GRID_ROWS).toBe(110);
+    expect(YAMATO_TOTAL_EXTERNAL_SYSTEMS).toBe(16);
+    expect(YAMATO_BASE_RESOURCE_POOL).toBe(12.8);
     expect(HULL_REACTOR_CAPS.dreadnought).toBe(12.8);
 
     const dn = new ConduitGrid('dreadnought');
     expect(dn.isDualGrid).toBe(true);
     expect(dn.rows).toBe(11);
     expect(dn.cols).toBe(21);
-    expect(dn.reactorPositions).toEqual(DREADNOUGHT_REACTOR_POSITIONS);
-    expect(dn.coolantPositions).toEqual(DREADNOUGHT_COOLANT_POSITIONS);
-    expect(dn.capacitorPositions).toEqual(DREADNOUGHT_CAPACITOR_POSITIONS);
+    expect(dn.reactorPositions).toEqual(DUAL_GRID_REACTOR_POSITIONS);
+    expect(dn.coolantPositions).toEqual(DUAL_GRID_COOLANT_POSITIONS);
+    expect(dn.capacitorPositions).toEqual(DUAL_GRID_CAPACITOR_POSITIONS);
 
     // Bridge seam column: straight horizontal conduits only on rows [2, 5, 8], void elsewhere
-    for (let r = 0; r < DREADNOUGHT_GRID_ROWS; r++) {
-      const tile = dn.getTile(r, DREADNOUGHT_BRIDGE_COL);
-      if (DREADNOUGHT_BRIDGE_ROWS.includes(r)) {
+    for (let r = 0; r < DUAL_GRID_ROWS; r++) {
+      const tile = dn.getTile(r, DUAL_GRID_BRIDGE_COL);
+      if (DUAL_GRID_BRIDGE_ROWS.includes(r)) {
         expect(tile.type).toBe('straight');
         expect(tile.orientation).toBe(1);
       } else {
         expect(tile.type).toBe('void');
-        expect(dn.rotateTile(r, DREADNOUGHT_BRIDGE_COL)).toBe(false);
+        expect(dn.rotateTile(r, DUAL_GRID_BRIDGE_COL)).toBe(false);
       }
     }
 
@@ -71,9 +71,9 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('includes all 5 individual laser cannons, 2 directional flak systems, and 9 ship systems', () => {
-    const keys = DREADNOUGHT_EXTERNAL_SYSTEMS.map(s => s.key);
+    const keys = YAMATO_EXTERNAL_SYSTEMS.map(s => s.key);
     expect(keys).toHaveLength(16);
-    expect(DREADNOUGHT_SUBSYSTEM_NODES).toEqual(keys);
+    expect(YAMATO_SUBSYSTEM_NODES).toEqual(keys);
     for (const k of [
       'weapons_laser_f1', 'weapons_laser_f2', 'weapons_laser_f3',
       'weapons_laser_a1', 'weapons_laser_a2',
@@ -101,7 +101,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
     expect(pm.reactorPoolCap).toBe(12.8);
     expect(pm.totalPower).toBeCloseTo(16 * SIDE_SUPPLY_RATIO, 6);
 
-    for (const sysKey of DREADNOUGHT_SUBSYSTEM_NODES) {
+    for (const sysKey of YAMATO_SUBSYSTEM_NODES) {
       expect(pm.powerSides[sysKey]).toBe(1);
       expect(pm.coolantSides[sysKey]).toBe(1);
       expect(pm[sysKey]).toBe(SIDE_SUPPLY_RATIO);
@@ -110,7 +110,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
 
     const ev = evaluateGridRouting(grid);
     expect(ev.reactorCooled).toBe(true);
-    for (const sysKey of DREADNOUGHT_SUBSYSTEM_NODES) {
+    for (const sysKey of YAMATO_SUBSYSTEM_NODES) {
       expect(ev.powerSides[sysKey]).toBe(1);
       expect(ev.coolantSides[sysKey]).toBe(1);
     }
@@ -129,7 +129,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
           grid.rotateTile(r, c);
           const pm = grid.solvePowerFlow();
           if (pm.reactorCooled && pm.powerConnectedCount === 16 && !pm.poolLimited) {
-            const twoSide = DREADNOUGHT_SUBSYSTEM_NODES.find(k => pm.powerSides[k] >= 2 && pm.coolantSides[k] >= 2);
+            const twoSide = YAMATO_SUBSYSTEM_NODES.find(k => pm.powerSides[k] >= 2 && pm.coolantSides[k] >= 2);
             if (twoSide) {
               upgradedKey = twoSide;
               expect(pm[upgradedKey]).toBe(1.0);
@@ -161,7 +161,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
     // Even if we open more bridge entrances on left sub-grid if needed: on row 2, (2, 10) is S1,
     // verify parity between Grid BFS and grid-routing fast evaluator
     const ev = evaluateGridRouting(grid);
-    for (const k of DREADNOUGHT_SUBSYSTEM_NODES) {
+    for (const k of YAMATO_SUBSYSTEM_NODES) {
       expect(ev.powerSides[k]).toBe(pmOne.powerSides[k]);
       expect(ev.coolantSides[k]).toBe(pmOne.coolantSides[k]);
     }

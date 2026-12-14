@@ -133,7 +133,7 @@ function makeMockDocument(extraIds = []) {
   return { elements, pips, doc };
 }
 
-function makeCorvette(overrides = {}) {
+function makeRocinante(overrides = {}) {
   const { weapons: wOver, grid: gOver, powerMap: pmOver, ...rest } = overrides;
   return {
     hullClass: 'corvette',
@@ -192,7 +192,7 @@ function makeCorvette(overrides = {}) {
   };
 }
 
-function makeFrigate(overrides = {}) {
+function makeNebulon(overrides = {}) {
   const { weapons: wOver, ...rest } = overrides;
   return {
     hullClass: 'frigate',
@@ -239,7 +239,7 @@ function makeFrigate(overrides = {}) {
   };
 }
 
-function makeDreadnought(overrides = {}) {
+function makeYamato(overrides = {}) {
   const { weapons: wOver, ...rest } = overrides;
   return {
     hullClass: 'dreadnought',
@@ -279,7 +279,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
 
   describe('1. gunnery-targeting.js Corvette filtering & range rules', () => {
     it('omits laser from getAllowedWeaponsForTarget and rejects laser in isWeaponAllowedForTarget for Corvette', () => {
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       expect(getAllowedWeaponsForTarget('enemy', corvette)).toEqual(['railgun', 'torpedo']);
       expect(getAllowedWeaponsForTarget('asteroid', corvette)).toEqual(['railgun', 'torpedo']);
       expect(getAllowedWeaponsForTarget('fragment', corvette)).toEqual(['railgun', 'torpedo']);
@@ -295,23 +295,23 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(isWeaponAllowedForTarget('laser', 'asteroid', noLaserShip)).toBe(false);
 
       // Frigate & Dreadnought keep laser
-      expect(getAllowedWeaponsForTarget('enemy', makeFrigate())).toEqual(['laser', 'railgun', 'torpedo']);
-      expect(isWeaponAllowedForTarget('laser', 'enemy', makeDreadnought())).toBe(true);
+      expect(getAllowedWeaponsForTarget('enemy', makeNebulon())).toEqual(['laser', 'railgun', 'torpedo']);
+      expect(isWeaponAllowedForTarget('laser', 'enemy', makeYamato())).toBe(true);
     });
 
     it('returns 0 max range for laser and 4500m for railgun on Corvette', () => {
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       expect(getWeaponMaxRange('laser', corvette)).toBe(0);
       expect(getWeaponMaxRange('railgun', corvette)).toBe(4500);
 
       // Even without explicit railgunMaxRange, fixed-bow Corvette stays at 4500m (not Dreadnought 6750m)
-      const bareCorvette = {
+      const bareRocinante = {
         hullClass: 'corvette',
         weapons: { hasLasers: false, mainGun: { fixed: true, waveMotion: false } },
       };
-      expect(getWeaponMaxRange('laser', bareCorvette)).toBe(0);
-      expect(getWeaponMaxRange('railgun', bareCorvette)).toBe(4500);
-      expect(getWeaponMaxRange('railgun', makeDreadnought())).toBe(6750);
+      expect(getWeaponMaxRange('laser', bareRocinante)).toBe(0);
+      expect(getWeaponMaxRange('railgun', bareRocinante)).toBe(4500);
+      expect(getWeaponMaxRange('railgun', makeYamato())).toBe(6750);
     });
   });
 
@@ -319,7 +319,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
     it('disables laser firing and permits bow align on Corvette', () => {
       const weapons = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
       weapons.latestSnapshot = { state: 'playing' };
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       weapons._lastShip = corvette;
 
       expect(weapons.canFireLaser(corvette)).toBe(false);
@@ -338,7 +338,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       const weapons = new WeaponsController({ myTeam: 'alpha' });
       weapons.latestSnapshot = { state: 'playing' };
 
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       weapons.updateHUD(corvette);
 
       expect(elements.get('weapon-row-laser').classList.contains('hidden')).toBe(true);
@@ -353,7 +353,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(elements.get('railgun-reticle-status').textContent).toBe('3.2°');
 
       // In cone -> 0.6°
-      weapons.updateHUD(makeCorvette({
+      weapons.updateHUD(makeRocinante({
         weapons: {
           mainGun: { fixed: true, coneRad: 0.0349, alignErr: 0.01, inCone: true, waveMotion: false },
         },
@@ -362,7 +362,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(elements.get('railgun-reticle-status').className).toContain('nominal');
 
       // Switch to Nebulon-B Frigate -> restores laser row, shows 4 turret pips, keeps fixed chin bow-align
-      weapons.updateHUD(makeFrigate());
+      weapons.updateHUD(makeNebulon());
       expect(elements.get('weapon-row-laser').classList.contains('hidden')).toBe(false);
       expect(elements.get('weapons-turret-pips').classList.contains('hidden')).toBe(false);
       expect(elements.get('turret-bearing-count').textContent).toBe('TURRETS 1/4');
@@ -397,7 +397,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
         querySelectorAll: () => [],
       };
       const weapons = new WeaponsController({ myTeam: 'alpha' });
-      weapons.updateDreadnoughtPanel(makeCorvette(), makeCorvette().weapons);
+      weapons.updateTurretPanel(makeRocinante(), makeRocinante().weapons);
       expect(qName.textContent).toBe('FIXED BOW RAILGUN');
       expect(qSub.textContent).toBe('900 m/s · +25% DMG & ROF · FIXED BOW');
       expect(qBtn.textContent).toBe('CHARGE & FIRE RAILGUN');
@@ -411,7 +411,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       };
       const weapons = new WeaponsController({ send, sound, myTeam: 'alpha' });
       weapons.latestSnapshot = { state: 'playing' };
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       weapons._lastShip = corvette;
 
       const enemyTarget = {
@@ -468,7 +468,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
         pos: { x: 0, y: 1200, z: 0 },
       };
 
-      const frigate = makeFrigate();
+      const frigate = makeNebulon();
       weapons._syncBoxView(view, targetAhead, frigate);
       expect(view.buttons.has('laser')).toBe(true);
       expect(view.buttons.has('__bow_align')).toBe(true);
@@ -483,7 +483,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(view.buttons.get('torpedo').badgeSpan.textContent).toBe('OUT OF ARC');
       expect(view.buttons.get('torpedo').btn.disabled).toBe(true);
 
-      weapons._syncBoxView(view, targetAhead, makeCorvette({
+      weapons._syncBoxView(view, targetAhead, makeRocinante({
         weapons: {
           mainGun: { fixed: true, coneRad: (10 * Math.PI) / 180, alignErr: (8 * Math.PI) / 180, inCone: true, waveMotion: false },
         },
@@ -496,7 +496,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(view.buttons.get('__bow_align').badgeSpan.textContent).toBe('ALIGNED');
       expect(view.buttons.get('__bow_align').subSpan.textContent).toBe('');
 
-      weapons._syncBoxView(view, targetAhead, makeCorvette({
+      weapons._syncBoxView(view, targetAhead, makeRocinante({
         weapons: {
           mainGun: { fixed: true, coneRad: (10 * Math.PI) / 180, alignErr: 0.0558, inCone: false, waveMotion: false },
         },
@@ -511,20 +511,20 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       globalThis.document = doc;
       const weapons = new WeaponsController({ myTeam: 'alpha' });
 
-      const enemyCorvette = makeCorvette({
+      const enemyRocinante = makeRocinante({
         team: 'omega',
         weapons: { hasLasers: false, laserHealth: 0 },
         powerMap: { weapons_laser: 0, weapons_railgun: 1, weapons_torpedo: 1, weapons_flak: 1 },
       });
 
-      expect(getEnemyWeaponStatus('laser', enemyCorvette)).toBe('unequipped');
+      expect(getEnemyWeaponStatus('laser', enemyRocinante)).toBe('unequipped');
 
-      const report = buildEnemyDamageReport(enemyCorvette, { targetAvailable: true });
+      const report = buildEnemyDamageReport(enemyRocinante, { targetAvailable: true });
       const labels = report.systems.map((s) => s.label);
       expect(labels).not.toContain('PULSE LASERS');
       expect(labels).toContain('ALL SYSTEMS');
 
-      weapons.updateEnemyDiagram(enemyCorvette, makeFrigate());
+      weapons.updateEnemyDiagram(enemyRocinante, makeNebulon());
       const laserEl = elements.get('enemy-wpn-laser');
       const laserLabelEl = elements.get('enemy-wpn-laser-label');
       expect(laserEl.classList.contains('unequipped')).toBe(true);
@@ -533,7 +533,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(laserLabelEl.classList.contains('unequipped')).toBe(true);
 
       // Switching back to Frigate clears .unequipped and restores LAS
-      weapons.updateEnemyDiagram(makeFrigate({ team: 'omega' }), makeFrigate());
+      weapons.updateEnemyDiagram(makeNebulon({ team: 'omega' }), makeNebulon());
       expect(laserEl.classList.contains('unequipped')).toBe(false);
       expect(laserEl.classList.contains('nominal')).toBe(true);
       expect(laserLabelEl.textContent).toBe('LAS');
@@ -550,11 +550,11 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       const banner = elements.get('main-gun-align-banner');
       const text = elements.get('main-gun-align-text');
 
-      helm.updateMainGunAlignBanner(makeCorvette({ mainGunAlignRequest: 5.0 }));
+      helm.updateMainGunAlignBanner(makeRocinante({ mainGunAlignRequest: 5.0 }));
       expect(banner.classList.contains('hidden')).toBe(false);
       expect(text.textContent).toBe('GUNNERY: ALIGN BOW FOR RAILGUN — ERR 3.2°');
 
-      helm.updateMainGunAlignBanner(makeCorvette({
+      helm.updateMainGunAlignBanner(makeRocinante({
         mainGunAlignRequest: 2.5,
         weapons: { mainGun: { fixed: true, coneRad: 0.0349, alignErr: 0.01, inCone: true, waveMotion: false } },
       }));
@@ -563,10 +563,10 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(text.textContent).toBe('RAILGUN ON BORESIGHT');
 
       // Dreadnought still displays MAIN GUN
-      helm.updateMainGunAlignBanner(makeDreadnought({ mainGunAlignRequest: 5.0 }));
+      helm.updateMainGunAlignBanner(makeYamato({ mainGunAlignRequest: 5.0 }));
       expect(text.textContent).toBe('GUNNERY: ALIGN BOW FOR MAIN GUN — ERR 3.2°');
 
-      helm.updateMainGunAlignBanner(makeDreadnought({
+      helm.updateMainGunAlignBanner(makeYamato({
         mainGunAlignRequest: 2.5,
         weapons: { mainGun: { fixed: true, coneRad: 0.0349, alignErr: 0.01, inCone: true, waveMotion: true } },
       }));
@@ -583,7 +583,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       const btnHyperspace = elements.get('btn-hyperspace');
 
       // Corvette hides #btn-hyperspace and disables it
-      const corvette = makeCorvette();
+      const corvette = makeRocinante();
       helm.updateHUD(corvette);
       expect(btnHyperspace.classList.contains('hidden')).toBe(true);
       expect(btnHyperspace.disabled).toBe(true);
@@ -598,7 +598,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(send).not.toHaveBeenCalled();
 
       // Frigate restores #btn-hyperspace visibility
-      helm.updateHUD(makeFrigate({
+      helm.updateHUD(makeNebulon({
         hyperspace: { state: 'ready', charge: 0, health: 100 },
         powerMap: { hyperspace: 1, main_drive: 1, rcs_thrusters: 1 },
       }));
@@ -632,7 +632,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       const eng = new EngineerController({ send });
       eng.latestSnapshot = { state: 'playing' };
       eng.setActive(true);
-      eng.updateHUD(makeCorvette());
+      eng.updateHUD(makeRocinante());
 
       expect(eng.isSystemDisabled('weapons_laser')).toBe(true);
       expect(eng.isSystemDisabled('hyperspace')).toBe(true);
@@ -670,10 +670,10 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
 
     it('draws nothing for disabled weapons_laser / hyperspace (no box, header, UNEQUIPPED or N/A) while enabled systems still draw, and updates static layer key', () => {
       const eng = new EngineerController({ send: vi.fn() });
-      eng.updateHUD(makeFrigate());
+      eng.updateHUD(makeNebulon());
       const frigateKey = eng._computeStaticLayerKey(1280, 820);
 
-      eng.updateHUD(makeCorvette({
+      eng.updateHUD(makeRocinante({
         powerMap: { weapons_laser: 0, weapons_railgun: 1, poolLimited: true, powerSides: {} },
       }));
       const corvetteKey = eng._computeStaticLayerKey(1280, 820);
@@ -719,10 +719,10 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
   describe('5. threat-warning.js Corvette fixed-bow railgun evaluation', () => {
     it('evaluates enemy Corvette fixed railgun along enemy heading (angle, pitch) at 4500m range', () => {
       const snap = { state: 'playing', replayActive: false };
-      const myShip = makeFrigate({ pos: { x: 4000, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } });
+      const myShip = makeNebulon({ pos: { x: 4000, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } });
 
       // Enemy Corvette pointing directly at myShip (angle = 0), even if turret fields point away
-      const enemyCorvetteOnBow = makeCorvette({
+      const enemyRocinanteOnBow = makeRocinante({
         team: 'omega',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
@@ -737,15 +737,15 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
         },
       });
 
-      const threat = evaluateRailgunThreat(myShip, enemyCorvetteOnBow, snap);
+      const threat = evaluateRailgunThreat(myShip, enemyRocinanteOnBow, snap);
       expect(threat.active).toBe(true);
-      expect(threat.isDreadnought).toBe(false);
+      expect(threat.isYamato).toBe(false);
       expect(threat.maxRange).toBe(4500);
       expect(threat.inSights).toBe(true);
       expect(threat.sightErrDeg).toBeCloseTo(0, 1);
 
       // Enemy Corvette rotated 60 deg off-bow is NOT in sights even if railgunAngle = 0
-      const enemyCorvetteOffBow = makeCorvette({
+      const enemyRocinanteOffBow = makeRocinante({
         team: 'omega',
         pos: { x: 0, y: 0, z: 0 },
         angle: Math.PI / 3,
@@ -758,14 +758,14 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
           mainGun: { fixed: true, waveMotion: false },
         },
       });
-      const offThreat = evaluateRailgunThreat(myShip, enemyCorvetteOffBow, snap);
+      const offThreat = evaluateRailgunThreat(myShip, enemyRocinanteOffBow, snap);
       expect(offThreat.active).toBe(true);
       expect(offThreat.inSights).toBe(false);
       expect(offThreat.sightErrDeg).toBeCloseTo(60, 0);
 
       // Beyond 4500m -> inactive (unlike Dreadnought 6750m)
-      const farTarget = makeFrigate({ pos: { x: 5000, y: 0, z: 0 } });
-      expect(evaluateRailgunThreat(farTarget, enemyCorvetteOnBow, snap).active).toBe(false);
+      const farTarget = makeNebulon({ pos: { x: 5000, y: 0, z: 0 } });
+      expect(evaluateRailgunThreat(farTarget, enemyRocinanteOnBow, snap).active).toBe(false);
     });
   });
 
@@ -788,7 +788,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       client.updateEngineSound = vi.fn();
 
       // Minimal snapshot through audio block (lines ~5050-5093)
-      const corvette = makeCorvette({
+      const corvette = makeRocinante({
         weapons: {
           charging: true,
           chargeProgress: 0.5,
@@ -801,7 +801,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
       expect(client.sound.startMainGunCharge).not.toHaveBeenCalled();
 
       // Dreadnought triggers Wave Motion Gun charge whine
-      const dread = makeDreadnought({
+      const dread = makeYamato({
         weapons: {
           charging: true,
           chargeProgress: 0.5,

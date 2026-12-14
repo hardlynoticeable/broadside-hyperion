@@ -9,7 +9,7 @@ import { RigidBody } from '../../src/physics/rigid-body.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
 import { bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_MAIN_GUN } from '../../public/js/yamato-spec.js';
+import { YAMATO_MAIN_GUN } from '../../public/js/yamato-spec.js';
 
 const DT = 1 / 60;
 const RPOWER = { weapons_railgun: 1, coolantMap: { weapons_railgun: 1 } };
@@ -86,7 +86,7 @@ describe('Dreadnought fixed main gun', () => {
     body.rollAngle = 0.3;
     charged(weapons);
     const slug = weapons.releaseRailgun(body, 0.5, 1, 0.2);
-    const m = bodyToWorld({ x: DREADNOUGHT_MAIN_GUN.x, y: 0, z: DREADNOUGHT_MAIN_GUN.z }, body);
+    const m = bodyToWorld({ x: YAMATO_MAIN_GUN.x, y: 0, z: YAMATO_MAIN_GUN.z }, body);
     expect(slug.pos.x).toBeCloseTo(10 + m.x, 9);
     expect(slug.pos.y).toBeCloseTo(-20 + m.y, 9);
     expect(slug.pos.z).toBeCloseTo(5 + m.z, 9);
@@ -199,7 +199,7 @@ describe('Generic rotating railgun & Nebulon-B Frigate fixed chin railgun', () =
 
   it('frigate fixed chin railgun uses 1.35s charge, 360 dmg, 2.5s cooldown, +/-9 deg cone, and isWaveMotionGun: false', () => {
     const w = new WeaponSystem('frigate');
-    expect(w.mainGun.id).toBe('frigate_railgun');
+    expect(w.mainGun.id).toBe('nebulon_railgun');
     expect(w.mainGun.isWaveMotionGun).toBe(false);
     expect(w.chargeTime).toBe(1.35);
     expect(w.railgunBaseDamage).toBe(360);

@@ -16,18 +16,18 @@ const DEFAULT_IN = 'nebulon-b-low-poly/source/Nebulon-B.blend';
 const DEFAULT_OUT = 'public/js/nebulon-model-data.js';
 
 const TARGET_LENGTH_M = 300.0;
-const FRIGATE_IMPORT_SCALE = TARGET_LENGTH_M / 60.0;
+const NEBULON_IMPORT_SCALE = TARGET_LENGTH_M / 60.0;
 const HULL_TARGET_TRIS = 4500;
 const TURRET_TARGET_TRIS = 92;
-const GREEBLE_MIN_DIAG_M = 0.35 * FRIGATE_IMPORT_SCALE;
+const GREEBLE_MIN_DIAG_M = 0.35 * NEBULON_IMPORT_SCALE;
 const ENGINE_MAT_INDEX = 6;
 
 const TURRET_STATIONS = [
-  { id: 'fwd_dorsal', pos: [24.87 * FRIGATE_IMPORT_SCALE, 0, 8.68 * FRIGATE_IMPORT_SCALE] },
-  { id: 'fwd_ventral', pos: [26.56 * FRIGATE_IMPORT_SCALE, 0, -7.89 * FRIGATE_IMPORT_SCALE] },
-  { id: 'mid_dorsal', pos: [-0.94 * FRIGATE_IMPORT_SCALE, 0, 8.49 * FRIGATE_IMPORT_SCALE] },
-  { id: 'mid_ventral', pos: [0.19 * FRIGATE_IMPORT_SCALE, 0, 3.79 * FRIGATE_IMPORT_SCALE] },
-  { id: 'aft_dorsal', pos: [-23.16 * FRIGATE_IMPORT_SCALE, 0, 9.36 * FRIGATE_IMPORT_SCALE] },
+  { id: 'fwd_dorsal', pos: [24.87 * NEBULON_IMPORT_SCALE, 0, 8.68 * NEBULON_IMPORT_SCALE] },
+  { id: 'fwd_ventral', pos: [26.56 * NEBULON_IMPORT_SCALE, 0, -7.89 * NEBULON_IMPORT_SCALE] },
+  { id: 'mid_dorsal', pos: [-0.94 * NEBULON_IMPORT_SCALE, 0, 8.49 * NEBULON_IMPORT_SCALE] },
+  { id: 'mid_ventral', pos: [0.19 * NEBULON_IMPORT_SCALE, 0, 3.79 * NEBULON_IMPORT_SCALE] },
+  { id: 'aft_dorsal', pos: [-23.16 * NEBULON_IMPORT_SCALE, 0, 9.36 * NEBULON_IMPORT_SCALE] },
 ];
 
 // ---------------------------------------------------------------------------
@@ -839,9 +839,9 @@ function main() {
   for (const station of TURRET_STATIONS) {
     const [sx, sy, sz] = station.pos;
     for (const c of comps) {
-      if (c.tris.length >= 20 && c.tris.length <= 250 && c.diag < 1.25 * FRIGATE_IMPORT_SCALE) {
+      if (c.tris.length >= 20 && c.tris.length <= 250 && c.diag < 1.25 * NEBULON_IMPORT_SCALE) {
         const d = Math.hypot(c.c[0] - sx, c.c[1] - sy, c.c[2] - sz);
-        if (d < 0.85 * FRIGATE_IMPORT_SCALE) {
+        if (d < 0.85 * NEBULON_IMPORT_SCALE) {
           compRole[c.id] = station.id;
         }
       }
@@ -980,7 +980,7 @@ function main() {
     }
   }
   const measuredTrunnionX = +(bMinX - houseOriginX).toFixed(3);
-  const measuredTrunnionZ = +(bZCount ? (bSumZ / bZCount - hMinZ) : 0.38 * FRIGATE_IMPORT_SCALE).toFixed(3);
+  const measuredTrunnionZ = +(bZCount ? (bSumZ / bZCount - hMinZ) : 0.38 * NEBULON_IMPORT_SCALE).toFixed(3);
 
   const houseTransform = (x, y, z) => [x - houseOriginX, y - baseY, z - hMinZ];
 
@@ -1015,10 +1015,10 @@ function main() {
       house: houseEnc,
       measuredTrunnion: [measuredTrunnionX, 0, measuredTrunnionZ],
       barrels: {
-        trunnion: [0.22 * FRIGATE_IMPORT_SCALE, 0, 0.38 * FRIGATE_IMPORT_SCALE],
-        length: 1.55 * FRIGATE_IMPORT_SCALE,
-        offsets: [-0.24 * FRIGATE_IMPORT_SCALE, 0.24 * FRIGATE_IMPORT_SCALE],
-        radius: 0.14 * FRIGATE_IMPORT_SCALE,
+        trunnion: [0.22 * NEBULON_IMPORT_SCALE, 0, 0.38 * NEBULON_IMPORT_SCALE],
+        length: 1.55 * NEBULON_IMPORT_SCALE,
+        offsets: [-0.24 * NEBULON_IMPORT_SCALE, 0.24 * NEBULON_IMPORT_SCALE],
+        radius: 0.14 * NEBULON_IMPORT_SCALE,
       },
     },
   };

@@ -25,8 +25,8 @@ import {
 } from '../../src/combat/shields.js';
 import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import { ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS, HULL_CLASSES } from '../../src/physics/constants.js';
-import { FRIGATE_TORPEDO_COOLDOWN_SEC } from '../../public/js/nebulon-spec.js';
-import { DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
+import { NEBULON_TORPEDO_COOLDOWN_SEC } from '../../public/js/nebulon-spec.js';
+import { YAMATO_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
 
 const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
 
@@ -851,24 +851,24 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('collapses struck quadrant shield to 0 on 1 Railgun hit and 1 Torpedo hit with accurate overflow', () => {
       // 1a. Generic Railgun (250 damage) vs Frigate aft (200 HP shield)
       const frigateShields = new ShieldSystem('frigate');
-      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
+      const targetNebulon = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
       const aftSlug = { damage: 250, pos: { x: -50, y: 0 } }; // hits aft
       const preAftHp = frigateShields.hp.aft; // 200
 
-      const railRes = applyRailgunImpact(aftSlug, targetFrigate, frigateShields, null);
+      const railRes = applyRailgunImpact(aftSlug, targetNebulon, frigateShields, null);
       expect(frigateShields.hp.aft).toBe(0);
       expect(railRes.overflow).toBe(Math.max(0, aftSlug.damage - preAftHp)); // 50
       expect(railRes.absorbed).toBe(200);
-      expect(targetFrigate.hullHp).toBe(1150);
+      expect(targetNebulon.hullHp).toBe(1150);
 
       // 1b. Frigate Chin Railgun (360 damage) vs Frigate fore (300 HP shield)
       const foreSlug = { damage: 360, pos: { x: 50, y: 0 } }; // hits fore
       const preForeHp = frigateShields.hp.fore; // 300
-      const foreRes = applyRailgunImpact(foreSlug, targetFrigate, frigateShields, null);
+      const foreRes = applyRailgunImpact(foreSlug, targetNebulon, frigateShields, null);
       expect(frigateShields.hp.fore).toBe(0);
       expect(foreRes.overflow).toBe(Math.max(0, foreSlug.damage - preForeHp)); // 60
       expect(foreRes.absorbed).toBe(300);
-      expect(targetFrigate.hullHp).toBe(1090);
+      expect(targetNebulon.hullHp).toBe(1090);
 
       // 2. EMP Torpedo (150 damage) vs Dreadnought (260 HP shield)
       const dreadShields = new ShieldSystem('dreadnought');
@@ -891,14 +891,14 @@ describe('Combat Systems: Weapons & Shields', () => {
       const corvetteShields = new ShieldSystem('corvette');
       expect(corvetteShields.hasShields).toBe(false);
       expect(corvetteShields.maxHp.aft).toBe(0);
-      const targetCorvette = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 600 };
+      const targetRocinante = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 600 };
       const heavyTorp = { damage: 400, torpedoType: 'heavy_torpedoes', pos: { x: -80, y: 0 } }; // hits aft
 
-      const heavyRes = applyTorpedoImpact(heavyTorp, targetCorvette, corvetteShields, null);
+      const heavyRes = applyTorpedoImpact(heavyTorp, targetRocinante, corvetteShields, null);
       expect(corvetteShields.hp.aft).toBe(0);
       expect(heavyRes.overflow).toBe(400);
       expect(heavyRes.absorbed).toBe(0);
-      expect(targetCorvette.hullHp).toBe(200); // 600 - 400
+      expect(targetRocinante.hullHp).toBe(200); // 600 - 400
     });
 
     it('discharges at 5% per second when missing power or coolant while remaining active until depleted', () => {
@@ -999,22 +999,22 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(frigateShields.isQuadrantOnline('fore')).toBe(true);
       expect(frigateShields.hp.fore).toBe(300);
 
-      const targetFrigate = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
+      const targetNebulon = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
       const slug = { damage: 250, pos: { x: 50, y: 0 } };
 
-      const railRes = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
+      const railRes = applyRailgunImpact(slug, targetNebulon, frigateShields, null);
       expect(railRes.powered).toBe(false);
       expect(railRes.absorbed).toBeCloseTo(157.5, 5);
       expect(railRes.overflow).toBeCloseTo(92.5, 5);
-      expect(targetFrigate.hullHp).toBeCloseTo(1107.5, 5);
+      expect(targetNebulon.hullHp).toBeCloseTo(1107.5, 5);
       expect(frigateShields.hp.fore).toBe(0);
       expect(frigateShields.isQuadrantOnline('fore')).toBe(false);
 
       // Second Railgun after shield drained to 0 -> 100% hull overflow
-      const railResEmpty = applyRailgunImpact(slug, targetFrigate, frigateShields, null);
+      const railResEmpty = applyRailgunImpact(slug, targetNebulon, frigateShields, null);
       expect(railResEmpty.absorbed).toBe(0);
       expect(railResEmpty.overflow).toBe(250);
-      expect(targetFrigate.hullHp).toBeCloseTo(857.5, 5);
+      expect(targetNebulon.hullHp).toBeCloseTo(857.5, 5);
 
       // 2. Torpedo vs discharging Dreadnought shield with remaining HP (hardness 0.5 at 0% power -> absorbs 130, overflows 20), vs systemOnline === false
       const dreadShields = new ShieldSystem('dreadnought');
@@ -1601,7 +1601,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       const torp = weapons.launchTorpedo(ship, 0, 'target1');
       expect(torp.speed).toBe(150);
       expect(torp.lifetime).toBeCloseTo(25.0, 5);
-      expect(weapons.torpedoCooldown).toBeCloseTo(FRIGATE_TORPEDO_COOLDOWN_SEC, 5);
+      expect(weapons.torpedoCooldown).toBeCloseTo(NEBULON_TORPEDO_COOLDOWN_SEC, 5);
       expect(weapons.torpedoCooldown).toBe(2.0);
 
       // Railgun release sets cooldown to 2.5s
@@ -1625,8 +1625,8 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('caps Nebulon-B frigate to max 1 torpedo per 2.0s and Yamato dreadnought to max 1 torpedo per 3.0s even when boosted', () => {
-      expect(FRIGATE_TORPEDO_COOLDOWN_SEC).toBe(2.0);
-      expect(DREADNOUGHT_TORPEDO_COOLDOWN_SEC).toBe(3.0);
+      expect(NEBULON_TORPEDO_COOLDOWN_SEC).toBe(2.0);
+      expect(YAMATO_TORPEDO_COOLDOWN_SEC).toBe(3.0);
 
       const ship = { id: 'ship_rate', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
       const boostedPower = {

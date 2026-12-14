@@ -13,9 +13,9 @@
  */
 
 import { bodyToWorld, worldToBody, turretDesired, clampToArc } from './turret-math.js';
-import { DREADNOUGHT_TURRETS } from './yamato-spec.js';
-import { FRIGATE_TURRETS } from './nebulon-spec.js';
-import { BATTLESTAR_TURRETS } from './galactica-spec.js';
+import { YAMATO_TURRETS } from './yamato-spec.js';
+import { NEBULON_TURRETS } from './nebulon-spec.js';
+import { GALACTICA_TURRETS } from './galactica-spec.js';
 import { NX01_TURRETS } from './nx01-spec.js';
 
 export const MANUAL_STICK_DEADZONE = 0.12;
@@ -218,7 +218,7 @@ export function isTargetingUnavailable(ship) {
   return false;
 }
 
-const BATTLESTAR_GROUPS = Object.freeze([
+const GALACTICA_GROUPS = Object.freeze([
   { key: 'weapons_laser_fore', label: 'FWD' },
   { key: 'weapons_laser_port_fwd', label: 'PORT-F' },
   { key: 'weapons_laser_port_aft', label: 'PORT-A' },
@@ -226,10 +226,10 @@ const BATTLESTAR_GROUPS = Object.freeze([
   { key: 'weapons_laser_stbd_aft', label: 'STBD-A' },
 ]);
 
-const DREADNOUGHT_LABELS = Object.freeze({
+const YAMATO_LABELS = Object.freeze({
   laser_f1: 'F1', laser_f2: 'F2', laser_f3: 'F3', laser_a1: 'A1', laser_a2: 'A2',
 });
-const FRIGATE_LABELS = Object.freeze({
+const NEBULON_LABELS = Object.freeze({
   laser_fwd_dorsal: 'DORS',
   laser_fwd_ventral: 'VENT',
   laser_broadside_port: 'PORT',
@@ -246,19 +246,19 @@ const FRIGATE_LABELS = Object.freeze({
  */
 export function getLaserBearingUnits(hullClass) {
   if (hullClass === 'dreadnought') {
-    return DREADNOUGHT_TURRETS.map((m) => ({ id: m.id, label: DREADNOUGHT_LABELS[m.id] || m.id, mounts: [m] }));
+    return YAMATO_TURRETS.map((m) => ({ id: m.id, label: YAMATO_LABELS[m.id] || m.id, mounts: [m] }));
   }
   if (hullClass === 'frigate') {
-    return FRIGATE_TURRETS.map((m) => ({ id: m.id, label: FRIGATE_LABELS[m.id] || m.id, mounts: [m] }));
+    return NEBULON_TURRETS.map((m) => ({ id: m.id, label: NEBULON_LABELS[m.id] || m.id, mounts: [m] }));
   }
   if (hullClass === 'nx01') {
     return NX01_TURRETS.map((m) => ({ id: m.id, label: m.label || m.id, mounts: [m] }));
   }
   if (hullClass === 'battlestar') {
-    return BATTLESTAR_GROUPS.map((g) => ({
+    return GALACTICA_GROUPS.map((g) => ({
       id: g.key,
       label: g.label,
-      mounts: BATTLESTAR_TURRETS.filter((m) => m.systemKey === g.key),
+      mounts: GALACTICA_TURRETS.filter((m) => m.systemKey === g.key),
     }));
   }
   return [];

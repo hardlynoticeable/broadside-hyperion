@@ -7,7 +7,7 @@ const DT = 1 / 60;
 // Captured from the frigate serializeShip output before the dreadnought integration (WI-6).
 // `activeOrders`, `flakBurstRadius`, `railgunMaxRange`, and `autoDodge` were added later for every hull
 // by separate gunnery / RCS evasion work (not by the dreadnought feature), so they are part of the frigate's baseline key set.
-const FRIGATE_SHIP_KEYS = {
+const NEBULON_SHIP_KEYS = {
   top: ["alliance","angle","armor","autoDodge","autoOrientMode","bridgeCombos","claxxonStation","dampeningFactor","designatedTargetId","destroyed","drones","externalViewsOnline","grid","hullClass","hullHp","hyperspace","id","inDampeningField","inNebula","ionScrambleAlert","ionSurgeWarning","leadTarget","mainDrive","mainGunAlignRequest","mainThrottle","maxHullHp","modules","name","omega","pitch","pitchOmega","pos","powerMap","reactorCooled","reactorMeltdown","resolvedHelmTargetId","resolvedHelmTargetMode","resupply","rollAngle","rollOmega","rollState","sasActive","sensorsOnline","shields","stopRollActive","targetAvailable","team","thermal","thrusters","turnAndBurn","turretAngle","turretPitch","vel","visibleHostileIds","weapons","weaponsOnline","wormhole"],
   weapons: ["activeOrders","aimPitch","chargeProgress","charging","cooldown","flakBurstRadius","flakCooldown","flakEffectiveness","flakHealth","flakOnline","hasLasers","heat","laserHealth","laserMaxRange","magazine","mainGun","maxHeat","maxMagazine","overheated","pdcs","railgunAngle","railgunCooldown","railgunHealth","railgunHeat","railgunJammed","railgunLocalAngle","railgunLocalPitch","railgunMaxRange","railgunOverheated","railgunPitch","railgunSlewRate","railgunTargetAngle","railgunTargetPitch","stabilizerHealth","stabilizerPower","stabilizerPowered","targetedSubsystem","torpedoConeHalfAngle","torpedoCooldown","torpedoHealth","torpedoHeat","torpedoOverheated","torpedoType","turretPitch","turrets"],
 };
@@ -72,8 +72,8 @@ describe('dreadnought integration (WI-6)', () => {
     }));
     expect(fr.weapons.mainGun.coneRad).toBeCloseTo((9 * Math.PI) / 180, 3);
     expect(fr.mainGunAlignRequest).toBe(0);
-    expect(Object.keys(fr).sort()).toEqual(FRIGATE_SHIP_KEYS.top);
-    expect(Object.keys(fr.weapons).sort()).toEqual(FRIGATE_SHIP_KEYS.weapons);
+    expect(Object.keys(fr).sort()).toEqual(NEBULON_SHIP_KEYS.top);
+    expect(Object.keys(fr.weapons).sort()).toEqual(NEBULON_SHIP_KEYS.weapons);
   });
 
   it('abeam enemy above the deck: multi-bolt volleys with one laser_fired each', () => {

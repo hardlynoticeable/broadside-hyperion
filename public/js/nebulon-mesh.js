@@ -17,13 +17,13 @@
 import * as THREE from 'three';
 import { NEBULON_MODEL } from './nebulon-model-data.js';
 import {
-  FRIGATE_SCALE,
-  FRIGATE_TURRETS,
-  FRIGATE_TURRET_TRUNNION,
-  FRIGATE_TURRET_BARRELS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_PDC_MOUNTS,
+  NEBULON_SCALE,
+  NEBULON_TURRETS,
+  NEBULON_TURRET_TRUNNION,
+  NEBULON_TURRET_BARRELS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_PDC_MOUNTS,
 } from './nebulon-spec.js';
 
 // ---------------------------------------------------------------------------
@@ -158,10 +158,10 @@ let _turretMuzzleGeo = null;
  */
 export function getNebulonTurretBarrelGeometry() {
   if (!_turretBarrelGeo) {
-    const b = NEBULON_MODEL.turretTemplate?.barrels || FRIGATE_TURRET_BARRELS.nebulon;
-    const len = b.length ?? FRIGATE_TURRET_BARRELS.nebulon.length;
-    const offsets = b.offsets ?? FRIGATE_TURRET_BARRELS.nebulon.offsets;
-    const rBase = b.radius ?? 0.14 * FRIGATE_SCALE;
+    const b = NEBULON_MODEL.turretTemplate?.barrels || NEBULON_TURRET_BARRELS.nebulon;
+    const len = b.length ?? NEBULON_TURRET_BARRELS.nebulon.length;
+    const offsets = b.offsets ?? NEBULON_TURRET_BARRELS.nebulon.offsets;
+    const rBase = b.radius ?? 0.14 * NEBULON_SCALE;
     const rTube = rBase * 0.62;
     const rTip = rBase * 0.52;
     const collarLen = len * 0.24;
@@ -190,11 +190,11 @@ export function getNebulonTurretBarrelGeometry() {
  */
 export function getNebulonTurretMuzzleGeometry() {
   if (!_turretMuzzleGeo) {
-    const b = NEBULON_MODEL.turretTemplate?.barrels || FRIGATE_TURRET_BARRELS.nebulon;
-    const len = b.length ?? FRIGATE_TURRET_BARRELS.nebulon.length;
-    const offsets = b.offsets ?? FRIGATE_TURRET_BARRELS.nebulon.offsets;
-    const rTip = (b.radius ?? 0.14 * FRIGATE_SCALE) * 0.62;
-    const tipLen = 0.16 * FRIGATE_SCALE;
+    const b = NEBULON_MODEL.turretTemplate?.barrels || NEBULON_TURRET_BARRELS.nebulon;
+    const len = b.length ?? NEBULON_TURRET_BARRELS.nebulon.length;
+    const offsets = b.offsets ?? NEBULON_TURRET_BARRELS.nebulon.offsets;
+    const rTip = (b.radius ?? 0.14 * NEBULON_SCALE) * 0.62;
+    const tipLen = 0.16 * NEBULON_SCALE;
     const parts = [];
     for (const off of offsets) {
       const cap = new THREE.CylinderGeometry(rTip * 0.95, rTip * 1.1, tipLen, 8);
@@ -274,17 +274,17 @@ export function buildMountQuaternion(mount) {
 // ---------------------------------------------------------------------------
 
 /**
- * Builds the 4 Nebulon-B laser turrets matching `FRIGATE_TURRETS`.
+ * Builds the 4 Nebulon-B laser turrets matching `NEBULON_TURRETS`.
  * Returns `{ [id]: { group, mountGroup, yawGroup, elevGroup, def, mount } }`.
  */
 export function buildNebulonTurrets(houseMat, barrelMat, muzzleMat = null) {
   const houseGeo = getNebulonTurretHouseGeometry();
   const barrelGeo = getNebulonTurretBarrelGeometry();
   const muzzleGeo = muzzleMat ? getNebulonTurretMuzzleGeometry() : null;
-  const trunnion = FRIGATE_TURRET_TRUNNION.nebulon;
+  const trunnion = NEBULON_TURRET_TRUNNION.nebulon;
   const turrets = {};
 
-  for (const def of FRIGATE_TURRETS) {
+  for (const def of NEBULON_TURRETS) {
     const mountGroup = new THREE.Group();
     mountGroup.name = `nebulonTurretMount_${def.id}`;
     mountGroup.position.set(def.x, -def.y, def.z);
@@ -348,7 +348,7 @@ export function applyNebulonTurretPoses(turrets, poses) {
  * Computes a Nebulon-B laser turret muzzle center in ship-local Three.js space.
  */
 export function getNebulonTurretMuzzleLocal(turret, target = new THREE.Vector3()) {
-  const len = FRIGATE_TURRET_BARRELS.nebulon.length;
+  const len = NEBULON_TURRET_BARRELS.nebulon.length;
   turret.mountGroup.updateMatrix();
   turret.yawGroup.updateMatrix();
   turret.elevGroup.updateMatrix();
@@ -366,7 +366,7 @@ export function getNebulonTurretMuzzleLocal(turret, target = new THREE.Vector3()
 let _pdcGeos = null;
 function getNebulonPdcGeometries() {
   if (_pdcGeos) return _pdcGeos;
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
 
   const baseGeo = new THREE.CylinderGeometry(0.54 * S, 0.70 * S, 0.24 * S, 6);
   baseGeo.rotateX(Math.PI / 2);
@@ -388,16 +388,16 @@ function getNebulonPdcGeometries() {
 }
 
 /**
- * Builds the 4 articulated Flak Point Defense turrets matching `FRIGATE_PDC_MOUNTS`.
+ * Builds the 4 articulated Flak Point Defense turrets matching `NEBULON_PDC_MOUNTS`.
  * Matches the `{ id, mount, group, baseGroup, azimuthGroup, elevGroup, barrelTipLocal }`
  * contract of `buildRocinantePdcs`.
  */
 export function buildNebulonPdcs(turretMat, barrelMat, muzzleMat) {
   const geos = getNebulonPdcGeometries();
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
   const list = [];
 
-  for (const mount of FRIGATE_PDC_MOUNTS) {
+  for (const mount of NEBULON_PDC_MOUNTS) {
     const group = new THREE.Group();
     group.name = `pdc_${mount.id}`;
     group.position.set(mount.x, -mount.y, mount.z);
@@ -442,7 +442,7 @@ export function buildNebulonPdcs(turretMat, barrelMat, muzzleMat) {
 let _railgunGeos = null;
 function getRailgunGeometries() {
   if (_railgunGeos) return _railgunGeos;
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
   _railgunGeos = {
     trunnion: new THREE.BoxGeometry(2.2 * S, 1.4 * S, 1.05 * S),
     rail: new THREE.BoxGeometry(5.8 * S, 0.34 * S, 0.38 * S),
@@ -454,17 +454,17 @@ function getRailgunGeometries() {
 }
 
 /**
- * Builds the fixed chin railgun at `FRIGATE_FIXED_RAILGUN`.
+ * Builds the fixed chin railgun at `NEBULON_FIXED_RAILGUN`.
  */
 export function buildNebulonRailgun(railMat, coilMat, breechMat) {
   const g = getRailgunGeometries();
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
   const railgunGroup = new THREE.Group();
   railgunGroup.name = 'railgunGroup';
   railgunGroup.position.set(
-    FRIGATE_FIXED_RAILGUN.x,
-    -FRIGATE_FIXED_RAILGUN.y,
-    FRIGATE_FIXED_RAILGUN.z
+    NEBULON_FIXED_RAILGUN.x,
+    -NEBULON_FIXED_RAILGUN.y,
+    NEBULON_FIXED_RAILGUN.z
   );
 
   const trunnion = new THREE.Mesh(g.trunnion, railMat);
@@ -496,7 +496,7 @@ export function buildNebulonRailgun(railMat, coilMat, breechMat) {
   breech.position.set(-2.6 * S, 0, 0);
   railgunGroup.add(breech);
 
-  // Exact muzzle tip in railgunGroup-local space (matches FRIGATE_FIXED_RAILGUN.muzzleX - FRIGATE_FIXED_RAILGUN.x)
+  // Exact muzzle tip in railgunGroup-local space (matches NEBULON_FIXED_RAILGUN.muzzleX - NEBULON_FIXED_RAILGUN.x)
   railgunGroup.barrelTipLocal = new THREE.Vector3(3.125 * S, 0, 0);
 
   return railgunGroup;
@@ -505,7 +505,7 @@ export function buildNebulonRailgun(railMat, coilMat, breechMat) {
 let _torpTubeGeos = null;
 function getTorpedoTubeGeometries() {
   if (_torpTubeGeos) return _torpTubeGeos;
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
   const shroud = new THREE.BoxGeometry(2.2 * S, 0.85 * S, 0.72 * S);
   const aperture = new THREE.CylinderGeometry(0.24 * S, 0.24 * S, 0.22 * S, 8);
   aperture.rotateZ(-Math.PI / 2);
@@ -514,17 +514,17 @@ function getTorpedoTubeGeometries() {
 }
 
 /**
- * Builds the twin bow torpedo launcher ports at `FRIGATE_TORPEDO_TUBES.tubes`.
+ * Builds the twin bow torpedo launcher ports at `NEBULON_TORPEDO_TUBES.tubes`.
  * Housing and aperture geometry extend aft (`x <= tube.x`, i.e. `x <= 150.5`) so
  * the `±45°` forward torpedo cones clear past the prow without self-intersection.
  */
 export function buildNebulonTorpedoTubes(tubeMat, glowMat) {
   const g = getTorpedoTubeGeometries();
-  const S = FRIGATE_SCALE;
+  const S = NEBULON_SCALE;
   const group = new THREE.Group();
   group.name = 'nebulonTorpedoTubes';
 
-  for (const tube of FRIGATE_TORPEDO_TUBES.tubes) {
+  for (const tube of NEBULON_TORPEDO_TUBES.tubes) {
     const portGroup = new THREE.Group();
     portGroup.name = `nebulonTorp_${tube.id}`;
     portGroup.position.set(tube.x, -tube.y, tube.z);
@@ -661,10 +661,10 @@ export function getNebulonMountPoints() {
   };
 
   return {
-    turrets: FRIGATE_TURRETS.map((t) => inspect(t, t.normal)),
-    pdcs: FRIGATE_PDC_MOUNTS.map((p) => inspect(p, p.normal)),
-    railgun: inspect(FRIGATE_FIXED_RAILGUN, [0, 0, -1]),
-    torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes.map((t) => inspect(t, [1, 0, 0])),
+    turrets: NEBULON_TURRETS.map((t) => inspect(t, t.normal)),
+    pdcs: NEBULON_PDC_MOUNTS.map((p) => inspect(p, p.normal)),
+    railgun: inspect(NEBULON_FIXED_RAILGUN, [0, 0, -1]),
+    torpedoTubes: NEBULON_TORPEDO_TUBES.tubes.map((t) => inspect(t, [1, 0, 0])),
     engineNozzles: (NEBULON_MODEL.engineNozzles || []).map((n) => ({
       pos: n.pos.slice(),
       radius: n.radius,

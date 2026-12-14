@@ -6,22 +6,22 @@
  */
 
 import {
-  CORVETTE_TORPEDO_TUBES,
-  CORVETTE_PDC_MOUNTS,
+  ROCINANTE_TORPEDO_TUBES,
+  ROCINANTE_PDC_MOUNTS,
   computePdcMountAim,
 } from './rocinante-spec.js';
 import {
-  FRIGATE_LASER_MAX_RANGE,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_PDC_MOUNTS,
+  NEBULON_LASER_MAX_RANGE,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_PDC_MOUNTS,
   getTorpedoConeAlignment,
 } from './nebulon-spec.js';
 import { FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody } from './turret-math.js';
-import { DREADNOUGHT_TORPEDO_TUBES } from './yamato-spec.js';
+import { YAMATO_TORPEDO_TUBES } from './yamato-spec.js';
 import {
-  BATTLESTAR_LASER_MAX_RANGE,
-  BATTLESTAR_TORPEDO_TUBES,
-  BATTLESTAR_PDC_MOUNTS,
+  GALACTICA_LASER_MAX_RANGE,
+  GALACTICA_TORPEDO_TUBES,
+  GALACTICA_PDC_MOUNTS,
 } from './galactica-spec.js';
 import { NX01_TORPEDO_TUBES } from './nx01-spec.js';
 import {
@@ -63,8 +63,8 @@ export const WEAPON_MAX_RANGES = Object.freeze({
   torpedo: 2500,
   flak: 300,
 });
-export const DREADNOUGHT_LASER_MAX_RANGE = 1800;
-export const DREADNOUGHT_RAILGUN_MAX_RANGE = 6750;
+export const YAMATO_LASER_MAX_RANGE = 1800;
+export const YAMATO_RAILGUN_MAX_RANGE = 6750;
 export const ASTEROID_DETECT_RANGE = 6750;
 export const MAX_VISIBLE_ASTEROIDS = 12;
 
@@ -238,13 +238,13 @@ export function getWeaponMaxRange(weapon, ship = null) {
     const explicit = ship?.weapons?.laserMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
     if (ship?.hullClass === 'battlestar') {
-      return BATTLESTAR_LASER_MAX_RANGE;
+      return GALACTICA_LASER_MAX_RANGE;
     }
     if (ship?.hullClass === 'dreadnought') {
-      return DREADNOUGHT_LASER_MAX_RANGE;
+      return YAMATO_LASER_MAX_RANGE;
     }
     if (ship?.hullClass === 'frigate' || ship?.weapons?.turrets) {
-      return FRIGATE_LASER_MAX_RANGE;
+      return NEBULON_LASER_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.laser;
   }
@@ -262,7 +262,7 @@ export function getWeaponMaxRange(weapon, ship = null) {
         ship?.weapons?.mainGun?.waveMotion !== false &&
         ship?.weapons?.mainGun?.isWaveMotionGun !== false)
     ) {
-      return DREADNOUGHT_RAILGUN_MAX_RANGE;
+      return YAMATO_RAILGUN_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.railgun;
   }
@@ -284,10 +284,10 @@ export function getShipTorpedoConeHalfAngle(ship) {
   if (Number.isFinite(ship?.weapons?.torpedoConeHalfAngle)) {
     return ship.weapons.torpedoConeHalfAngle > 0 ? ship.weapons.torpedoConeHalfAngle : 0;
   }
-  if (ship?.hullClass === 'corvette') return CORVETTE_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'frigate') return FRIGATE_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'dreadnought') return DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'battlestar') return BATTLESTAR_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'corvette') return ROCINANTE_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'frigate') return NEBULON_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'dreadnought') return YAMATO_TORPEDO_TUBES.coneHalfAngle;
+  if (ship?.hullClass === 'battlestar') return GALACTICA_TORPEDO_TUBES.coneHalfAngle;
   if (ship?.hullClass === 'nx01') return NX01_TORPEDO_TUBES.coneHalfAngle;
   return 0;
 }
@@ -346,10 +346,10 @@ export function checkFlakBearing(ship, targetPos) {
   const pdcMounts = Array.isArray(ship?.weapons?.pdcMounts)
     ? ship.weapons.pdcMounts
     : (ship.hullClass === 'corvette'
-      ? CORVETTE_PDC_MOUNTS
+      ? ROCINANTE_PDC_MOUNTS
       : (ship.hullClass === 'frigate'
-        ? FRIGATE_PDC_MOUNTS
-        : (ship.hullClass === 'battlestar' ? BATTLESTAR_PDC_MOUNTS : null)));
+        ? NEBULON_PDC_MOUNTS
+        : (ship.hullClass === 'battlestar' ? GALACTICA_PDC_MOUNTS : null)));
 
   const pose = {
     angle: ship.angle ?? 0,

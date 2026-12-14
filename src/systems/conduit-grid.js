@@ -43,10 +43,10 @@ export const SUBSYSTEM_NODES = EXTERNAL_SYSTEMS.map(s => s.key);
  * Exact 11 perimeter systems for the Battlestar Galactica dual joined 21x11 conduit matrix
  * (same topology as the Yamato: two mirrored 10x11 sub-grids at cols 0..9 / 11..20, joined across col 10).
  * Port-side systems sit on the port (left) sub-grid, starboard-side systems on the starboard (right) sub-grid,
- * North = bow, South = stern. Every slot is one the Yamato's DREADNOUGHT_EXTERNAL_SYSTEMS also uses, so
- * DREADNOUGHT_GRID_LAYOUT reaches all 11 systems on Turn 0.
+ * North = bow, South = stern. Every slot is one the Yamato's YAMATO_EXTERNAL_SYSTEMS also uses, so
+ * DUAL_GRID_LAYOUT reaches all 11 systems on Turn 0.
  */
-export const BATTLESTAR_EXTERNAL_SYSTEMS = [
+export const GALACTICA_EXTERNAL_SYSTEMS = [
   { key: 'weapons_laser_port_fwd', label: 'PORT FWD LAS', short: 'LSR PF', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
   { key: 'weapons_laser_fore', label: 'FORE HVY LAS', short: 'LSR FORE', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
   { key: 'rcs_thrusters', label: 'RCS THRUSTERS', short: 'RCS', side: 'N', cells: [[0, 12], [0, 13]], droneAnchor: { row: 0, col: 12.5 } },
@@ -60,7 +60,7 @@ export const BATTLESTAR_EXTERNAL_SYSTEMS = [
   { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
-export const BATTLESTAR_SUBSYSTEM_NODES = BATTLESTAR_EXTERNAL_SYSTEMS.map(s => s.key);
+export const GALACTICA_SUBSYSTEM_NODES = GALACTICA_EXTERNAL_SYSTEMS.map(s => s.key);
 
 export const CONDUIT_TYPES = [
   'straight',
@@ -77,28 +77,28 @@ export const HULL_REACTOR_CAPS = {
   nx01: BASE_RESOURCE_POOL,
 };
 
-export const DREADNOUGHT_GRID_ROWS = 11;
-export const DREADNOUGHT_GRID_COLS = 21;
-export const DREADNOUGHT_BRIDGE_COL = 10;
-export const DREADNOUGHT_BRIDGE_ROWS = Object.freeze([2, 5, 8]);
-export const DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS = 16;
-export const DREADNOUGHT_BASE_RESOURCE_POOL = Math.round((DREADNOUGHT_TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
-HULL_REACTOR_CAPS.dreadnought = DREADNOUGHT_BASE_RESOURCE_POOL;
+export const DUAL_GRID_ROWS = 11;
+export const DUAL_GRID_COLS = 21;
+export const DUAL_GRID_BRIDGE_COL = 10;
+export const DUAL_GRID_BRIDGE_ROWS = Object.freeze([2, 5, 8]);
+export const YAMATO_TOTAL_EXTERNAL_SYSTEMS = 16;
+export const YAMATO_BASE_RESOURCE_POOL = Math.round((YAMATO_TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
+HULL_REACTOR_CAPS.dreadnought = YAMATO_BASE_RESOURCE_POOL;
 /** Battlestar dual grid: 11 systems x 0.8 = 8.8 total (4.4 per online reactor). */
-export const BATTLESTAR_BASE_RESOURCE_POOL = Math.round((BATTLESTAR_EXTERNAL_SYSTEMS.length * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
-HULL_REACTOR_CAPS.battlestar = BATTLESTAR_BASE_RESOURCE_POOL;
+export const GALACTICA_BASE_RESOURCE_POOL = Math.round((GALACTICA_EXTERNAL_SYSTEMS.length * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
+HULL_REACTOR_CAPS.battlestar = GALACTICA_BASE_RESOURCE_POOL;
 
-export const DREADNOUGHT_REACTOR_POSITIONS = Object.freeze([
+export const DUAL_GRID_REACTOR_POSITIONS = Object.freeze([
   Object.freeze({ row: 3, col: 4 }),
   Object.freeze({ row: 3, col: 16 }),
 ]);
 
-export const DREADNOUGHT_COOLANT_POSITIONS = Object.freeze([
+export const DUAL_GRID_COOLANT_POSITIONS = Object.freeze([
   Object.freeze({ row: 7, col: 4 }),
   Object.freeze({ row: 7, col: 16 }),
 ]);
 
-export const DREADNOUGHT_CAPACITOR_POSITIONS = Object.freeze([
+export const DUAL_GRID_CAPACITOR_POSITIONS = Object.freeze([
   Object.freeze({ row: 5, col: 4 }),
   Object.freeze({ row: 5, col: 16 }),
 ]);
@@ -106,7 +106,7 @@ export const DREADNOUGHT_CAPACITOR_POSITIONS = Object.freeze([
 /**
  * 16 perimeter systems around the dual 10x11 joined Dreadnought matrix (cols 0..9 and 11..20).
  */
-export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
+export const YAMATO_EXTERNAL_SYSTEMS = [
   { key: 'weapons_laser_f1', label: 'LASER FORE 1', short: 'LSR F1', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
   { key: 'shields_fore', label: 'SHIELD FORE', short: 'SHD FORE', side: 'N', cells: [[0, 4], [0, 5]], droneAnchor: { row: 0, col: 4.5 } },
   { key: 'weapons_laser_f2', label: 'LASER FORE 2', short: 'LSR F2', side: 'N', cells: [[0, 7], [0, 8]], droneAnchor: { row: 0, col: 7.5 } },
@@ -125,7 +125,7 @@ export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
   { key: 'main_drive', label: 'MAIN DRIVE', short: 'DRIVE', side: 'S', cells: [[10, 18], [10, 19]], droneAnchor: { row: 10, col: 18.5 } },
 ];
 
-export const DREADNOUGHT_SUBSYSTEM_NODES = DREADNOUGHT_EXTERNAL_SYSTEMS.map(s => s.key);
+export const YAMATO_SUBSYSTEM_NODES = YAMATO_EXTERNAL_SYSTEMS.map(s => s.key);
 
 export const PORT_DIRECTIONS = ['N', 'E', 'S', 'W'];
 
@@ -168,7 +168,7 @@ export const DEFAULT_GRID_LAYOUT = [
  * remaining rows are 'V' void cells). On Turn 0, every external system receives 1 side power
  * and 1 side coolant, and both Reactors are cooled.
  */
-const DREADNOUGHT_LEFT_LAYOUT = [
+const DUAL_GRID_LEFT_LAYOUT = [
   ['E1', 'T3', 'T3', 'T2', 'T3', 'T3', 'S1', 'T3', 'T3', 'E2'],
   ['T0', 'X',  'T1', 'T2', 'T0', 'T1', 'X',  'T1', 'X',  'T2'],
   ['T2', 'T1', 'E3', 'E2', 'T3', 'T0', 'T3', 'E1', 'T1', 'T2'],
@@ -191,14 +191,14 @@ const MIRROR_CELL_MAP = {
   T2: 'T0',
 };
 
-function mirrorDreadnoughtCell(code) {
+function mirrorDualGridCell(code) {
   return MIRROR_CELL_MAP[code] || code;
 }
 
-export const DREADNOUGHT_GRID_LAYOUT = DREADNOUGHT_LEFT_LAYOUT.map((leftRow, r) => [
+export const DUAL_GRID_LAYOUT = DUAL_GRID_LEFT_LAYOUT.map((leftRow, r) => [
   ...leftRow,
-  DREADNOUGHT_BRIDGE_ROWS.includes(r) ? 'S1' : 'V',
-  ...Array.from({ length: 10 }, (_, c) => mirrorDreadnoughtCell(leftRow[9 - c])),
+  DUAL_GRID_BRIDGE_ROWS.includes(r) ? 'S1' : 'V',
+  ...Array.from({ length: 10 }, (_, c) => mirrorDualGridCell(leftRow[9 - c])),
 ]);
 
 /**
@@ -209,33 +209,33 @@ export function getGridConfigForHull(hullClass = 'frigate') {
   if (hullClass === 'dreadnought') {
     return {
       isDualGrid: true,
-      rows: DREADNOUGHT_GRID_ROWS,
-      cols: DREADNOUGHT_GRID_COLS,
-      bridgeCol: DREADNOUGHT_BRIDGE_COL,
-      bridgeRows: DREADNOUGHT_BRIDGE_ROWS,
-      layout: DREADNOUGHT_GRID_LAYOUT,
-      externalSystems: DREADNOUGHT_EXTERNAL_SYSTEMS,
-      subsystemNodes: DREADNOUGHT_SUBSYSTEM_NODES,
-      reactorPositions: DREADNOUGHT_REACTOR_POSITIONS,
-      coolantPositions: DREADNOUGHT_COOLANT_POSITIONS,
-      capacitorPositions: DREADNOUGHT_CAPACITOR_POSITIONS,
-      baseResourcePool: DREADNOUGHT_BASE_RESOURCE_POOL,
+      rows: DUAL_GRID_ROWS,
+      cols: DUAL_GRID_COLS,
+      bridgeCol: DUAL_GRID_BRIDGE_COL,
+      bridgeRows: DUAL_GRID_BRIDGE_ROWS,
+      layout: DUAL_GRID_LAYOUT,
+      externalSystems: YAMATO_EXTERNAL_SYSTEMS,
+      subsystemNodes: YAMATO_SUBSYSTEM_NODES,
+      reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
+      coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
+      capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
+      baseResourcePool: YAMATO_BASE_RESOURCE_POOL,
     };
   }
   if (hullClass === 'battlestar') {
     return {
       isDualGrid: true,
-      rows: DREADNOUGHT_GRID_ROWS,
-      cols: DREADNOUGHT_GRID_COLS,
-      bridgeCol: DREADNOUGHT_BRIDGE_COL,
-      bridgeRows: DREADNOUGHT_BRIDGE_ROWS,
-      layout: DREADNOUGHT_GRID_LAYOUT,
-      externalSystems: BATTLESTAR_EXTERNAL_SYSTEMS,
-      subsystemNodes: BATTLESTAR_SUBSYSTEM_NODES,
-      reactorPositions: DREADNOUGHT_REACTOR_POSITIONS,
-      coolantPositions: DREADNOUGHT_COOLANT_POSITIONS,
-      capacitorPositions: DREADNOUGHT_CAPACITOR_POSITIONS,
-      baseResourcePool: BATTLESTAR_BASE_RESOURCE_POOL,
+      rows: DUAL_GRID_ROWS,
+      cols: DUAL_GRID_COLS,
+      bridgeCol: DUAL_GRID_BRIDGE_COL,
+      bridgeRows: DUAL_GRID_BRIDGE_ROWS,
+      layout: DUAL_GRID_LAYOUT,
+      externalSystems: GALACTICA_EXTERNAL_SYSTEMS,
+      subsystemNodes: GALACTICA_SUBSYSTEM_NODES,
+      reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
+      coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
+      capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
+      baseResourcePool: GALACTICA_BASE_RESOURCE_POOL,
     };
   }
   return {

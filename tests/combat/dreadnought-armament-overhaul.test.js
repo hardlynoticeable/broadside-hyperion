@@ -3,10 +3,10 @@ import { RigidBody } from '../../src/physics/rigid-body.js';
 import { WeaponSystem, LASER_MUZZLE_SPEED } from '../../src/combat/weapons.js';
 import { GameRoom } from '../../src/server/game-room.js';
 import { DEG, FLAK_CENTERLINE_OVERLAP_M } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_LASER_SYSTEM_KEYS, DREADNOUGHT_FLAK_SYSTEM_KEYS, TURRET_LASER_DAMAGE, TURRET_LASER_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE } from '../../public/js/yamato-spec.js';
+import { YAMATO_TURRETS, YAMATO_LASER_SYSTEM_KEYS, YAMATO_FLAK_SYSTEM_KEYS, YAMATO_TURRET_LASER_DAMAGE, YAMATO_TURRET_LASER_COOLDOWN, YAMATO_TURRET_LASER_LIFETIME, YAMATO_LASER_MAX_RANGE } from '../../public/js/yamato-spec.js';
 import {
   WEAPON_MAX_RANGES,
-  DREADNOUGHT_LASER_MAX_RANGE as TARGETING_DN_LASER_RANGE,
+  YAMATO_LASER_MAX_RANGE as TARGETING_DN_LASER_RANGE,
   getWeaponMaxRange,
 } from '../../public/js/gunnery-targeting.js';
 
@@ -14,7 +14,7 @@ const DT = 1 / 60;
 
 function makeFullDreadPower() {
   const pm = { weapons_railgun: 1, weapons_torpedo: 1, coolantMap: {} };
-  for (const k of [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...DREADNOUGHT_FLAK_SYSTEM_KEYS]) {
+  for (const k of [...YAMATO_LASER_SYSTEM_KEYS, ...YAMATO_FLAK_SYSTEM_KEYS]) {
     pm[k] = 1.0;
     pm.coolantMap[k] = 1.0;
   }
@@ -34,8 +34,8 @@ function makeRoom() {
 
 describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul', () => {
   it('enforces 200-deg horizontal (+/-100 deg) and 90-deg upward (0..90 deg) arcs with zero ventral fire', () => {
-    expect(DREADNOUGHT_TURRETS).toHaveLength(5);
-    for (const m of DREADNOUGHT_TURRETS) {
+    expect(YAMATO_TURRETS).toHaveLength(5);
+    for (const m of YAMATO_TURRETS) {
       expect(m.yawHalfArc).toBeCloseTo(100 * DEG, 12);
       expect(m.elevMin).toBeCloseTo(2 * DEG, 12);
       expect(m.elevMax).toBeCloseTo(90 * DEG, 12);
@@ -100,18 +100,18 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     const dnBolt = dnVolley.projectiles[0];
 
     expect(baseCd).toBe(0.25);
-    expect(TURRET_LASER_COOLDOWN).toBe(0.5);
+    expect(YAMATO_TURRET_LASER_COOLDOWN).toBe(0.5);
     expect(dnW.cooldown).toBe(baseCd * 2);
 
     expect(baseBolt.damage).toBe(18);
-    expect(TURRET_LASER_DAMAGE).toBe(21.6);
+    expect(YAMATO_TURRET_LASER_DAMAGE).toBe(21.6);
     expect(dnBolt.damage).toBeCloseTo(baseBolt.damage * 1.2, 6);
 
     expect(WEAPON_MAX_RANGES.laser).toBe(1500);
     expect(TARGETING_DN_LASER_RANGE).toBe(1800);
-    expect(DREADNOUGHT_LASER_MAX_RANGE).toBe(1800);
+    expect(YAMATO_LASER_MAX_RANGE).toBe(1800);
     expect(TARGETING_DN_LASER_RANGE).toBeCloseTo(WEAPON_MAX_RANGES.laser * 1.2, 6);
-    expect(dnBolt.speed * dnBolt.lifetime).toBeCloseTo(LASER_MUZZLE_SPEED * TURRET_LASER_LIFETIME, 6);
+    expect(dnBolt.speed * dnBolt.lifetime).toBeCloseTo(LASER_MUZZLE_SPEED * YAMATO_TURRET_LASER_LIFETIME, 6);
     expect(dnBolt.speed * dnBolt.lifetime).toBe(1800);
     expect(getWeaponMaxRange('laser', { hullClass: 'dreadnought', weapons: { turrets: [] } })).toBe(1800);
     expect(getWeaponMaxRange('laser', { hullClass: 'frigate', weapons: {} })).toBe(1600);

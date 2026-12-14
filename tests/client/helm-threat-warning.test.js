@@ -141,8 +141,8 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       expect(evaluateRailgunThreat(myShip, { ...enemy, weapons: { charging: false, chargeProgress: 0 } }, { state: 'playing', replayActive: false }).active).toBe(false);
 
       // Range cutoff: 5000m > Frigate 4500m, whereas 6000m <= Dreadnought 6750m
-      const farFrigate = makeShip({ hullClass: 'frigate', weapons: { charging: true, chargeProgress: 0.6, railgunHealth: 100 } });
-      expect(evaluateRailgunThreat(makeShip({ pos: { x: 5000, y: 0, z: 0 } }), farFrigate, { state: 'playing', replayActive: false }).active).toBe(false);
+      const farNebulon = makeShip({ hullClass: 'frigate', weapons: { charging: true, chargeProgress: 0.6, railgunHealth: 100 } });
+      expect(evaluateRailgunThreat(makeShip({ pos: { x: 5000, y: 0, z: 0 } }), farNebulon, { state: 'playing', replayActive: false }).active).toBe(false);
       expect(evaluateRailgunThreat(makeShip({ pos: { x: 6000, y: 0, z: 0 } }), enemy, { state: 'playing', replayActive: false }).active).toBe(true);
       expect(evaluateRailgunThreat(makeShip({ pos: { x: 7000, y: 0, z: 0 } }), enemy, { state: 'playing', replayActive: false }).active).toBe(false);
     });

@@ -20,7 +20,7 @@
  *   recordHostileDestroyed(state, hullClass)         -> points awarded
  *   markHeroDestroyed(state, heroId)                 -> events (km_survivors_lost when it held survivors)
  *   withdrawHero(state, heroId)                      -> events (km_hero_withdrawn { shipId, banked })
- *   stepCorvetteWithdrawal(state, hero, dt, arenaRadius) -> events (withdraws after 5 s in the dampening band)
+ *   stepRocinanteWithdrawal(state, hero, dt, arenaRadius) -> events (withdraws after 5 s in the dampening band)
  *   computeKmScore(state)                            -> { survivors, time, kills, total, rescued }
  *   getKmRating(fraction)                            -> rating string
  *   evaluateKmEnd(state, elapsedCapSec = 1800)       -> { ended, outcome, events } (km_mission_end once)
@@ -60,7 +60,7 @@ export const KM_CONFIG = Object.freeze({
   }),
   killPoints: Object.freeze({ corvette: 100, nx01: 150, frigate: 200, dreadnought: 400, battlestar: 500 }),
   score: Object.freeze({ perSurvivor: 10, perSecond: 2 }),
-  withdrawal: Object.freeze({ corvetteDwellSec: 5, dampeningWidth: 1125 }),
+  withdrawal: Object.freeze({ rocinanteDwellSec: 5, dampeningWidth: 1125 }),
   missionCapSec: 1800,
   rating: Object.freeze({
     none: 'NO SURVIVORS RECOVERED',
@@ -318,7 +318,7 @@ export function withdrawHero(state, heroId) {
   return events;
 }
 
-export function stepCorvetteWithdrawal(state, hero, dt, arenaRadius) {
+export function stepRocinanteWithdrawal(state, hero, dt, arenaRadius) {
   const h = getHero(state, hero?.id);
   if (!h || h.state !== 'active' || state.ended) return [];
   if (hero.hullClass !== 'corvette' && hero.hasHyperspace !== false) return [];
@@ -326,7 +326,7 @@ export function stepCorvetteWithdrawal(state, hero, dt, arenaRadius) {
   const r = Math.hypot(num(p.x), num(p.y), num(p.z));
   if (r >= arenaRadius - KM_CONFIG.withdrawal.dampeningWidth) h.dwell += dt;
   else h.dwell = 0;
-  if (h.dwell >= KM_CONFIG.withdrawal.corvetteDwellSec) return withdrawHero(state, h.id);
+  if (h.dwell >= KM_CONFIG.withdrawal.rocinanteDwellSec) return withdrawHero(state, h.id);
   return [];
 }
 

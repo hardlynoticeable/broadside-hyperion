@@ -21,7 +21,7 @@ import { SpaceRenderer } from '../../public/js/renderer.js';
 import {
   ShieldSystem,
   NX01_QUADRANT_SUBSYSTEMS,
-  BATTLESTAR_QUADRANT_SUBSYSTEMS,
+  GALACTICA_QUADRANT_SUBSYSTEMS,
 } from '../../src/combat/shields.js';
 import {
   selectOptimalSubsystemTarget,
@@ -197,7 +197,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
     expect(key).toBe('weapons_torpedo');
   });
 
-  it('ShieldSystem("nx01") has 0 shields and uses NX01_QUADRANT_SUBSYSTEMS; battlestar uses BATTLESTAR_QUADRANT_SUBSYSTEMS', () => {
+  it('ShieldSystem("nx01") has 0 shields and uses NX01_QUADRANT_SUBSYSTEMS; battlestar uses GALACTICA_QUADRANT_SUBSYSTEMS', () => {
     const nxShield = new ShieldSystem('nx01');
     expect(nxShield.hasShields).toBe(false);
     expect(nxShield.maxHp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
@@ -222,7 +222,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
     for (const [quad, angle] of [['fore', 0], ['aft', Math.PI], ['port', -Math.PI / 2], ['starboard', Math.PI / 2]]) {
       for (let i = 0; i < 25; i++) {
         const res = bsShield.absorbDamage(50, angle, 0, 0, { quadrant: quad });
-        expect(BATTLESTAR_QUADRANT_SUBSYSTEMS[quad]).toContain(res.damagedSubsystem);
+        expect(GALACTICA_QUADRANT_SUBSYSTEMS[quad]).toContain(res.damagedSubsystem);
       }
     }
   });

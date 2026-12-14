@@ -2,25 +2,25 @@ import { describe, it, expect } from 'vitest';
 import {
   HULL_CLASSES,
   MAX_GIMBAL_RAD,
-  CORVETTE_SCALE,
-  FRIGATE_SCALE,
-  DREADNOUGHT_SCALE,
+  ROCINANTE_SCALE,
+  NEBULON_SCALE,
+  YAMATO_SCALE,
 } from '../../src/physics/constants.js';
 import {
   DEG,
-  FRIGATE_SHIELD_CAPSULE,
-  FRIGATE_TURRETS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_PDC_MOUNTS,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_LASER_MAX_RANGE,
-  FRIGATE_TURRET_YAW_SLEW,
-  FRIGATE_TURRET_ELEV_SLEW,
-  FRIGATE_TURRET_LASER_DAMAGE,
-  FRIGATE_TURRET_LASER_HEAT,
-  FRIGATE_TURRET_LASER_COOLDOWN,
-  FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
-  FRIGATE_TURRET_LASER_LIFETIME,
+  NEBULON_SHIELD_CAPSULE,
+  NEBULON_TURRETS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_PDC_MOUNTS,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_LASER_MAX_RANGE,
+  NEBULON_TURRET_YAW_SLEW,
+  NEBULON_TURRET_ELEV_SLEW,
+  NEBULON_TURRET_LASER_DAMAGE,
+  NEBULON_TURRET_LASER_HEAT,
+  NEBULON_TURRET_LASER_COOLDOWN,
+  NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
+  NEBULON_TURRET_LASER_LIFETIME,
 } from '../../public/js/nebulon-spec.js';
 
 describe('HULL_CLASSES specs', () => {
@@ -30,8 +30,8 @@ describe('HULL_CLASSES specs', () => {
       length: 46,
       width: 23,
       height: 13.8,
-      momentOfInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)),
-      pitchInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)),
+      momentOfInertia: ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)),
+      pitchInertia: ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)),
       armor: 40,
       maxHullHp: 600,
       rcsThrust: 30000,
@@ -39,7 +39,7 @@ describe('HULL_CLASSES specs', () => {
       cruiseSpeed: 520,
       maxReactorPower: 8.8,
       maxTorpedoes: 6,
-      rollMomentOfInertia: CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
+      rollMomentOfInertia: ROCINANTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
       maxManualYawRate: 1.2,
       maxManualPitchRate: 0.975,
       maxManualRollRate: 1.65,
@@ -55,8 +55,8 @@ describe('HULL_CLASSES specs', () => {
       length: 300,
       width: 80,
       height: 120,
-      momentOfInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)),
-      pitchInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 24 * 24)),
+      momentOfInertia: NEBULON_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)),
+      pitchInertia: NEBULON_SCALE * ((1 / 12) * 2000 * (60 * 60 + 24 * 24)),
       armor: 75,
       maxHullHp: 1200,
       rcsThrust: 42000,
@@ -64,28 +64,28 @@ describe('HULL_CLASSES specs', () => {
       cruiseSpeed: 420,
       maxReactorPower: 8.8,
       maxTorpedoes: 8,
-      rollMomentOfInertia: FRIGATE_SCALE * 240000,
+      rollMomentOfInertia: NEBULON_SCALE * 240000,
       maxManualYawRate: 0.68,
       maxManualPitchRate: 0.56,
       maxManualRollRate: 1.05,
       hitShape: 'capsule',
-      shieldCapsule: FRIGATE_SHIELD_CAPSULE,
-      turrets: FRIGATE_TURRETS,
-      mainGun: FRIGATE_FIXED_RAILGUN,
-      laserMaxRange: FRIGATE_LASER_MAX_RANGE,
+      shieldCapsule: NEBULON_SHIELD_CAPSULE,
+      turrets: NEBULON_TURRETS,
+      mainGun: NEBULON_FIXED_RAILGUN,
+      laserMaxRange: NEBULON_LASER_MAX_RANGE,
       torpedoConeHalfAngle: 45 * DEG,
-      torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes,
-      pdcMounts: FRIGATE_PDC_MOUNTS,
-      turretYawSlew: FRIGATE_TURRET_YAW_SLEW,
-      turretElevSlew: FRIGATE_TURRET_ELEV_SLEW,
-      turretLaserDamage: FRIGATE_TURRET_LASER_DAMAGE,
-      turretLaserHeat: FRIGATE_TURRET_LASER_HEAT,
-      turretLaserCooldown: FRIGATE_TURRET_LASER_COOLDOWN,
-      turretLaserOverheatCooldown: FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
-      turretLaserLifetime: FRIGATE_TURRET_LASER_LIFETIME,
+      torpedoTubes: NEBULON_TORPEDO_TUBES.tubes,
+      pdcMounts: NEBULON_PDC_MOUNTS,
+      turretYawSlew: NEBULON_TURRET_YAW_SLEW,
+      turretElevSlew: NEBULON_TURRET_ELEV_SLEW,
+      turretLaserDamage: NEBULON_TURRET_LASER_DAMAGE,
+      turretLaserHeat: NEBULON_TURRET_LASER_HEAT,
+      turretLaserCooldown: NEBULON_TURRET_LASER_COOLDOWN,
+      turretLaserOverheatCooldown: NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
+      turretLaserLifetime: NEBULON_TURRET_LASER_LIFETIME,
     });
     expect(HULL_CLASSES.frigate.turrets).toHaveLength(4);
-    expect(HULL_CLASSES.frigate.mainGun.id).toBe('frigate_railgun');
+    expect(HULL_CLASSES.frigate.mainGun.id).toBe('nebulon_railgun');
     expect(HULL_CLASSES.frigate.mainGun.isWaveMotionGun).toBe(false);
     expect(HULL_CLASSES.frigate.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
   });
@@ -94,11 +94,11 @@ describe('HULL_CLASSES specs', () => {
     const d = HULL_CLASSES.dreadnought;
     expect(d.mass).toBe(5120);
     expect(d.length).toBe(333);
-    expect(d.width).toBeCloseTo(20 * DREADNOUGHT_SCALE, 6);
-    expect(d.height).toBeCloseTo(22 * DREADNOUGHT_SCALE, 6);
-    expect(d.momentOfInertia).toBeCloseTo(DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)), 6);
-    expect(d.pitchInertia).toBeCloseTo(DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)), 6);
-    expect(d.rollMomentOfInertia).toBeCloseTo(DREADNOUGHT_SCALE * 860000, 6);
+    expect(d.width).toBeCloseTo(20 * YAMATO_SCALE, 6);
+    expect(d.height).toBeCloseTo(22 * YAMATO_SCALE, 6);
+    expect(d.momentOfInertia).toBeCloseTo(YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)), 6);
+    expect(d.pitchInertia).toBeCloseTo(YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)), 6);
+    expect(d.rollMomentOfInertia).toBeCloseTo(YAMATO_SCALE * 860000, 6);
     expect(d.armor).toBe(120);
     expect(d.maxHullHp).toBe(2400);
     expect(d.rcsThrust).toBe(72000);

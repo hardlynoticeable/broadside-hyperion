@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
-import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
+import { YAMATO_SCALE, YAMATO_SHIELD_CAPSULE, YAMATO_TURRET_BARRELS, YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
   decodeYamatoMesh,
   getYamatoHullGeometry,
@@ -32,7 +32,7 @@ function headlessCanvas() {
 
 const D2R = Math.PI / 180;
 
-function makeDreadnoughtShip(extra = {}) {
+function makeYamatoShip(extra = {}) {
   return {
     team: 'alpha',
     hullClass: 'dreadnought',
@@ -121,7 +121,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
     expect(Object.keys(mesh.yamatoTurrets).length).toBe(5);
     for (const [id, t] of Object.entries(mesh.yamatoTurrets)) {
-      const specB = DREADNOUGHT_TURRET_BARRELS[t.def.type];
+      const specB = YAMATO_TURRET_BARRELS[t.def.type];
       expect(t.def.id).toBe(id);
       expect(t.yawGroup.parent).toBe(mesh.hullRollGroup);
       expect(t.elevGroup.parent).toBe(t.yawGroup);
@@ -132,15 +132,15 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
       expect(t.elevGroup.userData.muzzleLocal.x).toBeCloseTo(specB.length, 6);
     }
 
-    // Bow torpedo shutter apertures at DREADNOUGHT_TORPEDO_TUBES with all geometry at x <= 167
+    // Bow torpedo shutter apertures at YAMATO_TORPEDO_TUBES with all geometry at x <= 167
     const yamatoTorps = buildYamatoTorpedoTubes(
       new THREE.MeshBasicMaterial(),
       new THREE.MeshBasicMaterial()
     );
-    expect(yamatoTorps.children).toHaveLength(DREADNOUGHT_TORPEDO_TUBES.tubes.length);
+    expect(yamatoTorps.children).toHaveLength(YAMATO_TORPEDO_TUBES.tubes.length);
     yamatoTorps.updateMatrixWorld(true);
-    for (let i = 0; i < DREADNOUGHT_TORPEDO_TUBES.tubes.length; i++) {
-      const spec = DREADNOUGHT_TORPEDO_TUBES.tubes[i];
+    for (let i = 0; i < YAMATO_TORPEDO_TUBES.tubes.length; i++) {
+      const spec = YAMATO_TORPEDO_TUBES.tubes[i];
       const port = yamatoTorps.children[i];
       expect(port.position.x).toBeCloseTo(spec.x, 5);
       expect(port.position.y).toBeCloseTo(-spec.y, 5);
@@ -195,24 +195,24 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('raises the muzzle for positive elevation and swings it toward starboard (-Y in three) for positive yaw', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip() }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip() }, {}, 0.016);
     const mesh = renderer.shipMeshes.get('alpha');
     const restTip = barrelTip(mesh, 'laser_f1');
 
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: 0, elev: 30 * D2R }] } }) }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: 0, elev: 30 * D2R }] } }) }, {}, 0.016);
     const raised = barrelTip(mesh, 'laser_f1');
     expect(raised.z).toBeGreaterThan(restTip.z + 3);
     expect(raised.x).toBeLessThan(restTip.x);
 
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: 30 * D2R, elev: 0 }] } }) }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: 30 * D2R, elev: 0 }] } }) }, {}, 0.016);
     const yawed = barrelTip(mesh, 'laser_f1');
     expect(yawed.y).toBeLessThan(restTip.y - 3);
 
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: -30 * D2R, elev: 0 }] } }) }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip({ weapons: { turrets: [{ id: 'laser_f1', yaw: -30 * D2R, elev: 0 }] } }) }, {}, 0.016);
     expect(barrelTip(mesh, 'laser_f1').y).toBeGreaterThan(restTip.y + 3);
 
     // aft turret at yaw = pi (rest) points astern; yaw pi - 30deg swings toward starboard side too
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip({ weapons: { turrets: [{ id: 'laser_a1', yaw: Math.PI - 30 * D2R, elev: 0 }] } }) }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip({ weapons: { turrets: [{ id: 'laser_a1', yaw: Math.PI - 30 * D2R, elev: 0 }] } }) }, {}, 0.016);
     expect(barrelTip(mesh, 'laser_a1').y).toBeLessThan(mesh.yamatoTurrets.laser_a1.def.pivot[1] - 1);
 
     // muzzle helper agrees with the matrix-world tip (ship-local, ship at the origin)
@@ -223,7 +223,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('missing weapons.turrets keeps the rest pose', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip() }, {}, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip() }, {}, 0.016);
     const mesh = renderer.shipMeshes.get('alpha');
     for (const t of Object.values(mesh.yamatoTurrets)) {
       expect(t.yawGroup.rotation.z).toBeCloseTo(t.def.restYaw, 6);
@@ -233,7 +233,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('never rotates the fixed main gun, whatever the railgun angles say', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const ship = makeDreadnoughtShip({
+    const ship = makeYamatoShip({
       angle: 0.2,
       pitch: 0.1,
       weapons: { railgunAngle: 1.3, railgunPitch: -0.4, turretAngle: 2.0 },
@@ -247,12 +247,12 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('hides the Yamato parts in own-ship POV (shield stays visible) and shows them from outside', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip() }, { cameraMode: 'helm_pov', myShipTeam: 'alpha' }, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip() }, { cameraMode: 'helm_pov', myShipTeam: 'alpha' }, 0.016);
     const mesh = renderer.shipMeshes.get('alpha');
     for (const child of mesh.hullRollGroup.children) {
       expect(child.visible).toBe(child === mesh.shieldGroup);
     }
-    renderer.syncShips3D({ alpha: makeDreadnoughtShip() }, { cameraMode: 'spectator', myShipTeam: 'alpha' }, 0.016);
+    renderer.syncShips3D({ alpha: makeYamatoShip() }, { cameraMode: 'spectator', myShipTeam: 'alpha' }, 0.016);
     const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
     expect(hull.visible).toBe(true);
     expect(mesh.yamatoTurrets.laser_f1.yawGroup.visible).toBe(true);
@@ -263,15 +263,15 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
     const ship = { hullClass: 'dreadnought', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
     renderer.updateHelmCamera3D(ship);
     const helm = renderer.camera3d.position;
-    expect(helm.x).toBeCloseTo(-6.5 * DREADNOUGHT_SCALE, 3);
-    expect(helm.z).toBeCloseTo(19.5 * DREADNOUGHT_SCALE, 3);
+    expect(helm.x).toBeCloseTo(-6.5 * YAMATO_SCALE, 3);
+    expect(helm.z).toBeCloseTo(19.5 * YAMATO_SCALE, 3);
     // Capsule axis runs along body X, so the distance from the axis is hypot(y, z).
-    expect(Math.hypot(helm.y, helm.z)).toBeLessThan(DREADNOUGHT_SHIELD_CAPSULE.radius);
+    expect(Math.hypot(helm.y, helm.z)).toBeLessThan(YAMATO_SHIELD_CAPSULE.radius);
     renderer.updateWeaponsCamera3D(ship, 0, 0, 1);
     const weapons = renderer.camera3d.position;
-    expect(weapons.x).toBeCloseTo(-9 * DREADNOUGHT_SCALE, 3);
-    expect(weapons.z).toBeCloseTo(20.8 * DREADNOUGHT_SCALE, 3);
-    expect(Math.hypot(weapons.y, weapons.z)).toBeLessThan(DREADNOUGHT_SHIELD_CAPSULE.radius);
+    expect(weapons.x).toBeCloseTo(-9 * YAMATO_SCALE, 3);
+    expect(weapons.z).toBeCloseTo(20.8 * YAMATO_SCALE, 3);
+    expect(Math.hypot(weapons.y, weapons.z)).toBeLessThan(YAMATO_SHIELD_CAPSULE.radius);
   });
 
   it('draws the 2D fallback dreadnought without throwing (capsule shield, turrets, plume)', () => {
@@ -284,7 +284,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
       set: () => true,
     });
     const renderer = new SpaceRenderer(headlessCanvas());
-    const ship = makeDreadnoughtShip({ mainDrive: { throttle: 1 }, weapons: { turrets: [{ id: 'laser_f1', yaw: 0.2, elev: 0 }] } });
+    const ship = makeYamatoShip({ mainDrive: { throttle: 1 }, weapons: { turrets: [{ id: 'laser_f1', yaw: 0.2, elev: 0 }] } });
     renderer.drawHexagonalShields(ctx, ship, 'dreadnought', '#38bdf8');
     renderer.drawArticulatedTurrets(ctx, ship, 'dreadnought');
     renderer.drawHullPlates(ctx, ship, 'dreadnought', '#38bdf8');
@@ -350,7 +350,7 @@ describe('dreadnought visual turret upgrade', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
     const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
     const decagonYFactor = Math.sin((2 * Math.PI) / 5);
-    const S = DREADNOUGHT_SCALE;
+    const S = YAMATO_SCALE;
     const expected = {
       laser_f1: { length: 8.844 * S, outerOff: 1.257 * S, rBreech: 0.48 * S },
       laser_f2: { length: 8.844 * S, outerOff: 1.257 * S, rBreech: 0.48 * S },

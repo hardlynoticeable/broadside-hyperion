@@ -8,10 +8,10 @@
 
 import {
   HULL_CLASSES,
-  CORVETTE_ARMAMENT,
-  FRIGATE_ARMAMENT,
-  DREADNOUGHT_ARMAMENT,
-  BATTLESTAR_ARMAMENT,
+  ROCINANTE_ARMAMENT,
+  NEBULON_ARMAMENT,
+  YAMATO_ARMAMENT,
+  GALACTICA_ARMAMENT,
   NX01_ARMAMENT,
   getHullArmament,
   MAX_PITCH_RAD,
@@ -43,36 +43,36 @@ import {
 import {
   getQuadrantForAngle,
   DEFAULT_QUADRANT_SUBSYSTEMS,
-  DREADNOUGHT_QUADRANT_SUBSYSTEMS,
-  BATTLESTAR_QUADRANT_SUBSYSTEMS,
+  YAMATO_QUADRANT_SUBSYSTEMS,
+  GALACTICA_QUADRANT_SUBSYSTEMS,
   ShieldSystem,
 } from './shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { applyImpulseToAsteroid } from '../physics/rock-collisions.js';
 import { TURRET_ON_TARGET_TOL, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody, getMountFrame, turretDesired, clampToArc, turretBodyDir, angleBetween, clampDirToCone, wrapAngle } from '../../public/js/turret-math.js';
-import { DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_LASER_SYSTEM_KEYS, DREADNOUGHT_FLAK_SYSTEM_KEYS, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, TURRET_LASER_DAMAGE, TURRET_LASER_HEAT, TURRET_LASER_COOLDOWN, TURRET_LASER_OVERHEAT_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE, DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
+import { YAMATO_TURRET_TRUNNION, YAMATO_TURRET_BARRELS, YAMATO_LASER_SYSTEM_KEYS, YAMATO_FLAK_SYSTEM_KEYS, YAMATO_TURRET_YAW_SLEW, YAMATO_TURRET_ELEV_SLEW, YAMATO_TURRET_LASER_DAMAGE, YAMATO_TURRET_LASER_HEAT, YAMATO_TURRET_LASER_COOLDOWN, YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN, YAMATO_TURRET_LASER_LIFETIME, YAMATO_LASER_MAX_RANGE, YAMATO_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
 import {
-  FRIGATE_TURRET_TRUNNION,
-  FRIGATE_TURRET_BARRELS,
-  FRIGATE_TORPEDO_COOLDOWN_SEC,
-  FRIGATE_TORPEDO_TUBES,
+  NEBULON_TURRET_TRUNNION,
+  NEBULON_TURRET_BARRELS,
+  NEBULON_TORPEDO_COOLDOWN_SEC,
+  NEBULON_TORPEDO_TUBES,
   getTorpedoConeAlignment,
 } from '../../public/js/nebulon-spec.js';
 import {
-  BATTLESTAR_TURRET_TRUNNION,
-  BATTLESTAR_TURRET_BARRELS,
-  BATTLESTAR_LASER_SYSTEM_KEYS,
-  BATTLESTAR_FLAK_SYSTEM_KEYS,
-  BATTLESTAR_TURRET_LASER_LIFETIME,
-  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
-  BATTLESTAR_TORPEDO_SPEED_MULT,
+  GALACTICA_TURRET_TRUNNION,
+  GALACTICA_TURRET_BARRELS,
+  GALACTICA_LASER_SYSTEM_KEYS,
+  GALACTICA_FLAK_SYSTEM_KEYS,
+  GALACTICA_TURRET_LASER_LIFETIME,
+  GALACTICA_TORPEDO_COOLDOWN_SEC,
+  GALACTICA_TORPEDO_SPEED_MULT,
 } from '../../public/js/galactica-spec.js';
 import { NX01_TURRET_TRUNNION, NX01_TURRET_BARRELS } from '../../public/js/nx01-spec.js';
-import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/rocinante-spec.js';
+import { ROCINANTE_FIXED_RAILGUN, ROCINANTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/rocinante-spec.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
-const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
-const SIDE_FLAK_SYSTEM_KEYS = [...DREADNOUGHT_FLAK_SYSTEM_KEYS, ...BATTLESTAR_FLAK_SYSTEM_KEYS];
+const PER_TURRET_LASER_SYSTEM_KEYS = [...YAMATO_LASER_SYSTEM_KEYS, ...GALACTICA_LASER_SYSTEM_KEYS];
+const SIDE_FLAK_SYSTEM_KEYS = [...YAMATO_FLAK_SYSTEM_KEYS, ...GALACTICA_FLAK_SYSTEM_KEYS];
 
 export { SHIP_EXPLOSION_SPECS, DERELICT_MAX_HP };
 
@@ -266,30 +266,30 @@ export class WeaponSystem {
     const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
       ? hullClassKey
       : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.frigate);
-    const isBattlestarHull = hullClassKey === 'battlestar'
+    const isGalacticaHull = hullClassKey === 'battlestar'
       || hull === HULL_CLASSES.battlestar
-      || hull === BATTLESTAR_ARMAMENT
+      || hull === GALACTICA_ARMAMENT
       || (hull?.hasRailgun === false && hull?.dualFlak === true);
-    const isDreadnoughtHull = !isBattlestarHull && (
+    const isYamatoHull = !isGalacticaHull && (
       hullClassKey === 'dreadnought'
       || hull === HULL_CLASSES.dreadnought
-      || hull === DREADNOUGHT_ARMAMENT
+      || hull === YAMATO_ARMAMENT
       || hull?.dualFlak === true
     );
     this.hullClass = typeof hullClassKey === 'string'
       ? hullClassKey
       : (hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT
         ? 'nx01'
-        : isBattlestarHull
+        : isGalacticaHull
         ? 'battlestar'
-        : (hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT || hull?.hasLasers === false
+        : (hull === HULL_CLASSES.corvette || hull === ROCINANTE_ARMAMENT || hull?.hasLasers === false
           ? 'corvette'
-          : (isDreadnoughtHull ? 'dreadnought' : 'frigate')));
+          : (isYamatoHull ? 'dreadnought' : 'frigate')));
     const isCanonicalHull = typeof hullClassKey === 'string'
-      || hull === HULL_CLASSES.corvette || hull === CORVETTE_ARMAMENT
-      || hull === HULL_CLASSES.frigate || hull === FRIGATE_ARMAMENT
-      || hull === HULL_CLASSES.dreadnought || hull === DREADNOUGHT_ARMAMENT
-      || hull === HULL_CLASSES.battlestar || hull === BATTLESTAR_ARMAMENT
+      || hull === HULL_CLASSES.corvette || hull === ROCINANTE_ARMAMENT
+      || hull === HULL_CLASSES.frigate || hull === NEBULON_ARMAMENT
+      || hull === HULL_CLASSES.dreadnought || hull === YAMATO_ARMAMENT
+      || hull === HULL_CLASSES.battlestar || hull === GALACTICA_ARMAMENT
       || hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT;
     const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
     this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : (this.hullClass !== 'corvette');
@@ -310,29 +310,29 @@ export class WeaponSystem {
     this.laserHeatPerShot = 6;
     this.laserMaxRange = !this.hasLasers
       ? 0
-      : (hull.laserMaxRange ?? (this.hullClass === 'dreadnought' ? DREADNOUGHT_LASER_MAX_RANGE : 1500));
-    this.turretYawSlew = hull.turretYawSlew ?? TURRET_YAW_SLEW;
-    this.turretElevSlew = hull.turretElevSlew ?? TURRET_ELEV_SLEW;
-    this.turretLaserDamage = hull.turretLaserDamage ?? TURRET_LASER_DAMAGE;
-    this.turretLaserHeat = hull.turretLaserHeat ?? TURRET_LASER_HEAT;
-    this.turretLaserCooldown = hull.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
-    this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
+      : (hull.laserMaxRange ?? (this.hullClass === 'dreadnought' ? YAMATO_LASER_MAX_RANGE : 1500));
+    this.turretYawSlew = hull.turretYawSlew ?? YAMATO_TURRET_YAW_SLEW;
+    this.turretElevSlew = hull.turretElevSlew ?? YAMATO_TURRET_ELEV_SLEW;
+    this.turretLaserDamage = hull.turretLaserDamage ?? YAMATO_TURRET_LASER_DAMAGE;
+    this.turretLaserHeat = hull.turretLaserHeat ?? YAMATO_TURRET_LASER_HEAT;
+    this.turretLaserCooldown = hull.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN;
+    this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN;
     this.turretLaserLifetime = hull.turretLaserLifetime
-      ?? (this.hullClass === 'battlestar' ? BATTLESTAR_TURRET_LASER_LIFETIME : TURRET_LASER_LIFETIME);
+      ?? (this.hullClass === 'battlestar' ? GALACTICA_TURRET_LASER_LIFETIME : YAMATO_TURRET_LASER_LIFETIME);
     this.staggeredVolleys = Boolean(this.hullClass === 'battlestar' || hull.staggeredVolleys);
     this._salvoStep = 0;
     this._salvoGateTimer = 0;
     this.torpedoDamageMultiplier = hull.torpedoDamageMultiplier
       ?? (this.hullClass === 'battlestar' ? HULL_CLASSES.battlestar.torpedoDamageMultiplier : 1.0);
     this.torpedoSpeedMultiplier = hull.torpedoSpeedMultiplier
-      ?? (this.hullClass === 'battlestar' ? BATTLESTAR_TORPEDO_SPEED_MULT : 1.0);
+      ?? (this.hullClass === 'battlestar' ? GALACTICA_TORPEDO_SPEED_MULT : 1.0);
     this.torpedoMuzzleSpeed = TORPEDO_MUZZLE_SPEED * this.torpedoSpeedMultiplier;
     this.torpedoConeHalfAngle = hull.torpedoConeHalfAngle ?? armament?.torpedoConeHalfAngle ?? 0;
     this.torpedoTubes = Array.isArray(hull.torpedoTubes)
       ? hull.torpedoTubes
       : (Array.isArray(armament?.torpedoTubes)
         ? armament.torpedoTubes
-        : (isCanonicalHull && this.hullClass === 'frigate' ? FRIGATE_TORPEDO_TUBES.tubes : null));
+        : (isCanonicalHull && this.hullClass === 'frigate' ? NEBULON_TORPEDO_TUBES.tubes : null));
     this._nextTorpTube = 0;
 
     // Heavy Railgun
@@ -343,7 +343,7 @@ export class WeaponSystem {
     this.railgunCooldown = 0;
     this.railgunCooldownSec = RAILGUN_COOLDOWN_SEC;
     this.mainGun = this.hasRailgun
-      ? (hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? CORVETTE_FIXED_RAILGUN : null))
+      ? (hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? ROCINANTE_FIXED_RAILGUN : null))
       : null;
     if (this.mainGun) {
       this.chargeTime = this.mainGun.chargeTime;
@@ -387,12 +387,12 @@ export class WeaponSystem {
     this.torpedoCooldown = 0;
     this.torpedoCooldownSec = hull.torpedoCooldownSec ?? (
       this.hullClass === 'corvette'
-        ? CORVETTE_TORPEDO_COOLDOWN_SEC
+        ? ROCINANTE_TORPEDO_COOLDOWN_SEC
         : (this.hullClass === 'battlestar'
-          ? BATTLESTAR_TORPEDO_COOLDOWN_SEC
+          ? GALACTICA_TORPEDO_COOLDOWN_SEC
           : (this.hullClass === 'dreadnought'
-            ? DREADNOUGHT_TORPEDO_COOLDOWN_SEC
-            : (this.hullClass === 'frigate' ? FRIGATE_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC)))
+            ? YAMATO_TORPEDO_COOLDOWN_SEC
+            : (this.hullClass === 'frigate' ? NEBULON_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC)))
     );
     this.torpedoTubeReloadSec = hull.torpedoTubeReloadSec ?? armament?.torpedoTubeReloadSec ?? 0;
     this.torpedoTubeCooldowns = (this.torpedoTubeReloadSec > 0 && Array.isArray(this.torpedoTubes) && this.torpedoTubes.length > 0)
@@ -623,7 +623,7 @@ export class WeaponSystem {
   updateTurrets(dt, body, aimAngle, aimPitch = 0, convergenceRange = 1000, powerMap = {}) {
     if (!this.turrets) return;
     const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
-    const maxConv = this.laserMaxRange || DREADNOUGHT_LASER_MAX_RANGE;
+    const maxConv = this.laserMaxRange || YAMATO_LASER_MAX_RANGE;
     const range = Math.min(maxConv, Math.max(300, Number.isFinite(convergenceRange) ? convergenceRange : 1000));
     const ap = aimPitch || 0;
     const ay = aimAngle ?? pose.angle;
@@ -671,8 +671,8 @@ export class WeaponSystem {
       const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, tPower));
       const healthSlewFactor = Math.max(0.15, tHealth / 100);
       const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
-      const yawRate = (this.turretYawSlew ?? TURRET_YAW_SLEW) * rateMult;
-      const elevRate = (this.turretElevSlew ?? TURRET_ELEV_SLEW) * rateMult;
+      const yawRate = (this.turretYawSlew ?? YAMATO_TURRET_YAW_SLEW) * rateMult;
+      const elevRate = (this.turretElevSlew ?? YAMATO_TURRET_ELEV_SLEW) * rateMult;
 
       // Yaw: slew in arc-relative space so restricted-arc turrets never sweep through their rear dead zone.
       // Full-360° surface-normal turrets (yawHalfArc >= PI) take the shortest wrapped path.
@@ -938,11 +938,11 @@ export class WeaponSystem {
       const powerHeatMult = pwrClamped > 1.0 ? (1 + (pwrClamped - 1.0) * 1.8) : (0.5 + 0.5 * pwrClamped);
       const damageHeatMult = 1 + 0.5 * (1 - healthNorm);
       const wasOverheated = Boolean(t.overheated);
-      const dmgPerShot = t.damage ?? this.turretLaserDamage ?? TURRET_LASER_DAMAGE;
-      const heatPerShot = t.heatPerShot ?? this.turretLaserHeat ?? TURRET_LASER_HEAT;
-      const cdBase = t.baseCooldown ?? this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN;
-      const cdOverheat = t.overheatCooldown ?? this.turretLaserOverheatCooldown ?? TURRET_LASER_OVERHEAT_COOLDOWN;
-      const projLifetime = this.turretLaserLifetime ?? TURRET_LASER_LIFETIME;
+      const dmgPerShot = t.damage ?? this.turretLaserDamage ?? YAMATO_TURRET_LASER_DAMAGE;
+      const heatPerShot = t.heatPerShot ?? this.turretLaserHeat ?? YAMATO_TURRET_LASER_HEAT;
+      const cdBase = t.baseCooldown ?? this.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN;
+      const cdOverheat = t.overheatCooldown ?? this.turretLaserOverheatCooldown ?? YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN;
+      const projLifetime = this.turretLaserLifetime ?? YAMATO_TURRET_LASER_LIFETIME;
       const perBolt = dmgPerShot * tPower * (wasOverheated ? 0.5 : 1);
       const shotHeat = heatPerShot * powerHeatMult * damageHeatMult;
       const baseCd = cdBase / (0.65 + 0.35 * healthNorm);
@@ -965,8 +965,8 @@ export class WeaponSystem {
       }
 
       const m = t.mount;
-      const tr = FRIGATE_TURRET_TRUNNION[m.kind] || NX01_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION[m.kind] || BATTLESTAR_TURRET_TRUNNION[m.kind] || DREADNOUGHT_TURRET_TRUNNION.main;
-      const barrelSpec = FRIGATE_TURRET_BARRELS[m.kind] || NX01_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS[m.kind] || BATTLESTAR_TURRET_BARRELS[m.kind] || DREADNOUGHT_TURRET_BARRELS.main;
+      const tr = NEBULON_TURRET_TRUNNION[m.kind] || NX01_TURRET_TRUNNION[m.kind] || YAMATO_TURRET_TRUNNION[m.kind] || GALACTICA_TURRET_TRUNNION[m.kind] || YAMATO_TURRET_TRUNNION.main;
+      const barrelSpec = NEBULON_TURRET_BARRELS[m.kind] || NX01_TURRET_BARRELS[m.kind] || YAMATO_TURRET_BARRELS[m.kind] || GALACTICA_TURRET_BARRELS[m.kind] || YAMATO_TURRET_BARRELS.main;
       const barrelLen = barrelSpec.length;
       const { u, v, n } = getMountFrame(m);
       const bodyDir = turretBodyDir(t.yaw, t.elev, m);
@@ -1004,7 +1004,7 @@ export class WeaponSystem {
     if (!this.staggeredVolleys) {
       this.cooldown = toFire.every(t => t.overheated)
         ? Math.min(...toFire.map(t => t.cooldown))
-        : (this.turretLaserCooldown ?? TURRET_LASER_COOLDOWN);
+        : (this.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN);
     }
     this.syncTurretAggregates();
     return { projectiles, turretIds };
@@ -2859,14 +2859,14 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
     const shieldDepleted = targetShields.hasShields === false
       ? false
       : ((isOnline ? (targetShields.hp?.[quad] ?? 0) : 0) <= 0);
-    const isBattlestar = targetShields?.hullClass === 'battlestar'
+    const isGalactica = targetShields?.hullClass === 'battlestar'
       || targetShip?.hullClass === 'battlestar'
       || targetShip?.hullClassKey === 'battlestar'
       || targetHull === HULL_CLASSES.battlestar;
-    const subsysMap = isBattlestar
-      ? BATTLESTAR_QUADRANT_SUBSYSTEMS
+    const subsysMap = isGalactica
+      ? GALACTICA_QUADRANT_SUBSYSTEMS
       : ((targetShields?.hullClass === 'dreadnought' || targetShip?.hullClass === 'dreadnought' || targetShip?.hullClassKey === 'dreadnought')
-        ? DREADNOUGHT_QUADRANT_SUBSYSTEMS
+        ? YAMATO_QUADRANT_SUBSYSTEMS
         : DEFAULT_QUADRANT_SUBSYSTEMS);
     let candidates = subsysMap[quad];
     if (Array.isArray(candidates)) {

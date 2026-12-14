@@ -8,43 +8,43 @@ import {
   resolveHullKey,
   toWireHullKey,
 } from '../../shared/hulls/hull-registry.js';
-import { DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRETS, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
+import { YAMATO_SHIELD_CAPSULE, YAMATO_TURRETS, YAMATO_MAIN_GUN, YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_PDC_MOUNTS,
-  CORVETTE_HAS_LASERS,
-  CORVETTE_HAS_HYPERSPACE,
-  CORVETTE_TORPEDO_TUBES,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_PDC_MOUNTS,
+  ROCINANTE_HAS_LASERS,
+  ROCINANTE_HAS_HYPERSPACE,
+  ROCINANTE_TORPEDO_TUBES,
 } from '../../public/js/rocinante-spec.js';
 import {
-  FRIGATE_SHIELD_CAPSULE,
-  FRIGATE_TURRETS,
-  FRIGATE_FIXED_RAILGUN,
-  FRIGATE_PDC_MOUNTS,
-  FRIGATE_TORPEDO_TUBES,
-  FRIGATE_LASER_MAX_RANGE,
-  FRIGATE_TURRET_YAW_SLEW,
-  FRIGATE_TURRET_ELEV_SLEW,
-  FRIGATE_TURRET_LASER_DAMAGE,
-  FRIGATE_TURRET_LASER_HEAT,
-  FRIGATE_TURRET_LASER_COOLDOWN,
-  FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
-  FRIGATE_TURRET_LASER_LIFETIME,
+  NEBULON_SHIELD_CAPSULE,
+  NEBULON_TURRETS,
+  NEBULON_FIXED_RAILGUN,
+  NEBULON_PDC_MOUNTS,
+  NEBULON_TORPEDO_TUBES,
+  NEBULON_LASER_MAX_RANGE,
+  NEBULON_TURRET_YAW_SLEW,
+  NEBULON_TURRET_ELEV_SLEW,
+  NEBULON_TURRET_LASER_DAMAGE,
+  NEBULON_TURRET_LASER_HEAT,
+  NEBULON_TURRET_LASER_COOLDOWN,
+  NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
+  NEBULON_TURRET_LASER_LIFETIME,
 } from '../../public/js/nebulon-spec.js';
 import {
-  BATTLESTAR_DIMS,
-  BATTLESTAR_HIT_CAPSULE,
-  BATTLESTAR_HYPERSPACE_REBOOT_SCALE,
-  BATTLESTAR_TURRETS,
-  BATTLESTAR_PDC_MOUNTS,
-  BATTLESTAR_TORPEDO_TUBES,
-  BATTLESTAR_TORPEDO_COOLDOWN_SEC,
-  BATTLESTAR_TORPEDO_MAX,
-  BATTLESTAR_TORPEDO_DAMAGE_MULT,
-  BATTLESTAR_TORPEDO_SPEED_MULT,
-  BATTLESTAR_LASER_MAX_RANGE,
-  BATTLESTAR_TURRET_YAW_SLEW,
-  BATTLESTAR_TURRET_ELEV_SLEW,
+  GALACTICA_DIMS,
+  GALACTICA_HIT_CAPSULE,
+  GALACTICA_HYPERSPACE_REBOOT_SCALE,
+  GALACTICA_TURRETS,
+  GALACTICA_PDC_MOUNTS,
+  GALACTICA_TORPEDO_TUBES,
+  GALACTICA_TORPEDO_COOLDOWN_SEC,
+  GALACTICA_TORPEDO_MAX,
+  GALACTICA_TORPEDO_DAMAGE_MULT,
+  GALACTICA_TORPEDO_SPEED_MULT,
+  GALACTICA_LASER_MAX_RANGE,
+  GALACTICA_TURRET_YAW_SLEW,
+  GALACTICA_TURRET_ELEV_SLEW,
 } from '../../public/js/galactica-spec.js';
 
 import {
@@ -70,9 +70,9 @@ import {
   NX01_ARMAMENT,
 } from '../../public/js/nx01-spec.js';
 
-export const CORVETTE_SCALE = 46 / 40;
-export const FRIGATE_SCALE = 300 / 60;
-export const DREADNOUGHT_SCALE = 333 / 140;
+export const ROCINANTE_SCALE = 46 / 40;
+export const NEBULON_SCALE = 300 / 60;
+export const YAMATO_SCALE = 333 / 140;
 
 export const MAX_PITCH_RAD = (80 * Math.PI) / 180;
 export const MAX_GIMBAL_RAD = (20 * Math.PI) / 180;
@@ -160,8 +160,8 @@ export const HULL_CLASSES = {
     length: 46,
     width: 23,
     height: 13.8,
-    momentOfInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)),
-    pitchInertia: CORVETTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)),
+    momentOfInertia: ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 20 * 20)),
+    pitchInertia: ROCINANTE_SCALE * ((1 / 12) * 1000 * (40 * 40 + 12 * 12)),
     armor: 40,
     maxHullHp: 600,
     rcsThrust: 30000,
@@ -169,7 +169,7 @@ export const HULL_CLASSES = {
     cruiseSpeed: 520,
     maxReactorPower: getHullDescriptor('corvette').grid.poolCap,
     maxTorpedoes: getHullDescriptor('corvette').weapons.torpedoMax,
-    rollMomentOfInertia: CORVETTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
+    rollMomentOfInertia: ROCINANTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
     maxManualYawRate: 1.2,
     maxManualPitchRate: 0.975,
     maxManualRollRate: 1.65,
@@ -182,8 +182,8 @@ export const HULL_CLASSES = {
     length: 300,
     width: 80,
     height: 120,
-    momentOfInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)),
-    pitchInertia: FRIGATE_SCALE * ((1 / 12) * 2000 * (60 * 60 + 24 * 24)),
+    momentOfInertia: NEBULON_SCALE * ((1 / 12) * 2000 * (60 * 60 + 16 * 16)),
+    pitchInertia: NEBULON_SCALE * ((1 / 12) * 2000 * (60 * 60 + 24 * 24)),
     armor: 75,
     maxHullHp: 1200,
     rcsThrust: 42000,
@@ -191,33 +191,33 @@ export const HULL_CLASSES = {
     cruiseSpeed: 420,
     maxReactorPower: getHullDescriptor('frigate').grid.poolCap,
     maxTorpedoes: getHullDescriptor('frigate').weapons.torpedoMax,
-    rollMomentOfInertia: FRIGATE_SCALE * 240000,
+    rollMomentOfInertia: NEBULON_SCALE * 240000,
     maxManualYawRate: 0.68,
     maxManualPitchRate: 0.56,
     maxManualRollRate: 1.05,
     hitShape: 'capsule',
-    shieldCapsule: FRIGATE_SHIELD_CAPSULE,
-    turrets: FRIGATE_TURRETS,
-    mainGun: FRIGATE_FIXED_RAILGUN,
-    laserMaxRange: FRIGATE_LASER_MAX_RANGE,
-    torpedoConeHalfAngle: FRIGATE_TORPEDO_TUBES.coneHalfAngle,
-    torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes,
-    pdcMounts: FRIGATE_PDC_MOUNTS,
-    turretYawSlew: FRIGATE_TURRET_YAW_SLEW,
-    turretElevSlew: FRIGATE_TURRET_ELEV_SLEW,
-    turretLaserDamage: FRIGATE_TURRET_LASER_DAMAGE,
-    turretLaserHeat: FRIGATE_TURRET_LASER_HEAT,
-    turretLaserCooldown: FRIGATE_TURRET_LASER_COOLDOWN,
-    turretLaserOverheatCooldown: FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
-    turretLaserLifetime: FRIGATE_TURRET_LASER_LIFETIME,
+    shieldCapsule: NEBULON_SHIELD_CAPSULE,
+    turrets: NEBULON_TURRETS,
+    mainGun: NEBULON_FIXED_RAILGUN,
+    laserMaxRange: NEBULON_LASER_MAX_RANGE,
+    torpedoConeHalfAngle: NEBULON_TORPEDO_TUBES.coneHalfAngle,
+    torpedoTubes: NEBULON_TORPEDO_TUBES.tubes,
+    pdcMounts: NEBULON_PDC_MOUNTS,
+    turretYawSlew: NEBULON_TURRET_YAW_SLEW,
+    turretElevSlew: NEBULON_TURRET_ELEV_SLEW,
+    turretLaserDamage: NEBULON_TURRET_LASER_DAMAGE,
+    turretLaserHeat: NEBULON_TURRET_LASER_HEAT,
+    turretLaserCooldown: NEBULON_TURRET_LASER_COOLDOWN,
+    turretLaserOverheatCooldown: NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
+    turretLaserLifetime: NEBULON_TURRET_LASER_LIFETIME,
   },
   dreadnought: {
     mass: 5120,
     length: 333,
-    width: 20 * DREADNOUGHT_SCALE,
-    height: 22 * DREADNOUGHT_SCALE,
-    momentOfInertia: DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
-    pitchInertia: DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
+    width: 20 * YAMATO_SCALE,
+    height: 22 * YAMATO_SCALE,
+    momentOfInertia: YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
+    pitchInertia: YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
     armor: 120,
     maxHullHp: 2400,
     rcsThrust: 72000,
@@ -225,7 +225,7 @@ export const HULL_CLASSES = {
     cruiseSpeed: 360,
     maxReactorPower: getHullDescriptor('dreadnought').grid.poolCap,
     maxTorpedoes: getHullDescriptor('dreadnought').weapons.torpedoMax,
-    rollMomentOfInertia: DREADNOUGHT_SCALE * 860000, // explicit override (Yamato roll inertia), read by RigidBody
+    rollMomentOfInertia: YAMATO_SCALE * 860000, // explicit override (Yamato roll inertia), read by RigidBody
     maxManualYawRate: 0.18,
     maxManualPitchRate: 0.16,
     maxManualRollRate: 0.295,
@@ -233,16 +233,16 @@ export const HULL_CLASSES = {
     maxAutoOrientPitchRate: 0.16,
     stackGimbalTorque: true,
     hitShape: 'capsule',
-    shieldCapsule: DREADNOUGHT_SHIELD_CAPSULE,
-    turrets: DREADNOUGHT_TURRETS,
-    mainGun: DREADNOUGHT_MAIN_GUN,
+    shieldCapsule: YAMATO_SHIELD_CAPSULE,
+    turrets: YAMATO_TURRETS,
+    mainGun: YAMATO_MAIN_GUN,
     dualFlak: getHullDescriptor('dreadnought').weapons.dualFlak,
   },
   battlestar: {
     mass: 11000,
-    length: BATTLESTAR_DIMS.L,
-    width: BATTLESTAR_DIMS.W,
-    height: BATTLESTAR_DIMS.H,
+    length: GALACTICA_DIMS.L,
+    width: GALACTICA_DIMS.W,
+    height: GALACTICA_DIMS.H,
     momentOfInertia: 360000000,
     pitchInertia: 340000000,
     armor: 180,
@@ -271,15 +271,15 @@ export const HULL_CLASSES = {
     conduitDamageThreshold: 270,
     hardwareDamageScale: 0.45,
     hitShape: 'capsule',
-    shieldCapsule: BATTLESTAR_HIT_CAPSULE,
-    turrets: BATTLESTAR_TURRETS,
+    shieldCapsule: GALACTICA_HIT_CAPSULE,
+    turrets: GALACTICA_TURRETS,
     mainGun: null,
-    laserMaxRange: BATTLESTAR_LASER_MAX_RANGE,
-    torpedoConeHalfAngle: BATTLESTAR_TORPEDO_TUBES.coneHalfAngle,
-    torpedoTubes: BATTLESTAR_TORPEDO_TUBES.tubes,
-    pdcMounts: BATTLESTAR_PDC_MOUNTS,
-    turretYawSlew: BATTLESTAR_TURRET_YAW_SLEW,
-    turretElevSlew: BATTLESTAR_TURRET_ELEV_SLEW,
+    laserMaxRange: GALACTICA_LASER_MAX_RANGE,
+    torpedoConeHalfAngle: GALACTICA_TORPEDO_TUBES.coneHalfAngle,
+    torpedoTubes: GALACTICA_TORPEDO_TUBES.tubes,
+    pdcMounts: GALACTICA_PDC_MOUNTS,
+    turretYawSlew: GALACTICA_TURRET_YAW_SLEW,
+    turretElevSlew: GALACTICA_TURRET_ELEV_SLEW,
   },
   // Enterprise NX-01: shieldless 225 m cruiser with +50% Yamato-class handling and 2340 HP.
   // Inertias are the Yamato's scaled by L ratio (yaw/pitch) and by W ratio (roll, whose
@@ -289,9 +289,9 @@ export const HULL_CLASSES = {
     length: NX01_DIMS.L,
     width: NX01_DIMS.W,
     height: NX01_DIMS.H,
-    momentOfInertia: NX01_SCALE * DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
-    pitchInertia: NX01_SCALE * DREADNOUGHT_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
-    rollMomentOfInertia: NX01_ROLL_WIDTH_RATIO * DREADNOUGHT_SCALE * 860000,
+    momentOfInertia: NX01_SCALE * YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 20 * 20)),
+    pitchInertia: NX01_SCALE * YAMATO_SCALE * ((1 / 12) * 5120 * (140 * 140 + 22 * 22)),
+    rollMomentOfInertia: NX01_ROLL_WIDTH_RATIO * YAMATO_SCALE * 860000,
     armor: 90,
     maxHullHp: 2340,
     rcsThrust: 108000,
@@ -333,42 +333,42 @@ export const HULL_CLASSES = {
 
 export { getHullDescriptor, resolveHullKey, toWireHullKey };
 
-export const CORVETTE_ARMAMENT = Object.freeze({
-  hasLasers: CORVETTE_HAS_LASERS,
-  mainGun: CORVETTE_FIXED_RAILGUN,
-  pdcMounts: CORVETTE_PDC_MOUNTS,
-  torpedoConeHalfAngle: CORVETTE_TORPEDO_TUBES.coneHalfAngle,
-  torpedoTubes: CORVETTE_TORPEDO_TUBES.tubes,
+export const ROCINANTE_ARMAMENT = Object.freeze({
+  hasLasers: ROCINANTE_HAS_LASERS,
+  mainGun: ROCINANTE_FIXED_RAILGUN,
+  pdcMounts: ROCINANTE_PDC_MOUNTS,
+  torpedoConeHalfAngle: ROCINANTE_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: ROCINANTE_TORPEDO_TUBES.tubes,
 });
 
-export const FRIGATE_ARMAMENT = Object.freeze({
+export const NEBULON_ARMAMENT = Object.freeze({
   hasLasers: true,
-  mainGun: FRIGATE_FIXED_RAILGUN,
-  turrets: FRIGATE_TURRETS,
-  pdcMounts: FRIGATE_PDC_MOUNTS,
-  torpedoConeHalfAngle: FRIGATE_TORPEDO_TUBES.coneHalfAngle,
-  torpedoTubes: FRIGATE_TORPEDO_TUBES.tubes,
+  mainGun: NEBULON_FIXED_RAILGUN,
+  turrets: NEBULON_TURRETS,
+  pdcMounts: NEBULON_PDC_MOUNTS,
+  torpedoConeHalfAngle: NEBULON_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: NEBULON_TORPEDO_TUBES.tubes,
 });
 
-export const DREADNOUGHT_ARMAMENT = Object.freeze({
+export const YAMATO_ARMAMENT = Object.freeze({
   hasLasers: true,
-  mainGun: DREADNOUGHT_MAIN_GUN,
-  turrets: DREADNOUGHT_TURRETS,
+  mainGun: YAMATO_MAIN_GUN,
+  turrets: YAMATO_TURRETS,
   dualFlak: true,
-  torpedoConeHalfAngle: DREADNOUGHT_TORPEDO_TUBES.coneHalfAngle,
-  torpedoTubes: DREADNOUGHT_TORPEDO_TUBES.tubes,
+  torpedoConeHalfAngle: YAMATO_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: YAMATO_TORPEDO_TUBES.tubes,
 });
 
-export const BATTLESTAR_ARMAMENT = Object.freeze({
+export const GALACTICA_ARMAMENT = Object.freeze({
   hasLasers: true,
   hasRailgun: false,
   mainGun: null,
-  turrets: BATTLESTAR_TURRETS,
-  pdcMounts: BATTLESTAR_PDC_MOUNTS,
+  turrets: GALACTICA_TURRETS,
+  pdcMounts: GALACTICA_PDC_MOUNTS,
   dualFlak: true,
-  torpedoSpeedMultiplier: BATTLESTAR_TORPEDO_SPEED_MULT,
-  torpedoConeHalfAngle: BATTLESTAR_TORPEDO_TUBES.coneHalfAngle,
-  torpedoTubes: BATTLESTAR_TORPEDO_TUBES.tubes,
+  torpedoSpeedMultiplier: GALACTICA_TORPEDO_SPEED_MULT,
+  torpedoConeHalfAngle: GALACTICA_TORPEDO_TUBES.coneHalfAngle,
+  torpedoTubes: GALACTICA_TORPEDO_TUBES.tubes,
 });
 
 export { NX01_ARMAMENT };
@@ -382,10 +382,10 @@ const DEFAULT_ARMAMENT = Object.freeze({
  * Returns the armament profile for a hull class key without mutating HULL_CLASSES.
  */
 export function getHullArmament(hullClassKey = 'frigate') {
-  if (hullClassKey === 'corvette') return CORVETTE_ARMAMENT;
-  if (hullClassKey === 'frigate') return FRIGATE_ARMAMENT;
-  if (hullClassKey === 'dreadnought') return DREADNOUGHT_ARMAMENT;
-  if (hullClassKey === 'battlestar') return BATTLESTAR_ARMAMENT;
+  if (hullClassKey === 'corvette') return ROCINANTE_ARMAMENT;
+  if (hullClassKey === 'frigate') return NEBULON_ARMAMENT;
+  if (hullClassKey === 'dreadnought') return YAMATO_ARMAMENT;
+  if (hullClassKey === 'battlestar') return GALACTICA_ARMAMENT;
   if (hullClassKey === 'nx01') return NX01_ARMAMENT;
   return DEFAULT_ARMAMENT;
 }

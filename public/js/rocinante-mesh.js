@@ -11,10 +11,10 @@
 
 import * as THREE from 'three';
 import {
-  CORVETTE_SCALE,
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_TORPEDO_TUBES,
-  CORVETTE_PDC_MOUNTS,
+  ROCINANTE_SCALE,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_TORPEDO_TUBES,
+  ROCINANTE_PDC_MOUNTS,
 } from './rocinante-spec.js';
 
 // ---------------------------------------------------------------------------
@@ -295,7 +295,7 @@ export function getRocinanteHullGeometry() {
   parts.push(buildBoxPart(2.5, 0.24, 0.24, 18.75, -1.15, -1.7, 2.0));
 
   _rociHullGeo = mergeRocinanteParts(parts);
-  _rociHullGeo.scale(CORVETTE_SCALE, CORVETTE_SCALE, CORVETTE_SCALE);
+  _rociHullGeo.scale(ROCINANTE_SCALE, ROCINANTE_SCALE, ROCINANTE_SCALE);
   _rociHullGeo.computeBoundingBox();
   _rociHullGeo.computeBoundingSphere();
   for (const p of parts) p.geo.dispose();
@@ -307,14 +307,14 @@ export function getRocinanteHullGeometry() {
 // ---------------------------------------------------------------------------
 
 /**
- * Builds the Rocinante single large Epstein drive bell spanning `x = (-20.0 .. -14.75) * CORVETTE_SCALE`
- * (exit radius `3.45 * CORVETTE_SCALE` m, `12` radial segments) with inner liner, stiffening collar,
+ * Builds the Rocinante single large Epstein drive bell spanning `x = (-20.0 .. -14.75) * ROCINANTE_SCALE`
+ * (exit radius `3.45 * ROCINANTE_SCALE` m, `12` radial segments) with inner liner, stiffening collar,
  * and glowing fusion throat ring (`~120` tris).
  */
 export function buildRocinanteDriveBell(nozzleMat, plumeMat) {
   const group = new THREE.Group();
   group.name = 'rocinanteDriveBell';
-  const S = CORVETTE_SCALE;
+  const S = ROCINANTE_SCALE;
 
   const bellLen = 5.25 * S; // (-14.75 - (-20.0)) * S
   const bellMidX = -17.375 * S;
@@ -370,7 +370,7 @@ export function buildRocinanteDriveBell(nozzleMat, plumeMat) {
 let _pdcGeos = null;
 function getPdcPartGeometries() {
   if (_pdcGeos) return _pdcGeos;
-  const S = CORVETTE_SCALE;
+  const S = ROCINANTE_SCALE;
 
   // 1. Armored plinth base (6-sided collar)
   const baseGeo = new THREE.CylinderGeometry(0.68 * S, 0.86 * S, 0.28 * S, 6);
@@ -434,7 +434,7 @@ function buildPdcMountQuaternion(mount) {
 }
 
 /**
- * Builds the 6 articulated Point Defense Cannon turrets matching `CORVETTE_PDC_MOUNTS`.
+ * Builds the 6 articulated Point Defense Cannon turrets matching `ROCINANTE_PDC_MOUNTS`.
  *
  * @returns {Array<{ id: string, mount: object, group: THREE.Group, baseGroup: THREE.Group, azimuthGroup: THREE.Group, elevGroup: THREE.Group, barrelTipLocal: THREE.Vector3 }>}
  */
@@ -442,7 +442,7 @@ export function buildRocinantePdcs(turretMat, barrelMat, muzzleMat) {
   const geos = getPdcPartGeometries();
   const list = [];
 
-  for (const mount of CORVETTE_PDC_MOUNTS) {
+  for (const mount of ROCINANTE_PDC_MOUNTS) {
     const group = new THREE.Group();
     group.name = `pdc_${mount.id}`;
     group.position.set(mount.x, -mount.y, mount.z);
@@ -464,7 +464,7 @@ export function buildRocinantePdcs(turretMat, barrelMat, muzzleMat) {
     const elevGroup = new THREE.Group();
     elevGroup.name = `pdcElev_${mount.id}`;
     elevGroup.rotation.order = 'ZYX';
-    elevGroup.position.set(0.32 * CORVETTE_SCALE, 0, 0.56 * CORVETTE_SCALE);
+    elevGroup.position.set(0.32 * ROCINANTE_SCALE, 0, 0.56 * ROCINANTE_SCALE);
     const barrel = new THREE.Mesh(geos.barrelGeo, barrelMat);
     const muzzle = new THREE.Mesh(geos.muzzleGeo, muzzleMat);
     elevGroup.add(barrel);
@@ -478,7 +478,7 @@ export function buildRocinantePdcs(turretMat, barrelMat, muzzleMat) {
       baseGroup,
       azimuthGroup,
       elevGroup,
-      barrelTipLocal: new THREE.Vector3(1.55 * CORVETTE_SCALE, 0, 0),
+      barrelTipLocal: new THREE.Vector3(1.55 * ROCINANTE_SCALE, 0, 0),
     });
   }
 
@@ -490,18 +490,18 @@ export function buildRocinantePdcs(turretMat, barrelMat, muzzleMat) {
 // ---------------------------------------------------------------------------
 
 /**
- * Builds the Rocinante fixed bow railgun group at `CORVETTE_FIXED_RAILGUN`
+ * Builds the Rocinante fixed bow railgun group at `ROCINANTE_FIXED_RAILGUN`
  * with twin keel rails, magnetic collars, muzzle brakes,
  * and glowing breech capacitor (`~84` tris, 7 child meshes).
  */
 export function buildRocinanteRailgun(railMat, coilMat, breechMat) {
-  const S = CORVETTE_SCALE;
+  const S = ROCINANTE_SCALE;
   const railgunGroup = new THREE.Group();
   railgunGroup.name = 'railgunGroup';
   railgunGroup.position.set(
-    CORVETTE_FIXED_RAILGUN.x,
-    -CORVETTE_FIXED_RAILGUN.y,
-    CORVETTE_FIXED_RAILGUN.z
+    ROCINANTE_FIXED_RAILGUN.x,
+    -ROCINANTE_FIXED_RAILGUN.y,
+    ROCINANTE_FIXED_RAILGUN.z
   );
 
   // Armored trunnion collar anchored into the ventral nose
@@ -541,7 +541,7 @@ export function buildRocinanteRailgun(railMat, coilMat, breechMat) {
   breech.position.set(-3.4 * S, 0, 0);
   railgunGroup.add(breech);
 
-  // Exact muzzle tip in railgunGroup-local space (matches CORVETTE_FIXED_RAILGUN.muzzleX - CORVETTE_FIXED_RAILGUN.x)
+  // Exact muzzle tip in railgunGroup-local space (matches ROCINANTE_FIXED_RAILGUN.muzzleX - ROCINANTE_FIXED_RAILGUN.x)
   railgunGroup.barrelTipLocal = new THREE.Vector3(3.65 * S, 0, 0);
 
   return railgunGroup;
@@ -554,7 +554,7 @@ export function buildRocinanteRailgun(railMat, coilMat, breechMat) {
 let _rociTorpGeos = null;
 function getRocinanteTorpedoTubeGeometries() {
   if (_rociTorpGeos) return _rociTorpGeos;
-  const S = CORVETTE_SCALE;
+  const S = ROCINANTE_SCALE;
   const shroud = new THREE.BoxGeometry(2.3 * S, 0.48 * S, 0.44 * S);
   const aperture = new THREE.CylinderGeometry(0.16 * S, 0.16 * S, 0.10 * S, 8);
   aperture.rotateZ(-Math.PI / 2);
@@ -563,17 +563,17 @@ function getRocinanteTorpedoTubeGeometries() {
 }
 
 /**
- * Builds the Rocinante bow cheek torpedo tube apertures at `CORVETTE_TORPEDO_TUBES.tubes`.
- * All housing/aperture geometry sits strictly at `x <= tube.x` (`20.2 * CORVETTE_SCALE`)
+ * Builds the Rocinante bow cheek torpedo tube apertures at `ROCINANTE_TORPEDO_TUBES.tubes`.
+ * All housing/aperture geometry sits strictly at `x <= tube.x` (`20.2 * ROCINANTE_SCALE`)
  * so forward `±45°` torpedo launch cones clear cleanly.
  */
 export function buildRocinanteTorpedoTubes(tubeMat, glowMat) {
   const g = getRocinanteTorpedoTubeGeometries();
-  const S = CORVETTE_SCALE;
+  const S = ROCINANTE_SCALE;
   const group = new THREE.Group();
   group.name = 'rocinanteTorpedoTubes';
 
-  for (const tube of CORVETTE_TORPEDO_TUBES.tubes) {
+  for (const tube of ROCINANTE_TORPEDO_TUBES.tubes) {
     const portGroup = new THREE.Group();
     portGroup.name = `rocinanteTorp_${tube.id}`;
     portGroup.position.set(tube.x, -tube.y, tube.z);

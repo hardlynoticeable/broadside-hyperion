@@ -8,7 +8,7 @@ import {
   TARGET_ACQUIRE_TIME,
   FLAK_BURST_RADIUS,
   WEAPON_MAX_RANGES,
-  DREADNOUGHT_RAILGUN_MAX_RANGE,
+  YAMATO_RAILGUN_MAX_RANGE,
   makeTargetKey,
   getAllowedWeaponsForTarget,
   isWeaponAllowedForTarget,
@@ -19,7 +19,7 @@ import {
   TARGET_OCCLUSION_LOSS_SEC,
   computeTargetLeadAim,
 } from '../../public/js/gunnery-targeting.js';
-import { DREADNOUGHT_MAIN_GUN } from '../../public/js/yamato-spec.js';
+import { YAMATO_MAIN_GUN } from '../../public/js/yamato-spec.js';
 import { WMG_BEAM_MAX_LENGTH } from '../../public/js/wave-motion-fx.js';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
@@ -211,8 +211,8 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
     const dreadnought = { hullClass: 'dreadnought', weapons: { mainGun: { fixed: true } } };
 
     expect(getWeaponMaxRange('railgun', frigate)).toBe(WEAPON_MAX_RANGES.railgun);
-    expect(getWeaponMaxRange('railgun', dreadnought)).toBe(DREADNOUGHT_RAILGUN_MAX_RANGE);
-    expect(DREADNOUGHT_RAILGUN_MAX_RANGE).toBe(6750);
+    expect(getWeaponMaxRange('railgun', dreadnought)).toBe(YAMATO_RAILGUN_MAX_RANGE);
+    expect(YAMATO_RAILGUN_MAX_RANGE).toBe(6750);
 
     // At 5500m: Frigate is RED, Dreadnought is YELLOW
     expect(getWeaponRangeState('railgun', 5500, 'enemy', frigate)).toMatchObject({ state: 'red', inRange: false, maxRange: 4500 });
@@ -283,9 +283,9 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
 
 describe('2. Dreadnought Main Gun +50% Range Physics & Visual Beam Span', () => {
   it('increases Dreadnought Main Gun range by 50% (7.5s lifetime = 6750m) without altering frigate 4500m range', () => {
-    expect(DREADNOUGHT_MAIN_GUN.rangeMultiplier).toBe(1.5);
-    expect(DREADNOUGHT_MAIN_GUN.lifetime).toBe(7.5);
-    expect(DREADNOUGHT_MAIN_GUN.maxRange).toBe(6750);
+    expect(YAMATO_MAIN_GUN.rangeMultiplier).toBe(1.5);
+    expect(YAMATO_MAIN_GUN.lifetime).toBe(7.5);
+    expect(YAMATO_MAIN_GUN.maxRange).toBe(6750);
     expect(WMG_BEAM_MAX_LENGTH).toBe(3300);
 
     const dread = new WeaponSystem('dreadnought');
@@ -1656,7 +1656,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       acquired: true,
     };
 
-    const makeFrigateShip = (weaponsOver = {}) => ({
+    const makeNebulonShip = (weaponsOver = {}) => ({
       id: 'alpha',
       team: 'alpha',
       hullClass: 'frigate',
@@ -1689,30 +1689,30 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     });
 
     // 1. Torpedo reloading (1.5s / 3.0s) vs ready (0s)
-    wc._syncBoxView(view, target, makeFrigateShip({ torpedoCooldown: 1.5, torpedoMaxCooldown: 3.0 }));
+    wc._syncBoxView(view, target, makeNebulonShip({ torpedoCooldown: 1.5, torpedoMaxCooldown: 3.0 }));
     const torpEntry = view.buttons.get('torpedo');
     expect(torpEntry.btn.classList.contains('is-reloading')).toBe(true);
     expect(torpEntry.btn.style.getPropertyValue('--btn-progress')).toBe('0.5');
     expect(torpEntry.subSpan.textContent).toBe('RELOAD 1.5s');
 
-    wc._syncBoxView(view, target, makeFrigateShip({ torpedoCooldown: 0, torpedoMaxCooldown: 3.0 }));
+    wc._syncBoxView(view, target, makeNebulonShip({ torpedoCooldown: 0, torpedoMaxCooldown: 3.0 }));
     expect(torpEntry.btn.classList.contains('is-reloading')).toBe(false);
     expect(torpEntry.btn.style.getPropertyValue('--btn-progress')).toBe('1');
     expect(torpEntry.subSpan.textContent).toContain('READY');
 
     // 2. Laser is-overheating at laserHeat >= 80 or overheated
-    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 79, overheated: false }));
+    wc._syncBoxView(view, target, makeNebulonShip({ laserHeat: 79, overheated: false }));
     const laserEntry = view.buttons.get('laser');
     expect(laserEntry.btn.classList.contains('is-overheating')).toBe(false);
 
-    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 80, overheated: false }));
+    wc._syncBoxView(view, target, makeNebulonShip({ laserHeat: 80, overheated: false }));
     expect(laserEntry.btn.classList.contains('is-overheating')).toBe(true);
 
-    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 10, overheated: true }));
+    wc._syncBoxView(view, target, makeNebulonShip({ laserHeat: 10, overheated: true }));
     expect(laserEntry.btn.classList.contains('is-overheating')).toBe(true);
 
     // 3. Railgun charging timer (rem.toFixed(1)s + --btn-progress + is-charging)
-    const chargingShip = makeFrigateShip({
+    const chargingShip = makeNebulonShip({
       chargeProgress: 0.4,
       charging: true,
       railgunChargeTime: 2.5,
@@ -1724,7 +1724,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(railEntry.btn.style.getPropertyValue('--btn-progress')).toBe('0.4');
     expect(railEntry.subSpan.textContent).toContain('1.5s');
 
-    const chargedShip = makeFrigateShip({
+    const chargedShip = makeNebulonShip({
       chargeProgress: 1.0,
       charging: false,
       railgunChargeTime: 2.5,

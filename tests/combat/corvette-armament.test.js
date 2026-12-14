@@ -1,17 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEG,
-  CORVETTE_DIMS,
-  CORVETTE_HAS_LASERS,
-  CORVETTE_TORPEDO_COOLDOWN_SEC,
-  CORVETTE_TORPEDO_TUBES,
-  CORVETTE_FIXED_RAILGUN,
-  CORVETTE_PDC_MOUNTS,
+  ROCINANTE_DIMS,
+  ROCINANTE_HAS_LASERS,
+  ROCINANTE_TORPEDO_COOLDOWN_SEC,
+  ROCINANTE_TORPEDO_TUBES,
+  ROCINANTE_FIXED_RAILGUN,
+  ROCINANTE_PDC_MOUNTS,
   computePdcMountAim,
 } from '../../public/js/rocinante-spec.js';
 import {
   HULL_CLASSES,
-  CORVETTE_ARMAMENT,
+  ROCINANTE_ARMAMENT,
   getHullArmament,
 } from '../../src/physics/constants.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
@@ -28,25 +28,25 @@ const DT = 1 / 60;
 
 describe('Corvette Spec & Armament', () => {
   it('defines pure corvette spec, PDC mounts, and getHullArmament without mutating HULL_CLASSES.corvette', () => {
-    expect(CORVETTE_DIMS).toEqual({ L: 46, W: 23, H: 13.8 });
-    expect(CORVETTE_HAS_LASERS).toBe(false);
-    expect(CORVETTE_PDC_MOUNTS).toHaveLength(6);
+    expect(ROCINANTE_DIMS).toEqual({ L: 46, W: 23, H: 13.8 });
+    expect(ROCINANTE_HAS_LASERS).toBe(false);
+    expect(ROCINANTE_PDC_MOUNTS).toHaveLength(6);
     expect(HULL_CLASSES.corvette.mainGun).toBeUndefined();
-    expect(CORVETTE_ARMAMENT.hasLasers).toBe(false);
-    expect(CORVETTE_ARMAMENT.mainGun).toBe(CORVETTE_FIXED_RAILGUN);
-    expect(CORVETTE_ARMAMENT.torpedoTubes).toBe(CORVETTE_TORPEDO_TUBES.tubes);
-    expect(CORVETTE_ARMAMENT.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
-    expect(getHullArmament('corvette')).toBe(CORVETTE_ARMAMENT);
+    expect(ROCINANTE_ARMAMENT.hasLasers).toBe(false);
+    expect(ROCINANTE_ARMAMENT.mainGun).toBe(ROCINANTE_FIXED_RAILGUN);
+    expect(ROCINANTE_ARMAMENT.torpedoTubes).toBe(ROCINANTE_TORPEDO_TUBES.tubes);
+    expect(ROCINANTE_ARMAMENT.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(getHullArmament('corvette')).toBe(ROCINANTE_ARMAMENT);
     expect(getHullArmament('frigate').hasLasers).toBe(true);
     expect(getHullArmament('frigate').turrets).toHaveLength(4);
-    expect(getHullArmament('frigate').mainGun?.id).toBe('frigate_railgun');
+    expect(getHullArmament('frigate').mainGun?.id).toBe('nebulon_railgun');
     expect(getHullArmament('frigate').mainGun?.isWaveMotionGun).toBe(false);
     expect(getHullArmament('dreadnought').mainGun?.id).toBe('main_gun');
     expect(getHullArmament('dreadnought').torpedoTubes).toHaveLength(2);
     expect(getHullArmament('dreadnought').torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
 
     // PDC hemisphere clamp keeps normal · dir >= 0 (elevMin = 2 deg) and obeys directional elevZones
-    const dorsal = CORVETTE_PDC_MOUNTS.find(m => m.id === 'pdc_dorsal_aft');
+    const dorsal = ROCINANTE_PDC_MOUNTS.find(m => m.id === 'pdc_dorsal_aft');
     const above = computePdcMountAim(dorsal, { x: 1, y: 0, z: 1 });
     expect(above.inArc).toBe(true);
     expect(above.inHemisphere).toBe(true);
@@ -58,7 +58,7 @@ describe('Corvette Spec & Armament', () => {
     expect(throughHull.elev).toBeCloseTo(2 * DEG, 6);
     expect(throughHull.clampedDir.z).toBeCloseTo(Math.sin(2 * DEG), 6);
 
-    const ventral = CORVETTE_PDC_MOUNTS.find(m => m.id === 'pdc_ventral_aft');
+    const ventral = ROCINANTE_PDC_MOUNTS.find(m => m.id === 'pdc_ventral_aft');
     const ventralFwdLow = computePdcMountAim(ventral, { x: 1, y: 0, z: -0.1 });
     expect(ventralFwdLow.inArc).toBe(false);
     expect(ventralFwdLow.elev).toBeCloseTo(57 * DEG, 6);
@@ -93,7 +93,7 @@ describe('Corvette Spec & Armament', () => {
     expect(w.railgunCooldownSec).toBe(1.875);
     expect(w.railgunBaseDamage).toBe(312.5);
     expect(w.railgunMaxRange).toBe(4500);
-    expect(w.mainGun).toBe(CORVETTE_FIXED_RAILGUN);
+    expect(w.mainGun).toBe(ROCINANTE_FIXED_RAILGUN);
 
     // Fixed mount snaps to hull pose with 0 slew rate
     const trav = w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, { weapons_railgun: 1 }, body.pitch, 0.5);
@@ -113,7 +113,7 @@ describe('Corvette Spec & Armament', () => {
     expect(w.chargeProgress).toBe(1);
 
     // Fixed forward cone (10 deg) clamp, standard radius 6, shotHeat 14, NO slug.mainGun
-    expect(CORVETTE_FIXED_RAILGUN.coneHalfAngle).toBeCloseTo(10 * DEG, 12);
+    expect(ROCINANTE_FIXED_RAILGUN.coneHalfAngle).toBeCloseTo(10 * DEG, 12);
     const withinCone = w.getMainGunAlignment(body, body.angle + 9 * DEG, body.pitch);
     expect(withinCone.coneRad).toBeCloseTo(10 * DEG, 12);
     expect(withinCone.inCone).toBe(true);
@@ -148,9 +148,9 @@ describe('Corvette Spec & Armament', () => {
 
     expect(angleBetween(slug.vel, nose)).toBeCloseTo(10 * DEG, 5);
     const muzzle = bodyToWorld({
-      x: CORVETTE_FIXED_RAILGUN.muzzleX,
-      y: CORVETTE_FIXED_RAILGUN.muzzleY,
-      z: CORVETTE_FIXED_RAILGUN.muzzleZ,
+      x: ROCINANTE_FIXED_RAILGUN.muzzleX,
+      y: ROCINANTE_FIXED_RAILGUN.muzzleY,
+      z: ROCINANTE_FIXED_RAILGUN.muzzleZ,
     }, body);
     expect(slug.pos.x).toBeCloseTo(10 + muzzle.x, 8);
     expect(slug.pos.y).toBeCloseTo(20 + muzzle.y, 8);
@@ -301,7 +301,7 @@ describe('Corvette Spec & Armament', () => {
   });
 
   it('has zero cooldown between torpedo launches on Corvette while preserving Frigate/Dreadnought cooldowns', () => {
-    expect(CORVETTE_TORPEDO_COOLDOWN_SEC).toBe(0);
+    expect(ROCINANTE_TORPEDO_COOLDOWN_SEC).toBe(0);
     const corvW = new WeaponSystem('corvette', 'heavy_torpedoes');
     const frigW = new WeaponSystem('frigate', 'heavy_torpedoes');
     const dreadW = new WeaponSystem('dreadnought', 'heavy_torpedoes');
