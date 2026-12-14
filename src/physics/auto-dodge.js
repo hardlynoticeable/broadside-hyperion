@@ -11,6 +11,7 @@
  */
 
 import { worldToBody, bodyToWorld } from '../../public/js/turret-math.js';
+import { isHull } from '../../shared/hulls/hull-registry.js';
 import {
   isCapsuleHull,
   getShipAxisSegment,
@@ -823,11 +824,13 @@ export function computeAutoDodgeCommand(ship, enemyShip, roomState, dt = 1 / 60)
       const jink2 = flip * 0.75 * Math.cos(phase * 0.75);
 
       const isEnemyDread = Boolean(
-        enemyShip.hullClass === 'dreadnought' ||
+        isHull(enemyShip.hullClass, 'yamato') || // ship-specific: Yamato orbit-bias doctrine
+
         enemyShip.weapons?.mainGun?.waveMotion === true ||
         enemyShip.weapons?.mainGun?.isWaveMotionGun === true
       );
-      const isSmallSelf = ship.hullClass !== 'dreadnought' &&
+      const isSmallSelf = !isHull(ship.hullClass, 'yamato') && // ship-specific: Yamato orbit-bias doctrine
+
         ship.weapons?.mainGun?.waveMotion !== true &&
         ship.weapons?.mainGun?.isWaveMotionGun !== true;
       const orbitBias = (isEnemyDread && isSmallSelf && dist < 1000) ? 0.65 * flip : 0;

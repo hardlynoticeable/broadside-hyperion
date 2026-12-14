@@ -9,7 +9,7 @@
  */
 
 import { getSafeControlFraction } from './thermal-safety.js';
-import { getHullDescriptor, toWireHullKey } from '../../shared/hulls/hull-registry.js';
+import { getHullDescriptor, isHull, hullCap } from '../../shared/hulls/hull-registry.js';
 
 export const CANVAS_WIDTH = 1280;
 export const CANVAS_HEIGHT = 820;
@@ -1486,16 +1486,15 @@ export class EngineerController {
       this.droneBoxW = 204;
     }
 
-    const wireHull = hullClass ? toWireHullKey(hullClass) : '';
     if (rawExternal) {
       this.externalSystems = rawExternal.map((sys) => ({
         ...sys,
         label: sys.label || SUBSYSTEM_LABELS[sys.key] || sys.key,
         short: sys.short || SUBSYSTEM_SHORT_LABELS[sys.key] || sys.label || sys.key,
       }));
-    } else if (wireHull === 'battlestar') {
+    } else if (isHull(hullClass, 'galactica')) { // ship-specific: Galactica external system layout
       this.externalSystems = GALACTICA_EXTERNAL_SYSTEMS;
-    } else if (wireHull === 'nx01' && !isDual) {
+    } else if (isHull(hullClass, 'nx01') && !isDual) { // ship-specific: NX-01 external system layout
       this.externalSystems = NX01_EXTERNAL_SYSTEMS;
     } else if (isDual) {
       this.externalSystems = YAMATO_EXTERNAL_SYSTEMS;
@@ -1516,7 +1515,9 @@ export class EngineerController {
       const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
       if (titleEl) {
         titleEl.textContent = isDual
-          ? (wireHull === 'battlestar' ? 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX' : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
+          ? (isHull(hullClass, 'galactica') // ship-specific: Galactica matrix title
+            ? hullCap(hullClass, 'grid.matrixTitle', 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX')
+            : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
           : '14x10 POWER CONDUIT MATRIX';
       }
     }

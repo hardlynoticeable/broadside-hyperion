@@ -17,6 +17,7 @@ import { YAMATO_TURRETS } from './yamato-spec.js';
 import { NEBULON_TURRETS } from './nebulon-spec.js';
 import { GALACTICA_TURRETS } from './galactica-spec.js';
 import { NX01_TURRETS } from './nx01-spec.js';
+import { isHull } from '../../shared/hulls/hull-registry.js';
 
 export const MANUAL_STICK_DEADZONE = 0.12;
 export const MANUAL_STICK_CURVE = 1.5;
@@ -245,16 +246,16 @@ const NEBULON_LABELS = Object.freeze({
  * @returns {Array<{ id: string, label: string, mounts: object[] }>}
  */
 export function getLaserBearingUnits(hullClass) {
-  if (hullClass === 'dreadnought') {
+  if (isHull(hullClass, 'yamato')) { // ship-specific: hull identity
     return YAMATO_TURRETS.map((m) => ({ id: m.id, label: YAMATO_LABELS[m.id] || m.id, mounts: [m] }));
   }
-  if (hullClass === 'frigate') {
+  if (isHull(hullClass, 'nebulon_b')) { // ship-specific: hull identity
     return NEBULON_TURRETS.map((m) => ({ id: m.id, label: NEBULON_LABELS[m.id] || m.id, mounts: [m] }));
   }
-  if (hullClass === 'nx01') {
+  if (isHull(hullClass, 'nx01')) { // ship-specific: hull identity
     return NX01_TURRETS.map((m) => ({ id: m.id, label: m.label || m.id, mounts: [m] }));
   }
-  if (hullClass === 'battlestar') {
+  if (isHull(hullClass, 'galactica')) { // ship-specific: hull identity
     return GALACTICA_GROUPS.map((g) => ({
       id: g.key,
       label: g.label,

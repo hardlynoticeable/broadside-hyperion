@@ -33,8 +33,15 @@ import {
   hullHasHyperspace,
   hullHasRailgun,
   hullHasShields,
-  toWireHullKey,
+  isHull,
+  hullCap,
 } from '../../shared/hulls/hull-registry.js';
+
+/** Class tag badge text: registry `ui.classTag`; unknown hulls keep the raw uppercased string. */
+function formatHullClassTag(hullClass) {
+  const raw = typeof hullClass === 'string' ? hullClass.toUpperCase() : '';
+  return hullCap(hullClass, 'ui.classTag', raw);
+}
 import { getHullOptionLabel } from './drydock-catalog.js';
 import { getShipSpec } from './ship-specs.js';
 import { createHullOutlineSvg, updateHullOutlineSvg } from './hull-diagram.js';
@@ -2210,7 +2217,7 @@ export class BroadsideClient {
 
           const specsBadge = document.createElement('div');
           specsBadge.className = 'fleet-ship-specs-badge';
-          specsBadge.textContent = `${hullClass.toUpperCase()} // ${spec.maxHullHp} HP`;
+          specsBadge.textContent = `${formatHullClassTag(hullClass)} // ${spec.maxHullHp} HP`;
           metaCol.appendChild(specsBadge);
 
           visualRow.appendChild(metaCol);
@@ -3186,7 +3193,7 @@ export class BroadsideClient {
     if (ev.type === 'torpedo_hit') {
       // torpedo_hit carries only the target; the shooter is the other team.
       const shooter = ev.shooterId || this._inferTorpedoShooter(ev.targetId);
-      if (shooter && this._getShipHullClass(shooter) === 'nx01' && typeof this.sound.playNx01PhotonicTorpedoImpact === 'function') {
+      if (shooter && isHull(this._getShipHullClass(shooter), 'nx01') && typeof this.sound.playNx01PhotonicTorpedoImpact === 'function') {
         const own = !ev.targetId || ev.targetId === this.team || shooter === this.team;
         const v = own ? 1.0 : 0.35;
         if (typeof this.sound.playAtVolume === 'function') this.sound.playAtVolume(v, () => this.sound.playNx01PhotonicTorpedoImpact());
@@ -3194,7 +3201,7 @@ export class BroadsideClient {
       }
       return;
     }
-    if (nx01Methods[ev.type] && ev.shipId && this._getShipHullClass(ev.shipId) === 'nx01' && typeof this.sound[nx01Methods[ev.type]] === 'function') {
+    if (nx01Methods[ev.type] && ev.shipId && isHull(this._getShipHullClass(ev.shipId), 'nx01') && typeof this.sound[nx01Methods[ev.type]] === 'function') {
       method = nx01Methods[ev.type];
     }
     if (!method || typeof this.sound[method] !== 'function') return;
@@ -3276,7 +3283,7 @@ export class BroadsideClient {
       ship.wormhole?.state !== 'transit'
     );
     const throttle = mdActive ? (md.throttle || 0) : 0;
-    if (ship?.hullClass === 'nx01') {
+    if (isHull(ship?.hullClass, 'nx01')) { // ship-specific: NX-01 impulse hum
       // NX-01: smooth impulse hum instead of the default rocket roar.
       this.sound.updateEngine(0);
       this.sound.updateNx01Impulse?.(throttle);
@@ -3412,7 +3419,8 @@ export class BroadsideClient {
       const hs = myShip?.hyperspace;
       const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || (myShip?.hullClass && !hullHasHyperspace(myShip.hullClass)));
       const isCharging = Boolean(live && hasHyperspace && hs?.state === 'charging');
-      const nx01Warp = myShip?.hullClass ? toWireHullKey(myShip.hullClass) === 'nx01' : false;
+      const nx01Warp = isHull(myShip?.hullClass, 'nx01') // ship-specific: NX-01 warp audio
+      ;
       if (nx01Warp && typeof this.sound.updateNx01WarpCharge === 'function') {
         this.sound.updateWarpChargeSound?.(false, 0);
         this.sound.updateNx01WarpCharge(isCharging, isCharging ? (hs?.charge || 0) : 0);
@@ -3492,14 +3500,14 @@ export class BroadsideClient {
     const nameEl = document.getElementById('hud-ship-name');
     if (nameEl) {
       const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
-      nameEl.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
+      nameEl.textContent = `${teamLabel} (${formatHullClassTag(ship.hullClass) || 'FRIGATE'})`;
       nameEl.className = `badge-value text-team-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 
     const lcarsShipBadge = document.getElementById('lcars-ship-badge');
     if (lcarsShipBadge) {
       const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
-      lcarsShipBadge.textContent = `${teamLabel} (${ship.hullClass?.toUpperCase() || 'FRIGATE'})`;
+      lcarsShipBadge.textContent = `${teamLabel} (${formatHullClassTag(ship.hullClass) || 'FRIGATE'})`;
       lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 

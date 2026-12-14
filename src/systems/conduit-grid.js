@@ -11,6 +11,8 @@
 export const GRID_ROWS = 10;
 export const GRID_COLS = 14;
 
+import { resolveHullKey } from '../../shared/hulls/hull-registry.js';
+
 export const TOTAL_EXTERNAL_SYSTEMS = 11;
 export const BASELINE_SHARE_RATIO = 0.8;
 export const SIDE_SUPPLY_RATIO = 0.70;
@@ -201,43 +203,45 @@ export const DUAL_GRID_LAYOUT = DUAL_GRID_LEFT_LAYOUT.map((leftRow, r) => [
   ...Array.from({ length: 10 }, (_, c) => mirrorDualGridCell(leftRow[9 - c])),
 ]);
 
+// Dual-grid hulls build their own config (fresh object per call); every other hull uses the single 14x10 grid.
+const DUAL_GRID_CONFIG_BUILDERS = {
+  yamato: () => ({
+    isDualGrid: true,
+    rows: DUAL_GRID_ROWS,
+    cols: DUAL_GRID_COLS,
+    bridgeCol: DUAL_GRID_BRIDGE_COL,
+    bridgeRows: DUAL_GRID_BRIDGE_ROWS,
+    layout: DUAL_GRID_LAYOUT,
+    externalSystems: YAMATO_EXTERNAL_SYSTEMS,
+    subsystemNodes: YAMATO_SUBSYSTEM_NODES,
+    reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
+    coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
+    capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
+    baseResourcePool: YAMATO_BASE_RESOURCE_POOL,
+  }),
+  galactica: () => ({
+    isDualGrid: true,
+    rows: DUAL_GRID_ROWS,
+    cols: DUAL_GRID_COLS,
+    bridgeCol: DUAL_GRID_BRIDGE_COL,
+    bridgeRows: DUAL_GRID_BRIDGE_ROWS,
+    layout: DUAL_GRID_LAYOUT,
+    externalSystems: GALACTICA_EXTERNAL_SYSTEMS,
+    subsystemNodes: GALACTICA_SUBSYSTEM_NODES,
+    reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
+    coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
+    capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
+    baseResourcePool: GALACTICA_BASE_RESOURCE_POOL,
+  }),
+};
+
 /**
  * Returns the conduit matrix topology specification for a hull class.
  * @param {string} hullClass
  */
-export function getGridConfigForHull(hullClass = 'frigate') {
-  if (hullClass === 'dreadnought') {
-    return {
-      isDualGrid: true,
-      rows: DUAL_GRID_ROWS,
-      cols: DUAL_GRID_COLS,
-      bridgeCol: DUAL_GRID_BRIDGE_COL,
-      bridgeRows: DUAL_GRID_BRIDGE_ROWS,
-      layout: DUAL_GRID_LAYOUT,
-      externalSystems: YAMATO_EXTERNAL_SYSTEMS,
-      subsystemNodes: YAMATO_SUBSYSTEM_NODES,
-      reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
-      coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
-      capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
-      baseResourcePool: YAMATO_BASE_RESOURCE_POOL,
-    };
-  }
-  if (hullClass === 'battlestar') {
-    return {
-      isDualGrid: true,
-      rows: DUAL_GRID_ROWS,
-      cols: DUAL_GRID_COLS,
-      bridgeCol: DUAL_GRID_BRIDGE_COL,
-      bridgeRows: DUAL_GRID_BRIDGE_ROWS,
-      layout: DUAL_GRID_LAYOUT,
-      externalSystems: GALACTICA_EXTERNAL_SYSTEMS,
-      subsystemNodes: GALACTICA_SUBSYSTEM_NODES,
-      reactorPositions: DUAL_GRID_REACTOR_POSITIONS,
-      coolantPositions: DUAL_GRID_COOLANT_POSITIONS,
-      capacitorPositions: DUAL_GRID_CAPACITOR_POSITIONS,
-      baseResourcePool: GALACTICA_BASE_RESOURCE_POOL,
-    };
-  }
+export function getGridConfigForHull(hullClass = 'nebulon_b') {
+  const build = DUAL_GRID_CONFIG_BUILDERS[resolveHullKey(hullClass, null)];
+  if (build) return build();
   return {
     isDualGrid: false,
     rows: GRID_ROWS,
@@ -254,33 +258,22 @@ export function getGridConfigForHull(hullClass = 'frigate') {
   };
 }
 
+const NO_SHIELD_SYSTEMS = ['shields_fore', 'shields_aft', 'shields_port', 'shields_starboard'];
+
+// Disabled systems per canonical hull id; other hulls disable nothing.
+const HULL_DISABLED_SYSTEMS = {
+  rocinante: ['weapons_laser', 'hyperspace', ...NO_SHIELD_SYSTEMS],
+  nx01: ['weapons_flak', 'weapons_railgun', ...NO_SHIELD_SYSTEMS],
+};
+
 /**
  * Systems a hull does not have (skipped by routing, boosts and drones).
  * @param {string} hullClass
  * @returns {string[]}
  */
 export function getDisabledSystemsForHull(hullClass) {
-  if (hullClass === 'corvette') {
-    return [
-      'weapons_laser',
-      'hyperspace',
-      'shields_fore',
-      'shields_aft',
-      'shields_port',
-      'shields_starboard',
-    ];
-  }
-  if (hullClass === 'nx01') {
-    return [
-      'weapons_flak',
-      'weapons_railgun',
-      'shields_fore',
-      'shields_aft',
-      'shields_port',
-      'shields_starboard',
-    ];
-  }
-  return [];
+  const list = HULL_DISABLED_SYSTEMS[resolveHullKey(hullClass, null)];
+  return list ? [...list] : [];
 }
 
 /**

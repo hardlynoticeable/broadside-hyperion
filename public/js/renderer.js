@@ -119,6 +119,7 @@ export function resolveBackdropVariant(snapshot) {
   return COSMIC_BACKDROP_VARIANTS.includes(v) ? v : 'black_hole';
 }
 import { PostFx } from './post-fx.js';
+import { isHull, hullCap, resolveHullKey, isKnownHullKey, toLegacyHullKey } from '../../shared/hulls/hull-registry.js';
 import { getShipAlliance, getLiveryTeam } from './alliances.js';
 import { getAlliance } from '../../shared/alliances/alliance-registry.js';
 import {
@@ -206,6 +207,30 @@ import {
 /** Dreadnought (Yamato) ship-local dimensions: length / beam / height in metres. */
 const YAMATO_DIMS = { L: YAMATO_MODEL.length, W: 20 * YAMATO_SCALE, H: 22 * YAMATO_SCALE };
 
+// Per-hull tables keyed by canonical hull id (resolved through resolveHullKey, so legacy ids work too).
+const HULL_DIMS_BY_ID = {
+  rocinante: ROCINANTE_DIMS,
+  nebulon_b: NEBULON_DIMS,
+  yamato: YAMATO_DIMS,
+  galactica: GALACTICA_DIMS,
+  nx01: NX01_DIMS,
+};
+const HULL_SHIELD_CAPSULES = {
+  yamato: YAMATO_SHIELD_CAPSULE,
+  nebulon_b: NEBULON_SHIELD_CAPSULE,
+};
+const HULL_ENGINE_LIGHT_RANGE = { rocinante: 280, galactica: 1000, nx01: 500 };
+
+/** Hull dimensions { L, W, H }; unknown or missing hulls use the Nebulon-B dims. */
+function getHullDims(hullClass) {
+  return HULL_DIMS_BY_ID[resolveHullKey(hullClass, 'nebulon_b')];
+}
+
+/** Legacy hull key for known hulls (keeps explosion PRNG seeds stable across the id switch); raw value otherwise. */
+function seedHullKey(hullClass) {
+  return isKnownHullKey(hullClass) ? toLegacyHullKey(hullClass) : hullClass;
+}
+
 /**
  * POV eye offsets (ship-local x forward, z up) for the Helm and Weapons cameras.
  * The eyes sit on each ship's command deck and inside its shield: dreadnought on the Yamato
@@ -216,25 +241,25 @@ const YAMATO_DIMS = { L: YAMATO_MODEL.length, W: 20 * YAMATO_SCALE, H: 22 * YAMA
  * @returns {{ helm: { x: number, z: number }, weapons: { x: number, z: number } }}
  */
 export function getPovEyeOffsets(hullClass) {
-  if (hullClass === 'nx01') {
+  if (isHull(hullClass, 'nx01')) { // ship-specific: per-hull silhouette / mesh dispatch
     return {
       helm: { x: NX01_POV_EYES.helm.x, z: NX01_POV_EYES.helm.z },
       weapons: { x: NX01_POV_EYES.weapons.x, z: NX01_POV_EYES.weapons.z },
     };
   }
-  if (hullClass === 'battlestar') {
+  if (isHull(hullClass, 'galactica')) { // ship-specific: per-hull silhouette / mesh dispatch
     return {
       helm: { x: 205, z: 30 },
       weapons: { x: 15, z: 48 },
     };
   }
-  if (hullClass === 'dreadnought') {
+  if (isHull(hullClass, 'yamato')) { // ship-specific: per-hull silhouette / mesh dispatch
     return {
       helm: { x: -6.5 * YAMATO_SCALE, z: 19.5 * YAMATO_SCALE },
       weapons: { x: -9 * YAMATO_SCALE, z: 20.8 * YAMATO_SCALE },
     };
   }
-  if (hullClass === 'corvette') {
+  if (isHull(hullClass, 'rocinante')) { // ship-specific: per-hull silhouette / mesh dispatch
     return {
       helm: { x: 16.8 * ROCINANTE_SCALE, z: 2.6 * ROCINANTE_SCALE },
       weapons: { x: 16.0 * ROCINANTE_SCALE, z: 3.2 * ROCINANTE_SCALE },
@@ -511,7 +536,7 @@ function isRcsPlumeActive(ship, th) {
 export function isExternalBlackoutActive(myShip, cameraMode) {
   if (cameraMode === 'spectator' || cameraMode === 'bsg_replay') return false;
   const hs = myShip?.hyperspace;
-  const stage1Sec = hs?.stage1Sec ?? (myShip?.hullClass === 'battlestar' && hs?.rebootCause !== 'ion_surge' ? 2.0 : 4.0);
+  const stage1Sec = hs?.stage1Sec ?? (hs?.rebootCause !== 'ion_surge' ? 4.0 * hullCap(myShip?.hullClass, 'ftl.rebootScale', 1.0) : 4.0);
   return hs?.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1Sec;
 }
 
@@ -1611,21 +1636,12 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   // `team` is a livery key ('alpha' | 'omega' | 'sigma'); unknown keys fall back to alpha via the registry.
   const teamColorHex = getAlliance(team).colorHex;
 
-  let L = NEBULON_DIMS.L, W = NEBULON_DIMS.W, H = NEBULON_DIMS.H;
-  if (hullClass === 'corvette') {
-    L = ROCINANTE_DIMS.L; W = ROCINANTE_DIMS.W; H = ROCINANTE_DIMS.H;
-  } else if (hullClass === 'dreadnought') {
-    L = YAMATO_DIMS.L; W = YAMATO_DIMS.W; H = YAMATO_DIMS.H;
-  } else if (hullClass === 'battlestar') {
-    L = GALACTICA_DIMS.L; W = GALACTICA_DIMS.W; H = GALACTICA_DIMS.H;
-  } else if (hullClass === 'nx01') {
-    L = NX01_DIMS.L; W = NX01_DIMS.W; H = NX01_DIMS.H;
-  }
-  const isNx01 = hullClass === 'nx01';
-  const isYamato = hullClass === 'dreadnought';
-  const isRocinante = hullClass === 'corvette';
-  const isNebulon = hullClass === 'frigate';
-  const isGalactica = hullClass === 'battlestar';
+  const { L, W, H } = getHullDims(hullClass);
+  const isNx01 = isHull(hullClass, 'nx01'); // ship-specific: NX-01 mesh builder
+  const isYamato = isHull(hullClass, 'yamato'); // ship-specific: Yamato mesh builder
+  const isRocinante = isHull(hullClass, 'rocinante'); // ship-specific: Rocinante mesh builder
+  const isNebulon = isHull(hullClass, 'nebulon_b'); // ship-specific: Nebulon-B mesh builder
+  const isGalactica = isHull(hullClass, 'galactica'); // ship-specific: Galactica mesh builder
 
   const shipGroup = new THREE.Group();
   shipGroup.name = `ship_${hullClass}_${team}`;
@@ -2009,7 +2025,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   }
 
   // --- CLASS-SPECIFIC SUPERSTRUCTURE ---
-  if (hullClass === 'corvette') {
+  if (isHull(hullClass, 'rocinante')) { // ship-specific: per-hull silhouette / mesh dispatch
     const S = ROCINANTE_SCALE;
     // Rocinante-style dorsal comms dish seated flush on the mid-hull dorsal spine (clear of aft PDC).
     const dishGroup = new THREE.Group();
@@ -2738,7 +2754,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
     shipGroup.enginePlumes = exhaustPlumes;
   }
 
-  const engineLight = new THREE.PointLight(teamColorHex, 0, hullClass === 'corvette' ? 280 : (isGalactica ? 1000 : (isNx01 ? 500 : 600)));
+  const engineLight = new THREE.PointLight(teamColorHex, 0, (HULL_ENGINE_LIGHT_RANGE[resolveHullKey(hullClass, 'nebulon_b')] ?? 600));
   engineLight.position.set(-L * 0.1, 0, 0);
   drivePlumeGroup.add(engineLight);
 
@@ -5820,11 +5836,7 @@ export class SpaceRenderer {
     }
 
     const hc = ship.hullClass || mesh.userData?.hullClass || 'frigate';
-    let L = NEBULON_DIMS.L, W = NEBULON_DIMS.W, H = NEBULON_DIMS.H;
-    if (hc === 'corvette') { L = ROCINANTE_DIMS.L; W = ROCINANTE_DIMS.W; H = ROCINANTE_DIMS.H; }
-    else if (hc === 'dreadnought') { L = YAMATO_DIMS.L; W = YAMATO_DIMS.W; H = YAMATO_DIMS.H; }
-    else if (hc === 'battlestar') { L = GALACTICA_DIMS.L; W = GALACTICA_DIMS.W; H = GALACTICA_DIMS.H; }
-    else if (hc === 'nx01') { L = NX01_DIMS.L; W = NX01_DIMS.W; H = NX01_DIMS.H; }
+    const { L, W, H } = getHullDims(hc);
 
     const anchors = [];
     if (ship.thermal?.mainDrive?.failed) anchors.push([-0.42 * L, 0, 0]);
@@ -9375,7 +9387,7 @@ export class SpaceRenderer {
       }
 
       // 7. 4-Quadrant Shield Opacity (skipped cleanly on unshielded hulls such as battlestar, nx01, corvette)
-      const hasShields = ship.hasShields !== false && ship.hullClass !== 'battlestar' && ship.hullClass !== 'nx01' && ship.hullClass !== 'corvette' && mesh.hasShields !== false && Boolean(mesh.shieldQuads);
+      const hasShields = ship.hasShields !== false && hullCap(ship.hullClass, 'shields.enabled', true) && mesh.hasShields !== false && Boolean(mesh.shieldQuads);
       const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
       const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
       const quads = mesh.shieldQuads || {};
@@ -9393,7 +9405,7 @@ export class SpaceRenderer {
       }
 
       if (hasShields) {
-        const hsRebootDur = ship.hyperspace?.rebootDuration ?? (ship.hullClass === 'battlestar' && ship.hyperspace?.rebootCause !== 'ion_surge' ? 3.5 : 7.0);
+        const hsRebootDur = ship.hyperspace?.rebootDuration ?? (ship.hyperspace?.rebootCause !== 'ion_surge' ? 7.0 * hullCap(ship.hullClass, 'ftl.rebootScale', 1.0) : 7.0);
         for (const [key, qObj] of Object.entries(quads)) {
           const isOnline = ship.shields?.online
             ? ship.shields.online[key] !== false
@@ -9827,7 +9839,7 @@ export class SpaceRenderer {
     if (this.explodedShips.has(shipId)) return;
     this.explodedShips.add(shipId);
 
-    const rng = createPrng(hashStr(`${shipId}:${hullClass}:${team}`));
+    const rng = createPrng(hashStr(`${shipId}:${seedHullKey(hullClass)}:${team}`));
     const seedPhase = rng() * Math.PI * 2;
 
     // Optional { scale, color, angle, pitch, rollAngle }: scale multiplies every size/radius/velocity,
@@ -12045,7 +12057,7 @@ export class SpaceRenderer {
       this.drawCockpitAndRunningLights(ctx, ship, hullClass);
       this.drawArticulatedTurrets(ctx, ship, hullClass);
     }
-    if (!ship.destroyed && ship.hasShields !== false && hullClass !== 'battlestar' && hullClass !== 'nx01' && hullClass !== 'corvette') {
+    if (!ship.destroyed && ship.hasShields !== false && hullCap(hullClass, 'shields.enabled', true)) {
       this.drawHexagonalShields(ctx, ship, hullClass, teamColor);
     }
 
@@ -12056,9 +12068,7 @@ export class SpaceRenderer {
     const throttle = getEffectiveMainThrottle(ship);
     if (throttle <= 0) return;
 
-    const lFactor = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.L / 2
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.L / 2 : (hullClass === 'corvette' ? ROCINANTE_DIMS.L / 2 : (hullClass === 'nx01' ? NX01_DIMS.L / 2 : NEBULON_DIMS.L / 2)));
+    const lFactor = getHullDims(hullClass).L / 2;
     const plumeLength = (lFactor + Math.random() * 12) * throttle;
 
     ctx.save();
@@ -12089,12 +12099,8 @@ export class SpaceRenderer {
     } else if (ship.hullClass) {
       hullClass = ship.hullClass;
     }
-    const L = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.L
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.L : (hullClass === 'corvette' ? ROCINANTE_DIMS.L : (hullClass === 'nx01' ? NX01_DIMS.L : NEBULON_DIMS.L)));
-    const W = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.W
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.W : (hullClass === 'corvette' ? ROCINANTE_DIMS.W : (hullClass === 'nx01' ? NX01_DIMS.W : NEBULON_DIMS.W)));
+    const L = getHullDims(hullClass).L;
+    const W = getHullDims(hullClass).W;
 
     const mounts = [
       { id: 'bowPort', x: L * 0.4, y: -W * 0.5, angle: Math.PI },
@@ -12152,20 +12158,11 @@ export class SpaceRenderer {
   drawHullPlates(ctx, ship, hullClass, teamColor) {
     ctx.save();
 
-    let halfL = NEBULON_DIMS.L / 2;
-    let halfW = NEBULON_DIMS.W / 2;
-    if (hullClass === 'corvette') {
-      halfL = ROCINANTE_DIMS.L / 2; halfW = ROCINANTE_DIMS.W / 2;
-    } else if (hullClass === 'dreadnought') {
-      halfL = YAMATO_DIMS.L / 2; halfW = YAMATO_DIMS.W / 2;
-    } else if (hullClass === 'battlestar') {
-      halfL = GALACTICA_DIMS.L / 2; halfW = GALACTICA_DIMS.W / 2;
-    } else if (hullClass === 'nx01') {
-      halfL = NX01_DIMS.L / 2; halfW = NX01_DIMS.W / 2;
-    }
+    const halfL = getHullDims(hullClass).L / 2;
+    const halfW = getHullDims(hullClass).W / 2;
 
     ctx.beginPath();
-    if (hullClass === 'corvette') {
+    if (isHull(hullClass, 'rocinante')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Sleek stepped Rocinante silhouette + aft drive pods + Epstein drive bell
       const s = ROCINANTE_SCALE;
       ctx.moveTo(18 * s, 0);
@@ -12191,7 +12188,7 @@ export class SpaceRenderer {
       ctx.lineTo(4.3 * s, -3.85 * s);
       ctx.lineTo(12 * s, -3.4 * s);
       ctx.lineTo(15.5 * s, -2.55 * s);
-    } else if (hullClass === 'dreadnought') {
+    } else if (isHull(hullClass, 'yamato')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Yamato silhouette: pointed bow, widest amidships, narrow stern.
       ctx.moveTo(halfL, 0);
       ctx.lineTo(halfL * 0.8, halfW * 0.45);
@@ -12206,7 +12203,7 @@ export class SpaceRenderer {
       ctx.lineTo(halfL * 0.1, -halfW);
       ctx.lineTo(halfL * 0.45, -halfW * 0.9);
       ctx.lineTo(halfL * 0.8, -halfW * 0.45);
-    } else if (hullClass === 'battlestar') {
+    } else if (isHull(hullClass, 'galactica')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Original Series Battlestar Galactica: alligator head bow, twin outboard flight pods, tapered aft engine bay
       ctx.moveTo(halfL, 0);
       ctx.lineTo(255, 58);
@@ -12225,7 +12222,7 @@ export class SpaceRenderer {
       ctx.lineTo(90, -56);
       ctx.lineTo(135, -72);
       ctx.lineTo(255, -58);
-    } else if (hullClass === 'nx01') {
+    } else if (isHull(hullClass, 'nx01')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Enterprise NX-01: round saucer, slim engineering hull and two long nacelles on pylons
       const segs = 20;
       for (let i = 0; i <= segs; i++) {
@@ -12309,9 +12306,7 @@ export class SpaceRenderer {
       ctx.shadowBlur = heatRatio * 12;
     }
 
-    const halfL = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.L / 2
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.L / 2 : (hullClass === 'corvette' ? ROCINANTE_DIMS.L / 2 : (hullClass === 'nx01' ? NX01_DIMS.L / 2 : NEBULON_DIMS.L / 2)));
+    const halfL = getHullDims(hullClass).L / 2;
     for (let f = 0; f < 3; f++) {
       const rx = -halfL * 0.4 - f * 4;
       ctx.fillRect(rx, -6, 2, 4);
@@ -12321,12 +12316,8 @@ export class SpaceRenderer {
   }
 
   drawCockpitAndRunningLights(ctx, ship, hullClass) {
-    const halfL = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.L / 2
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.L / 2 : (hullClass === 'corvette' ? ROCINANTE_DIMS.L / 2 : (hullClass === 'nx01' ? NX01_DIMS.L / 2 : NEBULON_DIMS.L / 2)));
-    const halfW = hullClass === 'battlestar'
-      ? GALACTICA_DIMS.W / 2
-      : (hullClass === 'dreadnought' ? YAMATO_DIMS.W / 2 : (hullClass === 'corvette' ? ROCINANTE_DIMS.W / 2 : (hullClass === 'nx01' ? NX01_DIMS.W / 2 : NEBULON_DIMS.W / 2)));
+    const halfL = getHullDims(hullClass).L / 2;
+    const halfW = getHullDims(hullClass).W / 2;
 
     ctx.save();
     ctx.beginPath();
@@ -12352,7 +12343,7 @@ export class SpaceRenderer {
   }
 
   drawArticulatedTurrets(ctx, ship, hullClass) {
-    if (hullClass === 'dreadnought') {
+    if (isHull(hullClass, 'yamato')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Five laser turrets at their physical mounts (2D +y = starboard, like the physics frame).
       const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
       const S = YAMATO_SCALE;
@@ -12387,7 +12378,7 @@ export class SpaceRenderer {
       ctx.restore();
       return;
     }
-    if (hullClass === 'corvette') {
+    if (isHull(hullClass, 'rocinante')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Fixed bow railgun rails + 6 small PDC turret pips
       const S = ROCINANTE_SCALE;
       const pdcPoses = Array.isArray(ship.weapons?.pdcs) ? ship.weapons.pdcs : [];
@@ -12419,7 +12410,7 @@ export class SpaceRenderer {
       ctx.restore();
       return;
     }
-    if (hullClass === 'frigate') {
+    if (isHull(hullClass, 'nebulon_b')) { // ship-specific: per-hull silhouette / mesh dispatch
       // Fixed chin railgun + 4 articulated twin laser turrets + 4 flak PD turrets
       const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
       ctx.save();
@@ -12464,7 +12455,7 @@ export class SpaceRenderer {
       ctx.restore();
       return;
     }
-    if (hullClass === 'nx01') {
+    if (isHull(hullClass, 'nx01')) { // ship-specific: per-hull silhouette / mesh dispatch
       // 4 articulated phase cannons; no railgun, no flak.
       const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
       ctx.save();
@@ -12494,7 +12485,7 @@ export class SpaceRenderer {
       ctx.restore();
       return;
     }
-    if (hullClass === 'battlestar') {
+    if (isHull(hullClass, 'galactica')) { // ship-specific: per-hull silhouette / mesh dispatch
       // 36 twin laser turrets (4 fore heavy + 32 broadside batteries) + 4 flak PD mounts; no railgun.
       const poses = Array.isArray(ship.weapons?.turrets) ? ship.weapons.turrets : [];
       ctx.save();
@@ -12539,7 +12530,7 @@ export class SpaceRenderer {
       return;
     }
     const turretAngle = ship.turretAngle !== undefined ? ship.turretAngle : 0;
-    const halfL = hullClass === 'corvette' ? ROCINANTE_DIMS.L / 2 : NEBULON_DIMS.L / 2;
+    const halfL = isHull(hullClass, 'rocinante') ? ROCINANTE_DIMS.L / 2 : NEBULON_DIMS.L / 2; // ship-specific: per-hull silhouette / mesh dispatch
 
     ctx.save();
     ctx.translate(halfL * 0.1, 0);
@@ -12560,12 +12551,10 @@ export class SpaceRenderer {
   }
 
   drawHexagonalShields(ctx, ship, hullClass, teamColor) {
-    if (ship?.hasShields === false || hullClass === 'battlestar' || hullClass === 'nx01' || hullClass === 'corvette') return;
+    if (ship?.hasShields === false || !hullCap(hullClass, 'shields.enabled', true)) return;
     const shields = ship.shields || { hp: { fore: 100, aft: 100, port: 100, starboard: 100 } };
     const maxHp = shields.maxHp || { fore: 100, aft: 100, port: 100, starboard: 100 };
-    const capsuleSpec = hullClass === 'dreadnought'
-      ? YAMATO_SHIELD_CAPSULE
-      : (hullClass === 'frigate' ? NEBULON_SHIELD_CAPSULE : null);
+    const capsuleSpec = HULL_SHIELD_CAPSULES[resolveHullKey(hullClass, null)] ?? null;
     const isCapsule = Boolean(capsuleSpec);
     const radius = isCapsule ? capsuleSpec.radius : Math.round(26 * ROCINANTE_SCALE * 10) / 10;
     const capSeg = isCapsule ? (capsuleSpec.tipHalfLength - capsuleSpec.radius) : 0;
@@ -12593,7 +12582,7 @@ export class SpaceRenderer {
     ];
 
     ctx.save();
-    const hsRebootDur = ship.hyperspace?.rebootDuration ?? (ship.hullClass === 'battlestar' && ship.hyperspace?.rebootCause !== 'ion_surge' ? 3.5 : 7.0);
+    const hsRebootDur = ship.hyperspace?.rebootDuration ?? (ship.hyperspace?.rebootCause !== 'ion_surge' ? 7.0 * hullCap(ship.hullClass, 'ftl.rebootScale', 1.0) : 7.0);
     for (const q of quadrants) {
       const isOnline = ship.shields?.online
         ? ship.shields.online[q.key] !== false
@@ -12888,10 +12877,8 @@ export class SpaceRenderer {
     const ds = gridData.disabledSystems;
     const disabledSet = new Set(ds instanceof Set ? ds : (Array.isArray(ds) ? ds : []));
     const hullClass = gridData.hullClass ?? gridData.ship?.hullClass;
-    if (hullClass === 'corvette') {
-      disabledSet.add('weapons_laser');
-      disabledSet.add('hyperspace');
-    }
+    if (!hullCap(hullClass, 'weapons.hasLasers', true)) disabledSet.add('weapons_laser');
+    if (!hullCap(hullClass, 'ftl.enabled', true)) disabledSet.add('hyperspace');
 
     for (const sys of extSystems) {
       if (disabledSet.has(sys.key)) continue;
@@ -13129,9 +13116,7 @@ export class SpaceRenderer {
     const sinA = Math.sin(angle);
 
     // Longer hulls (600 m battlestar, 333 m dreadnought, 300 m frigate) need the PiP cameras pulled back to keep the ship in frame.
-    const pipScale = myShip.hullClass === 'battlestar'
-      ? 7.2
-      : (myShip.hullClass === 'dreadnought' ? 4.0 : (myShip.hullClass === 'frigate' ? 3.8 : (myShip.hullClass === 'nx01' ? 2.9 : 1.15)));
+    const pipScale = hullCap(myShip.hullClass, 'ui.pipScale', 1.15);
     const myTeam = myShip.team || 'alpha';
     const myMesh = this.shipMeshes ? this.shipMeshes.get(myTeam) : null;
     const myAura = myMesh ? (myMesh.dampeningAuraMesh || myMesh.hullRollGroup?.dampeningAuraMesh) : null;

@@ -12,6 +12,13 @@ import {
   planTargetBoxRearrangement,
   placeTargetBoxOnSide,
 } from './target-box-layout.js';
+import { hullCap } from '../../shared/hulls/hull-registry.js';
+
+/** Class tag badge text: registry `ui.classTag`; unknown hulls keep the raw uppercased string. */
+function formatHullClassTag(hullClass) {
+  const raw = typeof hullClass === 'string' ? hullClass.toUpperCase() : '';
+  return hullCap(hullClass, 'ui.classTag', raw);
+}
 
 export const ALLIANCE_COLORS = {
   alpha: '#38bdf8',
@@ -449,7 +456,7 @@ export class SpectatorEngagementBoxes {
 
     const header = mk('div', ['spectate-ship-box-header']);
     const nameEl = mk('span', ['spectate-ship-name'], cardData.name);
-    const badgeEl = mk('span', ['spectate-ship-badge'], `${cardData.alliance.toUpperCase()} ${cardData.hullClass.toUpperCase()}`);
+    const badgeEl = mk('span', ['spectate-ship-badge'], `${cardData.alliance.toUpperCase()} ${formatHullClassTag(cardData.hullClass)}`);
     header.appendChild(nameEl);
     header.appendChild(badgeEl);
 
@@ -528,7 +535,7 @@ export class SpectatorEngagementBoxes {
     if (r.nameEl && r.nameEl.textContent !== cardData.name) {
       r.nameEl.textContent = cardData.name;
     }
-    const badgeText = `${cardData.alliance.toUpperCase()} ${cardData.hullClass.toUpperCase()}`;
+    const badgeText = `${cardData.alliance.toUpperCase()} ${formatHullClassTag(cardData.hullClass)}`;
     if (r.badgeEl && r.badgeEl.textContent !== badgeText) {
       r.badgeEl.textContent = badgeText;
     }

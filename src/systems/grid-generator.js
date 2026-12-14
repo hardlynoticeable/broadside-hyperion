@@ -729,6 +729,7 @@ function attemptGenerate(ctx, rng, opts = {}) {
 export function generateRandomGridLayoutDetailed(hullClass, seed, opts = {}) {
   const ctx = getContext(hullClass);
   const { rows, cols, cells, kind, base } = ctx;
+  // D1: hash seed must use the legacy hull key (Stage 5)
   const rng = createPrng(hashStr(`${seed}:grid:${hullClass}`));
 
   let res = null;
@@ -756,6 +757,7 @@ export function generateRandomGridLayoutDetailed(hullClass, seed, opts = {}) {
 
   const scramble = Math.max(0, Math.floor(opts.scramble || 0));
   if (scramble > 0 && res) {
+    // D1: hash seed must use the legacy hull key (Stage 5)
     const srng = createPrng(hashStr(`${seed}:grid:${hullClass}:scramble`));
     const cand = [];
     for (const i of carved) {

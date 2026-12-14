@@ -12,6 +12,7 @@
  * across celestial bodies, debris, asteroid fragments, singularities, and enemy ships.
  */
 
+import { hullCap } from '../../shared/hulls/hull-registry.js';
 import { HULL_CLASSES, SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
 import { BOOST_TARGET_RATIO } from './conduit-grid.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
@@ -99,7 +100,7 @@ export function shipHasHyperspace(ship) {
     ship?.hasHyperspace === false ||
     ship?.hull?.hasHyperspace === false ||
     ship?.hyperspace?.hasHyperspace === false ||
-    ship?.hullClass === 'corvette'
+    hullCap(ship?.hullClass, 'ftl.enabled', true) === false
   );
 }
 

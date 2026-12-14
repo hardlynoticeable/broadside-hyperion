@@ -12,6 +12,7 @@
 import { SHIP_SPECS, getShipSpec } from './ship-specs.js';
 import { ShipViewer3D } from './ship-viewer-3d.js';
 import { ALLIANCE_IDS } from '../../shared/alliances/alliance-registry.js';
+import { isHull } from '../../shared/hulls/hull-registry.js';
 
 const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
 // Any ship id whose prefix is a real alliance ('alpha', 'alpha_2', 'sigma_3', ...) or FFA ('ship_1', ...)
@@ -176,7 +177,7 @@ export class DrydockShipInfoController {
     this._dossierEl = this._findById('msd-dossier-body');
 
     this._hullPills = Array.from(panel.querySelectorAll?.('.lcars-msd-hull-pill') || []);
-    if (this._hullPills.length > 0 && !this._hullPills.some((p) => p.dataset?.msdHull === 'battlestar')) {
+    if (this._hullPills.length > 0 && !this._hullPills.some((p) => isHull(p.dataset?.msdHull, 'galactica'))) {
       const hullGroup = this._hullPills[0].parentNode;
       if (hullGroup && typeof hullGroup.appendChild === 'function') {
         const galPill = document.createElement('button');
@@ -188,7 +189,7 @@ export class DrydockShipInfoController {
         this._hullPills.push(galPill);
       }
     }
-    if (this._hullPills.length > 0 && !this._hullPills.some((p) => p.dataset?.msdHull === 'nx01')) {
+    if (this._hullPills.length > 0 && !this._hullPills.some((p) => isHull(p.dataset?.msdHull, 'nx01'))) {
       const hullGroup = this._hullPills[0].parentNode;
       if (hullGroup && typeof hullGroup.appendChild === 'function') {
         const nxPill = document.createElement('button');

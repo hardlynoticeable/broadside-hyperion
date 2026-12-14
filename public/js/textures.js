@@ -19,6 +19,10 @@
 
 import * as THREE from 'three';
 import { getAlliance } from '../../shared/alliances/alliance-registry.js';
+import { resolveHullKey } from '../../shared/hulls/hull-registry.js';
+
+// Per-hull livery noise seeds keyed by canonical hull id (default 839 for the rest).
+const HULL_LIVERY_SEEDS = { rocinante: 811, nebulon_b: 823 };
 
 /** Normalizes a team / livery key to 'alpha' | 'omega' | 'sigma' (unknown -> 'alpha'). */
 export function resolveLiveryKey(team) {
@@ -2118,7 +2122,7 @@ function buildShipLiverySkin(hullClass, teamRgb) {
   const col = new Uint8Array(count);
   const bump = new Uint8Array(count);
   const rough = new Uint8Array(count);
-  const seed = hullClass === 'corvette' ? 811 : (hullClass === 'frigate' ? 823 : 839);
+  const seed = (HULL_LIVERY_SEEDS[resolveHullKey(hullClass, null)] ?? 839);
 
   const put = (x, y, rgb, bumpV, roughV) => {
     if (x < 0 || x >= W) return;

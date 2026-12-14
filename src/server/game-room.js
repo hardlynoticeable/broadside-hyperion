@@ -844,6 +844,7 @@ export class GameRoom {
 
     const grid = this.randomizeGrid
       ? new ConduitGrid(hullClass, modules, {
+        // D1: hash seed must use the legacy hull key (Stage 5)
         layout: createMatchGridLayout(hullClass, `${this.gridSeed}:${team}:${hullClass}`),
       })
       : new ConduitGrid(hullClass, modules);

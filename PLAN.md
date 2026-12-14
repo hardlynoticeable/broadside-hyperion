@@ -66,12 +66,12 @@ Companion `scripts/codemods/split-imports.mjs`: rewrites imports of `<rel>/dread
 
 ### Stage 4 - Identity checks -> capabilities (judgment; ids still legacy, helpers accept both)
 - W4.0 New pure `public/js/hull-catalog.js`: `HULL_CATALOG[id]` `{ dims, shieldCapsule, torpedoTubes, pdcMounts, turrets, turretBarrels, laserSystemKeys, flakSystemKeys, fixedRailgun, mainGun, laserMaxRange, railgunMaxRange }` from the 5 spec modules; `getHullCatalogEntry(key)` (null unknown); add to `sw.js`; per-hull pin test. Status: todo
-- W4.1 `renderer.js` (~56 checks). Keep mesh-builder dispatch as `isHull(...)`. Status: todo
-- W4.2 `controls-weapons.js` (~30). Status: todo
-- W4.3 `src/combat/weapons.js` + `shields.js` (~25): `isYamatoHull` -> `flakModel === 'dual_casemate'`, `staggeredVolleys`, etc. Status: todo
-- W4.4 `gunnery-targeting.js`, `manual-gunnery.js`, `threat-warning.js`, `wave-motion-fx.js`, `public/js/snapshot-delta.js` (~26). Status: todo
-- W4.5 `ai-crew.js`, `auto-dodge.js`, `hyperspace.js`, `kobayashi-maru.js`, `grid-routing.js`, `conduit-grid.js` (~23). Status: todo
-- W4.6 `main.js`, `controls-helm.js`, `controls-engineer.js`, `drydock-ship-info.js`, `spectator-boxes.js`, `textures.js`, `ship-viewer-3d.js`, `constants.js` (~25) + `toWireHullKey(...) === 'x'` sites -> `isHull`. Status: todo
+- W4.1 `renderer.js` (~56 checks). Keep mesh-builder dispatch as `isHull(...)`. Status: done
+- W4.2 `controls-weapons.js` (~30). Status: done (client part complete; src not in scope)
+- W4.3 `src/combat/weapons.js` + `shields.js` (~25): `isYamatoHull` -> `flakModel === 'dual_casemate'`, `staggeredVolleys`, etc. Status: done (src part)
+- W4.4 `gunnery-targeting.js`, `manual-gunnery.js`, `threat-warning.js`, `wave-motion-fx.js`, `public/js/snapshot-delta.js` (~26). Status: done (client part: gunnery-targeting, manual-gunnery, threat-warning, snapshot-delta; wave-motion-fx not mine)
+- W4.5 `ai-crew.js`, `auto-dodge.js`, `hyperspace.js`, `kobayashi-maru.js`, `grid-routing.js`, `conduit-grid.js` (~23). Status: done (src part)
+- W4.6 `main.js`, `controls-helm.js`, `controls-engineer.js`, `drydock-ship-info.js`, `spectator-boxes.js`, `textures.js`, `ship-viewer-3d.js`, `constants.js` (~25) + `toWireHullKey(...) === 'x'` sites -> `isHull`. Status: done (client part: main, controls-helm, controls-engineer, drydock-ship-info, spectator-boxes; textures, ship-viewer-3d, constants not mine)
 Rule: each rewrite gives identical results on the 13-input truth table; if no flag fits keep `isHull(x,'id')` with `// ship-specific:`. Acceptance: identity-check count in src+public/js <= ~10 non-annotated... all remaining annotated.
 
 ### Stage 5 - Hull id switch

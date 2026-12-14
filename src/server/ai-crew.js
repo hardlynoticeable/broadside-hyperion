@@ -29,7 +29,8 @@ import {
   hullHasRailgun,
   hullHasShields,
   hullHasFlak,
-  toWireHullKey,
+  isHull,
+  toLegacyHullKey,
 } from '../../shared/hulls/hull-registry.js';
 
 const DEG = Math.PI / 180;
@@ -253,9 +254,9 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
  * @returns {object}
  */
 export function getHullFlightDoctrine(ship) {
-  const wireKey = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
-  if (wireKey && Object.hasOwn(HULL_FLIGHT_DOCTRINES, wireKey)) {
-    return HULL_FLIGHT_DOCTRINES[wireKey];
+  const legacyKey = ship?.hullClass ? toLegacyHullKey(ship.hullClass) : null; // table still keyed by legacy ids (Stage 5)
+  if (legacyKey && Object.hasOwn(HULL_FLIGHT_DOCTRINES, legacyKey)) {
+    return HULL_FLIGHT_DOCTRINES[legacyKey];
   }
   return HULL_FLIGHT_DOCTRINES.frigate;
 }
@@ -543,11 +544,11 @@ export function evaluateTacticalSituation(ship, enemyShip, roomState) {
     stance = 'railgun_sniper';
     minRange = 1250;
     maxRange = 1650;
-  } else if (ship?.hullClass === 'battlestar') {
+  } else if (isHull(ship?.hullClass, 'galactica')) { // ship-specific: Galactica broadside stance
     stance = isFlankWeakQuad ? 'flank_weak_quad' : 'brawler';
     minRange = 700;
     maxRange = 1200;
-  } else if (ship?.hullClass === 'nx01') {
+  } else if (isHull(ship?.hullClass, 'nx01')) { // ship-specific: NX-01 bow-on brawler stance
     stance = 'brawler';
     minRange = 700;
     maxRange = 1300;
@@ -1047,10 +1048,10 @@ function commitStance(state, desired, urgent) {
 function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
   const desired = determineDesiredStance(tactical, ship, enemyShip);
   const committed = commitStance(state, desired, urgent);
-  const wireHull = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
-  const band = (wireHull === 'battlestar' && committed !== 'evasive_regen')
+  const band = (isHull(ship?.hullClass, 'galactica') && committed !== 'evasive_regen') // ship-specific: Galactica range band
     ? [700, 1200]
-    : (wireHull === 'nx01' && committed !== 'evasive_regen')
+    : (isHull(ship?.hullClass, 'nx01') && committed !== 'evasive_regen') // ship-specific: NX-01 range band
+
     ? [700, 1300]
     : (AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler);
   tactical.stance = committed;
@@ -1158,7 +1159,7 @@ export function computeHyperspaceCloseIntent(distEnemy) {
  * on an enemy outside its 1800 m laser range.
  */
 export function shouldJumpToCloseDistance(ship, enemyShip, roomState = null, emergencyNav = false) {
-  if (!ship || ship.hullClass !== 'battlestar' || !ship.body?.pos) return false;
+  if (!ship || !isHull(ship.hullClass, 'galactica') || !ship.body?.pos) return false; // ship-specific: only the Galactica jumps to close distance
   if (emergencyNav || ship.destroyed || isShipIntangible(ship)) return false;
   if (ship.wormhole?.state === 'transit') return false;
   if (roomState?.state && roomState.state !== 'playing') return false;
@@ -1216,7 +1217,7 @@ export function shouldJumpToCloseDistance(ship, enemyShip, roomState = null, eme
  * with hysteresis. A small HP change never flips the broadside; a collapse does, immediately.
  */
 export function choosePresentedSide(state, ship, foreCritical, urgent, broadsideOnly = false, preferBowFacing = true) {
-  if (ship?.hullClass === 'nx01' && !broadsideOnly) {
+  if (isHull(ship?.hullClass, 'nx01') && !broadsideOnly) { // ship-specific: NX-01 keeps its bow on the enemy
     // Bow-mounted torpedo tubes (+/-45 degree cone) and omni-arc phase cannons: keep the bow on the enemy.
     if (state.presentSide !== 'fore') {
       state.presentSide = 'fore';
@@ -1224,7 +1225,7 @@ export function choosePresentedSide(state, ship, foreCritical, urgent, broadside
     }
     return 'fore';
   }
-  if (ship?.hullClass === 'battlestar' || !shipHasShields(ship)) {
+  if (isHull(ship?.hullClass, 'galactica') || !shipHasShields(ship)) { // ship-specific: Galactica battery presentation
     const portScore = getGalacticaBatteryScore(ship, ['weapons_laser_port_fwd', 'weapons_laser_port_aft']);
     const stbdScore = getGalacticaBatteryScore(ship, ['weapons_laser_stbd_fwd', 'weapons_laser_stbd_aft']);
     const foreScore = getGalacticaBatteryScore(ship, ['weapons_laser_fore']);
@@ -1389,8 +1390,8 @@ function getEnemyBlastRetreat(ship, enemyShip, state) {
     state.blastRetreat = false;
     return null;
   }
-  const wireEnemyHull = enemyShip?.hullClass ? toWireHullKey(enemyShip.hullClass) : null;
-  const spec = (wireEnemyHull && SHIP_EXPLOSION_SPECS[wireEnemyHull]) || SHIP_EXPLOSION_SPECS.frigate;
+  const legacyEnemyHull = enemyShip?.hullClass ? toLegacyHullKey(enemyShip.hullClass) : null; // SHIP_EXPLOSION_SPECS still keyed by legacy ids (Stage 5)
+  const spec = (legacyEnemyHull && SHIP_EXPLOSION_SPECS[legacyEnemyHull]) || SHIP_EXPLOSION_SPECS.frigate;
   let maxRatio = 0;
   for (const q of ['fore', 'aft', 'port', 'starboard']) {
     const maxQ = ship.shields?.maxHp?.[q] || 100;
@@ -1457,8 +1458,8 @@ export class AIHelm {
       body.cancelAutoDodge?.();
     }
     const doctrine = getHullFlightDoctrine(ship);
-    const isYamato = ship?.hullClass === 'dreadnought';
-    const isGalactica = ship?.hullClass === 'battlestar';
+    const isYamato = isHull(ship?.hullClass, 'yamato'); // ship-specific: Yamato helm doctrine
+    const isGalactica = isHull(ship?.hullClass, 'galactica'); // ship-specific: Galactica helm doctrine
     const hasShields = shipHasShields(ship);
     const hasRailgun = shipHasRailgun(ship);
     const hasFixedMainGun = Boolean(hasRailgun && ship.weapons?.mainGun);
@@ -2712,7 +2713,7 @@ export class AIWeapons {
     let torpAimAngle = Number.isFinite(torpLead?.aimAngle) ? torpLead.aimAngle : lead.aimAngle;
     let torpAimPitch = Number.isFinite(torpLead?.aimPitch) ? torpLead.aimPitch : (lead.aimPitch || 0);
     let torpConeOk = hasTorpedoArc(ship, torpAimAngle, torpAimPitch);
-    if (!torpConeOk && ship.hullClass === 'nx01') {
+    if (!torpConeOk && isHull(ship.hullClass, 'nx01')) { // ship-specific: NX-01 direct-bearing torpedo launch
       // The NX-01's torpedoes are its main weapon and they home in 3D, so when the (very large) lead
       // against a fast, slowly-tracked enemy falls outside the +/-45 degree tube cone, launch along the
       // direct bearing instead of holding fire.
@@ -2727,7 +2728,7 @@ export class AIWeapons {
         torpConeOk = true;
       }
     }
-    const torpLaunchRange = ship.hullClass === 'battlestar' ? 2200 : 1500;
+    const torpLaunchRange = isHull(ship.hullClass, 'galactica') ? 2200 : 1500; // ship-specific: Galactica torpedo range
 
     if (
       decide &&
@@ -2931,8 +2932,8 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
   const powerMap = ship.powerMap || grid.lastPowerMap || {};
   const powerSides = powerMap.powerSides;
   const coolantMap = powerMap.coolantMap ?? powerMap.coolant;
-  const isYamato = ship.hullClass === 'dreadnought' || grid.hullClass === 'dreadnought';
-  const isGalactica = ship.hullClass === 'battlestar' || grid.hullClass === 'battlestar';
+  const isYamato = isHull(ship.hullClass, 'yamato') || isHull(grid.hullClass, 'yamato'); // ship-specific: Yamato engineering doctrine
+  const isGalactica = isHull(ship.hullClass, 'galactica') || isHull(grid.hullClass, 'galactica'); // ship-specific: Galactica engineering doctrine
   const hasShields = shipHasShields(ship);
   const hasRailgun = shipHasRailgun(ship);
   const helmState = ship.aiHelmState || null;

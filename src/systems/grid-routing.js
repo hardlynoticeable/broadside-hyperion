@@ -8,6 +8,7 @@
  * Nothing here mutates the grid that is passed in.
  */
 
+import { isHull } from '../../shared/hulls/hull-registry.js';
 import {
   GRID_ROWS,
   GRID_COLS,
@@ -164,7 +165,7 @@ function getTopology(grid) {
   const isDual = Boolean(grid?.isDualGrid || (rows === DUAL_GRID_ROWS && cols === DUAL_GRID_COLS));
   // Fallbacks only apply to grid-like objects missing their own config; the Battlestar shares the
   // Yamato's dual 21x11 topology but has its own 11-system perimeter list.
-  const isGalactica = grid?.hullClass === 'battlestar';
+  const isGalactica = isHull(grid?.hullClass, 'galactica'); // ship-specific: Galactica perimeter list on the shared dual topology
   const ext = grid?.externalSystems || (isGalactica ? GALACTICA_EXTERNAL_SYSTEMS : (isDual ? YAMATO_EXTERNAL_SYSTEMS : EXTERNAL_SYSTEMS));
   const disabledSet = grid?.disabledSystems instanceof Set ? grid.disabledSystems : null;
   const disabledKey = disabledSet && disabledSet.size > 0

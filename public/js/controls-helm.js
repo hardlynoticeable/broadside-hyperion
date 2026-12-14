@@ -15,7 +15,7 @@ import {
   hullHasShields,
   hullHasRailgun,
   getHullFtlLabel,
-  toWireHullKey,
+  hullCap,
 } from '../../shared/hulls/hull-registry.js';
 import { applyHullDiagramLayout } from './hull-diagram.js';
 
@@ -2813,14 +2813,12 @@ export class HelmController {
     const gun = ship?.weapons?.mainGun;
     const state = this.latestSnapshot?.state;
     const stateAllowed = !state || state === 'playing' || state === 'lobby';
-    const wireHull = ship?.hullClass ? toWireHullKey(ship.hullClass) : null;
-    const isYamato = wireHull === 'dreadnought';
-    const isRocinante = wireHull === 'corvette';
-    const isNebulon = wireHull === 'frigate';
+    // Fixed-bow railgun hulls; an unrecognised non-empty hull class keeps the legacy frigate fallback.
+    const isFixedBowHull = hullCap(ship?.hullClass, 'weapons.fixedBowRailgun', Boolean(ship?.hullClass));
     const hasRailgun = ship?.hasRailgun !== false &&
       ship?.weapons?.hasRailgun !== false &&
       (!ship?.hullClass || hullHasRailgun(ship.hullClass));
-    const isFixedBow = Boolean(hasRailgun && (isYamato || isRocinante || isNebulon || gun?.fixed));
+    const isFixedBow = Boolean(hasRailgun && (isFixedBowHull || gun?.fixed));
     const eligible = isFixedBow && Boolean(gun) && stateAllowed &&
       ship.destroyed !== true && !this._isBlockedByState();
 
@@ -2829,7 +2827,7 @@ export class HelmController {
     if (eligible) {
       const requested = (ship.mainGunAlignRequest ?? 0) > 0;
       const charged = (ship.weapons?.chargeProgress ?? 0) >= 1.0;
-      const gunLabel = isYamato ? 'MAIN GUN' : 'RAILGUN';
+      const gunLabel = hullCap(ship?.hullClass, 'weapons.mainGunLabel', 'RAILGUN');
       if (gun.inCone) {
         onBoresight = true;
         if (requested) text = `${gunLabel} ON BORESIGHT`;

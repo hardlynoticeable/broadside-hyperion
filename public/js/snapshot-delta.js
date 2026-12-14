@@ -8,6 +8,8 @@
  * treat snapshots as read-only.
  */
 
+import { isHull } from '../../shared/hulls/hull-registry.js';
+
 function inferTurretSystemKey(id, hullClass) {
   if (typeof id === 'string') {
     if (id.startsWith('laser_fore_')) return 'weapons_laser_fore';
@@ -19,7 +21,7 @@ function inferTurretSystemKey(id, hullClass) {
       return 'weapons_laser';
     }
   }
-  if (hullClass === 'frigate' || hullClass === 'nx01') return 'weapons_laser';
+  if (isHull(hullClass, 'nebulon_b') || isHull(hullClass, 'nx01')) return 'weapons_laser'; // ship-specific: hull identity
   return 'weapons_' + id;
 }
 

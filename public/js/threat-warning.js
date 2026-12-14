@@ -8,6 +8,7 @@
  */
 
 import { computeTargetLeadAim } from './gunnery-targeting.js';
+import { isHull, hullCap } from '../../shared/hulls/hull-registry.js';
 
 export const RAILGUN_SLUGS_SPEED = 900;
 
@@ -66,8 +67,7 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
   if (
     enemyShip.hasRailgun === false ||
     enemyShip.weapons?.hasRailgun === false ||
-    enemyShip.hullClass === 'battlestar' ||
-    enemyShip.hullClass === 'nx01'
+    hullCap(enemyShip.hullClass, 'weapons.hasRailgun', true) === false
   ) {
     return { active: false };
   }
@@ -85,8 +85,8 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
     return { active: false };
   }
 
-  const isYamato = enemyShip.hullClass === 'dreadnought';
-  const isFixedBow = Boolean(isYamato || enemyShip.hullClass === 'corvette' || w.mainGun?.fixed || w.mainGun);
+  const isYamato = isHull(enemyShip.hullClass, 'yamato'); // ship-specific: hull identity
+  const isFixedBow = Boolean(isYamato || isHull(enemyShip.hullClass, 'rocinante') || w.mainGun?.fixed || w.mainGun); // ship-specific: hull identity
   const maxRange = Number(w.railgunMaxRange) || (isYamato ? 6750 : 4500);
 
   const myPos = myShip.pos;

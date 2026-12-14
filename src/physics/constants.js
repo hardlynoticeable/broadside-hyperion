@@ -378,16 +378,20 @@ const DEFAULT_ARMAMENT = Object.freeze({
   mainGun: null,
 });
 
+// Armament profile per canonical hull id; unknown hulls use DEFAULT_ARMAMENT.
+const HULL_ARMAMENTS = {
+  rocinante: ROCINANTE_ARMAMENT,
+  nebulon_b: NEBULON_ARMAMENT,
+  yamato: YAMATO_ARMAMENT,
+  galactica: GALACTICA_ARMAMENT,
+  nx01: NX01_ARMAMENT,
+};
+
 /**
  * Returns the armament profile for a hull class key without mutating HULL_CLASSES.
  */
-export function getHullArmament(hullClassKey = 'frigate') {
-  if (hullClassKey === 'corvette') return ROCINANTE_ARMAMENT;
-  if (hullClassKey === 'frigate') return NEBULON_ARMAMENT;
-  if (hullClassKey === 'dreadnought') return YAMATO_ARMAMENT;
-  if (hullClassKey === 'battlestar') return GALACTICA_ARMAMENT;
-  if (hullClassKey === 'nx01') return NX01_ARMAMENT;
-  return DEFAULT_ARMAMENT;
+export function getHullArmament(hullClassKey = 'nebulon_b') {
+  return HULL_ARMAMENTS[resolveHullKey(hullClassKey, null)] ?? DEFAULT_ARMAMENT;
 }
 
 export const SHIP_EXPLOSION_SPECS = {

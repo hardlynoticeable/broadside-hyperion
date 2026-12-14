@@ -11,7 +11,7 @@ import {
   getHullDescriptor,
   isKnownHullKey,
   hullHasHyperspace,
-  toWireHullKey,
+  resolveHullKey,
 } from '../../shared/hulls/hull-registry.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
@@ -49,6 +49,13 @@ export const NX01_QUADRANT_SUBSYSTEMS = {
   aft: ['mainDrive', 'sternPort', 'sternStarboard', 'sternDorsal', 'sternVentral', 'weapons_laser'],
   port: ['bowPort', 'sternPort', 'dorsalRoll', 'ventralRoll', 'weapons_laser'],
   starboard: ['bowStarboard', 'sternStarboard', 'dorsalRoll', 'ventralRoll', 'hyperspace', 'weapons_laser'],
+};
+
+// Per-hull quadrant subsystem tables keyed by canonical hull id; other hulls use the default map.
+const HULL_QUADRANT_SUBSYSTEMS = {
+  yamato: YAMATO_QUADRANT_SUBSYSTEMS,
+  galactica: GALACTICA_QUADRANT_SUBSYSTEMS,
+  nx01: NX01_QUADRANT_SUBSYSTEMS,
 };
 
 /**
@@ -536,14 +543,8 @@ export class ShieldSystem {
 
     let damagedSubsystem = null;
     if (overflow > 0 || shieldDepleted) {
-      const wireHull = this.hullClass ? toWireHullKey(this.hullClass) : null;
-      const subsysMap = wireHull === 'dreadnought'
-        ? YAMATO_QUADRANT_SUBSYSTEMS
-        : (wireHull === 'battlestar'
-          ? GALACTICA_QUADRANT_SUBSYSTEMS
-          : (wireHull === 'nx01'
-            ? NX01_QUADRANT_SUBSYSTEMS
-            : DEFAULT_QUADRANT_SUBSYSTEMS));
+      const subsysMap = (this.hullClass && HULL_QUADRANT_SUBSYSTEMS[resolveHullKey(this.hullClass, 'nebulon_b')])
+        || DEFAULT_QUADRANT_SUBSYSTEMS;
       let candidates = subsysMap[quadrant];
       if (Array.isArray(candidates) && (this.hullConfig?.hasHyperspace === false || (this.hullClass && !hullHasHyperspace(this.hullClass)))) {
         candidates = candidates.filter(c => c !== 'hyperspace');

@@ -30,6 +30,8 @@ import {
   hullHasLasers,
   hullHasRailgun,
   hullHasFlak,
+  isHull,
+  hullCap,
 } from '../../shared/hulls/hull-registry.js';
 
 export const MAX_AIM_PITCH_RAD = (80 * Math.PI) / 180;
@@ -107,7 +109,7 @@ const WEAPON_COMPATIBILITY_NO_LASER_NO_RAILGUN = Object.freeze(
 
 /**
  * Returns true if the given ship snapshot has pulse lasers equipped.
- * Corvettes carry no pulse lasers (`hullClass === 'corvette'` or `weapons.hasLasers === false`).
+ * Corvettes carry no pulse lasers (`weapons.hasLasers` capability false or `weapons.hasLasers === false`).
  *
  * @param {object|null} [ship=null]
  * @returns {boolean}
@@ -237,13 +239,13 @@ export function getWeaponMaxRange(weapon, ship = null) {
     if (!hasShipLasers(ship)) return 0;
     const explicit = ship?.weapons?.laserMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
-    if (ship?.hullClass === 'battlestar') {
+    if (isHull(ship?.hullClass, 'galactica')) { // ship-specific: hull identity
       return GALACTICA_LASER_MAX_RANGE;
     }
-    if (ship?.hullClass === 'dreadnought') {
+    if (isHull(ship?.hullClass, 'yamato')) { // ship-specific: hull identity
       return YAMATO_LASER_MAX_RANGE;
     }
-    if (ship?.hullClass === 'frigate' || ship?.weapons?.turrets) {
+    if (isHull(ship?.hullClass, 'nebulon_b') || ship?.weapons?.turrets) { // ship-specific: hull identity
       return NEBULON_LASER_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.laser;
@@ -253,12 +255,12 @@ export function getWeaponMaxRange(weapon, ship = null) {
     const explicit = ship?.weapons?.railgunMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
     if (
-      ship?.hullClass === 'dreadnought' ||
+      hullCap(ship?.hullClass, 'weapons.isWaveMotionGun', false) ||
       ship?.weapons?.mainGun?.waveMotion === true ||
       ship?.weapons?.mainGun?.isWaveMotionGun === true ||
       (ship?.weapons?.mainGun &&
-        ship?.hullClass !== 'corvette' &&
-        ship?.hullClass !== 'frigate' &&
+        !isHull(ship?.hullClass, 'rocinante') && // ship-specific: hull identity
+        !isHull(ship?.hullClass, 'nebulon_b') && // ship-specific: hull identity
         ship?.weapons?.mainGun?.waveMotion !== false &&
         ship?.weapons?.mainGun?.isWaveMotionGun !== false)
     ) {
@@ -284,11 +286,11 @@ export function getShipTorpedoConeHalfAngle(ship) {
   if (Number.isFinite(ship?.weapons?.torpedoConeHalfAngle)) {
     return ship.weapons.torpedoConeHalfAngle > 0 ? ship.weapons.torpedoConeHalfAngle : 0;
   }
-  if (ship?.hullClass === 'corvette') return ROCINANTE_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'frigate') return NEBULON_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'dreadnought') return YAMATO_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'battlestar') return GALACTICA_TORPEDO_TUBES.coneHalfAngle;
-  if (ship?.hullClass === 'nx01') return NX01_TORPEDO_TUBES.coneHalfAngle;
+  if (isHull(ship?.hullClass, 'rocinante')) return ROCINANTE_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
+  if (isHull(ship?.hullClass, 'nebulon_b')) return NEBULON_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
+  if (isHull(ship?.hullClass, 'yamato')) return YAMATO_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
+  if (isHull(ship?.hullClass, 'galactica')) return GALACTICA_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
+  if (isHull(ship?.hullClass, 'nx01')) return NX01_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
   return 0;
 }
 
@@ -345,11 +347,11 @@ export function checkFlakBearing(ship, targetPos) {
   }
   const pdcMounts = Array.isArray(ship?.weapons?.pdcMounts)
     ? ship.weapons.pdcMounts
-    : (ship.hullClass === 'corvette'
+    : (isHull(ship.hullClass, 'rocinante') // ship-specific: hull identity
       ? ROCINANTE_PDC_MOUNTS
-      : (ship.hullClass === 'frigate'
+      : (isHull(ship.hullClass, 'nebulon_b') // ship-specific: hull identity
         ? NEBULON_PDC_MOUNTS
-        : (ship.hullClass === 'battlestar' ? GALACTICA_PDC_MOUNTS : null)));
+        : (isHull(ship.hullClass, 'galactica') ? GALACTICA_PDC_MOUNTS : null))); // ship-specific: hull identity
 
   const pose = {
     angle: ship.angle ?? 0,
@@ -394,7 +396,7 @@ export function checkFlakBearing(ship, targetPos) {
     return { hasArc: true, inArc: bearingIds.length > 0, bearingIds };
   }
 
-  if (ship.hullClass === 'dreadnought') {
+  if (isHull(ship.hullClass, 'yamato')) { // ship-specific: hull identity
     const rel = {
       x: (targetPos.x ?? 0) - sx,
       y: (targetPos.y ?? 0) - sy,

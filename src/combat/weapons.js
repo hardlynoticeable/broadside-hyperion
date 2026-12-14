@@ -20,6 +20,7 @@ import {
   SHIP_EXPLOSION_SPECS,
   clampAngularVelocity,
 } from '../physics/constants.js';
+import { isHull, hullCap, resolveHullKey } from '../../shared/hulls/hull-registry.js';
 import { applyGravity } from '../physics/gravity.js';
 import { checkCircleCollision } from '../physics/collisions.js';
 import { isCapsuleHull, shipHitNormal, getShipAxisSegment, closestPointOnShipAxis } from '../physics/hull-shape.js';
@@ -257,6 +258,14 @@ export function calculateLeadTarget(shooterPos, shooterVel, targetPos, targetVel
   };
 }
 
+// Generic torpedo cooldown per hull (canonical ids); NX-01 and unknown hulls fall back to TORPEDO_COOLDOWN_SEC.
+const HULL_TORPEDO_COOLDOWN_SEC = {
+  rocinante: ROCINANTE_TORPEDO_COOLDOWN_SEC,
+  galactica: GALACTICA_TORPEDO_COOLDOWN_SEC,
+  yamato: YAMATO_TORPEDO_COOLDOWN_SEC,
+  nebulon_b: NEBULON_TORPEDO_COOLDOWN_SEC,
+};
+
 export class WeaponSystem {
   /**
    * @param {string|object} hullClassKey - 'corvette' | 'frigate' | 'dreadnought'
@@ -266,12 +275,12 @@ export class WeaponSystem {
     const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
       ? hullClassKey
       : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.frigate);
-    const isGalacticaHull = hullClassKey === 'battlestar'
+    const isGalacticaHull = isHull(hullClassKey, 'galactica')
       || hull === HULL_CLASSES.battlestar
       || hull === GALACTICA_ARMAMENT
       || (hull?.hasRailgun === false && hull?.dualFlak === true);
     const isYamatoHull = !isGalacticaHull && (
-      hullClassKey === 'dreadnought'
+      isHull(hullClassKey, 'yamato')
       || hull === HULL_CLASSES.dreadnought
       || hull === YAMATO_ARMAMENT
       || hull?.dualFlak === true
@@ -292,7 +301,7 @@ export class WeaponSystem {
       || hull === HULL_CLASSES.battlestar || hull === GALACTICA_ARMAMENT
       || hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT;
     const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
-    this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : (this.hullClass !== 'corvette');
+    this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : hullCap(this.hullClass, 'weapons.hasLasers', true);
     this.hasRailgun = hull.hasRailgun !== false && hull.mainGun !== null && armament?.hasRailgun !== false;
 
     this.hasFlak = hull.hasFlak !== false && armament?.hasFlak !== false;
@@ -310,7 +319,7 @@ export class WeaponSystem {
     this.laserHeatPerShot = 6;
     this.laserMaxRange = !this.hasLasers
       ? 0
-      : (hull.laserMaxRange ?? (this.hullClass === 'dreadnought' ? YAMATO_LASER_MAX_RANGE : 1500));
+      : (hull.laserMaxRange ?? (isHull(this.hullClass, 'yamato') ? YAMATO_LASER_MAX_RANGE : 1500)); // ship-specific: Yamato turret laser range
     this.turretYawSlew = hull.turretYawSlew ?? YAMATO_TURRET_YAW_SLEW;
     this.turretElevSlew = hull.turretElevSlew ?? YAMATO_TURRET_ELEV_SLEW;
     this.turretLaserDamage = hull.turretLaserDamage ?? YAMATO_TURRET_LASER_DAMAGE;
@@ -318,21 +327,21 @@ export class WeaponSystem {
     this.turretLaserCooldown = hull.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN;
     this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN;
     this.turretLaserLifetime = hull.turretLaserLifetime
-      ?? (this.hullClass === 'battlestar' ? GALACTICA_TURRET_LASER_LIFETIME : YAMATO_TURRET_LASER_LIFETIME);
-    this.staggeredVolleys = Boolean(this.hullClass === 'battlestar' || hull.staggeredVolleys);
+      ?? (isHull(this.hullClass, 'galactica') ? GALACTICA_TURRET_LASER_LIFETIME : YAMATO_TURRET_LASER_LIFETIME);
+    this.staggeredVolleys = Boolean(hullCap(this.hullClass, 'weapons.staggeredVolleys', false) || hull.staggeredVolleys);
     this._salvoStep = 0;
     this._salvoGateTimer = 0;
     this.torpedoDamageMultiplier = hull.torpedoDamageMultiplier
-      ?? (this.hullClass === 'battlestar' ? HULL_CLASSES.battlestar.torpedoDamageMultiplier : 1.0);
+      ?? (isHull(this.hullClass, 'galactica') ? HULL_CLASSES.battlestar.torpedoDamageMultiplier : 1.0);
     this.torpedoSpeedMultiplier = hull.torpedoSpeedMultiplier
-      ?? (this.hullClass === 'battlestar' ? GALACTICA_TORPEDO_SPEED_MULT : 1.0);
+      ?? (isHull(this.hullClass, 'galactica') ? GALACTICA_TORPEDO_SPEED_MULT : 1.0);
     this.torpedoMuzzleSpeed = TORPEDO_MUZZLE_SPEED * this.torpedoSpeedMultiplier;
     this.torpedoConeHalfAngle = hull.torpedoConeHalfAngle ?? armament?.torpedoConeHalfAngle ?? 0;
     this.torpedoTubes = Array.isArray(hull.torpedoTubes)
       ? hull.torpedoTubes
       : (Array.isArray(armament?.torpedoTubes)
         ? armament.torpedoTubes
-        : (isCanonicalHull && this.hullClass === 'frigate' ? NEBULON_TORPEDO_TUBES.tubes : null));
+        : (isCanonicalHull && isHull(this.hullClass, 'nebulon_b') ? NEBULON_TORPEDO_TUBES.tubes : null));
     this._nextTorpTube = 0;
 
     // Heavy Railgun
@@ -343,7 +352,7 @@ export class WeaponSystem {
     this.railgunCooldown = 0;
     this.railgunCooldownSec = RAILGUN_COOLDOWN_SEC;
     this.mainGun = this.hasRailgun
-      ? (hull.mainGun || armament?.mainGun || (this.hullClass === 'corvette' ? ROCINANTE_FIXED_RAILGUN : null))
+      ? (hull.mainGun || armament?.mainGun || (isHull(this.hullClass, 'rocinante') ? ROCINANTE_FIXED_RAILGUN : null))
       : null;
     if (this.mainGun) {
       this.chargeTime = this.mainGun.chargeTime;
@@ -381,19 +390,13 @@ export class WeaponSystem {
       maxMag = 16;
     }
     this.maxMagazine = maxMag;
-    this.magazine = this.hullClass === 'nx01'
+    this.magazine = isHull(this.hullClass, 'nx01') // ship-specific: NX-01 starts with a 2/3 magazine
       ? Math.round(maxMag * (2 / 3))
       : maxMag;
     this.torpedoCooldown = 0;
-    this.torpedoCooldownSec = hull.torpedoCooldownSec ?? (
-      this.hullClass === 'corvette'
-        ? ROCINANTE_TORPEDO_COOLDOWN_SEC
-        : (this.hullClass === 'battlestar'
-          ? GALACTICA_TORPEDO_COOLDOWN_SEC
-          : (this.hullClass === 'dreadnought'
-            ? YAMATO_TORPEDO_COOLDOWN_SEC
-            : (this.hullClass === 'frigate' ? NEBULON_TORPEDO_COOLDOWN_SEC : TORPEDO_COOLDOWN_SEC)))
-    );
+    this.torpedoCooldownSec = hull.torpedoCooldownSec
+      ?? HULL_TORPEDO_COOLDOWN_SEC[resolveHullKey(this.hullClass, 'nx01')] // nx01 and unknown hulls use the generic cooldown
+      ?? TORPEDO_COOLDOWN_SEC;
     this.torpedoTubeReloadSec = hull.torpedoTubeReloadSec ?? armament?.torpedoTubeReloadSec ?? 0;
     this.torpedoTubeCooldowns = (this.torpedoTubeReloadSec > 0 && Array.isArray(this.torpedoTubes) && this.torpedoTubes.length > 0)
       ? new Array(this.torpedoTubes.length).fill(0)
@@ -413,7 +416,7 @@ export class WeaponSystem {
     this.flakOverheated = false;
     this._lastThermalFailures = [];
 
-    this.dualFlak = Boolean(hull?.dualFlak || this.hullClass === 'dreadnought');
+    this.dualFlak = Boolean(hull?.dualFlak || hullCap(this.hullClass, 'weapons.flakModel', null) === 'dual_casemate');
     if (this.dualFlak) {
       const makeFlakSide = (side) => ({
         side,
@@ -1468,7 +1471,7 @@ export class WeaponSystem {
       * (pwr > 1.0 ? (1 + (pwr - 1.0) * 1.5) : (0.5 + 0.5 * pwr))
       * (1 + 0.4 * (1 - healthNorm))
       // NX-01: no reload cooldown, so per-shot heat is halved; a launch every ~0.6 s stays under the overheat line.
-      * (this.hullClass === 'nx01' ? 0.5 : 1);
+      * (isHull(this.hullClass, 'nx01') ? 0.5 : 1); // ship-specific: NX-01 has no reload cooldown
     if (this.torpedoThermal) {
       this.torpedoThermal.heat = Math.min(100, (this.torpedoThermal.heat || 0) + shotHeat);
       if (this.torpedoThermal.heat >= 100) {
@@ -2811,7 +2814,7 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
   const noHyperspace =
     targetHull?.hasHyperspace === false ||
     targetShip?.hasHyperspace === false ||
-    targetShip?.hullClass === 'corvette' ||
+    hullCap(targetShip?.hullClass, 'ftl.enabled', true) === false ||
     hyperspaceState?.hasHyperspace === false;
   const hitVec = isCapsuleHull(hullBody)
     ? shipHitNormal(hullBody, slug.pos)
@@ -2859,13 +2862,13 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
     const shieldDepleted = targetShields.hasShields === false
       ? false
       : ((isOnline ? (targetShields.hp?.[quad] ?? 0) : 0) <= 0);
-    const isGalactica = targetShields?.hullClass === 'battlestar'
-      || targetShip?.hullClass === 'battlestar'
-      || targetShip?.hullClassKey === 'battlestar'
+    const isGalactica = isHull(targetShields?.hullClass, 'galactica')
+      || isHull(targetShip?.hullClass, 'galactica')
+      || isHull(targetShip?.hullClassKey, 'galactica')
       || targetHull === HULL_CLASSES.battlestar;
     const subsysMap = isGalactica
       ? GALACTICA_QUADRANT_SUBSYSTEMS
-      : ((targetShields?.hullClass === 'dreadnought' || targetShip?.hullClass === 'dreadnought' || targetShip?.hullClassKey === 'dreadnought')
+      : ((isHull(targetShields?.hullClass, 'yamato') || isHull(targetShip?.hullClass, 'yamato') || isHull(targetShip?.hullClassKey, 'yamato'))
         ? YAMATO_QUADRANT_SUBSYSTEMS
         : DEFAULT_QUADRANT_SUBSYSTEMS);
     let candidates = subsysMap[quad];

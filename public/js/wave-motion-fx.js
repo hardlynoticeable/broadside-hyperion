@@ -19,6 +19,7 @@
 
 import * as THREE from 'three';
 import { bodyToWorld } from './turret-math.js';
+import { hullCap } from '../../shared/hulls/hull-registry.js';
 import { YAMATO_MAIN_GUN, YAMATO_SCALE } from './yamato-spec.js';
 
 export const WMG_MAX_BEAMS = 2;
@@ -391,7 +392,7 @@ export class WaveMotionFx {
   }
 
   static isMainGunShip(ship) {
-    return Boolean(ship && (ship.hullClass === 'dreadnought' || ship.weapons?.mainGun?.waveMotion === true));
+    return Boolean(ship && (hullCap(ship.hullClass, 'weapons.isWaveMotionGun', false) || ship.weapons?.mainGun?.waveMotion === true));
   }
 
   // ---------------------------------------------------------------------------------------------

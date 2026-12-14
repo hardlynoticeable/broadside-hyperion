@@ -27,6 +27,7 @@
  *   serializeKm(state)                               -> top-level `kobayashiMaru` wire object
  *   serializeTransport(transport)                    -> `sector.kmTransport` wire object
  */
+import { isHull } from '../../shared/hulls/hull-registry.js';
 import { createPrng, hashStr } from '../../public/js/asteroid-fracture.js';
 import { pointDistanceToHull } from '../physics/hull-shape.js';
 import { isShipIntangible } from './wormhole.js';
@@ -321,7 +322,8 @@ export function withdrawHero(state, heroId) {
 export function stepRocinanteWithdrawal(state, hero, dt, arenaRadius) {
   const h = getHero(state, hero?.id);
   if (!h || h.state !== 'active' || state.ended) return [];
-  if (hero.hullClass !== 'corvette' && hero.hasHyperspace !== false) return [];
+  if (!isHull(hero.hullClass, 'rocinante') && // ship-specific: only the Rocinante withdraws
+ hero.hasHyperspace !== false) return [];
   const p = hero.pos || { x: 0, y: 0, z: 0 };
   const r = Math.hypot(num(p.x), num(p.y), num(p.z));
   if (r >= arenaRadius - KM_CONFIG.withdrawal.dampeningWidth) h.dwell += dt;
