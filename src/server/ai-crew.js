@@ -14,12 +14,13 @@ import {
   GRID_ROWS,
   GRID_COLS,
   SUBSYSTEM_NODES,
-} from '../systems/grid-10x10.js';
+} from '../systems/conduit-grid.js';
 import { findBestRerouteMove, computeGridSignature, computeDefaultLayoutScore, evaluateGridRouting } from '../systems/grid-routing.js';
 import { getQuadrantForAngle } from '../combat/shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { getHyperspaceRebootDurations, getHyperspaceJumpDistanceBand, shipHasHyperspace } from '../systems/hyperspace.js';
-import { worldToBody, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/dreadnought-spec.js';
+import { worldToBody } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 import { getSafeControlFraction } from '../../public/js/thermal-safety.js';
 import {

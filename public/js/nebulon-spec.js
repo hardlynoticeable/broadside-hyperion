@@ -1,6 +1,6 @@
 /**
  * Shared, pure (no imports, no DOM, no three) Nebulon-B Frigate spec.
- * Used by the Node server (src/) and the browser client (/js/frigate-spec.js).
+ * Used by the Node server (src/) and the browser client (/js/nebulon-spec.js).
  *
  * Frame: physics body frame, +X bow, +Y STARBOARD, +Z dorsal. Angles in radians.
  * Renderer (three.js) frame is (x, -y, z); this module never touches three.

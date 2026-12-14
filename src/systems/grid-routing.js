@@ -3,7 +3,7 @@
  * and the Dreadnought 21x11 dual joined conduit grid.
  *
  * The evaluator reproduces exactly the reachability semantics of
- * `ConduitGrid10x10.traceResourcePaths()` and `traceCoolantToReactor()` (see grid-10x10.js)
+ * `ConduitGrid.traceResourcePaths()` and `traceCoolantToReactor()` (see conduit-grid.js)
  * using typed arrays, Uint32 port bitmasks, and cached per-shape topology tables.
  * Nothing here mutates the grid that is passed in.
  */
@@ -22,7 +22,7 @@ import {
   DREADNOUGHT_SUBSYSTEM_NODES,
   DREADNOUGHT_GRID_LAYOUT,
   parseLayoutCell,
-} from './grid-10x10.js';
+} from './conduit-grid.js';
 
 export const ROUTING_SCORE_COOLED = 100000;
 export const ROUTING_TIER_ONE_SIDE = 700;
@@ -193,7 +193,7 @@ function nextStamp(topo) {
 
 /**
  * Builds a compact routing model from the grid's current tiles. The grid is only read.
- * @param {object} grid - ConduitGrid10x10
+ * @param {object} grid - ConduitGrid
  * @returns {object} model
  */
 export function buildRoutingModel(grid) {

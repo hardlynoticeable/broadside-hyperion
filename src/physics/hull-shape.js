@@ -6,7 +6,7 @@
  * Body frame: +X bow, +Y starboard, +Z dorsal.
  */
 
-import { bodyToWorld, worldToBody } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld, worldToBody } from '../../public/js/turret-math.js';
 import { getHullHitPrimitives, isKnownHullKey, resolveHullKey } from '../../shared/hulls/index.js';
 import { checkCircleCollision } from './collisions.js';
 

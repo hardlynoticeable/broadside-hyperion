@@ -18,7 +18,7 @@ import {
 import { ARENA_RADIUS, SECTOR_Z_HALF_EXTENT, DEFAULT_SPAWN_OFFSET_X, MAX_SPIN_RATE } from '../../src/physics/constants.js';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 
 describe('Procedural Sector Generator & Hazards', () => {
   describe('Deterministic Sector Generation', () => {
@@ -182,7 +182,7 @@ describe('Procedural Sector Generator & Hazards', () => {
         surgeTimer: 1.95,
       };
 
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const ship = {
         id: 'ship_in_nebula',
         pos: { x: 100, y: 100 }, // Inside 500m radius

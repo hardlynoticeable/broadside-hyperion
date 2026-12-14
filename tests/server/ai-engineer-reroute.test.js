@@ -8,7 +8,7 @@ import {
   AI_ENGINEER_REROUTE_INTERVAL_SEC,
   AI_ENGINEER_REROUTE_URGENT_SEC,
 } from '../../src/server/ai-crew.js';
-import { DEFAULT_GRID_LAYOUT, parseLayoutCell, GRID_ROWS, GRID_COLS } from '../../src/systems/grid-10x10.js';
+import { DEFAULT_GRID_LAYOUT, parseLayoutCell, GRID_ROWS, GRID_COLS } from '../../src/systems/conduit-grid.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 
 const DT = 1 / 60;

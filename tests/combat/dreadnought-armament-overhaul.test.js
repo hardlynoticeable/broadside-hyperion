@@ -2,17 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { WeaponSystem, LASER_MUZZLE_SPEED } from '../../src/combat/weapons.js';
 import { GameRoom } from '../../src/server/game-room.js';
-import {
-  DEG,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_LASER_SYSTEM_KEYS,
-  DREADNOUGHT_FLAK_SYSTEM_KEYS,
-  TURRET_LASER_DAMAGE,
-  TURRET_LASER_COOLDOWN,
-  TURRET_LASER_LIFETIME,
-  DREADNOUGHT_LASER_MAX_RANGE,
-  FLAK_CENTERLINE_OVERLAP_M,
-} from '../../public/js/dreadnought-spec.js';
+import { DEG, FLAK_CENTERLINE_OVERLAP_M } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_LASER_SYSTEM_KEYS, DREADNOUGHT_FLAK_SYSTEM_KEYS, TURRET_LASER_DAMAGE, TURRET_LASER_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE } from '../../public/js/yamato-spec.js';
 import {
   WEAPON_MAX_RANGES,
   DREADNOUGHT_LASER_MAX_RANGE as TARGETING_DN_LASER_RANGE,

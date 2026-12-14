@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   getDisabledSystemsForHull,
   HULL_REACTOR_CAPS,
-} from '../../src/systems/grid-10x10.js';
+} from '../../src/systems/conduit-grid.js';
 import { createMatchGridLayout, verifyGridLayout } from '../../src/systems/grid-generator.js';
 import { evaluateGridRouting } from '../../src/systems/grid-routing.js';
 
@@ -13,7 +13,7 @@ const ACTIVE = ['weapons_laser', 'weapons_torpedo', 'hyperspace', 'rcs_thrusters
 describe('NX-01 14x10 Engineering grid', () => {
   it('disables flak, railgun and all shield systems', () => {
     expect([...getDisabledSystemsForHull('nx01')].sort()).toEqual([...DISABLED].sort());
-    const grid = new ConduitGrid10x10('nx01');
+    const grid = new ConduitGrid('nx01');
     expect(grid.rows).toBe(10);
     expect(grid.cols).toBe(14);
     expect(grid.isDualGrid).toBeFalsy();
@@ -23,7 +23,7 @@ describe('NX-01 14x10 Engineering grid', () => {
   });
 
   it('default layout powers and cools the 5 active systems and gives 0 to disabled ones', () => {
-    const grid = new ConduitGrid10x10('nx01');
+    const grid = new ConduitGrid('nx01');
     const pm = grid.solvePowerFlow(8.8, 0);
     for (const k of ACTIVE) {
       expect(pm.powerSides[k]).toBeGreaterThanOrEqual(1);
@@ -40,7 +40,7 @@ describe('NX-01 14x10 Engineering grid', () => {
     for (let i = 1; i <= 30; i++) {
       const layout = createMatchGridLayout('nx01', `nx01-seed-${i}`);
       expect(verifyGridLayout('nx01', layout)).toBe(true);
-      const grid = new ConduitGrid10x10('nx01', {}, { layout });
+      const grid = new ConduitGrid('nx01', {}, { layout });
       const pm = grid.solvePowerFlow(8.8, 0);
       expect(pm.reactorCooled).toBe(true);
       for (const k of ACTIVE) {
@@ -52,8 +52,8 @@ describe('NX-01 14x10 Engineering grid', () => {
   });
 
   it('routing evaluator ignores disabled systems and does not share a topology cache with the frigate', () => {
-    const nx = new ConduitGrid10x10('nx01');
-    const fr = new ConduitGrid10x10('frigate');
+    const nx = new ConduitGrid('nx01');
+    const fr = new ConduitGrid('frigate');
     const sNx = evaluateGridRouting(nx).score;
     const sFr = evaluateGridRouting(fr).score;
     expect(sNx).toBeLessThan(sFr);
@@ -64,7 +64,7 @@ describe('NX-01 14x10 Engineering grid', () => {
   });
 
   it('boosting a disabled system is ignored', () => {
-    const grid = new ConduitGrid10x10('nx01');
+    const grid = new ConduitGrid('nx01');
     grid.toggleBoost?.('weapons_flak');
     const pm = grid.solvePowerFlow(8.8, 0);
     expect(pm.weapons_flak ?? 0).toBe(0);

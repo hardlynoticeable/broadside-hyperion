@@ -24,7 +24,7 @@ import {
 } from '../../shared/hulls/hull-registry.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
-import { getGridConfigForHull } from '../../src/systems/grid-10x10.js';
+import { getGridConfigForHull } from '../../src/systems/conduit-grid.js';
 import { createAppServer } from '../../src/server/app.js';
 
 const __filename = fileURLToPath(import.meta.url);

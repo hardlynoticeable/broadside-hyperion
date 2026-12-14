@@ -9,7 +9,7 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
-import { ConduitGrid10x10, EXTERNAL_SYSTEMS } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid, EXTERNAL_SYSTEMS } from '../../src/systems/conduit-grid.js';
 import { DroneManager } from '../../src/systems/drones.js';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { GameRoom } from '../../src/server/game-room.js';
@@ -329,7 +329,7 @@ describe('Component Power, Health & State Gating Audit', () => {
     });
 
     it('DroneManager routes pitch thrusters (bowDorsal/bowVentral/sternDorsal/sternVentral) to rcs_thrusters anchor', () => {
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const drones = new DroneManager('standard_drones');
       for (const pitchKey of ['bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral']) {
         const d = new DroneManager('standard_drones');
@@ -785,7 +785,7 @@ describe('Component Power, Health & State Gating Audit', () => {
 
   describe('6. Capacitors & Engineer UI Overlays', () => {
     it('Capacitors drain charge proportionally over 12s, reject duplicate discharge, and recharge once expired', () => {
-      const grid = new ConduitGrid10x10('frigate', { engineer: 'capacitor_batteries' });
+      const grid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
       const cap = grid.getTile(3, 4);
       expect(cap.charge).toBe(20);
 

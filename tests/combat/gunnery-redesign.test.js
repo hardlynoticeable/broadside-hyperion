@@ -19,7 +19,7 @@ import {
   TARGET_OCCLUSION_LOSS_SEC,
   computeTargetLeadAim,
 } from '../../public/js/gunnery-targeting.js';
-import { DREADNOUGHT_MAIN_GUN } from '../../public/js/dreadnought-spec.js';
+import { DREADNOUGHT_MAIN_GUN } from '../../public/js/yamato-spec.js';
 import { WMG_BEAM_MAX_LENGTH } from '../../public/js/wave-motion-fx.js';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';

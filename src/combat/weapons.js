@@ -49,39 +49,15 @@ import {
 } from './shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { applyImpulseToAsteroid } from '../physics/rock-collisions.js';
-import {
-  DREADNOUGHT_TURRET_TRUNNION,
-  DREADNOUGHT_TURRET_BARRELS,
-  DREADNOUGHT_LASER_SYSTEM_KEYS,
-  DREADNOUGHT_FLAK_SYSTEM_KEYS,
-  TURRET_YAW_SLEW,
-  TURRET_ELEV_SLEW,
-  TURRET_ON_TARGET_TOL,
-  TURRET_LASER_DAMAGE,
-  TURRET_LASER_HEAT,
-  TURRET_LASER_COOLDOWN,
-  TURRET_LASER_OVERHEAT_COOLDOWN,
-  TURRET_LASER_LIFETIME,
-  DREADNOUGHT_LASER_MAX_RANGE,
-  DREADNOUGHT_TORPEDO_COOLDOWN_SEC,
-  FLAK_CENTERLINE_OVERLAP_M,
-  bodyToWorld,
-  worldToBody,
-  getMountFrame,
-  turretDesired,
-  clampToArc,
-  turretBodyDir,
-  angleBetween,
-  clampDirToCone,
-  wrapAngle,
-} from '../../public/js/dreadnought-spec.js';
+import { TURRET_ON_TARGET_TOL, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody, getMountFrame, turretDesired, clampToArc, turretBodyDir, angleBetween, clampDirToCone, wrapAngle } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_LASER_SYSTEM_KEYS, DREADNOUGHT_FLAK_SYSTEM_KEYS, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, TURRET_LASER_DAMAGE, TURRET_LASER_HEAT, TURRET_LASER_COOLDOWN, TURRET_LASER_OVERHEAT_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE, DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
 import {
   FRIGATE_TURRET_TRUNNION,
   FRIGATE_TURRET_BARRELS,
   FRIGATE_TORPEDO_COOLDOWN_SEC,
   FRIGATE_TORPEDO_TUBES,
   getTorpedoConeAlignment,
-} from '../../public/js/frigate-spec.js';
+} from '../../public/js/nebulon-spec.js';
 import {
   BATTLESTAR_TURRET_TRUNNION,
   BATTLESTAR_TURRET_BARRELS,
@@ -92,7 +68,7 @@ import {
   BATTLESTAR_TORPEDO_SPEED_MULT,
 } from '../../public/js/galactica-spec.js';
 import { NX01_TURRET_TRUNNION, NX01_TURRET_BARRELS } from '../../public/js/nx01-spec.js';
-import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/corvette-spec.js';
+import { CORVETTE_FIXED_RAILGUN, CORVETTE_TORPEDO_COOLDOWN_SEC } from '../../public/js/rocinante-spec.js';
 import { createThermalState, stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 const PER_TURRET_LASER_SYSTEM_KEYS = [...DREADNOUGHT_LASER_SYSTEM_KEYS, ...BATTLESTAR_LASER_SYSTEM_KEYS];
@@ -2818,7 +2794,7 @@ export function wanderTorpedo(p, dt, rng = Math.random) {
  * @param {object} slug - { damage, targetedSubsystem, pos, vel }
  * @param {object} targetShip - { id, pos, vel, angle, rollState, hullHp, maxHullHp, thrusters, mainDrive }
  * @param {object} targetShields - ShieldSystem instance
- * @param {object} targetGrid - ConduitGrid10x10 instance
+ * @param {object} targetGrid - ConduitGrid instance
  * @param {function} [rng=Math.random]
  * @param {object|null} [targetWeapons=null]
  * @param {object|null} [targetHyperspace=null]
@@ -3062,7 +3038,7 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
  * @param {object} torpedo - { damage, torpedoType, empDuration, pos }
  * @param {object} targetShip - target ship
  * @param {object} targetShields - ShieldSystem
- * @param {object} targetGrid - ConduitGrid10x10
+ * @param {object} targetGrid - ConduitGrid
  * @returns {object} { absorbed, overflow, empApplied }
  */
 export function applyTorpedoImpact(torpedo, targetShip, targetShields, targetGrid, rng = Math.random) {

@@ -13,7 +13,7 @@ import {
   FRIGATE_FIXED_RAILGUN,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
-} from '../../public/js/frigate-spec.js';
+} from '../../public/js/nebulon-spec.js';
 import {
   decodeNebulonMesh,
   getNebulonHullGeometry,

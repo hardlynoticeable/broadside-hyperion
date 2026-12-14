@@ -18,7 +18,8 @@
  */
 
 import * as THREE from 'three';
-import { DREADNOUGHT_MAIN_GUN, DREADNOUGHT_SCALE, bodyToWorld } from './dreadnought-spec.js';
+import { bodyToWorld } from './turret-math.js';
+import { DREADNOUGHT_MAIN_GUN, DREADNOUGHT_SCALE } from './yamato-spec.js';
 
 export const WMG_MAX_BEAMS = 2;
 export const WMG_MAX_CHARGE = 4;

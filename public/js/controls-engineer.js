@@ -97,7 +97,7 @@ export const DREADNOUGHT_EXTERNAL_SYSTEMS = [
 
 /**
  * Exact 11 perimeter systems for the Battlestar Galactica dual joined 21x11 conduit matrix
- * (mirrors BATTLESTAR_EXTERNAL_SYSTEMS in src/systems/grid-10x10.js; port systems on the left
+ * (mirrors BATTLESTAR_EXTERNAL_SYSTEMS in src/systems/conduit-grid.js; port systems on the left
  * sub-grid, starboard systems on the right sub-grid, North = bow, South = stern).
  */
 export const BATTLESTAR_EXTERNAL_SYSTEMS = [

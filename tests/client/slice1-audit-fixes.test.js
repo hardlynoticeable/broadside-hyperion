@@ -27,7 +27,7 @@ import {
   selectOptimalSubsystemTarget,
   AIEngineer,
 } from '../../src/server/ai-crew.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import { createMatchGridLayout } from '../../src/systems/grid-generator.js';
 import {
   findBestRerouteMove,
@@ -231,7 +231,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
 describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
   it('findBestRerouteMove with pairRadius=3 and maxPairEvaluations=160 completes in < 5 ms on a 21x11 dual grid', () => {
     const layout = createMatchGridLayout('dreadnought', 'slice1-perf-seed');
-    const grid = new ConduitGrid10x10('dreadnought', { layout });
+    const grid = new ConduitGrid('dreadnought', { layout });
     // Damage 8 tiles to force a fruitless pair search after climbing singles
     for (const [r, c] of [[2, 4], [2, 16], [5, 5], [5, 15], [8, 4], [8, 16], [4, 10], [6, 10]]) {
       grid.damageTile(r, c);
@@ -260,7 +260,7 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
   });
 
   it('findBestRerouteMove never accepts a move that un-cools a reactor while gaining a system connection', () => {
-    const grid = new ConduitGrid10x10('frigate');
+    const grid = new ConduitGrid('frigate');
     // Sever all bypasses so (2,4) is the sole cooling bridge into reactor (2,3)
     for (const [r, c] of [[1, 3], [3, 3], [2, 2], [9, 3]]) grid.damageTile(r, c);
     // Give (2,4) a t_split that currently cools reactor via W-E, and put a 0-side system next to (2,4)
@@ -276,7 +276,7 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
 
   it('AIEngineer.update on a 21x11 random grid with 1 non-critical broken tile does not unlock latent upgrades or spike > 15 ms', () => {
     const layout = createMatchGridLayout('dreadnought', 'slice1-noncrit-seed');
-    const grid = new ConduitGrid10x10('dreadnought', { layout });
+    const grid = new ConduitGrid('dreadnought', { layout });
     const baseRouting = evaluateGridRouting(grid);
 
     // Find a rotatable conduit tile whose breakage keeps reactor cooled, score >= defScore, and all active systems >= 1 side

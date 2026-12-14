@@ -20,7 +20,7 @@ import { fileURLToPath } from 'url';
 import { HelmController } from '../../public/js/controls-helm.js';
 import { WeaponsController, calculateLeadTarget, buildEnemyDamageReport, drawEnemyDiagram } from '../../public/js/controls-weapons.js';
 import { EngineerController, computeDualCarrierOffset, computeDualCarrierSegments, buildReactorCoolantPolyline, computeSourcePortConnections, normalizeSeg, getPerimeterBoxRect, getCornerDroneBoxRect, resolveDroneTargetSystemKey, getComponentHealthColor, EXTERNAL_SYSTEMS, SUBSYSTEM_LABELS } from '../../public/js/controls-engineer.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import { SoundSynth, BroadsideClient, MELTDOWN_PULSE_PERIOD_SEC, resolveClaxxonStation, formatStationName } from '../../public/js/main.js';
 import { createAppServer } from '../../src/server/app.js';
 
@@ -6796,7 +6796,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
     it('drawTile renders #22c55e and #334155 connector rects from powerMap and positions cooling dot at (x + size - 6, y + 6)', () => {
       const eng = new EngineerController({ isActive: false });
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const pm = grid.solvePowerFlow();
       eng.grid = grid.serialize();
       eng.powerMap = pm;
@@ -6827,7 +6827,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
     it('falls back to computeSourcePortConnections when powerMap omits reactorPorts/coolantPorts', () => {
       const eng = new EngineerController({ isActive: false });
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const ser = grid.serialize();
       delete ser.lastPowerMap;
       eng.grid = ser;
@@ -6844,7 +6844,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(spy.fillRects.filter(r => r.color === '#334155')).toHaveLength(1);
 
       // Corvette disabled weapons_laser is ignored in pure fallback too
-      const corv = new ConduitGrid10x10('corvette');
+      const corv = new ConduitGrid('corvette');
       for (let r = 0; r < corv.rows; r++) {
         for (let c = 0; c < corv.cols; c++) {
           const t = corv.tiles[r][c];

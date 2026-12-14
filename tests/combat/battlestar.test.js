@@ -15,11 +15,11 @@ import {
 } from '../../src/physics/hull-shape.js';
 import { ShieldSystem, BATTLESTAR_QUADRANT_SUBSYSTEMS } from '../../src/combat/shields.js';
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   BASE_RESOURCE_POOL,
   BATTLESTAR_EXTERNAL_SYSTEMS,
   BATTLESTAR_SUBSYSTEM_NODES,
-} from '../../src/systems/grid-10x10.js';
+} from '../../src/systems/conduit-grid.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 import { DroneManager } from '../../src/systems/drones.js';
 import {
@@ -153,7 +153,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     it('uses 270 HP/tile threshold and 0.45x hardware penetration on railgun hits', () => {
       const bodyLow = new RigidBody('battlestar');
       const shieldsLow = new ShieldSystem('battlestar');
-      const gridLow = new ConduitGrid10x10('battlestar');
+      const gridLow = new ConduitGrid('battlestar');
       const weaponsLow = new WeaponSystem('battlestar');
 
       const resLow = applyRailgunImpact(
@@ -173,7 +173,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
       const bodyHigh = new RigidBody('battlestar');
       const shieldsHigh = new ShieldSystem('battlestar');
-      const gridHigh = new ConduitGrid10x10('battlestar');
+      const gridHigh = new ConduitGrid('battlestar');
       const weaponsHigh = new WeaponSystem('battlestar');
 
       const resHigh = applyRailgunImpact(
@@ -200,7 +200,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
       const body = new RigidBody('battlestar');
       const shields = new ShieldSystem('battlestar');
-      const grid = new ConduitGrid10x10('battlestar');
+      const grid = new ConduitGrid('battlestar');
       const weapons = new WeaponSystem('battlestar');
 
       const res = applyRailgunImpact(
@@ -219,7 +219,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     it('uses 270 HP/tile threshold and 0.45x RCS scaling on torpedo hits', () => {
       const body = new RigidBody('battlestar');
       const shields = new ShieldSystem('battlestar');
-      const grid = new ConduitGrid10x10('battlestar');
+      const grid = new ConduitGrid('battlestar');
 
       const res260 = applyTorpedoImpact(
         { damage: 260, torpedoType: 'heavy_torpedoes', pos: { x: 0, y: 110, z: 0 } },
@@ -527,7 +527,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
   describe('5. Dual 21x11 Galactica Conduit Grid, TOPOLOGY_CACHE Isolation & Drones', () => {
     it('initializes dual 21x11 grid with 11 Galactica systems, 8.8 pool, and full Turn 0 connectivity', () => {
-      const grid = new ConduitGrid10x10('battlestar');
+      const grid = new ConduitGrid('battlestar');
       expect(grid.rows).toBe(11);
       expect(grid.cols).toBe(21);
       expect(grid.isDualGrid).toBe(true);
@@ -554,8 +554,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('isolates TOPOLOGY_CACHE between frigate (14x10) and battlestar (dual 21x11) grids', () => {
-      const frigateGrid = new ConduitGrid10x10('frigate');
-      const battlestarGrid = new ConduitGrid10x10('battlestar');
+      const frigateGrid = new ConduitGrid('frigate');
+      const battlestarGrid = new ConduitGrid('battlestar');
 
       const frEval = evaluateGridRouting(frigateGrid);
       const bsEval = evaluateGridRouting(battlestarGrid);
@@ -576,7 +576,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('supports Galactica battery groups & dual flak in DroneManager and rejects shields/railgun', () => {
-      const grid = new ConduitGrid10x10('battlestar');
+      const grid = new ConduitGrid('battlestar');
       const dm = new DroneManager('standard_drones');
 
       expect(dm.assignToSubsystem(1, 'shields_fore', grid)).toBe(false);

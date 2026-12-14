@@ -9,17 +9,12 @@
  *   - the single `isTargetingUnavailable` gate.
  *
  * Frames: physics world +X east, +Y north, +Z up; aim yaw = atan2(y, x), pitch = asin(z).
- * Ship body frame: +X bow, +Y starboard, +Z dorsal (see dreadnought-spec.js `bodyToWorld`).
+ * Ship body frame: +X bow, +Y starboard, +Z dorsal (see yamato-spec.js `bodyToWorld`).
  */
 
-import {
-  DREADNOUGHT_TURRETS,
-  bodyToWorld,
-  worldToBody,
-  turretDesired,
-  clampToArc,
-} from './dreadnought-spec.js';
-import { FRIGATE_TURRETS } from './frigate-spec.js';
+import { bodyToWorld, worldToBody, turretDesired, clampToArc } from './turret-math.js';
+import { DREADNOUGHT_TURRETS } from './yamato-spec.js';
+import { FRIGATE_TURRETS } from './nebulon-spec.js';
 import { BATTLESTAR_TURRETS } from './galactica-spec.js';
 import { NX01_TURRETS } from './nx01-spec.js';
 

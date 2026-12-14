@@ -2,16 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { WeaponSystem } from '../../src/combat/weapons.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
-import {
-  DEG,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_TURRET_TRUNNION,
-  DREADNOUGHT_TURRET_BARRELS,
-  turretBodyDir,
-  bodyToWorld,
-  getEffectiveElevBounds,
-  wrapAngle,
-} from '../../public/js/dreadnought-spec.js';
+import { DEG, turretBodyDir, bodyToWorld, getEffectiveElevBounds, wrapAngle } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_TURRET_BARRELS } from '../../public/js/yamato-spec.js';
 
 const DT = 1 / 60;
 const POWER = { weapons_laser: 1, coolantMap: { weapons_laser: 1 } };

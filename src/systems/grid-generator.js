@@ -16,12 +16,12 @@
  *     would break that is placed "dormant" (rotated), one rotation away from opening a route.
  */
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   getDisabledSystemsForHull,
   getGridConfigForHull,
   parseLayoutCell,
   getTilePorts,
-} from './grid-10x10.js';
+} from './conduit-grid.js';
 import { createPrng, hashStr } from '../../public/js/asteroid-fracture.js';
 
 const N = 1;
@@ -808,7 +808,7 @@ export function generateRandomGridLayout(hullClass, seed, opts = {}) {
  */
 export function verifyGridLayout(hullClass, layout, { exactSides = false } = {}) {
   for (const mods of [{}, { engineer: 'capacitor_batteries' }]) {
-    const grid = new ConduitGrid10x10(hullClass, mods, { layout });
+    const grid = new ConduitGrid(hullClass, mods, { layout });
     if (grid.defaultLayout !== layout) return false;
     const pm = grid.solvePowerFlow();
     if (!pm.reactorCooled) return false;

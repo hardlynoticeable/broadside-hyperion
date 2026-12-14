@@ -11,7 +11,7 @@ import {
   isCapsuleHull,
 } from '../../src/physics/hull-shape.js';
 import { checkCircleCollision } from '../../src/physics/collisions.js';
-import { bodyToWorld } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld } from '../../public/js/turret-math.js';
 
 const dread = (opts = {}) => new RigidBody('dreadnought', opts);
 const frig = (opts = {}) => new RigidBody('frigate', opts);

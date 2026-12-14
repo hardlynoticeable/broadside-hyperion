@@ -188,7 +188,7 @@ export class DroneManager {
    *
    * @param {number} dt - delta time in seconds
    * @param {boolean|number} reactorOnline - whether the ship's reactor is actively delivering power
-   * @param {object} [grid] - ConduitGrid10x10 instance
+   * @param {object} [grid] - ConduitGrid instance
    * @param {object} [shipSubsystems] - Subsystem health states map
    */
   update(dt, reactorOnline, grid = null, shipSubsystems = null) {

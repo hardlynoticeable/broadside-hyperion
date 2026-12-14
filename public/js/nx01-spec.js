@@ -90,7 +90,7 @@ export const NX01_TURRET_BARRELS = Object.freeze({
 
 
 /**
- * 4 phase cannon turrets. Yaw/elev are in the mount tangent frame (see dreadnought-spec getMountFrame);
+ * 4 phase cannon turrets. Yaw/elev are in the mount tangent frame (see yamato-spec getMountFrame);
  * `restYaw` pi points the rest direction aft. Mount z sits on the procedural hull surface.
  */
 export const NX01_TURRETS = Object.freeze([

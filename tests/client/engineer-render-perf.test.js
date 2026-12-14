@@ -15,7 +15,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import {
   EngineerController,
   computeDualCarrierSegments,
@@ -140,7 +140,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
   });
 
   it('1. buildCarrierDotSegments deduplicates overlapping trunk segments while preserving continuous startDist and dual-carrier offsets', () => {
-    const grid = new ConduitGrid10x10('frigate', {});
+    const grid = new ConduitGrid('frigate', {});
     const pm = grid.solvePowerFlow();
     const dualRes = computeDualCarrierSegments(pm.powerPaths, pm.coolantPaths, {
       reactorCoolantPath: pm.reactorCoolantPath,
@@ -204,7 +204,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
       }),
     };
 
-    const grid = new ConduitGrid10x10('frigate', {});
+    const grid = new ConduitGrid('frigate', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.grid = grid.serialize();
@@ -248,7 +248,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
   });
 
   it('3. _getCachedFlowData caches polylines and dot segments across frames until powerMap path references change', () => {
-    const grid = new ConduitGrid10x10('frigate', {});
+    const grid = new ConduitGrid('frigate', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.powerMap = pm;
@@ -280,7 +280,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
       }),
     };
 
-    const grid = new ConduitGrid10x10('frigate', {});
+    const grid = new ConduitGrid('frigate', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.grid = grid.serialize();

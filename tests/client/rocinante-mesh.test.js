@@ -10,7 +10,7 @@ import {
   CORVETTE_PDC_MOUNTS,
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_TORPEDO_TUBES,
-} from '../../public/js/corvette-spec.js';
+} from '../../public/js/rocinante-spec.js';
 import {
   ROCI_VERTEX_COMMON,
   ROCI_VERTEX_BEGIN,

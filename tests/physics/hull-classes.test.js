@@ -21,7 +21,7 @@ import {
   FRIGATE_TURRET_LASER_COOLDOWN,
   FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
   FRIGATE_TURRET_LASER_LIFETIME,
-} from '../../public/js/frigate-spec.js';
+} from '../../public/js/nebulon-spec.js';
 
 describe('HULL_CLASSES specs', () => {
   it('defines the upgraded corvette entry with +25% engine, gimbal, and turning specs', () => {

@@ -15,7 +15,7 @@ import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_TORPEDO_TUBES,
   CORVETTE_PDC_MOUNTS,
-} from './corvette-spec.js';
+} from './rocinante-spec.js';
 
 // ---------------------------------------------------------------------------
 // Geometry Assembly Helpers

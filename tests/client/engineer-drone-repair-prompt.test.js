@@ -5,7 +5,7 @@
  * the once-per-beat tone and the SoundSynth voice. All data is made up.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import {
   EngineerController,
   getDroneRepairPromptState,
@@ -30,7 +30,7 @@ function createSpyCanvas(width = 1280, height = 820) {
 }
 
 function makeController({ flakHealth = 40, drones, reactorOnline = true, snapState = 'playing', sound = null } = {}) {
-  const grid = new ConduitGrid10x10('frigate', {});
+  const grid = new ConduitGrid('frigate', {});
   const pm = grid.solvePowerFlow();
   pm.reactorOnline = reactorOnline;
   const eng = new EngineerController({ isActive: true, sound });

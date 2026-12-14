@@ -11,7 +11,7 @@ import {
   NX01_WARP_LABEL,
   DEG,
 } from '../../public/js/nx01-spec.js';
-import { getMountFrame, turretBodyDir, bodyToWorld } from '../../public/js/dreadnought-spec.js';
+import { getMountFrame, turretBodyDir, bodyToWorld } from '../../public/js/turret-math.js';
 import {
   HULL_CLASSES,
   RCS_TRANSLATION_SCALE,

@@ -6,12 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { YAMATO_MODEL } from '../../public/js/yamato-model-data.js';
-import {
-  DREADNOUGHT_SCALE,
-  DREADNOUGHT_SHIELD_CAPSULE,
-  DREADNOUGHT_TURRET_BARRELS,
-  DREADNOUGHT_TORPEDO_TUBES,
-} from '../../public/js/dreadnought-spec.js';
+import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
   decodeYamatoMesh,
   getYamatoHullGeometry,

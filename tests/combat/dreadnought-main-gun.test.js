@@ -8,7 +8,8 @@ import {
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
 import { HULL_CLASSES } from '../../src/physics/constants.js';
-import { bodyToWorld, angleBetween, DREADNOUGHT_MAIN_GUN } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_MAIN_GUN } from '../../public/js/yamato-spec.js';
 
 const DT = 1 / 60;
 const RPOWER = { weapons_railgun: 1, coolantMap: { weapons_railgun: 1 } };

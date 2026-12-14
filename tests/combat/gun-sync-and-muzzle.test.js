@@ -10,20 +10,14 @@ import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_TORPEDO_TUBES,
   CORVETTE_PDC_MOUNTS,
-} from '../../public/js/corvette-spec.js';
+} from '../../public/js/rocinante-spec.js';
 import {
   FRIGATE_FIXED_RAILGUN,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
-} from '../../public/js/frigate-spec.js';
-import {
-  DEG,
-  DREADNOUGHT_TORPEDO_TUBES,
-  FLAK_CENTERLINE_OVERLAP_M,
-  bodyToWorld,
-  turretBodyDir,
-  angleBetween,
-} from '../../public/js/dreadnought-spec.js';
+} from '../../public/js/nebulon-spec.js';
+import { DEG, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, turretBodyDir, angleBetween } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import { GameRoom } from '../../src/server/game-room.js';
 import { AIWeapons } from '../../src/server/ai-crew.js';
 

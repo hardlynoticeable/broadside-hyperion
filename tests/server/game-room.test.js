@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { GameRoom, REPLAY_MAX_FRAMES, REPLAY_FPS, REPLAY_TOTAL_PASSES, REPLAY_EVENT_TYPES, DELAYED_FIRE_MAX_SEC, REPLAY_DELAYED_FIRE_EXTRA_FRAMES } from '../../src/server/game-room.js';
 import { AIHelm, AIWeapons, AIEngineer, runAICrewForShip, hasLineOfSight, evaluateTacticalSituation, findTacticalShatterAsteroid, selectOptimalSubsystemTarget, COOLANT_REACTOR_CORRIDOR } from '../../src/server/ai-crew.js';
-import { REACTOR_MELTDOWN_SEC, SUBSYSTEM_NODES, cleanFloat } from '../../src/systems/grid-10x10.js';
+import { REACTOR_MELTDOWN_SEC, SUBSYSTEM_NODES, cleanFloat } from '../../src/systems/conduit-grid.js';
 import { evaluateGridRouting } from '../../src/systems/grid-routing.js';
 import { HULL_CLASSES, SHIP_EXPLOSION_SPECS } from '../../src/physics/constants.js';
 import { calculateLeadTarget, LASER_MUZZLE_SPEED, FLAK_BASE_BURST_RADIUS, WeaponSystem } from '../../src/combat/weapons.js';

@@ -35,9 +35,9 @@ import {
 } from './gunnery-targeting.js';
 import { getSafeControlFraction } from './thermal-safety.js';
 import { getShipAlliance } from './alliances.js';
-import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './dreadnought-spec.js';
+import { DREADNOUGHT_LASER_SYSTEM_KEYS } from './yamato-spec.js';
 import { BATTLESTAR_LASER_SYSTEM_KEYS, BATTLESTAR_TURRETS, BATTLESTAR_TORPEDO_SPEED_MULT } from './galactica-spec.js';
-import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './frigate-spec.js';
+import { FRIGATE_TURRETS, FRIGATE_TORPEDO_TUBES, getTorpedoConeAlignment } from './nebulon-spec.js';
 import { NX01_TURRETS, NX01_TORPEDO_SPEED_MULT } from './nx01-spec.js';
 import {
   getHullDescriptor,

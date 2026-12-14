@@ -701,7 +701,7 @@ function buildReachGrid(grid, keySet) {
   return arr;
 }
 
-export class ConduitGrid10x10 {
+export class ConduitGrid {
   /**
    * Test-only counters for the flow topology cache: { hits, misses }.
    */
@@ -1465,8 +1465,8 @@ export class ConduitGrid10x10 {
     });
 
     const useFlowCache = this.flowCacheEnabled !== false &&
-      this.traceResourcePaths === ConduitGrid10x10.prototype.traceResourcePaths &&
-      this.traceCoolantToReactor === ConduitGrid10x10.prototype.traceCoolantToReactor;
+      this.traceResourcePaths === ConduitGrid.prototype.traceResourcePaths &&
+      this.traceCoolantToReactor === ConduitGrid.prototype.traceCoolantToReactor;
     let flowEntry = null;
     if (useFlowCache) {
       flowEntry = this._lookupFlowCache();
@@ -1700,5 +1700,3 @@ export class ConduitGrid10x10 {
     };
   }
 }
-
-export const ConduitGrid = ConduitGrid10x10;

@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
 import { AIEngineer } from '../../src/server/ai-crew.js';
 import { createMatchGridLayout } from '../../src/systems/grid-generator.js';
-import { DEFAULT_GRID_LAYOUT, parseLayoutCell } from '../../src/systems/grid-10x10.js';
+import { DEFAULT_GRID_LAYOUT, parseLayoutCell } from '../../src/systems/conduit-grid.js';
 
 function tileSig(grid) {
   return grid.tiles.map(row => row.map(t => `${t.type}${t.orientation}`).join(',')).join('|');

@@ -13,7 +13,7 @@
  */
 
 import { HULL_CLASSES, SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
-import { BOOST_TARGET_RATIO } from './grid-10x10.js';
+import { BOOST_TARGET_RATIO } from './conduit-grid.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export const HYPERSPACE_CHARGE_DURATION_100 = 10.0;

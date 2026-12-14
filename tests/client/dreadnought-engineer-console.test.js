@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import {
   EngineerController,
   DREADNOUGHT_CANVAS_WIDTH,
@@ -128,7 +128,7 @@ function setupMockDocument() {
 }
 
 function makeShipFromGrid(hullClass) {
-  const grid = new ConduitGrid10x10(hullClass);
+  const grid = new ConduitGrid(hullClass);
   const pm = grid.solvePowerFlow();
   const ser = grid.serialize();
   return {

@@ -11,7 +11,7 @@
 import { RigidBody } from '../physics/rigid-body.js';
 import { computeAutoDodgeCommand } from '../physics/auto-dodge.js';
 import { isCapsuleHull, shipHitNormal, shipPointHit, shipContactWith, shipShipContact } from '../physics/hull-shape.js';
-import { ConduitGrid10x10, REACTOR_MELTDOWN_SEC } from '../systems/grid-10x10.js';
+import { ConduitGrid, REACTOR_MELTDOWN_SEC } from '../systems/conduit-grid.js';
 import { createMatchGridLayout } from '../systems/grid-generator.js';
 import { hashStr } from '../../public/js/asteroid-fracture.js';
 import { DroneManager } from '../systems/drones.js';
@@ -364,7 +364,7 @@ const staticPowerMapWireNoPathsCache = new WeakMap();
 /**
  * Cache key for the wire form of a conduit grid, derived from LIVE state on every
  * call (tests and systems mutate tiles directly). Covers every variable field that
- * ConduitGrid10x10.serialize() emits: hullClass, boostedSystems and per-tile fields.
+ * ConduitGrid.serialize() emits: hullClass, boostedSystems and per-tile fields.
  * rows/cols/reactorPos/coolantPos/externalSystems are constant; lastPowerMap is not sent.
  * Rounded fields use the same rounding as the wire copy.
  */
@@ -843,10 +843,10 @@ export class GameRoom {
     body.id = team;
 
     const grid = this.randomizeGrid
-      ? new ConduitGrid10x10(hullClass, modules, {
+      ? new ConduitGrid(hullClass, modules, {
         layout: createMatchGridLayout(hullClass, `${this.gridSeed}:${team}:${hullClass}`),
       })
-      : new ConduitGrid10x10(hullClass, modules);
+      : new ConduitGrid(hullClass, modules);
     const drones = new DroneManager(
       modules.engineer,
       grid.isDualGrid ? { homePos: { row: 5, col: 10, x: 5, y: 10 } } : undefined

@@ -10,7 +10,7 @@
  *   3. Imminent hazard (asteroid/fragment, gravity well, arena rim) requires turning (`hazard_escape`)
  */
 
-import { worldToBody, bodyToWorld } from '../../public/js/dreadnought-spec.js';
+import { worldToBody, bodyToWorld } from '../../public/js/turret-math.js';
 import {
   isCapsuleHull,
   getShipAxisSegment,

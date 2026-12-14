@@ -8,7 +8,7 @@ import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
   computePdcMountAim,
-} from '../../public/js/corvette-spec.js';
+} from '../../public/js/rocinante-spec.js';
 import {
   HULL_CLASSES,
   CORVETTE_ARMAMENT,
@@ -17,12 +17,12 @@ import {
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { ShieldSystem } from '../../src/combat/shields.js';
 import { WeaponSystem, applyRailgunImpact } from '../../src/combat/weapons.js';
-import { ConduitGrid10x10, cleanFloat } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid, cleanFloat } from '../../src/systems/conduit-grid.js';
 import { createMatchGridLayout } from '../../src/systems/grid-generator.js';
 import { evaluateGridRouting, findBestRerouteMove } from '../../src/systems/grid-routing.js';
 import { DroneManager } from '../../src/systems/drones.js';
 import { GameRoom } from '../../src/server/game-room.js';
-import { bodyToWorld, angleBetween } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
 
 const DT = 1 / 60;
 
@@ -157,8 +157,8 @@ describe('Corvette Spec & Armament', () => {
     expect(slug.pos.z).toBeCloseTo(-5 + muzzle.z, 8);
   });
 
-  it('disables weapons_laser on Corvette ConduitGrid10x10, grid-routing, and DroneManager', () => {
-    const grid = new ConduitGrid10x10('corvette');
+  it('disables weapons_laser on Corvette ConduitGrid, grid-routing, and DroneManager', () => {
+    const grid = new ConduitGrid('corvette');
     expect(grid.disabledSystems.has('weapons_laser')).toBe(true);
     expect(grid.setSystemBoost('weapons_laser', true)).toBe(false);
     expect(grid.toggleSystemBoost('weapons_laser')).toBe(false);
@@ -214,7 +214,7 @@ describe('Corvette Spec & Armament', () => {
     expect(routing.coolantSides.weapons_laser).toBe(0);
 
     // Rotating a tile adjacent to weapons_laser only does not trigger a reroute for weapons_laser
-    const freshGrid = new ConduitGrid10x10('corvette');
+    const freshGrid = new ConduitGrid('corvette');
     const settledMove = findBestRerouteMove(freshGrid);
     if (settledMove) {
       for (const m of settledMove.moves) {
@@ -373,7 +373,7 @@ describe('Corvette Spec & Armament', () => {
 
     // applyRailgunImpact never damages or selects 'hyperspace' on Corvette
     const body = new RigidBody('corvette', { x: 0, y: 0, z: 0 });
-    const grid = new ConduitGrid10x10('corvette');
+    const grid = new ConduitGrid('corvette');
     const weapons = new WeaponSystem('corvette');
     const hsState = alpha.hyperspace;
     const impact = applyRailgunImpact(
@@ -456,7 +456,7 @@ describe('Corvette Spec & Armament', () => {
     expect(shields.maxHp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
     expect(shields.hp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
 
-    const grid = new ConduitGrid10x10('corvette');
+    const grid = new ConduitGrid('corvette');
     const shieldKeys = ['shields_fore', 'shields_aft', 'shields_port', 'shields_starboard'];
     for (const key of shieldKeys) {
       expect(grid.disabledSystems.has(key)).toBe(true);
@@ -468,7 +468,7 @@ describe('Corvette Spec & Armament', () => {
     expect(activeSystems).toHaveLength(5);
 
     const matchLayout = createMatchGridLayout('corvette', 4242);
-    const matchGrid = new ConduitGrid10x10('corvette', {}, { layout: matchLayout });
+    const matchGrid = new ConduitGrid('corvette', {}, { layout: matchLayout });
     const pm = matchGrid.solvePowerFlow();
     expect(pm.powerConnectedCount).toBe(5);
     expect(pm.coolantConnectedCount).toBe(5);

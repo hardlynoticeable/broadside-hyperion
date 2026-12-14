@@ -11,9 +11,9 @@ import {
   checkFlakBearing,
 } from '../../public/js/gunnery-targeting.js';
 import { WeaponsController } from '../../public/js/controls-weapons.js';
-import { CORVETTE_TORPEDO_TUBES, CORVETTE_FIXED_RAILGUN } from '../../public/js/corvette-spec.js';
-import { FRIGATE_TORPEDO_TUBES, FRIGATE_FIXED_RAILGUN } from '../../public/js/frigate-spec.js';
-import { DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/dreadnought-spec.js';
+import { CORVETTE_TORPEDO_TUBES, CORVETTE_FIXED_RAILGUN } from '../../public/js/rocinante-spec.js';
+import { FRIGATE_TORPEDO_TUBES, FRIGATE_FIXED_RAILGUN } from '../../public/js/nebulon-spec.js';
+import { DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 
 function headlessCanvas() {
   return {

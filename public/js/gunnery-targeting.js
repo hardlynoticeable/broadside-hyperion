@@ -9,19 +9,15 @@ import {
   CORVETTE_TORPEDO_TUBES,
   CORVETTE_PDC_MOUNTS,
   computePdcMountAim,
-} from './corvette-spec.js';
+} from './rocinante-spec.js';
 import {
   FRIGATE_LASER_MAX_RANGE,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
   getTorpedoConeAlignment,
-} from './frigate-spec.js';
-import {
-  DREADNOUGHT_TORPEDO_TUBES,
-  FLAK_CENTERLINE_OVERLAP_M,
-  bodyToWorld,
-  worldToBody,
-} from './dreadnought-spec.js';
+} from './nebulon-spec.js';
+import { FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody } from './turret-math.js';
+import { DREADNOUGHT_TORPEDO_TUBES } from './yamato-spec.js';
 import {
   BATTLESTAR_LASER_MAX_RANGE,
   BATTLESTAR_TORPEDO_TUBES,

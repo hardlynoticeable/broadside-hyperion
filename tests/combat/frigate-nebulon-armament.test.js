@@ -13,15 +13,8 @@ import {
   FRIGATE_TURRET_TRUNNION,
   FRIGATE_TURRET_BARRELS,
   getTorpedoConeAlignment,
-} from '../../public/js/frigate-spec.js';
-import {
-  turretDesired,
-  clampToArc,
-  turretBodyDir,
-  getMountFrame,
-  bodyToWorld,
-  angleBetween,
-} from '../../public/js/dreadnought-spec.js';
+} from '../../public/js/nebulon-spec.js';
+import { turretDesired, clampToArc, turretBodyDir, getMountFrame, bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { WeaponSystem, LASER_MUZZLE_SPEED } from '../../src/combat/weapons.js';
 import { GameRoom } from '../../src/server/game-room.js';

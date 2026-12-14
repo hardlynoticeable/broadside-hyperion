@@ -9,28 +9,20 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 
-import {
-  DEG,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_TURRET_BARRELS,
-  DREADNOUGHT_MAIN_GUN,
-  DREADNOUGHT_TORPEDO_TUBES,
-  clampToArc,
-  turretBodyDir,
-  turretDesired,
-} from '../../public/js/dreadnought-spec.js';
+import { DEG, clampToArc, turretBodyDir, turretDesired } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
   FRIGATE_TURRETS,
   FRIGATE_TURRET_BARRELS,
   FRIGATE_FIXED_RAILGUN,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
-} from '../../public/js/frigate-spec.js';
+} from '../../public/js/nebulon-spec.js';
 import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_TORPEDO_TUBES,
   CORVETTE_PDC_MOUNTS,
-} from '../../public/js/corvette-spec.js';
+} from '../../public/js/rocinante-spec.js';
 import {
   getRocinanteHullGeometry,
   buildRocinanteDriveBell,

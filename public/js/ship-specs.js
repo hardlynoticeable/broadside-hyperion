@@ -3,10 +3,10 @@
  *
  * Pure ES module (zero DOM, zero Three.js, zero src/ imports).
  * Every numeric value mirrors the authoritative simulation constants across:
- *   - public/js/corvette-spec.js, frigate-spec.js, dreadnought-spec.js
+ *   - public/js/rocinante-spec.js, nebulon-spec.js, yamato-spec.js
  *   - src/physics/constants.js, rigid-body.js
  *   - src/combat/weapons.js, shields.js
- *   - src/systems/grid-10x10.js, hyperspace.js, drones.js
+ *   - src/systems/conduit-grid.js, hyperspace.js, drones.js
  */
 
 import {
@@ -17,7 +17,7 @@ import {
   CORVETTE_TORPEDO_TUBES,
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
-} from './corvette-spec.js';
+} from './rocinante-spec.js';
 
 import {
   FRIGATE_DIMS,
@@ -35,26 +35,10 @@ import {
   FRIGATE_TORPEDO_COOLDOWN_SEC,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
-} from './frigate-spec.js';
+} from './nebulon-spec.js';
 
-import {
-  DEG,
-  DREADNOUGHT_SCALE,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_TURRET_BARRELS,
-  DREADNOUGHT_MAIN_GUN,
-  DREADNOUGHT_SHIELD_CAPSULE,
-  TURRET_YAW_SLEW,
-  TURRET_ELEV_SLEW,
-  TURRET_LASER_DAMAGE,
-  TURRET_LASER_HEAT,
-  TURRET_LASER_COOLDOWN,
-  TURRET_LASER_OVERHEAT_COOLDOWN,
-  DREADNOUGHT_LASER_MAX_RANGE,
-  DREADNOUGHT_TORPEDO_COOLDOWN_SEC,
-  DREADNOUGHT_TORPEDO_TUBES,
-  FLAK_CENTERLINE_OVERLAP_M,
-} from './dreadnought-spec.js';
+import { DEG, FLAK_CENTERLINE_OVERLAP_M } from './turret-math.js';
+import { DREADNOUGHT_SCALE, DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_SHIELD_CAPSULE, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, TURRET_LASER_DAMAGE, TURRET_LASER_HEAT, TURRET_LASER_COOLDOWN, TURRET_LASER_OVERHEAT_COOLDOWN, DREADNOUGHT_LASER_MAX_RANGE, DREADNOUGHT_TORPEDO_COOLDOWN_SEC, DREADNOUGHT_TORPEDO_TUBES } from './yamato-spec.js';
 
 import {
   BATTLESTAR_DIMS,

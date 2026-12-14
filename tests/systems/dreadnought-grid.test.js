@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   GRID_ROWS,
   GRID_COLS,
   BASE_RESOURCE_POOL,
@@ -18,7 +18,7 @@ import {
   DREADNOUGHT_SUBSYSTEM_NODES,
   HULL_REACTOR_CAPS,
   getGridConfigForHull,
-} from '../../src/systems/grid-10x10.js';
+} from '../../src/systems/conduit-grid.js';
 import {
   evaluateGridRouting,
   findBestRerouteMove,
@@ -37,7 +37,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
     expect(DREADNOUGHT_BASE_RESOURCE_POOL).toBe(12.8);
     expect(HULL_REACTOR_CAPS.dreadnought).toBe(12.8);
 
-    const dn = new ConduitGrid10x10('dreadnought');
+    const dn = new ConduitGrid('dreadnought');
     expect(dn.isDualGrid).toBe(true);
     expect(dn.rows).toBe(11);
     expect(dn.cols).toBe(21);
@@ -59,7 +59,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
 
     // Standard hulls stay strictly 14x10 with 11 systems and 8.8 pool
     for (const hull of ['corvette', 'frigate']) {
-      const g = new ConduitGrid10x10(hull);
+      const g = new ConduitGrid(hull);
       const cfg = getGridConfigForHull(hull);
       expect(cfg.isDualGrid).toBe(false);
       expect(g.isDualGrid).toBe(false);
@@ -86,7 +86,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('initial Turn-0 orientation supplies minimal 70% power and 70% coolant to all 16 systems and cools both reactors', () => {
-    const grid = new ConduitGrid10x10('dreadnought');
+    const grid = new ConduitGrid('dreadnought');
     const pm = grid.solvePowerFlow();
 
     expect(pm.reactorOnline).toBe(true);
@@ -118,7 +118,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('multi-way conduit rotation upgrades a system from 70% to 100%, and boosting scales it to 120%', () => {
-    const grid = new ConduitGrid10x10('dreadnought');
+    const grid = new ConduitGrid('dreadnought');
     let upgradedKey = null;
     for (let r = 0; r < grid.rows && !upgradedKey; r++) {
       for (let c = 0; c < grid.cols && !upgradedKey; c++) {
@@ -148,7 +148,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('single reactor loss scales pool to 6.4 while cross-seam bridges keep all 16 systems and both reactors routable', () => {
-    const grid = new ConduitGrid10x10('dreadnought');
+    const grid = new ConduitGrid('dreadnought');
     // Break Left Reactor at (3, 4) -> only Right Reactor (3, 16) remains online
     expect(grid.damageTile(3, 4)).toBe(true);
     const pmOne = grid.solvePowerFlow();
@@ -168,7 +168,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('improve-only AI rerouting repairs scrambled Dreadnought conduits back toward cooling and full connectivity', () => {
-    const grid = new ConduitGrid10x10('dreadnought');
+    const grid = new ConduitGrid('dreadnought');
     // Cut alternate coolant ports around Left Reactor (3, 4) and rotate the direct N-S bridge (4, 4)
     grid.damageTile(2, 4);
     grid.damageTile(3, 3);
@@ -189,7 +189,7 @@ describe('Dreadnought Dual Joined Power Conduit Matrix (21x11)', () => {
   });
 
   it('tracks reactorPorts and coolantPorts for both dual-grid reactors and coolants and zeroes a broken source', () => {
-    const grid = new ConduitGrid10x10('dreadnought');
+    const grid = new ConduitGrid('dreadnought');
     const pm = grid.solvePowerFlow();
 
     expect(Object.keys(pm.reactorPorts).sort()).toEqual(['3,16', '3,4']);

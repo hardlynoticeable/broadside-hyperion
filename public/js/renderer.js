@@ -138,8 +138,9 @@ import {
   applyYamatoTurretPoses,
   getCapsuleShieldGeometries,
 } from './yamato-mesh.js';
-import { DREADNOUGHT_TURRETS, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_SCALE, turretBodyDir } from './dreadnought-spec.js';
-import { CORVETTE_DIMS, CORVETTE_SCALE, CORVETTE_PDC_MOUNTS, computePdcMountAim } from './corvette-spec.js';
+import { turretBodyDir } from './turret-math.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_SCALE } from './yamato-spec.js';
+import { CORVETTE_DIMS, CORVETTE_SCALE, CORVETTE_PDC_MOUNTS, computePdcMountAim } from './rocinante-spec.js';
 import { createRocinanteHullMaterial } from './rocinante-shader.js';
 import {
   getRocinanteHullGeometry,
@@ -157,7 +158,7 @@ import {
   FRIGATE_TURRET_BARRELS,
   FRIGATE_FIXED_RAILGUN,
   FRIGATE_PDC_MOUNTS,
-} from './frigate-spec.js';
+} from './nebulon-spec.js';
 import { NEBULON_MODEL } from './nebulon-model-data.js';
 import {
   getNebulonHullGeometry,

@@ -9,11 +9,11 @@ import {
   verifyGridLayout,
 } from '../../src/systems/grid-generator.js';
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   getGridConfigForHull,
   getTilePorts,
   parseLayoutCell,
-} from '../../src/systems/grid-10x10.js';
+} from '../../src/systems/conduit-grid.js';
 import {
   buildRoutingModel,
   computeDefaultLayoutScore,
@@ -69,7 +69,7 @@ describe('generateRandomGridLayout', () => {
         diffSum += differing / free;
         n++;
         for (const mods of [{}, { engineer: 'capacitor_batteries' }]) {
-          const grid = new ConduitGrid10x10(hull, mods, { layout });
+          const grid = new ConduitGrid(hull, mods, { layout });
           const pm = grid.solvePowerFlow();
           if (!pm.reactorCooled || pm.reactorCoolingStatus.some(s => !s.cooled)) problems.push(`${hull}#${seed} reactor not cooled`);
           for (const sys of grid.externalSystems) {
@@ -136,8 +136,8 @@ describe('generateRandomGridLayout', () => {
         if (after.junctions.size > 0) seedsWithJunctions++;
         expect(before.junctions.size).toBe(0);
         for (const mods of [{}, { engineer: 'capacitor_batteries' }]) {
-          const a = new ConduitGrid10x10(hull, mods, { layout: after.layout }).solvePowerFlow();
-          const b = new ConduitGrid10x10(hull, mods, { layout: before.layout }).solvePowerFlow();
+          const a = new ConduitGrid(hull, mods, { layout: after.layout }).solvePowerFlow();
+          const b = new ConduitGrid(hull, mods, { layout: before.layout }).solvePowerFlow();
           if (JSON.stringify(a.powerSides) !== JSON.stringify(b.powerSides)) problems.push(`${hull}#${seed} power sides changed`);
           if (JSON.stringify(a.coolantSides) !== JSON.stringify(b.coolantSides)) problems.push(`${hull}#${seed} coolant sides changed`);
           if (!a.reactorCooled) problems.push(`${hull}#${seed} not cooled`);
@@ -190,7 +190,7 @@ describe('generateRandomGridLayout', () => {
     for (const hull of HULLS) {
       for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
         const { layout } = generateRandomGridLayoutDetailed(hull, seed);
-        const grid = new ConduitGrid10x10(hull, {}, { layout });
+        const grid = new ConduitGrid(hull, {}, { layout });
         const model = buildRoutingModel(grid);
         const nodes = model.topo.subsystemNodes;
         const active = nodes.map((k, i) => (grid.disabledSystems.has(k) ? -1 : i)).filter(i => i >= 0);
@@ -228,7 +228,7 @@ describe('generateRandomGridLayout', () => {
           const col = i % cfg.cols;
           let found = false;
           for (const mods of [{}, { engineer: 'capacitor_batteries' }]) {
-            const grid = new ConduitGrid10x10(hull, mods, { layout });
+            const grid = new ConduitGrid(hull, mods, { layout });
             const tile = grid.tiles[row][col];
             const n = tile.type === 'straight' ? 2 : 4;
             const o0 = tile.orientation;
@@ -292,10 +292,10 @@ describe('routing topology cache is keyed by layout', () => {
     for (const hull of ['frigate', 'dreadnought']) {
       for (const seed of [1, 2, 3]) {
         const layout = generateRandomGridLayout(hull, seed);
-        const grid = new ConduitGrid10x10(hull, {}, { layout });
+        const grid = new ConduitGrid(hull, {}, { layout });
         expect(computeDefaultLayoutScore(grid)).toBe(evaluateGridRouting(grid).score);
       }
-      const stock = new ConduitGrid10x10(hull);
+      const stock = new ConduitGrid(hull);
       expect(computeDefaultLayoutScore(stock)).toBe(evaluateGridRouting(stock).score);
     }
   });

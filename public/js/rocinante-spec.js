@@ -1,16 +1,12 @@
 /**
  * Shared, pure (no imports, no DOM, no three) Corvette spec.
- * Used by the Node server (src/) and the browser client (/js/corvette-spec.js).
+ * Used by the Node server (src/) and the browser client (/js/rocinante-spec.js).
  *
  * Frame: physics body frame, +X bow, +Y STARBOARD, +Z dorsal. Angles in radians.
  * Renderer (three.js) frame is (x, -y, z); this module never touches three.
  */
 
-import {
-  turretDesired,
-  clampToArc,
-  turretBodyDir,
-} from './dreadnought-spec.js';
+import { turretDesired, clampToArc, turretBodyDir } from './turret-math.js';
 
 export const DEG = Math.PI / 180;
 

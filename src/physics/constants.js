@@ -8,19 +8,14 @@ import {
   resolveHullKey,
   toWireHullKey,
 } from '../../shared/hulls/hull-registry.js';
-import {
-  DREADNOUGHT_SHIELD_CAPSULE,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_MAIN_GUN,
-  DREADNOUGHT_TORPEDO_TUBES,
-} from '../../public/js/dreadnought-spec.js';
+import { DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRETS, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
   CORVETTE_FIXED_RAILGUN,
   CORVETTE_PDC_MOUNTS,
   CORVETTE_HAS_LASERS,
   CORVETTE_HAS_HYPERSPACE,
   CORVETTE_TORPEDO_TUBES,
-} from '../../public/js/corvette-spec.js';
+} from '../../public/js/rocinante-spec.js';
 import {
   FRIGATE_SHIELD_CAPSULE,
   FRIGATE_TURRETS,
@@ -35,7 +30,7 @@ import {
   FRIGATE_TURRET_LASER_COOLDOWN,
   FRIGATE_TURRET_LASER_OVERHEAT_COOLDOWN,
   FRIGATE_TURRET_LASER_LIFETIME,
-} from '../../public/js/frigate-spec.js';
+} from '../../public/js/nebulon-spec.js';
 import {
   BATTLESTAR_DIMS,
   BATTLESTAR_HIT_CAPSULE,

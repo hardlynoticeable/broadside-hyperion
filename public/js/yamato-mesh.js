@@ -13,12 +13,7 @@
 
 import * as THREE from 'three';
 import { YAMATO_MODEL } from './yamato-model-data.js';
-import {
-  DREADNOUGHT_SCALE,
-  DREADNOUGHT_SHIELD_CAPSULE,
-  DREADNOUGHT_TURRET_BARRELS,
-  DREADNOUGHT_TORPEDO_TUBES,
-} from './dreadnought-spec.js';
+import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE, DREADNOUGHT_TURRET_BARRELS, DREADNOUGHT_TORPEDO_TUBES } from './yamato-spec.js';
 
 // ---------------------------------------------------------------------------
 // Decoding

@@ -24,7 +24,7 @@ import {
   FRIGATE_FIXED_RAILGUN,
   FRIGATE_TORPEDO_TUBES,
   FRIGATE_PDC_MOUNTS,
-} from './frigate-spec.js';
+} from './nebulon-spec.js';
 
 // ---------------------------------------------------------------------------
 // Decoding

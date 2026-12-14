@@ -23,10 +23,10 @@ import {
   SHIELD_BOOST_REGEN_MULT,
   DEFAULT_QUADRANT_SUBSYSTEMS,
 } from '../../src/combat/shields.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import { ARENA_RADIUS, SHIP_PACING_SCALE, SHIP_EXPLOSION_SPECS, HULL_CLASSES } from '../../src/physics/constants.js';
-import { FRIGATE_TORPEDO_COOLDOWN_SEC } from '../../public/js/frigate-spec.js';
-import { DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/dreadnought-spec.js';
+import { FRIGATE_TORPEDO_COOLDOWN_SEC } from '../../public/js/nebulon-spec.js';
+import { DREADNOUGHT_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
 
 const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
 
@@ -193,7 +193,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('breaks 1-3 tiles on target 10x10 grid on unshielded penetration', () => {
-      const targetGrid = new ConduitGrid10x10('frigate');
+      const targetGrid = new ConduitGrid('frigate');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -269,7 +269,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('damages railgunHardware, stabilizerHardware, and laserHardware when targeted in applyRailgunImpact', () => {
-      const targetGrid = new ConduitGrid10x10('frigate');
+      const targetGrid = new ConduitGrid('frigate');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -311,7 +311,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('damages hyperspace hardware (25..40 damage clamped to >= 0) when targeted in applyRailgunImpact', () => {
-      const targetGrid = new ConduitGrid10x10('frigate');
+      const targetGrid = new ConduitGrid('frigate');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -455,7 +455,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('applies EMP blast to grid on EMP torpedo impact', () => {
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const target = { id: 't1', pos: { x: 0, y: 0 }, hullHp: 500 };
       const shields = new ShieldSystem(0);
 
@@ -475,7 +475,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('scales conduit damage on target grid with torpedo overflow (Math.floor(overflow / 90))', () => {
-      const grid = new ConduitGrid10x10('frigate');
+      const grid = new ConduitGrid('frigate');
       const target = { id: 't1', pos: { x: 0, y: 0 }, hullHp: 1000 };
       const shields = new ShieldSystem(0);
 

@@ -6,7 +6,7 @@
  */
 
 import { COLLISION_RESTITUTION, clampAngularVelocity } from './constants.js';
-import { bodyToWorld, worldToBody } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld, worldToBody } from '../../public/js/turret-math.js';
 
 const MU_SCRAPE = 0.25;
 const MIN_COS_PITCH = 0.1736;

@@ -54,14 +54,14 @@ import {
   FLAK_DERELICT_DAMAGE,
 } from '../../src/combat/weapons.js';
 import {
-  ConduitGrid10x10,
+  ConduitGrid,
   BASE_RESOURCE_POOL,
   DREADNOUGHT_BASE_RESOURCE_POOL,
   SIDE_SUPPLY_RATIO,
   BOOST_TARGET_RATIO,
   CAPACITOR_SURGE_POOL,
   getGridConfigForHull,
-} from '../../src/systems/grid-10x10.js';
+} from '../../src/systems/conduit-grid.js';
 import {
   HYPERSPACE_CHARGE_DURATION_100,
   HYPERSPACE_JUMP_DURATION,
@@ -135,7 +135,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       const serverExplosion = SHIP_EXPLOSION_SPECS[hullKey];
       const shieldSys = new ShieldSystem(hullKey);
       const weaponSys = new WeaponSystem(hullKey, 'heavy_torpedoes');
-      const grid = new ConduitGrid10x10(hullKey);
+      const grid = new ConduitGrid(hullKey);
       const gridCfg = getGridConfigForHull(hullKey);
 
       expect(spec.id).toBe(hullKey);

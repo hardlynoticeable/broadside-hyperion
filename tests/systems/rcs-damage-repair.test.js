@@ -8,7 +8,7 @@ import {
   applyBlastToShip,
 } from '../../src/combat/weapons.js';
 import { DroneManager } from '../../src/systems/drones.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 import { GameRoom, RCS_FACILITY_REPAIR_MULT } from '../../src/server/game-room.js';
 import { AIEngineer } from '../../src/server/ai-crew.js';
 import {
@@ -66,7 +66,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
       { damage: 250, pos: { x: 30, y: 0, z: -20 }, targetedSubsystem: 'bowVentral' },
       shipRail,
       shieldsDown,
-      new ConduitGrid10x10('frigate'),
+      new ConduitGrid('frigate'),
     );
     expect(railRes.penetrated).toBe(true);
     expect(shipRail.thrusters.bowVentral.health).toBeLessThan(100);
@@ -77,7 +77,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
       { damage: 200, torpedoType: 'heavy_torpedoes', pos: { x: 0, y: -40, z: 0 } },
       shipTorp,
       shieldsDown,
-      new ConduitGrid10x10('frigate'),
+      new ConduitGrid('frigate'),
       () => 0.2,
     );
     expect(torpRes.overflow).toBe(200);
@@ -91,7 +91,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
       pos: { x: 0, y: 0, z: 0 },
       body: shipBlast,
       shields: shieldsDown,
-      grid: new ConduitGrid10x10('frigate'),
+      grid: new ConduitGrid('frigate'),
       hullHp: 1200,
     };
     const blastRes = applyBlastToShip(

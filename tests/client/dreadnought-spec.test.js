@@ -1,34 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { RigidBody } from '../../src/physics/rigid-body.js';
-import {
-  DEG,
-  DREADNOUGHT_TURRETS,
-  DREADNOUGHT_TURRET_TRUNNION,
-  DREADNOUGHT_MAIN_GUN,
-  DREADNOUGHT_TORPEDO_TUBES,
-  DREADNOUGHT_SHIELD_CAPSULE,
-  TURRET_YAW_SLEW,
-  TURRET_ELEV_SLEW,
-  TURRET_ON_TARGET_TOL,
-  TURRET_ELEV_EPS,
-  TURRET_LASER_DAMAGE,
-  TURRET_LASER_HEAT,
-  TURRET_LASER_COOLDOWN,
-  TURRET_LASER_OVERHEAT_COOLDOWN,
-  TURRET_LASER_LIFETIME,
-  DREADNOUGHT_LASER_MAX_RANGE,
-  DREADNOUGHT_LASER_SYSTEM_KEYS,
-  bodyToWorld,
-  worldToBody,
-  wrapAngle,
-  turretDesired,
-  getEffectiveElevBounds,
-  clampToArc,
-  slewToward,
-  turretBodyDir,
-  angleBetween,
-  clampDirToCone,
-} from '../../public/js/dreadnought-spec.js';
+import { DEG, TURRET_ON_TARGET_TOL, TURRET_ELEV_EPS, bodyToWorld, worldToBody, wrapAngle, turretDesired, getEffectiveElevBounds, clampToArc, slewToward, turretBodyDir, angleBetween, clampDirToCone } from '../../public/js/turret-math.js';
+import { DREADNOUGHT_TURRETS, DREADNOUGHT_TURRET_TRUNNION, DREADNOUGHT_MAIN_GUN, DREADNOUGHT_TORPEDO_TUBES, DREADNOUGHT_SHIELD_CAPSULE, TURRET_YAW_SLEW, TURRET_ELEV_SLEW, TURRET_LASER_DAMAGE, TURRET_LASER_HEAT, TURRET_LASER_COOLDOWN, TURRET_LASER_OVERHEAT_COOLDOWN, TURRET_LASER_LIFETIME, DREADNOUGHT_LASER_MAX_RANGE, DREADNOUGHT_LASER_SYSTEM_KEYS } from '../../public/js/yamato-spec.js';
 
 // Deterministic PRNG so the random-pose cases are reproducible.
 function makeRng(seed) {
@@ -51,7 +24,7 @@ const randVec = () => ({ x: randRange(-50, 50), y: randRange(-50, 50), z: randRa
 const fore = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_f1');
 const aft = DREADNOUGHT_TURRETS.find((t) => t.id === 'laser_a1');
 
-describe('dreadnought-spec frame helpers', () => {
+describe('yamato-spec frame helpers', () => {
   it('worldToBody is the exact inverse of bodyToWorld for 20 random poses', () => {
     for (let i = 0; i < 20; i++) {
       const pose = randPose();

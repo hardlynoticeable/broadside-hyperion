@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { DroneManager, DRONE_CONFIGS } from '../../src/systems/drones.js';
-import { ConduitGrid10x10 } from '../../src/systems/grid-10x10.js';
+import { ConduitGrid } from '../../src/systems/conduit-grid.js';
 
 describe('DroneManager — Repair Drone Management', () => {
   let manager;
@@ -8,7 +8,7 @@ describe('DroneManager — Repair Drone Management', () => {
 
   beforeEach(() => {
     manager = new DroneManager('standard_drones');
-    grid = new ConduitGrid10x10('frigate');
+    grid = new ConduitGrid('frigate');
   });
 
   describe('1. Drone Module Configuration & Initial State', () => {

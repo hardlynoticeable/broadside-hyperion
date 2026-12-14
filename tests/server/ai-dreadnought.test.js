@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
 import { AIHelm, AIWeapons, runAICrewForShip, computeDeckRollTarget, AI_DREAD_DECK_ROLL_MAX } from '../../src/server/ai-crew.js';
-import { bodyToWorld, worldToBody, angleBetween } from '../../public/js/dreadnought-spec.js';
+import { bodyToWorld, worldToBody, angleBetween } from '../../public/js/turret-math.js';
 
 const DT = 1 / 60;
 const DEG = Math.PI / 180;

@@ -5,9 +5,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { SpaceRenderer, getPovEyeOffsets } from '../../public/js/renderer.js';
-import { CORVETTE_SCALE } from '../../public/js/corvette-spec.js';
-import { FRIGATE_SCALE, FRIGATE_SHIELD_CAPSULE } from '../../public/js/frigate-spec.js';
-import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE } from '../../public/js/dreadnought-spec.js';
+import { CORVETTE_SCALE } from '../../public/js/rocinante-spec.js';
+import { FRIGATE_SCALE, FRIGATE_SHIELD_CAPSULE } from '../../public/js/nebulon-spec.js';
+import { DREADNOUGHT_SCALE, DREADNOUGHT_SHIELD_CAPSULE } from '../../public/js/yamato-spec.js';
 import { getCapsuleShieldGeometries } from '../../public/js/yamato-mesh.js';
 import { RigidBody } from '../../src/physics/rigid-body.js';
 import { shipPointHit } from '../../src/physics/hull-shape.js';
