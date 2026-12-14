@@ -32,3 +32,5 @@ node scripts/codemods/split-imports.mjs --from dreadnought-spec.js --to turret-m
 Rewrites `import { ... } from '<prefix>/<from>'` and `export { ... } from` (multi-line, `as` aliases) into one statement per target in `public/js/`, keeping prefix and quote style. Export names come from `export const|function|class` and `export { }` in the targets (first listed target wins on overlap). Unknown names, `import * as`, `export *` and dynamic imports are reported as errors; with errors nothing is written (exit 2).
 
 Tests: `npx vitest run tests/scripts/codemods.test.js`.
+
+These scripts were used for the 2026-12 naming refactor (hull ids, module and constant renames) and are kept for future renames.
