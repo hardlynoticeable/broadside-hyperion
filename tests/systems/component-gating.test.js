@@ -114,7 +114,7 @@ describe('Component Power, Health & State Gating Audit', () => {
 
   describe('1. Main Drive (main_drive)', () => {
     it('RigidBody.update zeroes mainDrive.throttle/gimbal/isFiring, stops thrust, and cancels turnAndBurn when unpowered or 0 health', () => {
-      const ship = new RigidBody('frigate', { vx: 50, angle: 0 });
+      const ship = new RigidBody('nebulon_b', { vx: 50, angle: 0 });
       ship.commandPilot({ forward: 0.9, turn: 1.0 });
       ship.update(1 / 60, 1, 0, 1);
 
@@ -133,7 +133,7 @@ describe('Component Power, Health & State Gating Audit', () => {
       expect(ship.vel.x).toBe(50);
 
       // Active turnAndBurn cancels cleanly if main drive loses power
-      const tbShip = new RigidBody('frigate', { vx: 60, angle: Math.PI });
+      const tbShip = new RigidBody('nebulon_b', { vx: 60, angle: Math.PI });
       expect(tbShip.startTurnAndBurn()).toBe(true);
       tbShip.update(1 / 60, 1, 0, 1);
       expect(tbShip.turnAndBurn).toBe(false);
@@ -267,7 +267,7 @@ describe('Component Power, Health & State Gating Audit', () => {
       renderer.syncShips3D({
         alpha: {
           team: 'alpha',
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           pos: { x: 0, y: 0, z: 0 },
           angle: 0,
           mainDrive: { throttle: 1.0, isFiring: false, powered: false, health: 100 },
@@ -281,14 +281,14 @@ describe('Component Power, Health & State Gating Audit', () => {
       expect(mesh.rcsPods.get('bowPort').plume.visible).toBe(false);
 
       const { ctx, calls } = make2dSpyCtx();
-      renderer.drawMainDrivePlume(ctx, { mainDrive: { throttle: 1, isFiring: false }, powerMap: { main_drive: 0 } }, 'frigate');
+      renderer.drawMainDrivePlume(ctx, { mainDrive: { throttle: 1, isFiring: false }, powerMap: { main_drive: 0 } }, 'nebulon_b');
       expect(calls.length).toBe(0);
     });
   });
 
   describe('2. RCS Thrusters, Roll & Repair Drones (rcs_thrusters)', () => {
     it('clears bank.isFiring when RCS power/health drops mid-hold while preserving reaction_wheel torque', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'reaction_wheel' }, sasActive: false });
+      const ship = new RigidBody('rocinante', { modules: { helm: 'reaction_wheel' }, sasActive: false });
       ship.commandPilot({ turn: 1.0, pitch: 1.0 });
 
       ship.update(1 / 60, 1, 1, 1);
@@ -329,7 +329,7 @@ describe('Component Power, Health & State Gating Audit', () => {
     });
 
     it('DroneManager routes pitch thrusters (bowDorsal/bowVentral/sternDorsal/sternVentral) to rcs_thrusters anchor', () => {
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const drones = new DroneManager('standard_drones');
       for (const pitchKey of ['bowDorsal', 'bowVentral', 'sternDorsal', 'sternVentral']) {
         const d = new DroneManager('standard_drones');
@@ -609,7 +609,7 @@ describe('Component Power, Health & State Gating Audit', () => {
 
   describe('4. Railgun, Wave Motion Gun, Torpedoes & Enemy Damage Report', () => {
     it('stops railgun charging & heat accumulation when destroyed, clears incomplete charge when unpowered in GameRoom, and preserves pre-charged bypass', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       weapons.startRailgunCharge();
       weapons.railgunHardware.health = 0;
       weapons.update(1.0, { weapons_railgun: 1.0, coolantMap: { weapons_railgun: 0 } });
@@ -687,7 +687,7 @@ describe('Component Power, Health & State Gating Audit', () => {
       // Enemy diagram engine glow turns red (#ef4444) when main_drive has 0 power vs blue (#38bdf8) when powered
       const spyUnpowered = make2dSpyCtx();
       drawEnemyDiagram(spyUnpowered.ctx, 200, 180, healthyReport, {
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         mainDrive: { health: 100, powered: false },
         powerMap: { main_drive: 0 },
       });
@@ -695,7 +695,7 @@ describe('Component Power, Health & State Gating Audit', () => {
 
       const spyNominal = make2dSpyCtx();
       drawEnemyDiagram(spyNominal.ctx, 200, 180, healthyReport, {
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         mainDrive: { health: 100, powered: true },
         powerMap: { main_drive: 1 },
       });
@@ -716,7 +716,7 @@ describe('Component Power, Health & State Gating Audit', () => {
           alpha: {
             id: 'alpha',
             team: 'alpha',
-            hullClass: 'dreadnought',
+            hullClass: 'yamato',
             destroyed: false,
             hullHp: 2400,
             pos: { x: 0, y: 0, z: 0 },
@@ -785,7 +785,7 @@ describe('Component Power, Health & State Gating Audit', () => {
 
   describe('6. Capacitors & Engineer UI Overlays', () => {
     it('Capacitors drain charge proportionally over 12s, reject duplicate discharge, and recharge once expired', () => {
-      const grid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const grid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       const cap = grid.getTile(3, 4);
       expect(cap.charge).toBe(20);
 

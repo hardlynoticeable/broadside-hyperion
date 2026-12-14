@@ -13,8 +13,8 @@ import {
 import { checkCircleCollision } from '../../src/physics/collisions.js';
 import { bodyToWorld } from '../../public/js/turret-math.js';
 
-const dread = (opts = {}) => new RigidBody('dreadnought', opts);
-const frig = (opts = {}) => new RigidBody('frigate', opts);
+const dread = (opts = {}) => new RigidBody('yamato', opts);
+const frig = (opts = {}) => new RigidBody('nebulon_b', opts);
 
 const DREAD_R = 52.33;
 const DREAD_TIP = 176.01;
@@ -28,7 +28,7 @@ describe('hull-shape: capsule hit tests (dreadnought & frigate)', () => {
   it('uses the capsule for dreadnought and frigate, and sphere for corvette', () => {
     expect(isCapsuleHull(dread())).toBe(true);
     expect(isCapsuleHull(frig())).toBe(true);
-    expect(isCapsuleHull(new RigidBody('corvette'))).toBe(false);
+    expect(isCapsuleHull(new RigidBody('rocinante'))).toBe(false);
   });
 
   it('dreadnought axis segment is centre +/- (176.01 - 52.33) along the nose', () => {
@@ -108,8 +108,8 @@ describe('hull-shape: capsule quadrant mapping', () => {
   };
 
   for (const [label, factory, tip, sideY, midX] of [
-    ['dreadnought', dread, DREAD_TIP, 51, 120],
-    ['frigate', frig, FRIG_TIP, 60, 90],
+    ['yamato', dread, DREAD_TIP, 51, 120],
+    ['nebulon_b', frig, FRIG_TIP, 60, 90],
   ]) {
     it(`${label}: maps local surface points to quadrants at identity pose`, () => {
       const b = factory();
@@ -151,7 +151,7 @@ describe('hull-shape: sphere fallback regression & shieldless corvette compound 
   const coords = [-120, -45, -10, 0, 7, 25, 60, 130];
 
   function makeSphereBody(pose = {}) {
-    const b = new RigidBody('corvette', pose);
+    const b = new RigidBody('rocinante', pose);
     // Strip hullClassKey so hull-shape exercises the generic sphere fallback instead of rocinante compound primitives
     b.hullClassKey = null;
     b.hullClass = null;
@@ -186,14 +186,14 @@ describe('hull-shape: sphere fallback regression & shieldless corvette compound 
   });
 
   it('shieldless corvette uses compound hull primitives while keeping sphere axis segment numbers', () => {
-    const co = new RigidBody('corvette');
+    const co = new RigidBody('rocinante');
     expect(shipPointHit(co, { x: 18, y: 5, z: 0 }, 0)).toBe(true);
     expect(shipPointHit(co, { x: 18, y: 12, z: 0 }, 0)).toBe(false);
     expect(shipPointHit(co, { x: -17, y: 9, z: 0 }, 0)).toBe(true);
-    expect(HULL_CLASSES.frigate.hitShape).toBe('capsule');
-    expect(HULL_CLASSES.frigate.shieldCapsule).toEqual({ radius: 62, tipHalfLength: 162 });
-    expect(HULL_CLASSES.corvette.hitShape).toBeUndefined();
-    expect(getShipAxisSegment(co).radius).toBeCloseTo(HULL_CLASSES.corvette.length * 0.45, 9);
+    expect(HULL_CLASSES.nebulon_b.hitShape).toBe('capsule');
+    expect(HULL_CLASSES.nebulon_b.shieldCapsule).toEqual({ radius: 62, tipHalfLength: 162 });
+    expect(HULL_CLASSES.rocinante.hitShape).toBeUndefined();
+    expect(getShipAxisSegment(co).radius).toBeCloseTo(HULL_CLASSES.rocinante.length * 0.45, 9);
   });
 });
 

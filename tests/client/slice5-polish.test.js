@@ -84,7 +84,7 @@ describe('Slice 5C: Depth-buffer near plane', () => {
       team: 'alpha',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
     });
     expect(renderer.pipCamera.near).toBe(4.0);
   });
@@ -93,7 +93,7 @@ describe('Slice 5C: Depth-buffer near plane', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
     const myShip = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       vel: { x: 0, y: 0, z: 0 },
       angle: 0,
@@ -148,7 +148,7 @@ describe('Slice 5C: Lazy Voronoi pre-slicing', () => {
       tick,
       state: 'playing',
       ships: {
-        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
       },
       sector: { asteroids, asteroidFragments: [], time: 1.0 + tick * 0.016 },
       projectiles: [],

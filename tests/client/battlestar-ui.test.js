@@ -135,7 +135,7 @@ function makeGalacticaSnapshot(overrides = {}) {
     id: 'alpha',
     name: 'UNS HYPERION',
     team: 'alpha',
-    hullClass: 'battlestar',
+    hullClass: 'galactica',
     hasShields: false,
     hasRailgun: false,
     armor: 180,
@@ -195,7 +195,7 @@ function makeGalacticaSnapshot(overrides = {}) {
       isDualGrid: true,
       bridgeCol: 10,
       bridgeRows: [2, 5, 8],
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       externalSystems: GALACTICA_EXTERNAL_SYSTEMS.map(({ key, label, side, cells, droneAnchor }) => ({
         key, label, side, cells, droneAnchor,
       })),
@@ -209,8 +209,8 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
   it('adds GALACTICA (BATTLESTAR / 4200 HP) to both Alpha and Omega hull selects with zero emojis', () => {
     const alphaBlock = indexHtml.match(/<select id="alpha-hull-select"[\s\S]*?<\/select>/)?.[0] || '';
     const omegaBlock = indexHtml.match(/<select id="omega-hull-select"[\s\S]*?<\/select>/)?.[0] || '';
-    expect(alphaBlock).toContain('<option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>');
-    expect(omegaBlock).toContain('<option value="battlestar">GALACTICA (BATTLESTAR / 4200 HP)</option>');
+    expect(alphaBlock).toContain('<option value="galactica">GALACTICA (BATTLESTAR / 4200 HP)</option>');
+    expect(omegaBlock).toContain('<option value="galactica">GALACTICA (BATTLESTAR / 4200 HP)</option>');
     expect(EMOJI_PATTERN.test(indexHtml)).toBe(false);
     expect(EMOJI_PATTERN.test(cssText)).toBe(false);
   });
@@ -243,7 +243,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
       rows: 10,
       cols: 14,
       isDualGrid: false,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       externalSystems: EXTERNAL_SYSTEMS.map(({ key, label, side, cells, droneAnchor }) => ({
         key, label, side, cells, droneAnchor,
       })),
@@ -281,13 +281,13 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
 
   it('gunnery-targeting enforces battlestar ranges, no railgun compatibility, 45° torpedo cone, and isMainGunShip', () => {
     const bs = makeGalacticaSnapshot();
-    const dread = { hullClass: 'dreadnought', weapons: { mainGun: { fixed: true } } };
+    const dread = { hullClass: 'yamato', weapons: { mainGun: { fixed: true } } };
 
     expect(hasShipRailgun(bs)).toBe(false);
     expect(hasShipRailgun(dread)).toBe(true);
     expect(isMainGunShip(dread)).toBe(true);
     expect(isMainGunShip(bs)).toBe(false);
-    expect(isMainGunShip({ hullClass: 'corvette' })).toBe(false);
+    expect(isMainGunShip({ hullClass: 'rocinante' })).toBe(false);
 
     expect(getWeaponMaxRange('laser', bs)).toBe(1800);
     expect(getWeaponMaxRange('railgun', bs)).toBe(0);
@@ -298,7 +298,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     expect(isWeaponAllowedForTarget('laser', 'enemy', bs)).toBe(true);
     expect(isWeaponAllowedForTarget('torpedo', 'enemy', bs)).toBe(true);
     expect(getAllowedWeaponsForTarget('enemy', bs)).toEqual(['laser', 'torpedo']);
-    expect(getTargetBoundingRadius({ hullClass: 'battlestar' })).toBe(195);
+    expect(getTargetBoundingRadius({ hullClass: 'galactica' })).toBe(195);
   });
 
   it('WeaponsController suppresses railgun, renders 5 battery pips + TURRETS n/36, and omits shields/railgun on enemy battlestar', () => {
@@ -438,7 +438,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     const bs = makeGalacticaSnapshot();
     const frigateEnemy = {
       id: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 1000, y: 0, z: 0 },
       vel: { x: 0, y: 0, z: 0 },
       angle: Math.PI,
@@ -510,7 +510,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
 
     // Restoring to a shielded frigate clears .no-shields and restores shield quadrant readouts
     BroadsideClient.prototype.updateTopHUD.call(fakeClient, {
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       hullHp: 1200,
       maxHullHp: 1200,
       shields: {
@@ -670,7 +670,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
 
     BroadsideClient.prototype.updateHyperspaceUI.call(
       fakeClient,
-      { hullClass: 'frigate', hasShields: true, shields: { hasShields: true }, hyperspace: { state: 'rebooting', rebootTimer: 5.0, stage1Sec: 4.0, rebootDuration: 7.0 } },
+      { hullClass: 'nebulon_b', hasShields: true, shields: { hasShields: true }, hyperspace: { state: 'rebooting', rebootTimer: 5.0, stage1Sec: 4.0, rebootDuration: 7.0 } },
       'playing'
     );
     expect(elements.get('hyperspace-banner-text').textContent).toBe('VIEWS & DRIVE ONLINE — REBOOTING SHIELDS / WPN / TGT (2.0s)');
@@ -681,7 +681,7 @@ describe('Slice 4: Battlestar Galactica UI, Drydock & PWA Integration', () => {
     fakeClient._ionSurgeHitUntil = 10_000;
     BroadsideClient.prototype.updateIonSurgeUI.call(
       fakeClient,
-      { hullClass: 'frigate', hasShields: true, shields: { hasShields: true } },
+      { hullClass: 'nebulon_b', hasShields: true, shields: { hasShields: true } },
       'playing',
       5_000
     );

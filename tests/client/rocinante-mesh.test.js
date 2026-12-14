@@ -170,7 +170,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
 
   it('registers mainHullMat in hullGlowMaterials and updates emissive / emissiveIntensity cleanly', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const mesh = renderer.createShipMesh3D('rocinante', 'alpha');
     const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
     expect(hull).toBeDefined();
     expect(hull.material.isMeshStandardMaterial).toBe(true);
@@ -188,7 +188,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
       alpha: {
         id: 'alpha',
         team: 'alpha',
-        hullClass: 'corvette',
+        hullClass: 'rocinante',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,
@@ -202,7 +202,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
 
   it('builds 6 PDC turret groups matching ROCINANTE_PDC_MOUNTS, tracks an incoming torpedo, and flashes on flak_burst', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const mesh = renderer.createShipMesh3D('rocinante', 'alpha');
     expect(Array.isArray(mesh.rocinantePdcs)).toBe(true);
     expect(mesh.rocinantePdcs.length).toBe(6);
     expect(mesh.rocinantePdcs.map((p) => p.id)).toEqual(ROCINANTE_PDC_MOUNTS.map((m) => m.id));
@@ -219,7 +219,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
       alpha: {
         id: 'alpha',
         team: 'alpha',
-        hullClass: 'corvette',
+        hullClass: 'rocinante',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,
@@ -252,7 +252,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
 
   it('keeps Corvette bow railgun fixed at rotation (0,0,0) and never activates WaveMotionFx', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
-    const mesh = renderer.createShipMesh3D('corvette', 'omega');
+    const mesh = renderer.createShipMesh3D('rocinante', 'omega');
     expect(mesh.userData.fixedMainGun).toBe(true);
     expect(mesh.railgunGroup.position.x).toBeCloseTo(ROCINANTE_FIXED_RAILGUN.x, 3);
     expect(mesh.railgunGroup.position.z).toBeCloseTo(ROCINANTE_FIXED_RAILGUN.z, 3);
@@ -261,7 +261,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
     const corvetteShip = {
       id: 'omega',
       team: 'omega',
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       pos: { x: 100, y: 0, z: 0 },
       angle: 0.4,
       pitch: 0.1,
@@ -321,7 +321,7 @@ describe('Rocinante 3D Mesh, Procedural Shader & PDC Integration', () => {
 
   it('seats all 10 Rocinante RCS thruster nozzles < 0.15m from getRocinanteHullGeometry()', () => {
     const renderer = new SpaceRenderer(createHeadlessCanvas());
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const mesh = renderer.createShipMesh3D('rocinante', 'alpha');
     const rociGeo = getRocinanteHullGeometry();
 
     expect(mesh.rcsPods.size).toBe(10);

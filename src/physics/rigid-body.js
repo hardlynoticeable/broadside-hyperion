@@ -18,6 +18,7 @@ import {
   clampAngularVelocity,
 } from './constants.js';
 import { shipHitNormal } from './hull-shape.js';
+import { canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
 
 export { clampAngularVelocity };
@@ -77,14 +78,14 @@ function getManualRateGovernorFactor(command, currentRate, maxRate) {
 
 export class RigidBody {
   /**
-   * @param {string|object} hullClassKey - 'corvette' | 'frigate' | 'dreadnought' or config
+   * @param {string|object} hullClassKey - 'rocinante' | 'nebulon_b' | 'yamato' or config
    * @param {object} [options={}] - initial position, velocity, angle, omega, modules
    */
-  constructor(hullClassKey = 'corvette', options = {}) {
-    this.hullClassKey = typeof hullClassKey === 'string' ? hullClassKey : 'corvette';
+  constructor(hullClassKey = 'rocinante', options = {}) {
+    this.hullClassKey = typeof hullClassKey === 'string' ? canonicalHullKey(hullClassKey) : 'rocinante';
     this.hull = typeof hullClassKey === 'object' && hullClassKey !== null
       ? hullClassKey
-      : (HULL_CLASSES[this.hullClassKey] || HULL_CLASSES.corvette);
+      : (HULL_CLASSES[this.hullClassKey] || HULL_CLASSES.rocinante);
 
     // Position and orientation
     this.pos = { x: options.x ?? 0, y: options.y ?? 0, z: options.z ?? 0 };

@@ -6,7 +6,7 @@ import { bodyToWorld, worldToBody, angleBetween } from '../../public/js/turret-m
 const DT = 1 / 60;
 const DEG = Math.PI / 180;
 
-function makeRoom({ seed = 4242, alphaHull = 'dreadnought', omegaHull = 'frigate', clearSector = true } = {}) {
+function makeRoom({ seed = 4242, alphaHull = 'yamato', omegaHull = 'nebulon_b', clearSector = true } = {}) {
   const room = new GameRoom({ id: 'ai_dread', seed, aiEnabled: true });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });
@@ -229,7 +229,7 @@ describe('dreadnought AI (WI-7)', () => {
   });
 
   it('frigate AI does not get dreadnought broadside deck roll while keeping fixed bow railgun alignment', () => {
-    const room = makeRoom({ alphaHull: 'frigate' });
+    const room = makeRoom({ alphaHull: 'nebulon_b' });
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -240,7 +240,7 @@ describe('dreadnought AI (WI-7)', () => {
       pin(omega, { x: 0, y: 900, z: 0 });
       room.step(DT);
     }
-    expect(alpha.hullClass).toBe('frigate');
+    expect(alpha.hullClass).toBe('nebulon_b');
     expect(alpha.weapons.mainGun?.isWaveMotionGun).toBe(false);
     expect(Math.abs(alpha.body.rollAngle)).toBeLessThan(0.05);
     expect(typeof alpha.aiMainGunReady).toBe('boolean');

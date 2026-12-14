@@ -6699,7 +6699,7 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const cx = width / 2;
   const cy = height / 2;
   const baseScale = Math.min(width / 240, height / 190);
-  const scaleByClass = { corvette: 0.72, frigate: 0.86, nx01: 0.90, dreadnought: 1.0, battlestar: 1.0 };
+  const scaleByClass = { rocinante: 0.72, nebulon_b: 0.86, nx01: 0.90, yamato: 1.0, galactica: 1.0 };
   const isYamato = isHull(enemy?.hullClass, 'yamato'); // ship-specific: hull identity
   const isGalactica = isHull(enemy?.hullClass, 'galactica'); // ship-specific: hull identity
   const isNebulon = isHull(enemy?.hullClass, 'nebulon_b'); // ship-specific: hull identity

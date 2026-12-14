@@ -140,7 +140,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
   });
 
   it('1. buildCarrierDotSegments deduplicates overlapping trunk segments while preserving continuous startDist and dual-carrier offsets', () => {
-    const grid = new ConduitGrid('frigate', {});
+    const grid = new ConduitGrid('nebulon_b', {});
     const pm = grid.solvePowerFlow();
     const dualRes = computeDualCarrierSegments(pm.powerPaths, pm.coolantPaths, {
       reactorCoolantPath: pm.reactorCoolantPath,
@@ -204,7 +204,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
       }),
     };
 
-    const grid = new ConduitGrid('frigate', {});
+    const grid = new ConduitGrid('nebulon_b', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.grid = grid.serialize();
@@ -248,7 +248,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
   });
 
   it('3. _getCachedFlowData caches polylines and dot segments across frames until powerMap path references change', () => {
-    const grid = new ConduitGrid('frigate', {});
+    const grid = new ConduitGrid('nebulon_b', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.powerMap = pm;
@@ -280,7 +280,7 @@ describe('Power Conduit Matrix Rendering Optimizations', () => {
       }),
     };
 
-    const grid = new ConduitGrid('frigate', {});
+    const grid = new ConduitGrid('nebulon_b', {});
     const pm = grid.solvePowerFlow();
     const eng = new EngineerController({ isActive: false });
     eng.grid = grid.serialize();

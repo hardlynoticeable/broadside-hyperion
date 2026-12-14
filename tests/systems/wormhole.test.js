@@ -223,7 +223,7 @@ describe('wormhole escape physics (real sector wells)', () => {
   });
 
   it('333 m dreadnought exiting a 100 m wormhole at WORMHOLE_EXIT_DISTANCE (375 m) clears stern outside wormholeRadius without re-triggering', () => {
-    const dreadSpec = HULL_CLASSES.dreadnought;
+    const dreadSpec = HULL_CLASSES.yamato;
     expect(dreadSpec.length).toBe(333);
     expect(WORMHOLE_RING_RADIUS).toBe(100);
     expect(WORMHOLE_EXIT_DISTANCE).toBe(375);
@@ -233,7 +233,7 @@ describe('wormhole escape physics (real sector wells)', () => {
       { id: 'w1', pairId: 'w0', wormholeRadius: WORMHOLE_RING_RADIUS, pos: { x: 2400, y: 0, z: 0 }, mass: 1000, pullRadius: 1500, epsilon: 62.5 },
     ];
     const ship = makeShip({ x: 30, y: 0, z: 0 }, { x: 100, y: 0, z: 0 });
-    ship.hullClass = 'dreadnought';
+    ship.hullClass = 'yamato';
     ship.body.length = dreadSpec.length;
     ship.body.hull = dreadSpec;
 

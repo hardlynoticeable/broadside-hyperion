@@ -60,13 +60,13 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
 
     // 2. Railgun unshielded penetration targeting ventralPitch/bowVentral
     const shipRail = makeTarget();
-    const shieldsDown = new ShieldSystem('frigate');
+    const shieldsDown = new ShieldSystem('nebulon_b');
     shieldsDown.hp = { fore: 0, aft: 0, port: 0, starboard: 0 };
     const railRes = applyRailgunImpact(
       { damage: 250, pos: { x: 30, y: 0, z: -20 }, targetedSubsystem: 'bowVentral' },
       shipRail,
       shieldsDown,
-      new ConduitGrid('frigate'),
+      new ConduitGrid('nebulon_b'),
     );
     expect(railRes.penetrated).toBe(true);
     expect(shipRail.thrusters.bowVentral.health).toBeLessThan(100);
@@ -77,7 +77,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
       { damage: 200, torpedoType: 'heavy_torpedoes', pos: { x: 0, y: -40, z: 0 } },
       shipTorp,
       shieldsDown,
-      new ConduitGrid('frigate'),
+      new ConduitGrid('nebulon_b'),
       () => 0.2,
     );
     expect(torpRes.overflow).toBe(200);
@@ -91,7 +91,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
       pos: { x: 0, y: 0, z: 0 },
       body: shipBlast,
       shields: shieldsDown,
-      grid: new ConduitGrid('frigate'),
+      grid: new ConduitGrid('nebulon_b'),
       hullHp: 1200,
     };
     const blastRes = applyBlastToShip(
@@ -106,7 +106,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
 
   it('repairs all damaged and broken RCS jets via lowest-first water-filling at 2.0x rate when repairing rcs_thrusters on the Power Conduit Matrix', () => {
     const room = new GameRoom({ id: 'rcs_repair_room', seed: 9, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
     room.startMatch(9);
     room.sector.asteroids = [];
     room.sector.asteroidFragments = [];
@@ -179,7 +179,7 @@ describe('Individual RCS Jet Damage & Power Conduit Matrix Facility Repair', () 
 
   it('queues one consolidated rcs_thrusters drone assignment in AIEngineer when multiple jets are damaged', () => {
     const room = new GameRoom({ id: 'ai_rcs_repair', seed: 19, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
     room.startMatch(19);
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;

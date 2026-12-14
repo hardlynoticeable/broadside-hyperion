@@ -3,7 +3,7 @@ import { GameRoom } from '../../src/server/game-room.js';
 
 function makeRoom() {
   const room = new GameRoom({ id: 'capsule_hit', seed: 7, aiEnabled: false });
-  room.configureDrydock('alpha', { hullClass: 'dreadnought' });
+  room.configureDrydock('alpha', { hullClass: 'yamato' });
   room.startMatch(7);
   const alpha = room.ships.alpha;
   const omega = room.ships.omega;
@@ -31,7 +31,7 @@ function laserAt(id, pos) {
 describe('GameRoom capsule hit volume (dreadnought)', () => {
   it('a laser 100 m off the beam misses where the old 149.85 m sphere would hit', () => {
     const { room, alpha } = makeRoom();
-    expect(alpha.hullClass).toBe('dreadnought');
+    expect(alpha.hullClass).toBe('yamato');
     const before = { ...alpha.shields.hp };
     room.projectiles.push(laserAt('miss', { x: 0, y: 100, z: 0 }));
     room.step(1 / 60);

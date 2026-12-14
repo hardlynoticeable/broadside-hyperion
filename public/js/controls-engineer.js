@@ -2380,7 +2380,7 @@ export class EngineerController {
         this._syncPill('output', outputEl, 'PWR POOL: OFFLINE', ['alert'], removeOutput);
       } else {
         const used = this.powerMap?.reactorOutputUsed ?? this.powerMap?.totalPower ?? 0;
-        const cap = this.powerMap?.reactorPoolCap ?? getHullDescriptor(this.ship?.hullClass || this.grid?.hullClass || (this.isDualGrid ? 'dreadnought' : 'frigate')).grid.poolCap;
+        const cap = this.powerMap?.reactorPoolCap ?? getHullDescriptor(this.ship?.hullClass || this.grid?.hullClass || (this.isDualGrid ? 'yamato' : 'nebulon_b')).grid.poolCap;
         const usedPct = Math.round(used * 100);
         const capPct = Math.round(cap * 100);
         const statusCls = Boolean(this.powerMap?.poolLimited) ? 'warning' : 'nominal';

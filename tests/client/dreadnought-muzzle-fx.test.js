@@ -55,7 +55,7 @@ function activeSlots(renderer) {
 }
 
 function dreadnoughtMesh(renderer, team = 'alpha') {
-  const mesh = renderer.createShipMesh3D('dreadnought', team);
+  const mesh = renderer.createShipMesh3D('yamato', team);
   mesh.position.set(100, 50, 0);
   mesh.hullRollGroup.rotation.x = 0.4;
   mesh.updateMatrixWorld(true);
@@ -184,7 +184,7 @@ describe('dreadnought flak mount muzzle flashes', () => {
 
   it('a frigate flak_burst creates 4 mount flashes at its 4 articulated PDC barrel tips while a hull without flak mounts creates 0', () => {
     const renderer = makeRenderer();
-    const frigate = renderer.createShipMesh3D('frigate', 'omega');
+    const frigate = renderer.createShipMesh3D('nebulon_b', 'omega');
     frigate.position.set(-40, 20, 0);
     frigate.updateMatrixWorld(true);
     renderer.shipMeshes.set('omega', frigate);

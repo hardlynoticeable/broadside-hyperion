@@ -373,7 +373,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
             const muzzle = pdc.barrelTipLocal.clone().applyMatrix4(pdc.elevGroup.matrixWorld);
             const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
             const h = raycastTargets(rc, muzzle, dir, others);
-            if (h) corvHits.push({ ship: 'corvette', id: mount.id, relDeg, elevDeg, ...h });
+            if (h) corvHits.push({ ship: 'rocinante', id: mount.id, relDeg, elevDeg, ...h });
           }
         }
       }
@@ -407,7 +407,7 @@ describe('Empirical 3D THREE.Raycaster Weapon Hull Clearance', () => {
             const muzzle = pdc.barrelTipLocal.clone().applyMatrix4(pdc.elevGroup.matrixWorld);
             const dir = toThreeVec(turretBodyDir(res.yaw, res.elev, mount)).normalize();
             const h = raycastTargets(rc, muzzle, dir, others);
-            if (h) frigHits.push({ ship: 'frigate', id: mount.id, relDeg, elevDeg, ...h });
+            if (h) frigHits.push({ ship: 'nebulon_b', id: mount.id, relDeg, elevDeg, ...h });
           }
         }
       }

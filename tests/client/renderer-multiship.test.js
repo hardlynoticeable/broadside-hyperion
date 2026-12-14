@@ -18,7 +18,7 @@ function headlessCanvas() {
 
 function ship(id, x, extra = {}) {
   return {
-    id, hullClass: 'corvette', pos: { x, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
+    id, hullClass: 'rocinante', pos: { x, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 },
     angle: 0, pitch: 0, rollAngle: 0, hullHp: 600, maxHullHp: 600, ...extra,
   };
 }
@@ -45,10 +45,10 @@ function recordingCtx() {
 
 describe('WI-15 livery keys', () => {
   it('buildShipMesh3D reads colours from the registry for all three alliances (unknown -> alpha)', () => {
-    expect(buildShipMesh3D('corvette', 'alpha').engineLight.color.getHex()).toBe(0x38bdf8);
-    expect(buildShipMesh3D('corvette', 'omega').engineLight.color.getHex()).toBe(0xf43f5e);
-    expect(buildShipMesh3D('corvette', 'sigma').engineLight.color.getHex()).toBe(0x14b8a6);
-    expect(buildShipMesh3D('corvette', 'bogus').engineLight.color.getHex()).toBe(0x38bdf8);
+    expect(buildShipMesh3D('rocinante', 'alpha').engineLight.color.getHex()).toBe(0x38bdf8);
+    expect(buildShipMesh3D('rocinante', 'omega').engineLight.color.getHex()).toBe(0xf43f5e);
+    expect(buildShipMesh3D('rocinante', 'sigma').engineLight.color.getHex()).toBe(0x14b8a6);
+    expect(buildShipMesh3D('rocinante', 'bogus').engineLight.color.getHex()).toBe(0x38bdf8);
   });
 
   it('alpha_2 gets the alpha livery and omega_2 the omega livery', () => {

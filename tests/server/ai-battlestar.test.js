@@ -22,7 +22,7 @@ import { GALACTICA_LASER_SYSTEM_KEYS } from '../../public/js/galactica-spec.js';
 const DT = 1 / 60;
 const DEG = Math.PI / 180;
 
-function makeRoom({ alphaHull = 'battlestar', omegaHull = 'dreadnought', seed = 4242, aiEnabled = true, clearSector = true } = {}) {
+function makeRoom({ alphaHull = 'galactica', omegaHull = 'yamato', seed = 4242, aiEnabled = true, clearSector = true } = {}) {
   const room = new GameRoom({ id: 'ai_bs_test', seed, aiEnabled });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });
@@ -58,7 +58,7 @@ function silence(ship) {
 describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
   describe('AIHelm: shieldless guards, broadside presentation, bow torpedoes & hyperspace closing', () => {
     it('skips shield urgency, evasive_regen, and 180-deg tactical shield rolls on shieldless battlestar', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -78,11 +78,11 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
       expect(alpha.aiHelmState.mode).toBe('tactical');
       expect(alpha.aiHelmState.urgentUntil).toBe(-Infinity);
       expect(alpha.body.rollState).toBe(0);
-      expect(HULL_FLIGHT_DOCTRINES.battlestar.broadsideOnly).toBe(true);
+      expect(HULL_FLIGHT_DOCTRINES.galactica.broadsideOnly).toBe(true);
     });
 
     it('presents the healthier broadside (port vs starboard) and falls back to fore when both broadsides are crippled', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -124,7 +124,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('swings bow toward enemy when torpedoes are ready inside < 2200 m, then returns to broadside on cooldown', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -159,7 +159,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('pursues and triggers Hyperspace Jump when enemy kites outside 1800 m laser range', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -182,7 +182,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('180-deg broadside settle with AIHelm + RigidBody converges cleanly with < 2 deg overshoot', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -241,7 +241,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
 
   describe('AIWeapons: no railgun, 5-group laser batteries, 2x bow torpedoes, dual flak & targeting', () => {
     it('never charges/fires railgun and handles all 5 GALACTICA_LASER_SYSTEM_KEYS', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -273,7 +273,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('launches 2x damage torpedoes only within ±45° bow cone and fires dual flak at inbound torpedoes', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -314,7 +314,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('findTacticalDerelictShot & findTacticalShatterAsteroid never pick railgun on battlestar', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -340,7 +340,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('selectOptimalSubsystemTarget never targets weapons_railgun or shields_* on an enemy battlestar', () => {
-      const room = makeRoom({ alphaHull: 'dreadnought', omegaHull: 'battlestar', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'yamato', omegaHull: 'galactica', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -355,7 +355,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
 
   describe('AIEngineer: 11 shieldless systems, boosts, conduit rerouting & drone repair', () => {
     it('selectStrategicEngineerBoosts skips shields_* and weapons_railgun and prioritizes bearing lasers, torpedoes, flak, and hyperspace', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -392,7 +392,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     });
 
     it('dispatches repair drones across Galactica 5 laser groups and reroutes damaged grid without touching absent keys', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -430,7 +430,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
       try {
-        const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', seed: 9, aiEnabled: true, clearSector: false });
+        const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', seed: 9, aiEnabled: true, clearSector: false });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
         const events = [];
@@ -480,7 +480,7 @@ describe('Battlestar Galactica AI Auto-Crew Doctrine', () => {
     }, 30000);
 
     it('AIHelm resumes at 2.0s and AIWeapons resumes at 3.5s after Galactica hyperspace jump, while ion_surge keeps 4.0s / 7.0s', () => {
-      const room = makeRoom({ alphaHull: 'battlestar', omegaHull: 'dreadnought', seed: 5150, aiEnabled: false });
+      const room = makeRoom({ alphaHull: 'galactica', omegaHull: 'yamato', seed: 5150, aiEnabled: false });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       const events = [];

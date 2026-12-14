@@ -2,7 +2,7 @@
  * BROADSIDE HYPERION — Original Series Battlestar Galactica 3D Mesh Builder
  *
  * Decodes `GALACTICA_MODEL` (public/js/galactica-model-data.js) into three.js geometry
- * and builds the pieces the renderer assembles for the `battlestar` hull:
+ * and builds the pieces the renderer assembles for the `galactica` hull:
  *   - vertex-coloured Galactica hull (600 m)
  *   - 36 articulated twin-barrel laser turrets (4 forward heavy + 32 broadside batteries)
  *   - 4 articulated Flak PD turrets

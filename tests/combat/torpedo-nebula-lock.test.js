@@ -13,7 +13,7 @@ function seeded(seed = 7) {
 }
 
 function setup({ targetPos = { x: 800, y: 600, z: 0 } } = {}) {
-  const weapons = new WeaponSystem('frigate');
+  const weapons = new WeaponSystem('nebulon_b');
   const ship = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
   const target = { id: 'omega', pos: targetPos, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000 };
   const torp = weapons.launchTorpedo(ship, 0, 'omega');

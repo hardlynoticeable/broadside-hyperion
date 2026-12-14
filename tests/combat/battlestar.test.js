@@ -39,7 +39,7 @@ const DEG = Math.PI / 180;
 describe('Battlestar Galactica Server Core (Slice 2)', () => {
   describe('1. Hull Constants & Capsule Hit Volume', () => {
     it('defines battlestar hull constants and explosion spec', () => {
-      const bs = HULL_CLASSES.battlestar;
+      const bs = HULL_CLASSES.galactica;
       expect(bs.mass).toBe(11000);
       expect(bs.mainThrust).toBe(330000);
       expect(bs.rcsThrust).toBe(56000);
@@ -69,15 +69,15 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(bs.torpedoCooldownSec).toBe(30.0);
       expect(bs.torpedoDamageMultiplier).toBe(2.0);
       expect(bs.torpedoSpeedMultiplier).toBe(0.75);
-      expect(SHIP_EXPLOSION_SPECS.battlestar).toEqual({
+      expect(SHIP_EXPLOSION_SPECS.galactica).toEqual({
         radius: 1000,
         maxDamage: 1400,
         impulse: 420000,
       });
     });
 
-    it('computes capsule hit queries cleanly for RigidBody("battlestar") with hasShields: false', () => {
-      const body = new RigidBody('battlestar', { x: 0, y: 0, angle: 0 });
+    it('computes capsule hit queries cleanly for RigidBody("galactica") with hasShields: false', () => {
+      const body = new RigidBody('galactica', { x: 0, y: 0, angle: 0 });
       expect(isCapsuleHull(body)).toBe(true);
 
       const seg = getShipAxisSegment(body);
@@ -99,15 +99,15 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(astCol.hit).toBe(true);
       expect(shipContactWith(body, { x: 180, y: 140, z: 0 }, 40).hit).toBe(false);
 
-      const other = new RigidBody('frigate', { x: 250, y: 130, angle: 0 });
+      const other = new RigidBody('nebulon_b', { x: 250, y: 130, angle: 0 });
       const shipCol = shipShipContact(body, other);
       expect(shipCol.hit).toBe(true);
     });
   });
 
-  describe('2. ShieldSystem("battlestar") — No Shields', () => {
+  describe('2. ShieldSystem("galactica") — No Shields', () => {
     it('initializes with 0 HP, systemOnline=false, no-op recharge, and 100% hull leak', () => {
-      const shields = new ShieldSystem('battlestar');
+      const shields = new ShieldSystem('galactica');
       expect(shields.hasShields).toBe(false);
       expect(shields.systemOnline).toBe(false);
       expect(shields.maxHp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
@@ -151,10 +151,10 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
   describe('3. Hardened Conduit & 0.45x Hardware Penetration Scaling', () => {
     it('uses 270 HP/tile threshold and 0.45x hardware penetration on railgun hits', () => {
-      const bodyLow = new RigidBody('battlestar');
-      const shieldsLow = new ShieldSystem('battlestar');
-      const gridLow = new ConduitGrid('battlestar');
-      const weaponsLow = new WeaponSystem('battlestar');
+      const bodyLow = new RigidBody('galactica');
+      const shieldsLow = new ShieldSystem('galactica');
+      const gridLow = new ConduitGrid('galactica');
+      const weaponsLow = new WeaponSystem('galactica');
 
       const resLow = applyRailgunImpact(
         { damage: 260, pos: { x: 200, y: 0, z: 0 }, targetedSubsystem: 'bowPort' },
@@ -171,10 +171,10 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       // 60 * 0.45 = 27 damage -> 73 HP remaining
       expect(bodyLow.thrusters.bowPort.health).toBeCloseTo(73, 5);
 
-      const bodyHigh = new RigidBody('battlestar');
-      const shieldsHigh = new ShieldSystem('battlestar');
-      const gridHigh = new ConduitGrid('battlestar');
-      const weaponsHigh = new WeaponSystem('battlestar');
+      const bodyHigh = new RigidBody('galactica');
+      const shieldsHigh = new ShieldSystem('galactica');
+      const gridHigh = new ConduitGrid('galactica');
+      const weaponsHigh = new WeaponSystem('galactica');
 
       const resHigh = applyRailgunImpact(
         { damage: 540, pos: { x: 0, y: -112, z: 0 }, targetedSubsystem: 'weapons_laser_port_fwd' },
@@ -198,10 +198,10 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
         }
       }
 
-      const body = new RigidBody('battlestar');
-      const shields = new ShieldSystem('battlestar');
-      const grid = new ConduitGrid('battlestar');
-      const weapons = new WeaponSystem('battlestar');
+      const body = new RigidBody('galactica');
+      const shields = new ShieldSystem('galactica');
+      const grid = new ConduitGrid('galactica');
+      const weapons = new WeaponSystem('galactica');
 
       const res = applyRailgunImpact(
         { damage: 300, pos: { x: 200, y: 0, z: 0 }, targetedSubsystem: 'weapons_railgun' },
@@ -217,9 +217,9 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('uses 270 HP/tile threshold and 0.45x RCS scaling on torpedo hits', () => {
-      const body = new RigidBody('battlestar');
-      const shields = new ShieldSystem('battlestar');
-      const grid = new ConduitGrid('battlestar');
+      const body = new RigidBody('galactica');
+      const shields = new ShieldSystem('galactica');
+      const grid = new ConduitGrid('galactica');
 
       const res260 = applyTorpedoImpact(
         { damage: 260, torpedoType: 'heavy_torpedoes', pos: { x: 0, y: 110, z: 0 } },
@@ -243,9 +243,9 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
   });
 
-  describe('4. WeaponSystem("battlestar") — No Railgun, 36 Turrets, 2x Torpedoes, Dual Flak', () => {
+  describe('4. WeaponSystem("galactica") — No Railgun, 36 Turrets, 2x Torpedoes, Dual Flak', () => {
     it('disables railgun cleanly across charge, traverse, and release', () => {
-      const w = new WeaponSystem('battlestar');
+      const w = new WeaponSystem('galactica');
       expect(w.hasRailgun).toBe(false);
       expect(w.mainGun).toBeNull();
       expect(w.railgunMaxRange).toBe(0);
@@ -267,7 +267,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
       // Object-form construction with GALACTICA_ARMAMENT also resolves battlestar cleanly
       const wObj = new WeaponSystem(GALACTICA_ARMAMENT);
-      expect(wObj.hullClass).toBe('battlestar');
+      expect(wObj.hullClass).toBe('galactica');
       expect(wObj.hasRailgun).toBe(false);
       expect(wObj.turrets).toHaveLength(36);
       expect(wObj.torpedoCooldownSec).toBe(30.0);
@@ -276,7 +276,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('fires 4 forward heavy cannons (21.6 dmg, 0.5s cd) ahead and blocks broadside batteries ahead/astern', () => {
-      const w = new WeaponSystem('battlestar');
+      const w = new WeaponSystem('galactica');
       expect(w.turrets).toHaveLength(36);
       expect(w.laserMaxRange).toBe(1800);
 
@@ -317,7 +317,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       const aimAngle = -Math.PI / 2;
 
       for (const [aimPitch, expectedNormalZ] of [[20 * DEG, 1], [-20 * DEG, -1]]) {
-        const w = new WeaponSystem('battlestar');
+        const w = new WeaponSystem('galactica');
 
         // Slew onto port broadside (-PI/2 in body frame, dorsal +20 deg or ventral -20 deg)
         for (let i = 0; i < 240; i++) {
@@ -358,7 +358,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     it('launches 2x damage torpedoes within +/-45 deg bow cone with 30.0s cooldown and 12 max mag (capped even when boosted)', () => {
       const ship = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
 
-      const wHeavy = new WeaponSystem('battlestar', 'heavy_torpedoes');
+      const wHeavy = new WeaponSystem('galactica', 'heavy_torpedoes');
       expect(wHeavy.maxMagazine).toBe(12);
       expect(wHeavy.torpedoCooldownSec).toBe(30.0);
       expect(wHeavy.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 5);
@@ -393,12 +393,12 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       expect(Math.hypot(nomTorp.vel.x, nomTorp.vel.y, nomTorp.vel.z)).toBeCloseTo(112.5, 5);
 
       // EMP 2x = 300, Swarm 2x = 140 (mag 16), also at 112.5 m/s nominal
-      const wEmp = new WeaponSystem('battlestar', 'emp_torpedoes');
+      const wEmp = new WeaponSystem('galactica', 'emp_torpedoes');
       const empTorp = wEmp.launchTorpedo(ship, 0, 'omega', 1.0, 0);
       expect(empTorp.damage).toBeCloseTo(300, 5);
       expect(empTorp.speed).toBeCloseTo(112.5, 5);
 
-      const wSwarm = new WeaponSystem('battlestar', 'swarm_missiles');
+      const wSwarm = new WeaponSystem('galactica', 'swarm_missiles');
       expect(wSwarm.maxMagazine).toBe(16);
       const swarmTorp = wSwarm.launchTorpedo(ship, 0, 'omega', 1.0, 0);
       expect(swarmTorp.damage).toBeCloseTo(140, 5);
@@ -406,7 +406,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('gates dual flak sides independently and updates 4 PDC mounts per side', () => {
-      const w = new WeaponSystem('battlestar');
+      const w = new WeaponSystem('galactica');
       expect(w.dualFlak).toBe(true);
       expect(w.pdcs).toHaveLength(4);
 
@@ -443,7 +443,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('intercepts overhead (z=+150) and under-keel (z=-150) torpedoes via dorsal/ventral PDCs and returns pdcIds/pdcMuzzles', () => {
-      const w = new WeaponSystem('battlestar');
+      const w = new WeaponSystem('galactica');
       const body = { id: 'alpha', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
       const fullFlakMap = {
         weapons_flak_port: 1.0,
@@ -527,7 +527,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
   describe('5. Dual 21x11 Galactica Conduit Grid, TOPOLOGY_CACHE Isolation & Drones', () => {
     it('initializes dual 21x11 grid with 11 Galactica systems, 8.8 pool, and full Turn 0 connectivity', () => {
-      const grid = new ConduitGrid('battlestar');
+      const grid = new ConduitGrid('galactica');
       expect(grid.rows).toBe(11);
       expect(grid.cols).toBe(21);
       expect(grid.isDualGrid).toBe(true);
@@ -549,13 +549,13 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       }
 
       const ser = grid.serialize();
-      expect(ser.hullClass).toBe('battlestar');
+      expect(ser.hullClass).toBe('galactica');
       expect(ser.externalSystems).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
     });
 
     it('isolates TOPOLOGY_CACHE between frigate (14x10) and battlestar (dual 21x11) grids', () => {
-      const frigateGrid = new ConduitGrid('frigate');
-      const battlestarGrid = new ConduitGrid('battlestar');
+      const frigateGrid = new ConduitGrid('nebulon_b');
+      const battlestarGrid = new ConduitGrid('galactica');
 
       const frEval = evaluateGridRouting(frigateGrid);
       const bsEval = evaluateGridRouting(battlestarGrid);
@@ -576,7 +576,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
     });
 
     it('supports Galactica battery groups & dual flak in DroneManager and rejects shields/railgun', () => {
-      const grid = new ConduitGrid('battlestar');
+      const grid = new ConduitGrid('galactica');
       const dm = new DroneManager('standard_drones');
 
       expect(dm.assignToSubsystem(1, 'shields_fore', grid)).toBe(false);
@@ -601,8 +601,8 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
 
     beforeEach(() => {
       room = new GameRoom({ id: 'bs_room', seed: 4242, aiEnabled: false });
-      room.configureDrydock('alpha', { hullClass: 'battlestar' });
-      room.configureDrydock('omega', { hullClass: 'frigate' });
+      room.configureDrydock('alpha', { hullClass: 'galactica' });
+      room.configureDrydock('omega', { hullClass: 'nebulon_b' });
       room.startMatch(4242);
       room.sector.gravityWells = [];
       room.sector.asteroids = [];
@@ -616,7 +616,7 @@ describe('Battlestar Galactica Server Core (Slice 2)', () => {
       room.step(DT);
       const snap = room.getSnapshot();
       const bs = snap.ships.alpha;
-      expect(bs.hullClass).toBe('battlestar');
+      expect(bs.hullClass).toBe('galactica');
       expect(bs.hasShields).toBe(false);
       expect(bs.hasRailgun).toBe(false);
       expect(bs.shields.hasShields).toBe(false);

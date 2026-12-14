@@ -152,6 +152,7 @@ import {
   MAX_SHIPS_PER_ALLIANCE,
 } from '../../shared/alliances/alliance-registry.js';
 import { isValidHull, isValidModule } from '../../public/js/drydock-catalog.js';
+import { canonicalHullKey, seedHullKey } from '../../shared/hulls/hull-registry.js';
 import { markWireImmutable, attachShipWireExtras } from './snapshot-delta.js';
 
 export const MATCH_MODES = Object.freeze(['1v1', '2v2', '3v3', '1v1v1', '2v2v2', 'ffa', 'coop', 'wave_raid', 'kobayashi_maru']);
@@ -800,7 +801,7 @@ export class GameRoom {
     for (const shipId of this.shipOrder) {
       if (!this.drydock[shipId]) {
         this.drydock[shipId] = {
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           modules: {
             helm: 'overdrive_rcs',
             weapons: 'heavy_torpedoes',
@@ -819,7 +820,7 @@ export class GameRoom {
   }
 
   createShip(team, config, spawnPos = null, spawnAngle = null) {
-    const hullClass = config?.hullClass || 'frigate';
+    const hullClass = canonicalHullKey(config?.hullClass || 'nebulon_b');
     const modules = config?.modules || {
       helm: 'overdrive_rcs',
       weapons: 'heavy_torpedoes',
@@ -844,8 +845,8 @@ export class GameRoom {
 
     const grid = this.randomizeGrid
       ? new ConduitGrid(hullClass, modules, {
-        // D1: hash seed must use the legacy hull key (Stage 5)
-        layout: createMatchGridLayout(hullClass, `${this.gridSeed}:${team}:${hullClass}`),
+        // D1: hash seed uses the legacy hull key so seeded layouts never change
+        layout: createMatchGridLayout(hullClass, `${this.gridSeed}:${team}:${seedHullKey(hullClass)}`),
       })
       : new ConduitGrid(hullClass, modules);
     const drones = new DroneManager(
@@ -1378,7 +1379,8 @@ export class GameRoom {
     }
 
     if (config.hullClass) {
-      this.drydock[team].hullClass = config.hullClass;
+      // Legacy hull ids are accepted on input; the canonical id is stored.
+      this.drydock[team].hullClass = canonicalHullKey(config.hullClass);
     }
     if (moduleUpdate) {
       this.drydock[team].modules = {
@@ -1758,13 +1760,13 @@ export class GameRoom {
   addShipToLobby(optsOrAlliance = {}, preferredShipNameArg = null) {
     if (this.state !== 'lobby') return false;
     let alliance = null;
-    let hullClass = 'frigate';
+    let hullClass = 'nebulon_b';
     let preferredShipName = preferredShipNameArg;
     if (typeof optsOrAlliance === 'string') {
       alliance = optsOrAlliance;
     } else if (optsOrAlliance && typeof optsOrAlliance === 'object') {
       alliance = optsOrAlliance.alliance ?? null;
-      hullClass = optsOrAlliance.hullClass || 'frigate';
+      hullClass = optsOrAlliance.hullClass || 'nebulon_b';
       if (optsOrAlliance.preferredShipName !== undefined) {
         preferredShipName = optsOrAlliance.preferredShipName;
       }
@@ -1831,7 +1833,7 @@ export class GameRoom {
       this.shipNames[nextId] = defaultName;
     }
     this.drydock[nextId] = {
-      hullClass: isValidHull(hullClass) ? hullClass : 'frigate',
+      hullClass: isValidHull(hullClass) ? canonicalHullKey(hullClass) : 'nebulon_b',
       modules: {
         helm: 'overdrive_rcs',
         weapons: 'heavy_torpedoes',
@@ -1923,7 +1925,7 @@ export class GameRoom {
     if (this.matchMode === 'kobayashi_maru') {
       const heroIds = this.shipOrder.map((id) => ({
         id,
-        hullClass: this.drydock[id]?.hullClass || 'frigate',
+        hullClass: canonicalHullKey(this.drydock[id]?.hullClass || 'nebulon_b'),
       }));
       this.kmState = createKmState({
         seed: this.seed,
@@ -2527,7 +2529,7 @@ export class GameRoom {
         const preferredShipName = player && !player.isSpectator ? (player.preferredShipName || null) : null;
         return Boolean(this.addShipToLobby({
           alliance: msg.alliance || null,
-          hullClass: msg.hullClass || 'frigate',
+          hullClass: msg.hullClass || 'nebulon_b',
           preferredShipName,
         }));
       }
@@ -3450,7 +3452,7 @@ export class GameRoom {
     if (!ship) return null;
     const otherShips = Object.values(this.ships || {}).filter((s) => s && s.id !== ship.id && !s.withdrawn);
     const primaryOther = otherShips.find((s) => !s.destroyed) || otherShips[0] || null;
-    const spec = SHIP_EXPLOSION_SPECS[ship.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
+    const spec = SHIP_EXPLOSION_SPECS[ship.hullClass] || SHIP_EXPLOSION_SPECS.nebulon_b;
     const dynamicChunks = this.dynamicDebrisChunks || this.sector?.dynamicDebrisChunks || [];
     const res = applyShipExplosionBlast(ship, {
       otherShip: primaryOther,

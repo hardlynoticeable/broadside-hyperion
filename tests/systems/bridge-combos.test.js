@@ -86,10 +86,10 @@ describe('WI-10 combo availability, ordering and helm auto-arm', () => {
   });
 
   it('spinal availability depends on railgun', () => {
-    for (const h of ['corvette', 'frigate', 'dreadnought']) {
+    for (const h of ['rocinante', 'nebulon_b', 'yamato']) {
       expect(isComboAvailableForHull('spinal_overcharge', h)).toBe(true);
     }
-    for (const h of ['battlestar', 'nx01']) {
+    for (const h of ['galactica', 'nx01']) {
       expect(isComboAvailableForHull('spinal_overcharge', h)).toBe(false);
       expect(isComboAvailableForHull('coolant_decoy', h)).toBe(true);
       expect(isComboAvailableForHull('sensor_ping', h)).toBe(true);
@@ -112,6 +112,6 @@ describe('WI-10 combo availability, ordering and helm auto-arm', () => {
     expect(serializeBridgeCombos(state).available).toEqual({
       spinal_overcharge: true, coolant_decoy: true, sensor_ping: true,
     });
-    expect(serializeBridgeCombos(state, 'battlestar').available.spinal_overcharge).toBe(false);
+    expect(serializeBridgeCombos(state, 'galactica').available.spinal_overcharge).toBe(false);
   });
 });

@@ -82,12 +82,12 @@ describe('Thermal Safety Hazard Scaling', () => {
     expect(heavyRes.hazardRate / slightRes.hazardRate).toBeGreaterThan(50);
   });
 
-  it('integrates with RigidBody("frigate") main_drive at 1.2 power / 1.0 coolant across safe (0.80), slight (0.85), and full (1.0) throttle', () => {
+  it('integrates with RigidBody("nebulon_b") main_drive at 1.2 power / 1.0 coolant across safe (0.80), slight (0.85), and full (1.0) throttle', () => {
     const { safeFraction } = getSafeControlFraction(1.2, 1.0);
     expect(0.80).toBeLessThanOrEqual(safeFraction);
 
     function runNebulonMainDrive(throttle, durationSec = 20, dt = 1 / 60) {
-      const ship = new RigidBody('frigate', { sasActive: false });
+      const ship = new RigidBody('nebulon_b', { sasActive: false });
       ship.setMainDriveThrottle(throttle);
       const steps = Math.round(durationSec / dt);
       let survivalProb = 1.0;

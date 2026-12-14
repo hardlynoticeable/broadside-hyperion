@@ -263,13 +263,13 @@ describe('S1: FX budget scale', () => {
   it('explosions: concurrency 2 and 24 fragments at fxScale 0.5, 4 and 48 at fxScale 1', () => {
     const half = makeRenderer(1);
     half.setFxScale(0.5);
-    for (let i = 0; i < 5; i++) half.triggerShipExplosion3D(`half_${i}`, POS, 'frigate', 'alpha');
+    for (let i = 0; i < 5; i++) half.triggerShipExplosion3D(`half_${i}`, POS, 'nebulon_b', 'alpha');
     expect(half.explosions3D.length).toBe(2);
     expect(half.explosions3D.at(-1).fragments.length).toBe(24);
     expect(half.explosions3D.at(-1).puffs.length).toBe(5);
 
     const full = makeRenderer(1);
-    for (let i = 0; i < 5; i++) full.triggerShipExplosion3D(`full_${i}`, POS, 'frigate', 'alpha');
+    for (let i = 0; i < 5; i++) full.triggerShipExplosion3D(`full_${i}`, POS, 'nebulon_b', 'alpha');
     expect(full.explosions3D.length).toBe(4);
     expect(full.explosions3D.at(-1).fragments.length).toBe(48);
     expect(full.explosions3D.at(-1).puffs.length).toBe(10);
@@ -278,7 +278,7 @@ describe('S1: FX budget scale', () => {
   it('explosion fireball puffs drop to 3 at fxScale 0.25', () => {
     const r = makeRenderer(1);
     r.setFxScale(0.25);
-    r.triggerShipExplosion3D('quarter_1', POS, 'corvette', 'alpha');
+    r.triggerShipExplosion3D('quarter_1', POS, 'rocinante', 'alpha');
     expect(r.explosions3D.at(-1).puffs.length).toBe(3);
     expect(r.explosions3D.at(-1).fragments.length).toBe(12);
   });

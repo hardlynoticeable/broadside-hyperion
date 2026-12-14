@@ -18,7 +18,7 @@ function makeDerelict(extra = {}) {
 function makeShip(id, x, extra = {}) {
   return {
     id,
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     hullHp: 500,
     armor: 0,
     shields: { hp: { fore: 200, aft: 200, port: 200, starboard: 200 } },
@@ -141,7 +141,7 @@ describe('applyDerelictExplosionBlast', () => {
 
 describe('fireFlak vs derelict', () => {
   it('does 60 damage in range and none out of range', () => {
-    const weapons = new WeaponSystem('frigate');
+    const weapons = new WeaponSystem('nebulon_b');
     const ship = { id: 'alpha', pos: { x: 0, y: 0, z: 0 } };
     const near = makeDerelict({ pos: { x: 0, y: weapons.burstRadius + DERELICT_HIT_RADIUS - 5, z: 0 } });
     const res = weapons.fireFlak(ship, [], near);

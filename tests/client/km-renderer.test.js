@@ -216,7 +216,7 @@ describe('SpaceRenderer — Kobayashi Maru Slice 2', () => {
     expect(expSpy).toHaveBeenCalledWith(
       'km_transport:km_transport',
       destroyEv.pos,
-      'frigate',
+      'nebulon_b',
       'alpha',
       expect.objectContaining({ color: 0xf59e0b })
     );

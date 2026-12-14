@@ -35,7 +35,7 @@ const D2R = Math.PI / 180;
 function makeYamatoShip(extra = {}) {
   return {
     team: 'alpha',
-    hullClass: 'dreadnought',
+    hullClass: 'yamato',
     pos: { x: 0, y: 0, z: 0 },
     angle: 0,
     pitch: 0,
@@ -111,7 +111,7 @@ describe('Yamato mesh decoding', () => {
 describe('dreadnought mesh (createShipMesh3D)', () => {
   it('builds the Yamato hull, five turrets, a 30-instance flak mesh and the contract hooks under hullRollGroup', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
 
     const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
     // Compare by content, not identity: vitest on Windows can load a module twice (test import vs renderer import).
@@ -164,7 +164,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('places flak guns outward: port mounts at +Y, starboard at -Y', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'omega');
+    const mesh = renderer.createShipMesh3D('yamato', 'omega');
     const flak = mesh.hullRollGroup.children.find((c) => c.isInstancedMesh);
     const m = new THREE.Matrix4();
     const up = new THREE.Vector3(0, 1, 0);
@@ -179,7 +179,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('rests with fore turrets at the bow, aft turrets at the stern and barrels level', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
     mesh.updateMatrixWorld(true);
     for (const id of ['laser_f1', 'laser_f2', 'laser_f3']) {
       const t = mesh.yamatoTurrets[id];
@@ -260,7 +260,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 
   it('puts the dreadnought helm and weapons eye on the bridge command deck, inside the capsule shield', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const ship = { hullClass: 'dreadnought', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
+    const ship = { hullClass: 'yamato', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
     renderer.updateHelmCamera3D(ship);
     const helm = renderer.camera3d.position;
     expect(helm.x).toBeCloseTo(-6.5 * YAMATO_SCALE, 3);
@@ -285,10 +285,10 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
     });
     const renderer = new SpaceRenderer(headlessCanvas());
     const ship = makeYamatoShip({ mainDrive: { throttle: 1 }, weapons: { turrets: [{ id: 'laser_f1', yaw: 0.2, elev: 0 }] } });
-    renderer.drawHexagonalShields(ctx, ship, 'dreadnought', '#38bdf8');
-    renderer.drawArticulatedTurrets(ctx, ship, 'dreadnought');
-    renderer.drawHullPlates(ctx, ship, 'dreadnought', '#38bdf8');
-    renderer.drawMainDrivePlume(ctx, ship, 'dreadnought');
+    renderer.drawHexagonalShields(ctx, ship, 'yamato', '#38bdf8');
+    renderer.drawArticulatedTurrets(ctx, ship, 'yamato');
+    renderer.drawHullPlates(ctx, ship, 'yamato', '#38bdf8');
+    renderer.drawMainDrivePlume(ctx, ship, 'yamato');
     expect(calls.length).toBeGreaterThan(20);
   });
 });
@@ -296,7 +296,7 @@ describe('dreadnought mesh (createShipMesh3D)', () => {
 describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', () => {
   it('frigate: builds the Nebulon-B hull, turrets, PDCs, fixed chin railgun, and compatibility hooks', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
     const names = mesh.hullRollGroup.children.map((c) => `${c.type}:${c.name}:${c.children.length}`);
     expect(names.includes('Group:shieldGroup:4')).toBe(true);
     expect(names.includes('Mesh:hull:0')).toBe(true);
@@ -318,7 +318,7 @@ describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', (
     expect(mesh.userData.hullGlowMaterials.length).toBe(3);
 
     // Yamato dreadnought remains intact
-    const dread = renderer.createShipMesh3D('dreadnought', 'omega');
+    const dread = renderer.createShipMesh3D('yamato', 'omega');
     expect(Object.keys(dread.yamatoTurrets)).toHaveLength(5);
     expect(dread.nebulonTurrets).toBeUndefined();
     expect(dread.userData.flakMounts).toHaveLength(30);
@@ -327,7 +327,7 @@ describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', (
   it('frigate: fixed chin railgun stays at (0,0,0) and Nebulon-B turrets track weapons.turrets', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
     const ship = {
-      team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0,
+      team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0,
       weapons: {
         railgunAngle: 0.5,
         railgunPitch: 0.2,
@@ -348,7 +348,7 @@ describe('frigate builds the Nebulon-B mesh cleanly without affecting Yamato', (
 describe('dreadnought visual turret upgrade', () => {
   it('all 5 turrets have 3-stage triple barrels, barbettes, high-contrast materials, and muzzle tips', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
     const decagonYFactor = Math.sin((2 * Math.PI) / 5);
     const S = YAMATO_SCALE;
     const expected = {

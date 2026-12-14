@@ -521,7 +521,7 @@ describe('Star Trek LCARS Drydock Console', () => {
     // Click Dreadnought option pill (index 2)
     drawer.optionButtons[2].click();
 
-    expect(alphaHullSelect.value).toBe('dreadnought');
+    expect(alphaHullSelect.value).toBe('yamato');
     expect(changeCount).toBe(1);
     expect(drawer.mainEl.textContent).toBe('YAMATO');
     expect(drawer.metaEl.textContent).toBe('DREADNOUGHT / 2400 HP');
@@ -680,7 +680,7 @@ describe('Star Trek LCARS Drydock Console', () => {
     expect(sent.at(-1)).toEqual({
       type: 'drydock_loadout',
       team: 'alpha',
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       modules: {
         helm: 'overdrive_rcs',
         weapons: 'heavy_torpedoes',
@@ -702,11 +702,11 @@ describe('Star Trek LCARS Drydock Console', () => {
       players: [],
       drydock: {
         alpha: {
-          hullClass: 'corvette',
+          hullClass: 'rocinante',
           modules: { helm: 'reaction_wheel', weapons: 'emp_torpedoes', engineer: 'turbo_drones' },
         },
         omega: {
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           modules: { helm: 'reinforced_prow', weapons: 'swarm_missiles', engineer: 'capacitor_batteries' },
         },
       },
@@ -726,11 +726,11 @@ describe('Star Trek LCARS Drydock Console', () => {
       players: [{ id: 'p1', name: 'Commander', shipId: 'omega', team: 'omega', station: null, isSpectator: false }],
       drydock: {
         alpha: {
-          hullClass: 'corvette',
+          hullClass: 'rocinante',
           modules: { helm: 'reaction_wheel', weapons: 'emp_torpedoes', engineer: 'turbo_drones' },
         },
         omega: {
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           modules: { helm: 'reinforced_prow', weapons: 'swarm_missiles', engineer: 'capacitor_batteries' },
         },
       },
@@ -748,12 +748,12 @@ describe('Star Trek LCARS Drydock Console', () => {
       type: 'drydock_loadout',
       team: 'omega',
       shipId: 'omega',
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
     });
 
     // 3b. updateTopHUD syncs #lcars-ship-badge alongside team switch
     client.team = 'omega';
-    client.updateTopHUD({ hullClass: 'dreadnought', hullHp: 2400, maxHullHp: 2400 });
+    client.updateTopHUD({ hullClass: 'yamato', hullHp: 2400, maxHullHp: 2400 });
     const shipBadge = doc.getElementById('lcars-ship-badge');
     expect(shipBadge.textContent).toBe('KRS VANGUARD (DREADNOUGHT)');
     expect(shipBadge.classList.contains('lcars-ship-omega')).toBe(true);

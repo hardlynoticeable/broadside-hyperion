@@ -123,7 +123,7 @@ function makeHealthyEnemy(overrides = {}) {
   return {
     id: 'omega',
     team: 'omega',
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     hullHp: 900,
     maxHullHp: 1000,
     destroyed: false,
@@ -240,7 +240,7 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
   function frigateBase(overrides = {}) {
     const { weapons: wOver, powerMap: pOver, ...rest } = overrides;
     return {
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       team: 'alpha',
       hullHp: 1000,
       angle: 0,
@@ -363,7 +363,7 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
 
     // Nebulon-B Frigate SPINAL CHIN RAILGUN
     wc.updateHUD(frigateBase({
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       hullHp: 1200,
       weapons: {
         mainGun: { fixed: true, coneRad: (9 * Math.PI) / 180, alignErr: 0.01, inCone: true, waveMotion: false },
@@ -379,7 +379,7 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
 
     // Dreadnought MAIN GUN
     wc.updateHUD(frigateBase({
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       weapons: {
         mainGun: { fixed: true, coneRad: 0.0349, alignErr: 0.01, inCone: true },
         chargeProgress: 0.5,
@@ -479,7 +479,7 @@ describe('4. Helm-Style Enemy Ship Diagram DOM Wiring', () => {
     const wc = new WeaponsController({ myTeam: 'alpha' });
 
     const enemy = makeHealthyEnemy({
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       hullHp: 1200,
       maxHullHp: 2400,
       shields: {
@@ -542,7 +542,7 @@ describe('4. Helm-Style Enemy Ship Diagram DOM Wiring', () => {
     expect(elements.get('enemy-main-drive').classList.contains('firing')).toBe(true);
 
     // Switch back to frigate -> RG label restored
-    wc.updateEnemyDiagram(makeHealthyEnemy({ hullClass: 'frigate' }), { sensorsOnline: true, targetAvailable: true });
+    wc.updateEnemyDiagram(makeHealthyEnemy({ hullClass: 'nebulon_b' }), { sensorsOnline: true, targetAvailable: true });
     expect(elements.get('enemy-wpn-railgun-label').textContent).toBe('RG');
 
     wc.destroy();

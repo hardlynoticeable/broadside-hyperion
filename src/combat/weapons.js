@@ -20,7 +20,7 @@ import {
   SHIP_EXPLOSION_SPECS,
   clampAngularVelocity,
 } from '../physics/constants.js';
-import { isHull, hullCap, resolveHullKey } from '../../shared/hulls/hull-registry.js';
+import { isHull, hullCap, resolveHullKey, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import { applyGravity } from '../physics/gravity.js';
 import { checkCircleCollision } from '../physics/collisions.js';
 import { isCapsuleHull, shipHitNormal, getShipAxisSegment, closestPointOnShipAxis } from '../physics/hull-shape.js';
@@ -268,20 +268,20 @@ const HULL_TORPEDO_COOLDOWN_SEC = {
 
 export class WeaponSystem {
   /**
-   * @param {string|object} hullClassKey - 'corvette' | 'frigate' | 'dreadnought'
+   * @param {string|object} hullClassKey - 'rocinante' | 'nebulon_b' | 'yamato'
    * @param {string} torpedoModule - 'heavy_torpedoes' | 'emp_torpedoes' | 'swarm_missiles'
    */
-  constructor(hullClassKey = 'frigate', torpedoModule = 'heavy_torpedoes') {
+  constructor(hullClassKey = 'nebulon_b', torpedoModule = 'heavy_torpedoes') {
     const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
       ? hullClassKey
-      : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.frigate);
+      : (HULL_CLASSES[canonicalHullKey(hullClassKey)] || HULL_CLASSES.nebulon_b);
     const isGalacticaHull = isHull(hullClassKey, 'galactica')
-      || hull === HULL_CLASSES.battlestar
+      || hull === HULL_CLASSES.galactica
       || hull === GALACTICA_ARMAMENT
       || (hull?.hasRailgun === false && hull?.dualFlak === true);
     const isYamatoHull = !isGalacticaHull && (
       isHull(hullClassKey, 'yamato')
-      || hull === HULL_CLASSES.dreadnought
+      || hull === HULL_CLASSES.yamato
       || hull === YAMATO_ARMAMENT
       || hull?.dualFlak === true
     );
@@ -290,15 +290,15 @@ export class WeaponSystem {
       : (hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT
         ? 'nx01'
         : isGalacticaHull
-        ? 'battlestar'
-        : (hull === HULL_CLASSES.corvette || hull === ROCINANTE_ARMAMENT || hull?.hasLasers === false
-          ? 'corvette'
-          : (isYamatoHull ? 'dreadnought' : 'frigate')));
+        ? 'galactica'
+        : (hull === HULL_CLASSES.rocinante || hull === ROCINANTE_ARMAMENT || hull?.hasLasers === false
+          ? 'rocinante'
+          : (isYamatoHull ? 'yamato' : 'nebulon_b')));
     const isCanonicalHull = typeof hullClassKey === 'string'
-      || hull === HULL_CLASSES.corvette || hull === ROCINANTE_ARMAMENT
-      || hull === HULL_CLASSES.frigate || hull === NEBULON_ARMAMENT
-      || hull === HULL_CLASSES.dreadnought || hull === YAMATO_ARMAMENT
-      || hull === HULL_CLASSES.battlestar || hull === GALACTICA_ARMAMENT
+      || hull === HULL_CLASSES.rocinante || hull === ROCINANTE_ARMAMENT
+      || hull === HULL_CLASSES.nebulon_b || hull === NEBULON_ARMAMENT
+      || hull === HULL_CLASSES.yamato || hull === YAMATO_ARMAMENT
+      || hull === HULL_CLASSES.galactica || hull === GALACTICA_ARMAMENT
       || hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT;
     const armament = isCanonicalHull ? getHullArmament(this.hullClass) : hull;
     this.hasLasers = hull.hasLasers !== undefined ? Boolean(hull.hasLasers) : hullCap(this.hullClass, 'weapons.hasLasers', true);
@@ -332,7 +332,7 @@ export class WeaponSystem {
     this._salvoStep = 0;
     this._salvoGateTimer = 0;
     this.torpedoDamageMultiplier = hull.torpedoDamageMultiplier
-      ?? (isHull(this.hullClass, 'galactica') ? HULL_CLASSES.battlestar.torpedoDamageMultiplier : 1.0);
+      ?? (isHull(this.hullClass, 'galactica') ? HULL_CLASSES.galactica.torpedoDamageMultiplier : 1.0);
     this.torpedoSpeedMultiplier = hull.torpedoSpeedMultiplier
       ?? (isHull(this.hullClass, 'galactica') ? GALACTICA_TORPEDO_SPEED_MULT : 1.0);
     this.torpedoMuzzleSpeed = TORPEDO_MUZZLE_SPEED * this.torpedoSpeedMultiplier;
@@ -2865,7 +2865,7 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
     const isGalactica = isHull(targetShields?.hullClass, 'galactica')
       || isHull(targetShip?.hullClass, 'galactica')
       || isHull(targetShip?.hullClassKey, 'galactica')
-      || targetHull === HULL_CLASSES.battlestar;
+      || targetHull === HULL_CLASSES.galactica;
     const subsysMap = isGalactica
       ? GALACTICA_QUADRANT_SUBSYSTEMS
       : ((isHull(targetShields?.hullClass, 'yamato') || isHull(targetShip?.hullClass, 'yamato') || isHull(targetShip?.hullClassKey, 'yamato'))
@@ -3802,7 +3802,7 @@ export function applyShipExplosionBlast(explodingShip, context = {}) {
   const blastZ = blastPos.z ?? 0;
 
   const hullClassKey = explodingShip.hullClass;
-  const spec = (hullClassKey && SHIP_EXPLOSION_SPECS[hullClassKey]) || SHIP_EXPLOSION_SPECS.frigate;
+  const spec = (hullClassKey && SHIP_EXPLOSION_SPECS[canonicalHullKey(hullClassKey)]) || SHIP_EXPLOSION_SPECS.nebulon_b;
 
   const {
     otherShip = null,

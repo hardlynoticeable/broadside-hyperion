@@ -21,7 +21,7 @@ import {
   scoreRoutingModel,
 } from '../../src/systems/grid-routing.js';
 
-const HULLS = ['corvette', 'frigate', 'dreadnought', 'battlestar'];
+const HULLS = ['rocinante', 'nebulon_b', 'yamato', 'galactica'];
 const SEEDS = Array.from({ length: 100 }, (_, i) => i + 1);
 
 function flat(layout) {
@@ -254,7 +254,7 @@ describe('generateRandomGridLayout', () => {
   it('generation alone is fast', () => {
     for (const hull of HULLS) generateRandomGridLayout(hull, 'warm');
     const t0 = performance.now();
-    for (let i = 0; i < 50; i++) generateRandomGridLayout('dreadnought', i);
+    for (let i = 0; i < 50; i++) generateRandomGridLayout('yamato', i);
     expect((performance.now() - t0) / 50).toBeLessThan(15);
   });
 
@@ -289,7 +289,7 @@ describe('generateRandomGridLayout', () => {
 
 describe('routing topology cache is keyed by layout', () => {
   it('default-layout score matches a fresh grid of each layout', () => {
-    for (const hull of ['frigate', 'dreadnought']) {
+    for (const hull of ['nebulon_b', 'yamato']) {
       for (const seed of [1, 2, 3]) {
         const layout = generateRandomGridLayout(hull, seed);
         const grid = new ConduitGrid(hull, {}, { layout });

@@ -26,7 +26,7 @@ function mockCanvas() {
 function frigateShip(gimbalYaw, gimbalPitch) {
   return {
     team: 'alpha',
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     pos: { x: 0, y: 0, z: 0 },
     angle: 0,
     pitch: 0,
@@ -79,7 +79,7 @@ describe('Main drive exhaust FX', () => {
   });
 
   it('exhaust cones are open-ended additive shaders (no cap outline) with a gleam sprite per nozzle', () => {
-    for (const hc of ['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']) {
+    for (const hc of ['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']) {
       const mesh = buildShipMesh3D(hc, 'alpha');
       const fx = mesh.userData.driveExhaust;
       expect(fx).toBeDefined();
@@ -99,14 +99,14 @@ describe('Main drive exhaust FX', () => {
   });
 
   it('shader follows GLSL ES 1.00 rules and fades the silhouette', () => {
-    const mesh = buildShipMesh3D('frigate', 'alpha');
+    const mesh = buildShipMesh3D('nebulon_b', 'alpha');
     const frag = mesh.userData.driveExhaust.materials[0].fragmentShader;
     expect(frag).toMatch(/dot\(n, v\)/);
     expect(frag).not.toMatch(/\btanh\b|\bround\(|\bin vec|\bout vec/);
   });
 
   it('animateDriveExhaust3D drives intensity, time and gleam opacity from throttle', () => {
-    const mesh = buildShipMesh3D('corvette', 'alpha');
+    const mesh = buildShipMesh3D('rocinante', 'alpha');
     animateDriveExhaust3D(mesh, 0.1, 1.0);
     const fx = mesh.userData.driveExhaust;
     expect(fx.materials[0].uniforms.uTime.value).toBeCloseTo(0.1, 6);

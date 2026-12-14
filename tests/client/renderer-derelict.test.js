@@ -124,8 +124,8 @@ describe('munitions derelict destruction explosion', () => {
 
   it('uses the scale option: derelict explosion is 0.6x the default corvette explosion', () => {
     const { renderer } = makeRenderer();
-    renderer.triggerShipExplosion3D('ref_corvette', POS, 'corvette', 'alpha');
-    renderer.triggerShipExplosion3D('derelict:ref', POS, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
+    renderer.triggerShipExplosion3D('ref_corvette', POS, 'rocinante', 'alpha');
+    renderer.triggerShipExplosion3D('derelict:ref', POS, 'rocinante', 'alpha', { scale: 0.6, color: 0xf59e0b });
     for (const exp of renderer.explosions3D) {
       exp.life += 0.016;
       renderer.updateExplosion3D(exp, 0.016);
@@ -139,7 +139,7 @@ describe('munitions derelict destruction explosion', () => {
 
   it('default ship explosion calls without options are unchanged (no tint, base corvette scale)', () => {
     const { renderer } = makeRenderer();
-    renderer.triggerShipExplosion3D('alpha', POS, 'corvette', 'alpha');
+    renderer.triggerShipExplosion3D('alpha', POS, 'rocinante', 'alpha');
     const exp = renderer.explosions3D.find(e => e.id === 'alpha');
     expect(exp.scale).toBeCloseTo(0.75, 5);
     expect(exp.tint).toBeNull();
@@ -147,15 +147,15 @@ describe('munitions derelict destruction explosion', () => {
 
   it('is idempotent by key: re-triggering the same derelict key does not add a second explosion', () => {
     const { renderer } = makeRenderer();
-    renderer.triggerShipExplosion3D('derelict:x', POS, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
-    renderer.triggerShipExplosion3D('derelict:x', POS, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
+    renderer.triggerShipExplosion3D('derelict:x', POS, 'rocinante', 'alpha', { scale: 0.6, color: 0xf59e0b });
+    renderer.triggerShipExplosion3D('derelict:x', POS, 'rocinante', 'alpha', { scale: 0.6, color: 0xf59e0b });
     expect(renderer.explosions3D.filter(e => e.id === 'derelict:x').length).toBe(1);
   });
 
   it('does not collide with ship explosion bookkeeping (ship id alpha still triggers after derelict)', () => {
     const { renderer } = makeRenderer();
-    renderer.triggerShipExplosion3D('derelict:munitions_1', POS, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
-    renderer.triggerShipExplosion3D('alpha', POS, 'frigate', 'alpha');
+    renderer.triggerShipExplosion3D('derelict:munitions_1', POS, 'rocinante', 'alpha', { scale: 0.6, color: 0xf59e0b });
+    renderer.triggerShipExplosion3D('alpha', POS, 'nebulon_b', 'alpha');
     expect(renderer.explosions3D.some(e => e.id === 'alpha')).toBe(true);
     expect(renderer.explodedShips.has('derelict:munitions_1')).toBe(true);
   });

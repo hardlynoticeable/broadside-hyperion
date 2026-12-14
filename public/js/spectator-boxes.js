@@ -80,7 +80,7 @@ export function buildSpectatorShipCardData(ship) {
   const s = ship || {};
   const id = String(s.id ?? s.team ?? 'unknown');
   const alliance = String(s.alliance || s.team || s.id || 'alpha').toLowerCase();
-  const hullClass = String(s.hullClass || 'frigate').toLowerCase();
+  const hullClass = String(s.hullClass || 'nebulon_b').toLowerCase();
   const name = String(s.name || id.toUpperCase());
 
   const maxHullHp = Math.max(1, Math.round(Number(s.maxHullHp) || 1000));

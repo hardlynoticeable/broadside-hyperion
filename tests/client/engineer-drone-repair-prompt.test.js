@@ -30,11 +30,11 @@ function createSpyCanvas(width = 1280, height = 820) {
 }
 
 function makeController({ flakHealth = 40, drones, reactorOnline = true, snapState = 'playing', sound = null } = {}) {
-  const grid = new ConduitGrid('frigate', {});
+  const grid = new ConduitGrid('nebulon_b', {});
   const pm = grid.solvePowerFlow();
   pm.reactorOnline = reactorOnline;
   const eng = new EngineerController({ isActive: true, sound });
-  const ship = { hullClass: 'frigate', hullHp: 1000, weapons: { flakHealth } };
+  const ship = { hullClass: 'nebulon_b', hullHp: 1000, weapons: { flakHealth } };
   eng.update(
     grid.serialize(),
     pm,

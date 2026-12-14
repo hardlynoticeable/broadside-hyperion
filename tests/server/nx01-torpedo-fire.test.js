@@ -8,7 +8,7 @@ import {
 
 const DT = 1 / 60;
 
-function makeRoom({ aiEnabled = false, omegaHull = 'frigate', seed = 4242 } = {}) {
+function makeRoom({ aiEnabled = false, omegaHull = 'nebulon_b', seed = 4242 } = {}) {
   const room = new GameRoom({ id: 'nx_torp', seed, gridSeed: seed, arenaPreset: 'duel', aiEnabled, randomizeGrid: true });
   room.configureDrydock('alpha', { hullClass: 'nx01' });
   room.configureDrydock('omega', { hullClass: omegaHull });

@@ -58,13 +58,13 @@ describe('NX-01 hull class numbers', () => {
     expect(h.conduitDamageThreshold).toBeUndefined();
     expect(h.hardwareDamageScale).toBeUndefined();
     expect(RCS_TRANSLATION_SCALE.nx01).toBe(0.55);
-    expect(SHIP_EXPLOSION_SPECS.nx01).toEqual(SHIP_EXPLOSION_SPECS.frigate);
+    expect(SHIP_EXPLOSION_SPECS.nx01).toEqual(SHIP_EXPLOSION_SPECS.nebulon_b);
     expect(getHullArmament('nx01').hasFlak).toBe(false);
     expect(NX01_WARP_LABEL).toBe('GO TO WARP');
   });
 
   it('has +50% Yamato maneuvering numbers and 1.3x torpedo speed', () => {
-    const y = HULL_CLASSES.dreadnought;
+    const y = HULL_CLASSES.yamato;
     for (const k of ['mass', 'mainThrust', 'stackGimbalTorque']) {
       expect(h[k]).toBe(y[k]);
     }
@@ -87,7 +87,7 @@ describe('NX-01 hull class numbers', () => {
       return b.rollOmega;
     };
     const a = rollAccel('nx01');
-    const y = rollAccel('dreadnought');
+    const y = rollAccel('yamato');
     expect(a).toBeGreaterThan(0);
     expect(a / y).toBeCloseTo(1.5, 2);
   });
@@ -200,8 +200,8 @@ describe('NX-01 weapons', () => {
     expect(w.torpedoTubeCooldowns).toHaveLength(6);
     expect(w.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 9);
 
-    const corvette = new WeaponSystem('corvette', 'heavy_torpedoes');
-    const cBody = new RigidBody('corvette', { pos: { x: 0, y: 0, z: 0 }, angle: 0 });
+    const corvette = new WeaponSystem('rocinante', 'heavy_torpedoes');
+    const cBody = new RigidBody('rocinante', { pos: { x: 0, y: 0, z: 0 }, angle: 0 });
     cBody.id = 'alpha';
     const ct = corvette.launchTorpedo(cBody, 0, 'omega', 1.0, 0);
 
@@ -230,7 +230,7 @@ describe('NX-01 GameRoom integration', () => {
   function makeRoom() {
     const room = new GameRoom({ id: 'nx01_room', seed: 777, aiEnabled: false });
     room.configureDrydock('alpha', { hullClass: 'nx01' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(777);
     room.state = 'playing';
     return room;

@@ -106,7 +106,7 @@ function dreadTurrets() {
 function dreadShip(overrides = {}) {
   const { weapons: weaponOverrides, ...rest } = overrides;
   return {
-    hullClass: 'dreadnought',
+    hullClass: 'yamato',
     team: 'alpha',
     hullHp: 2400,
     angle: 0,
@@ -140,7 +140,7 @@ function frigateTurrets() {
 function frigateShip(overrides = {}) {
   const { weapons: wOver, ...rest } = overrides;
   return {
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     team: 'alpha',
     hullHp: 1200,
     maxHullHp: 1200,
@@ -379,7 +379,7 @@ describe('REQUEST BOW ALIGN command', () => {
 describe('Enemy diagram for a dreadnought enemy', () => {
   it('labels the laser and railgun rows LASER TURRETS and MAIN GUN', () => {
     const enemy = {
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       hullHp: 2000,
       maxHullHp: 2400,
       weapons: { laserHealth: 0, railgunHealth: 100, railgunJammed: true },
@@ -394,7 +394,7 @@ describe('Enemy diagram for a dreadnought enemy', () => {
   });
 
   it('keeps PULSE LASERS and RAILGUN for a frigate enemy', () => {
-    const enemy = { hullClass: 'frigate', hullHp: 500, maxHullHp: 1000, weapons: { laserHealth: 0 } };
+    const enemy = { hullClass: 'nebulon_b', hullHp: 500, maxHullHp: 1000, weapons: { laserHealth: 0 } };
     const report = buildEnemyDamageReport(enemy, { targetAvailable: true });
     const labels = report.systems.map((s) => s.label);
     expect(labels).toContain('PULSE LASERS');
@@ -403,7 +403,7 @@ describe('Enemy diagram for a dreadnought enemy', () => {
   });
 
   it('draws a long, narrow hull for a dreadnought (about 140 x 20 at scale 1) and a Nebulon-B hammerhead silhouette for a frigate', () => {
-    const report = buildEnemyDamageReport({ hullHp: 1200, maxHullHp: 1200, hullClass: 'dreadnought' }, { targetAvailable: true });
+    const report = buildEnemyDamageReport({ hullHp: 1200, maxHullHp: 1200, hullClass: 'yamato' }, { targetAvailable: true });
     const extents = (hullClass) => {
       const pts = [];
       const ctx = {
@@ -417,10 +417,10 @@ describe('Enemy diagram for a dreadnought enemy', () => {
       const ys = pts.map((p) => p[1]);
       return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
     };
-    const dread = extents('dreadnought');
+    const dread = extents('yamato');
     expect(dread.h).toBeCloseTo(140, 0);
     expect(dread.w).toBeCloseTo(20, 0);
-    const frig = extents('frigate');
+    const frig = extents('nebulon_b');
     expect(frig.h).toBeLessThan(100);
     expect(frig.h).toBeGreaterThan(70);
     expect(frig.w).toBeGreaterThan(20);
@@ -481,7 +481,7 @@ describe('HelmController main-gun alignment banner', () => {
 
   it('shows ALIGN BOW FOR RAILGUN for Nebulon-B frigate, and never shows for a non-fixed-bow hull, destroyed ship, or after battle end', () => {
     const { helm, helmShip, banner, text } = setupHelm();
-    helm.updateHUD({ ...helmShip({ mainGunAlignRequest: 5.0 }), hullClass: 'frigate' });
+    helm.updateHUD({ ...helmShip({ mainGunAlignRequest: 5.0 }), hullClass: 'nebulon_b' });
     expect(banner().classList.contains('hidden')).toBe(false);
     expect(text()).toBe('GUNNERY: ALIGN BOW FOR RAILGUN — ERR 3.2°');
 

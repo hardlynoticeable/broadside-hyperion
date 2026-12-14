@@ -97,7 +97,7 @@ describe('WI-18 — Engineer combo button gating', () => {
   });
 
   it('disables and marks combos unavailable on the hull (battlestar / nx01 spinal)', () => {
-    for (const hull of ['battlestar', 'nx01']) {
+    for (const hull of ['galactica', 'nx01']) {
       const { btns, eng } = setup();
       const ship = mkShip({ available: { spinal_overcharge: false, coolant_decoy: true, sensor_ping: true }, combos: slots() });
       ship.hullClass = hull;

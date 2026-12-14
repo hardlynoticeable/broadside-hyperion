@@ -246,7 +246,7 @@ describe('AIHelm tactics: smoothing, urgency, distancing, cover, blast retreat',
   describe('enemy reactor meltdown retreat', () => {
     it('steers away from an enemy whose reactor is in meltdown when shields are low', () => {
       omega.reactorMeltdown = { inDanger: true };
-      omega.hullClass = 'frigate';
+      omega.hullClass = 'nebulon_b';
       placeShips(alpha, omega, 0, 1000);
       setShields(alpha, { fore: 20, port: 20, starboard: 20, aft: 20 });
       AIHelm.update(alpha, omega, room, DT);

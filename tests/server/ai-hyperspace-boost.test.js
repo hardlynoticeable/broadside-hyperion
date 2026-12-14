@@ -16,8 +16,8 @@ const DT = 1 / 60;
 
 function makeRoom({ aiEnabled = false, seed = 4242 } = {}) {
   const room = new GameRoom({ id: 'ai_hs_boost', seed, aiEnabled });
-  room.configureDrydock('alpha', { hullClass: 'battlestar' });
-  room.configureDrydock('omega', { hullClass: 'dreadnought' });
+  room.configureDrydock('alpha', { hullClass: 'galactica' });
+  room.configureDrydock('omega', { hullClass: 'yamato' });
   room.startMatch(seed);
   room.state = 'playing';
   room.sector.gravityWells = [];

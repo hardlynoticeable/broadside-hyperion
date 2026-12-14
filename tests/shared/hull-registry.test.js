@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url';
 import * as hullIndex from '../../shared/hulls/index.js';
 import {
   CANONICAL_HULL_IDS,
-  WIRE_HULL_ALIASES,
-  HULL_ID_TO_WIRE,
+  LEGACY_HULL_ALIASES,
+  HULL_ID_TO_LEGACY,
   HULL_REGISTRY,
   resolveHullKey,
-  toWireHullKey,
+  canonicalHullKey,
+  seedHullKey,
+  toLegacyHullKey,
   getHullDescriptor,
   hullHasShields,
   hullHasRailgun,
@@ -45,11 +47,14 @@ function fetchGet(port, reqPath) {
 describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
   it('re-exports the full hull-registry API from shared/hulls/index.js with zero Three/DOM/src/public imports', () => {
     expect(hullIndex.CANONICAL_HULL_IDS).toBe(CANONICAL_HULL_IDS);
-    expect(hullIndex.WIRE_HULL_ALIASES).toBe(WIRE_HULL_ALIASES);
-    expect(hullIndex.HULL_ID_TO_WIRE).toBe(HULL_ID_TO_WIRE);
+    expect(hullIndex.LEGACY_HULL_ALIASES).toBe(LEGACY_HULL_ALIASES);
+    expect(hullIndex.HULL_ID_TO_LEGACY).toBe(HULL_ID_TO_LEGACY);
+    expect(Object.keys(hullIndex).filter((k) => /wire/i.test(k))).toEqual([]);
     expect(hullIndex.HULL_REGISTRY).toBe(HULL_REGISTRY);
     expect(hullIndex.resolveHullKey).toBe(resolveHullKey);
-    expect(hullIndex.toWireHullKey).toBe(toWireHullKey);
+    expect(hullIndex.toLegacyHullKey).toBe(toLegacyHullKey);
+    expect(hullIndex.canonicalHullKey).toBe(canonicalHullKey);
+    expect(hullIndex.seedHullKey).toBe(seedHullKey);
     expect(hullIndex.getHullDescriptor).toBe(getHullDescriptor);
 
     const regSource = fs.readFileSync(path.join(rootDir, 'shared/hulls/hull-registry.js'), 'utf8');
@@ -59,14 +64,14 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
 
   it('resolves all 5 canonical hull IDs and wire aliases bidirectionally and defaults unknowns to nebulon_b', () => {
     expect(CANONICAL_HULL_IDS).toEqual(['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']);
-    expect(WIRE_HULL_ALIASES).toEqual({
+    expect(LEGACY_HULL_ALIASES).toEqual({
       corvette: 'rocinante',
       frigate: 'nebulon_b',
       dreadnought: 'yamato',
       battlestar: 'galactica',
       nx01: 'nx01',
     });
-    expect(HULL_ID_TO_WIRE).toEqual({
+    expect(HULL_ID_TO_LEGACY).toEqual({
       rocinante: 'corvette',
       nebulon_b: 'frigate',
       yamato: 'dreadnought',
@@ -74,19 +79,24 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
       nx01: 'nx01',
     });
 
-    for (const [wire, canonical] of Object.entries(WIRE_HULL_ALIASES)) {
-      expect(resolveHullKey(wire)).toBe(canonical);
+    for (const [legacy, canonical] of Object.entries(LEGACY_HULL_ALIASES)) {
+      expect(resolveHullKey(legacy)).toBe(canonical);
+      expect(canonicalHullKey(legacy)).toBe(canonical);
+      expect(seedHullKey(canonical)).toBe(legacy);
+      expect(seedHullKey(legacy)).toBe(legacy);
       expect(resolveHullKey(canonical)).toBe(canonical);
-      expect(toWireHullKey(canonical)).toBe(wire);
-      expect(toWireHullKey(wire)).toBe(wire);
-      expect(getHullDescriptor(wire)).toBe(getHullDescriptor(canonical));
-      expect(getHullDescriptor(wire).id).toBe(canonical);
-      expect(getHullDescriptor(wire).wireKey).toBe(wire);
+      expect(toLegacyHullKey(canonical)).toBe(legacy);
+      expect(toLegacyHullKey(legacy)).toBe(legacy);
+      expect(getHullDescriptor(legacy)).toBe(getHullDescriptor(canonical));
+      expect(getHullDescriptor(legacy).id).toBe(canonical);
+      expect(getHullDescriptor(legacy).legacyKey).toBe(legacy);
     }
 
     for (const unknown of ['', null, undefined, 'unknown_ship', 42]) {
       expect(resolveHullKey(unknown)).toBe('nebulon_b');
-      expect(toWireHullKey(unknown)).toBe('frigate');
+      expect(toLegacyHullKey(unknown)).toBe('frigate');
+      expect(canonicalHullKey(unknown)).toBe(unknown);
+      expect(seedHullKey(unknown)).toBe(unknown);
       expect(getHullDescriptor(unknown).id).toBe('nebulon_b');
     }
   });
@@ -144,37 +154,37 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
   it('maintains 100% parity with HULL_CLASSES, getGridConfigForHull, and ShieldSystem', () => {
     for (const canonicalId of CANONICAL_HULL_IDS) {
       const desc = getHullDescriptor(canonicalId);
-      const wireKey = desc.wireKey;
-      const hull = HULL_CLASSES[wireKey];
-      expect(hull, `Missing HULL_CLASSES.${wireKey}`).toBeDefined();
+      const legacyKey = desc.legacyKey;
+      const hull = HULL_CLASSES[canonicalId];
+      expect(hull, `Missing HULL_CLASSES.${canonicalId}`).toBeDefined();
 
       expect(desc.grid.poolCap).toBe(hull.maxReactorPower);
       expect(desc.weapons.torpedoMax).toBe(hull.maxTorpedoes);
-      expect(desc.weapons.torpedoCooldownSec).toBe(hull.torpedoCooldownSec ?? (wireKey === 'corvette' ? 0 : wireKey === 'frigate' ? 2.0 : 3.0));
+      expect(desc.weapons.torpedoCooldownSec).toBe(hull.torpedoCooldownSec ?? (legacyKey === 'corvette' ? 0 : legacyKey === 'frigate' ? 2.0 : 3.0));
       expect(desc.weapons.torpedoDamageMult).toBe(hull.torpedoDamageMultiplier ?? 1.0);
       expect(desc.weapons.torpedoSpeedMult).toBe(hull.torpedoSpeedMultiplier ?? 1.0);
       expect(desc.weapons.hasRailgun).toBe(hull.hasRailgun !== false);
-      expect(desc.weapons.hasLasers).toBe(hull.hasLasers !== false && wireKey !== 'corvette');
+      expect(desc.weapons.hasLasers).toBe(hull.hasLasers !== false && legacyKey !== 'corvette');
       expect(desc.weapons.hasFlak).toBe(hull.hasFlak !== false);
       expect(desc.weapons.dualFlak).toBe(Boolean(hull.dualFlak));
       const isHullWaveMotion = Boolean(
         hull.mainGun &&
         (hull.mainGun.isWaveMotionGun === true ||
           hull.mainGun.waveMotion === true ||
-          (hull.mainGun.isWaveMotionGun !== false && wireKey === 'dreadnought'))
+          (hull.mainGun.isWaveMotionGun !== false && legacyKey === 'dreadnought'))
       );
       expect(desc.weapons.isWaveMotionGun).toBe(isHullWaveMotion);
       expect(desc.ftl.enabled).toBe(hull.hasHyperspace !== false);
       expect(desc.ftl.rebootScale).toBe(hull.hyperspaceRebootScale ?? 1.0);
       expect(desc.shields.enabled).toBe(hull.hasShields !== false);
 
-      const gridCfg = getGridConfigForHull(wireKey);
+      const gridCfg = getGridConfigForHull(canonicalId);
       expect(desc.grid.isDualGrid).toBe(gridCfg.isDualGrid);
       expect(desc.grid.rows).toBe(gridCfg.rows);
       expect(desc.grid.cols).toBe(gridCfg.cols);
       expect(desc.grid.poolCap).toBe(gridCfg.baseResourcePool);
 
-      const shieldsFromWire = new ShieldSystem(wireKey);
+      const shieldsFromWire = new ShieldSystem(legacyKey);
       const shieldsFromCanonical = new ShieldSystem(canonicalId);
       expect(shieldsFromWire.hasShields).toBe(desc.shields.enabled);
       expect(shieldsFromWire.maxHp).toEqual(desc.shields.maxHpByQuad);
@@ -226,9 +236,6 @@ describe('Slice 3a: /shared/hulls Single Source of Truth', () => {
 });
 
 import {
-  LEGACY_HULL_ALIASES,
-  HULL_ID_TO_LEGACY,
-  toLegacyHullKey,
   isHull,
   hullCap,
 } from '../../shared/hulls/hull-registry.js';
@@ -245,10 +252,13 @@ describe('W1.1: registry legacy aliases, isHull, hullCap and new descriptor flag
     nx01: { hasTurrets: true, fixedBowRailgun: false, flakModel: 'none', staggeredVolleys: false, laserLabel: 'PHASE CANNONS', mainGunLabel: 'RAILGUN', mainGunShort: 'RG', classTag: 'NX01', targetRadius: 112, matrixTitle: '14x10 POWER CONDUIT MATRIX' },
   };
 
-  it('legacy aliases mirror the wire aliases and legacyKey equals wireKey', () => {
-    expect(LEGACY_HULL_ALIASES).toBe(WIRE_HULL_ALIASES);
-    expect(HULL_ID_TO_LEGACY).toBe(HULL_ID_TO_WIRE);
-    for (const id of CANON) expect(getHullDescriptor(id).legacyKey).toBe(getHullDescriptor(id).wireKey);
+  it('legacy aliases map both ways, descriptors carry only legacyKey and the retired wire names are gone', () => {
+    for (const id of CANON) {
+      const d = getHullDescriptor(id);
+      expect(d.legacyKey).toBe(HULL_ID_TO_LEGACY[id]);
+      expect(Object.keys(d).filter((k) => /wire/i.test(k))).toEqual([]);
+      expect(Object.keys(d.ui).sort()).toEqual(['classTag', 'pipScale', 'targetRadius']);
+    }
     CANON.forEach((id, i) => {
       expect(toLegacyHullKey(id)).toBe(LEGACY[i]);
       expect(toLegacyHullKey(LEGACY[i])).toBe(LEGACY[i]);
@@ -288,6 +298,5 @@ describe('W1.1: registry legacy aliases, isHull, hullCap and new descriptor flag
     }
     expect(hullCap('corvette', 'weapons.nope', 'x')).toBe('x');
     expect(hullCap('yamato', 'shields.maxHpByQuad.fore', 0)).toBe(260);
-    for (const id of CANON) expect(getHullDescriptor(id).ui.targetRadius).toBe(getHullDescriptor(id).ui.bsgRadius);
   });
 });

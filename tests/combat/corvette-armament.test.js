@@ -27,23 +27,23 @@ import { bodyToWorld, angleBetween } from '../../public/js/turret-math.js';
 const DT = 1 / 60;
 
 describe('Corvette Spec & Armament', () => {
-  it('defines pure corvette spec, PDC mounts, and getHullArmament without mutating HULL_CLASSES.corvette', () => {
+  it('defines pure corvette spec, PDC mounts, and getHullArmament without mutating HULL_CLASSES.rocinante', () => {
     expect(ROCINANTE_DIMS).toEqual({ L: 46, W: 23, H: 13.8 });
     expect(ROCINANTE_HAS_LASERS).toBe(false);
     expect(ROCINANTE_PDC_MOUNTS).toHaveLength(6);
-    expect(HULL_CLASSES.corvette.mainGun).toBeUndefined();
+    expect(HULL_CLASSES.rocinante.mainGun).toBeUndefined();
     expect(ROCINANTE_ARMAMENT.hasLasers).toBe(false);
     expect(ROCINANTE_ARMAMENT.mainGun).toBe(ROCINANTE_FIXED_RAILGUN);
     expect(ROCINANTE_ARMAMENT.torpedoTubes).toBe(ROCINANTE_TORPEDO_TUBES.tubes);
     expect(ROCINANTE_ARMAMENT.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
-    expect(getHullArmament('corvette')).toBe(ROCINANTE_ARMAMENT);
-    expect(getHullArmament('frigate').hasLasers).toBe(true);
-    expect(getHullArmament('frigate').turrets).toHaveLength(4);
-    expect(getHullArmament('frigate').mainGun?.id).toBe('nebulon_railgun');
-    expect(getHullArmament('frigate').mainGun?.isWaveMotionGun).toBe(false);
-    expect(getHullArmament('dreadnought').mainGun?.id).toBe('main_gun');
-    expect(getHullArmament('dreadnought').torpedoTubes).toHaveLength(2);
-    expect(getHullArmament('dreadnought').torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(getHullArmament('rocinante')).toBe(ROCINANTE_ARMAMENT);
+    expect(getHullArmament('nebulon_b').hasLasers).toBe(true);
+    expect(getHullArmament('nebulon_b').turrets).toHaveLength(4);
+    expect(getHullArmament('nebulon_b').mainGun?.id).toBe('nebulon_railgun');
+    expect(getHullArmament('nebulon_b').mainGun?.isWaveMotionGun).toBe(false);
+    expect(getHullArmament('yamato').mainGun?.id).toBe('main_gun');
+    expect(getHullArmament('yamato').torpedoTubes).toHaveLength(2);
+    expect(getHullArmament('yamato').torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
 
     // PDC hemisphere clamp keeps normal · dir >= 0 (elevMin = 2 deg) and obeys directional elevZones
     const dorsal = ROCINANTE_PDC_MOUNTS.find(m => m.id === 'pdc_dorsal_aft');
@@ -65,9 +65,9 @@ describe('Corvette Spec & Armament', () => {
   });
 
   it('disables lasers completely on Corvette WeaponSystem', () => {
-    const w = new WeaponSystem('corvette');
-    const wFromObj = new WeaponSystem(HULL_CLASSES.corvette);
-    const body = new RigidBody('corvette', {});
+    const w = new WeaponSystem('rocinante');
+    const wFromObj = new WeaponSystem(HULL_CLASSES.rocinante);
+    const body = new RigidBody('rocinante', {});
     body.id = 'alpha';
 
     expect(w.hasLasers).toBe(false);
@@ -85,8 +85,8 @@ describe('Corvette Spec & Armament', () => {
   });
 
   it('configures Corvette fixed forward railgun stats without Wave Motion Gun flag', () => {
-    const w = new WeaponSystem('corvette');
-    const body = new RigidBody('corvette', { x: 10, y: 20, z: -5, angle: 0.4, pitch: 0.1 });
+    const w = new WeaponSystem('rocinante');
+    const body = new RigidBody('rocinante', { x: 10, y: 20, z: -5, angle: 0.4, pitch: 0.1 });
     body.id = 'alpha';
 
     expect(w.chargeTime).toBe(0.90);
@@ -158,7 +158,7 @@ describe('Corvette Spec & Armament', () => {
   });
 
   it('disables weapons_laser on Corvette ConduitGrid, grid-routing, and DroneManager', () => {
-    const grid = new ConduitGrid('corvette');
+    const grid = new ConduitGrid('rocinante');
     expect(grid.disabledSystems.has('weapons_laser')).toBe(true);
     expect(grid.setSystemBoost('weapons_laser', true)).toBe(false);
     expect(grid.toggleSystemBoost('weapons_laser')).toBe(false);
@@ -214,7 +214,7 @@ describe('Corvette Spec & Armament', () => {
     expect(routing.coolantSides.weapons_laser).toBe(0);
 
     // Rotating a tile adjacent to weapons_laser only does not trigger a reroute for weapons_laser
-    const freshGrid = new ConduitGrid('corvette');
+    const freshGrid = new ConduitGrid('rocinante');
     const settledMove = findBestRerouteMove(freshGrid);
     if (settledMove) {
       for (const m of settledMove.moves) {
@@ -233,8 +233,8 @@ describe('Corvette Spec & Armament', () => {
 
   it('GameRoom rejects laserOrder/fireLaser on Corvette, allows requestBowAlign, and never tags corvette railgun as WMG', () => {
     const room = new GameRoom({ id: 'corv_test', seed: 77, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(77);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -302,14 +302,14 @@ describe('Corvette Spec & Armament', () => {
 
   it('has zero cooldown between torpedo launches on Corvette while preserving Frigate/Dreadnought cooldowns', () => {
     expect(ROCINANTE_TORPEDO_COOLDOWN_SEC).toBe(0);
-    const corvW = new WeaponSystem('corvette', 'heavy_torpedoes');
-    const frigW = new WeaponSystem('frigate', 'heavy_torpedoes');
-    const dreadW = new WeaponSystem('dreadnought', 'heavy_torpedoes');
+    const corvW = new WeaponSystem('rocinante', 'heavy_torpedoes');
+    const frigW = new WeaponSystem('nebulon_b', 'heavy_torpedoes');
+    const dreadW = new WeaponSystem('yamato', 'heavy_torpedoes');
     expect(corvW.torpedoCooldownSec).toBe(0);
     expect(frigW.torpedoCooldownSec).toBeGreaterThan(0);
     expect(dreadW.torpedoCooldownSec).toBeGreaterThan(0);
 
-    const corvBody = new RigidBody('corvette', { x: 0, y: 0, z: 0 });
+    const corvBody = new RigidBody('rocinante', { x: 0, y: 0, z: 0 });
     corvBody.id = 'alpha';
     for (let i = 0; i < 6; i++) {
       const torp = corvW.launchTorpedo(corvBody, 0, 'omega', 1.0, 0);
@@ -320,8 +320,8 @@ describe('Corvette Spec & Armament', () => {
 
     // GameRoom back-to-back torpedo launches in the same tick succeed for Corvette
     const room = new GameRoom({ id: 'corv_torp_test', seed: 88, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(88);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -340,8 +340,8 @@ describe('Corvette Spec & Armament', () => {
 
   it('rejects toggle_hyperspace on Corvette and never damages/selects hyperspace in ShieldSystem or applyRailgunImpact', () => {
     const room = new GameRoom({ id: 'corv_no_hs', seed: 123, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(123);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -357,8 +357,8 @@ describe('Corvette Spec & Armament', () => {
     expect(alpha.hyperspace.state).toBe('ready');
     expect(alpha.hyperspace.charge).toBe(0);
 
-    // ShieldSystem('corvette').absorbDamage never picks 'hyperspace' even on starboard overflow
-    const shields = new ShieldSystem('corvette');
+    // ShieldSystem('rocinante').absorbDamage never picks 'hyperspace' even on starboard overflow
+    const shields = new ShieldSystem('rocinante');
     shields.hp.starboard = 0;
     const origRandom = Math.random;
     Math.random = () => 0.9999;
@@ -372,9 +372,9 @@ describe('Corvette Spec & Armament', () => {
     }
 
     // applyRailgunImpact never damages or selects 'hyperspace' on Corvette
-    const body = new RigidBody('corvette', { x: 0, y: 0, z: 0 });
-    const grid = new ConduitGrid('corvette');
-    const weapons = new WeaponSystem('corvette');
+    const body = new RigidBody('rocinante', { x: 0, y: 0, z: 0 });
+    const grid = new ConduitGrid('rocinante');
+    const weapons = new WeaponSystem('rocinante');
     const hsState = alpha.hyperspace;
     const impact = applyRailgunImpact(
       { damage: 300, pos: { x: 0, y: 20, z: 0 }, targetedSubsystem: 'hyperspace' },
@@ -391,8 +391,8 @@ describe('Corvette Spec & Armament', () => {
 
   it('Corvette in GameRoom undergoes full 4.0s / 7.0s ion_surge reboot when struck by Ion Nebula and emits ion_reboot_complete', () => {
     const room = new GameRoom({ id: 'corv_ion_test', seed: 55, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(55);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -451,12 +451,12 @@ describe('Corvette Spec & Armament', () => {
   });
 
   it('has shieldless ShieldSystem, 5 active grid systems, and full 5-system match layout connectivity on Corvette', () => {
-    const shields = new ShieldSystem('corvette');
+    const shields = new ShieldSystem('rocinante');
     expect(shields.hasShields).toBe(false);
     expect(shields.maxHp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
     expect(shields.hp).toEqual({ fore: 0, aft: 0, port: 0, starboard: 0 });
 
-    const grid = new ConduitGrid('corvette');
+    const grid = new ConduitGrid('rocinante');
     const shieldKeys = ['shields_fore', 'shields_aft', 'shields_port', 'shields_starboard'];
     for (const key of shieldKeys) {
       expect(grid.disabledSystems.has(key)).toBe(true);
@@ -467,8 +467,8 @@ describe('Corvette Spec & Armament', () => {
     const activeSystems = grid.subsystemNodes.filter(k => !grid.disabledSystems.has(k));
     expect(activeSystems).toHaveLength(5);
 
-    const matchLayout = createMatchGridLayout('corvette', 4242);
-    const matchGrid = new ConduitGrid('corvette', {}, { layout: matchLayout });
+    const matchLayout = createMatchGridLayout('rocinante', 4242);
+    const matchGrid = new ConduitGrid('rocinante', {}, { layout: matchLayout });
     const pm = matchGrid.solvePowerFlow();
     expect(pm.powerConnectedCount).toBe(5);
     expect(pm.coolantConnectedCount).toBe(5);

@@ -104,16 +104,16 @@ describe('WI-12 three alliances: composition, caps, validation', () => {
   it('validates drydock loadouts (D10): invalid ids, hulls and modules are ignored', () => {
     const room = new GameRoom({ id: 'val', matchMode: '1v1', aiEnabled: false });
     const before = JSON.stringify(room.drydock.alpha);
-    expect(room.configureDrydock('nope', { hullClass: 'corvette' })).toBe(false);
-    expect(room.configureDrydock('__proto__', { hullClass: 'corvette' })).toBe(false);
+    expect(room.configureDrydock('nope', { hullClass: 'rocinante' })).toBe(false);
+    expect(room.configureDrydock('__proto__', { hullClass: 'rocinante' })).toBe(false);
     expect(room.configureDrydock('alpha', { hullClass: 'death_star' })).toBe(false);
-    expect(room.configureDrydock('alpha', { hullClass: 'corvette', modules: { helm: 'bogus' } })).toBe(false);
+    expect(room.configureDrydock('alpha', { hullClass: 'rocinante', modules: { helm: 'bogus' } })).toBe(false);
     expect(room.configureDrydock('alpha', { modules: { weapons: 'overdrive_rcs' } })).toBe(false);
     expect(room.configureDrydock('alpha', { modules: 'x' })).toBe(false);
     expect(JSON.stringify(room.drydock.alpha)).toBe(before);
     expect(room.handleClientMessage('p', { type: 'drydock_loadout', shipId: 'ghost', hullClass: 'nx01' })).toBe(false);
-    expect(room.configureDrydock('alpha', { hullClass: 'corvette', modules: { helm: 'reaction_wheel' } })).toBe(true);
-    expect(room.ships.alpha.hullClass).toBe('corvette');
+    expect(room.configureDrydock('alpha', { hullClass: 'rocinante', modules: { helm: 'reaction_wheel' } })).toBe(true);
+    expect(room.ships.alpha.hullClass).toBe('rocinante');
     expect(room.drydock.alpha.modules.helm).toBe('reaction_wheel');
   });
 
@@ -230,7 +230,7 @@ describe('WI-12 three-way victory, slow-mo and replayFocus', () => {
 describe('WI-12 bridge combos: hull gating and D3 ordering', () => {
   it('hides spinal_overcharge on railgun-less hulls and serializes availability', () => {
     const room = new GameRoom({ id: 'combo', matchMode: '1v1', aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'battlestar' });
+    room.configureDrydock('alpha', { hullClass: 'galactica' });
     room.addPlayer('eng', 'E');
     room.addPlayer('gun', 'G');
     room.joinStation('eng', 'alpha', 'engineer');
@@ -245,7 +245,7 @@ describe('WI-12 bridge combos: hull gating and D3 ordering', () => {
 
   it('the gunner cannot arm spinal_overcharge before engineer and helm (D3)', () => {
     const room = new GameRoom({ id: 'combo2', matchMode: '1v1', aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
     room.addPlayer('gun', 'G');
     room.joinStation('gun', 'alpha', 'weapons');
     room.startMatch(10);

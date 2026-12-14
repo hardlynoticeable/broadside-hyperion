@@ -11,7 +11,7 @@
 export const GRID_ROWS = 10;
 export const GRID_COLS = 14;
 
-import { resolveHullKey } from '../../shared/hulls/hull-registry.js';
+import { resolveHullKey, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 
 export const TOTAL_EXTERNAL_SYSTEMS = 11;
 export const BASELINE_SHARE_RATIO = 0.8;
@@ -72,10 +72,10 @@ export const CONDUIT_TYPES = [
 ];
 
 export const HULL_REACTOR_CAPS = {
-  corvette: BASE_RESOURCE_POOL,
-  frigate: BASE_RESOURCE_POOL,
-  dreadnought: 12.8,
-  battlestar: BASE_RESOURCE_POOL,
+  rocinante: BASE_RESOURCE_POOL,
+  nebulon_b: BASE_RESOURCE_POOL,
+  yamato: 12.8,
+  galactica: BASE_RESOURCE_POOL,
   nx01: BASE_RESOURCE_POOL,
 };
 
@@ -85,10 +85,10 @@ export const DUAL_GRID_BRIDGE_COL = 10;
 export const DUAL_GRID_BRIDGE_ROWS = Object.freeze([2, 5, 8]);
 export const YAMATO_TOTAL_EXTERNAL_SYSTEMS = 16;
 export const YAMATO_BASE_RESOURCE_POOL = Math.round((YAMATO_TOTAL_EXTERNAL_SYSTEMS * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
-HULL_REACTOR_CAPS.dreadnought = YAMATO_BASE_RESOURCE_POOL;
+HULL_REACTOR_CAPS.yamato = YAMATO_BASE_RESOURCE_POOL;
 /** Battlestar dual grid: 11 systems x 0.8 = 8.8 total (4.4 per online reactor). */
 export const GALACTICA_BASE_RESOURCE_POOL = Math.round((GALACTICA_EXTERNAL_SYSTEMS.length * BASELINE_SHARE_RATIO) * 1e9) / 1e9;
-HULL_REACTOR_CAPS.battlestar = GALACTICA_BASE_RESOURCE_POOL;
+HULL_REACTOR_CAPS.galactica = GALACTICA_BASE_RESOURCE_POOL;
 
 export const DUAL_GRID_REACTOR_POSITIONS = Object.freeze([
   Object.freeze({ row: 3, col: 4 }),
@@ -708,11 +708,12 @@ export class ConduitGrid {
   }
 
   /**
-   * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought' | 'battlestar'
+   * @param {string} hullClass - 'rocinante' | 'nebulon_b' | 'yamato' | 'galactica'
    * @param {object} drydockModules - e.g. { engineer: 'standard_drones' | 'turbo_drones' | 'capacitor_batteries' }
    * @param {{ layout?: string[][] }} [options] - optional replacement default layout (must match rows x cols)
    */
-  constructor(hullClass = 'frigate', drydockModules = {}, { layout = null } = {}) {
+  constructor(hullClass = 'nebulon_b', drydockModules = {}, { layout = null } = {}) {
+    hullClass = canonicalHullKey(hullClass);
     this.hullClass = hullClass;
     this.drydockModules = { ...drydockModules };
     const cfg = getGridConfigForHull(hullClass);

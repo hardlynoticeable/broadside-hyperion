@@ -182,7 +182,7 @@ describe('Procedural Sector Generator & Hazards', () => {
         surgeTimer: 1.95,
       };
 
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const ship = {
         id: 'ship_in_nebula',
         pos: { x: 100, y: 100 }, // Inside 500m radius
@@ -210,7 +210,7 @@ describe('Procedural Sector Generator & Hazards', () => {
     }
 
     function makeShields(hp) {
-      const sh = new ShieldSystem('frigate'); // maxHp 200 per quadrant
+      const sh = new ShieldSystem('nebulon_b'); // maxHp 200 per quadrant
       sh.hp = { ...hp };
       return sh;
     }
@@ -378,7 +378,7 @@ describe('Procedural Sector Generator & Hazards', () => {
 
   describe('ShieldSystem ion surge drain', () => {
     it('drains a fraction of every quadrant, including unpowered quadrants', () => {
-      const sh = new ShieldSystem('frigate');
+      const sh = new ShieldSystem('nebulon_b');
       sh.hp = { fore: 100, aft: 100, port: 100, starboard: 100 };
       sh.updatePower({ shields_fore: 1, shields_aft: 1, shields_port: 0, shields_starboard: 1 });
       expect(sh.isQuadrantPowered('port')).toBe(false);
@@ -403,7 +403,7 @@ describe('Procedural Sector Generator & Hazards', () => {
         progressByShip: {},
       };
 
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       weapons.magazine = 2; // Low ammo
 
       ship = {

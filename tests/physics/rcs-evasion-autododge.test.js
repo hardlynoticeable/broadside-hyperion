@@ -16,16 +16,16 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
   describe('1. Corvette > Frigate > Dreadnought Maneuverability Hierarchy', () => {
     it('scales translational RCS authority strictly Corvette > Frigate > Dreadnought while preserving rotational thruster constants', () => {
       expect(RCS_THRUSTER_KEYS).toHaveLength(10);
-      expect(getRcsTranslationScale('corvette')).toBeGreaterThan(getRcsTranslationScale('frigate'));
-      expect(getRcsTranslationScale('frigate')).toBeGreaterThan(getRcsTranslationScale('dreadnought'));
-      expect(RCS_TRANSLATION_SCALE.corvette).toBe(1.15);
-      expect(RCS_TRANSLATION_SCALE.frigate).toBe(0.80);
-      expect(RCS_TRANSLATION_SCALE.dreadnought).toBe(0.55);
+      expect(getRcsTranslationScale('rocinante')).toBeGreaterThan(getRcsTranslationScale('nebulon_b'));
+      expect(getRcsTranslationScale('nebulon_b')).toBeGreaterThan(getRcsTranslationScale('yamato'));
+      expect(RCS_TRANSLATION_SCALE.rocinante).toBe(1.15);
+      expect(RCS_TRANSLATION_SCALE.nebulon_b).toBe(0.80);
+      expect(RCS_TRANSLATION_SCALE.yamato).toBe(0.55);
 
       // Rotational thruster baseline torque check remains unscaled
-      const corv = new RigidBody('corvette', { modules: { helm: 'none' } });
-      const frig = new RigidBody('frigate', { modules: { helm: 'none' } });
-      const dread = new RigidBody('dreadnought', { modules: { helm: 'none' } });
+      const corv = new RigidBody('rocinante', { modules: { helm: 'none' } });
+      const frig = new RigidBody('nebulon_b', { modules: { helm: 'none' } });
+      const dread = new RigidBody('yamato', { modules: { helm: 'none' } });
       corv.sasActive = false;
       frig.sasActive = false;
       dread.sasActive = false;
@@ -35,9 +35,9 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       corv.update(DT);
       frig.update(DT);
       dread.update(DT);
-      expect(corv.rcsThrust).toBe(HULL_CLASSES.corvette.rcsThrust);
-      expect(frig.rcsThrust).toBe(HULL_CLASSES.frigate.rcsThrust);
-      expect(dread.rcsThrust).toBe(HULL_CLASSES.dreadnought.rcsThrust);
+      expect(corv.rcsThrust).toBe(HULL_CLASSES.rocinante.rcsThrust);
+      expect(frig.rcsThrust).toBe(HULL_CLASSES.nebulon_b.rcsThrust);
+      expect(dread.rcsThrust).toBe(HULL_CLASSES.yamato.rcsThrust);
       expect((corv.omega / DT) * corv.inertia).toBeCloseTo(corv.rcsThrust * corv.thrusterMounts.bowPort.rx, 1);
       expect((frig.omega / DT) * frig.inertia).toBeCloseTo(frig.rcsThrust * frig.thrusterMounts.bowPort.rx, 1);
       expect((dread.omega / DT) * dread.inertia).toBeCloseTo(dread.rcsThrust * dread.thrusterMounts.bowPort.rx, 1);
@@ -53,44 +53,44 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       };
 
       // Yaw
-      const yC = measure('corvette', { turn: 1.0 });
-      const yF = measure('frigate', { turn: 1.0 });
-      const yD = measure('dreadnought', { turn: 1.0 });
+      const yC = measure('rocinante', { turn: 1.0 });
+      const yF = measure('nebulon_b', { turn: 1.0 });
+      const yD = measure('yamato', { turn: 1.0 });
       expect(Math.abs(yC.omega)).toBeGreaterThan(Math.abs(yF.omega));
       expect(Math.abs(yF.omega)).toBeGreaterThan(Math.abs(yD.omega));
 
       // Pitch
-      const pC = measure('corvette', { pitch: 1.0 });
-      const pF = measure('frigate', { pitch: 1.0 });
-      const pD = measure('dreadnought', { pitch: 1.0 });
+      const pC = measure('rocinante', { pitch: 1.0 });
+      const pF = measure('nebulon_b', { pitch: 1.0 });
+      const pD = measure('yamato', { pitch: 1.0 });
       expect(Math.abs(pC.pitchOmega)).toBeGreaterThan(Math.abs(pF.pitchOmega));
       expect(Math.abs(pF.pitchOmega)).toBeGreaterThan(Math.abs(pD.pitchOmega));
 
       // Roll
-      const rC = measure('corvette', { roll: 1.0 });
-      const rF = measure('frigate', { roll: 1.0 });
-      const rD = measure('dreadnought', { roll: 1.0 });
+      const rC = measure('rocinante', { roll: 1.0 });
+      const rF = measure('nebulon_b', { roll: 1.0 });
+      const rD = measure('yamato', { roll: 1.0 });
       expect(Math.abs(rC.rollOmega)).toBeGreaterThan(Math.abs(rF.rollOmega));
       expect(Math.abs(rF.rollOmega)).toBeGreaterThan(Math.abs(rD.rollOmega));
 
       // Lateral Strafe
-      const sC = measure('corvette', { strafe: 1.0 });
-      const sF = measure('frigate', { strafe: 1.0 });
-      const sD = measure('dreadnought', { strafe: 1.0 });
+      const sC = measure('rocinante', { strafe: 1.0 });
+      const sF = measure('nebulon_b', { strafe: 1.0 });
+      const sD = measure('yamato', { strafe: 1.0 });
       expect(Math.abs(sC.vel.y)).toBeGreaterThan(Math.abs(sF.vel.y));
       expect(Math.abs(sF.vel.y)).toBeGreaterThan(Math.abs(sD.vel.y));
 
       // Vertical Heave (+Z)
-      const hC = measure('corvette', { heave: 1.0 });
-      const hF = measure('frigate', { heave: 1.0 });
-      const hD = measure('dreadnought', { heave: 1.0 });
+      const hC = measure('rocinante', { heave: 1.0 });
+      const hF = measure('nebulon_b', { heave: 1.0 });
+      const hD = measure('yamato', { heave: 1.0 });
       expect(hC.vel.z).toBeGreaterThan(hF.vel.z);
       expect(hF.vel.z).toBeGreaterThan(hD.vel.z);
 
       // Axial Forward RCS
-      const aC = measure('corvette', { rcsForward: 1.0 });
-      const aF = measure('frigate', { rcsForward: 1.0 });
-      const aD = measure('dreadnought', { rcsForward: 1.0 });
+      const aC = measure('rocinante', { rcsForward: 1.0 });
+      const aF = measure('nebulon_b', { rcsForward: 1.0 });
+      const aD = measure('yamato', { rcsForward: 1.0 });
       expect(aC.vel.x).toBeGreaterThan(aF.vel.x);
       expect(aF.vel.x).toBeGreaterThan(aD.vel.x);
     });
@@ -107,9 +107,9 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
         return Math.abs(b.pos.y);
       };
 
-      const dCorv = displaceAfter('corvette', 1.2);
-      const dFrig = displaceAfter('frigate', 1.2);
-      const dDread = displaceAfter('dreadnought', 1.2);
+      const dCorv = displaceAfter('rocinante', 1.2);
+      const dFrig = displaceAfter('nebulon_b', 1.2);
+      const dDread = displaceAfter('yamato', 1.2);
 
       expect(dCorv).toBeGreaterThan(25); // Comfortably clears Dreadnought 9m slug + 22m capsule radius
       expect(dCorv).toBeGreaterThan(dFrig * 1.4);
@@ -119,7 +119,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
   describe('2. 3D Heave, Diagonal Normalization & SAS Headroom Fix', () => {
     it('drives +Z upward heave with ventral jets and -Z downward heave with dorsal jets', () => {
-      const up = new RigidBody('corvette');
+      const up = new RigidBody('rocinante');
       up.sasActive = false;
       up.commandPilot({ heave: 1.0 });
       up.update(DT);
@@ -130,7 +130,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       expect(up.thrusters.sternDorsal.throttle).toBe(0);
       expect(Math.abs(up.pitchOmega)).toBeLessThan(1e-6);
 
-      const down = new RigidBody('corvette');
+      const down = new RigidBody('rocinante');
       down.sasActive = false;
       down.commandPilot({ heave: -1.0 });
       down.update(DT);
@@ -143,13 +143,13 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('normalizes diagonal horizontal keyboard (rcsForward=1, strafe=1) thrust so it does not exceed unit axis authority', () => {
-      const pureStrafe = new RigidBody('frigate');
+      const pureStrafe = new RigidBody('nebulon_b');
       pureStrafe.sasActive = false;
       pureStrafe.commandPilot({ strafe: 1.0, rcsForward: 0 });
       pureStrafe.update(DT);
       const pureAccel = Math.hypot(pureStrafe.vel.x, pureStrafe.vel.y);
 
-      const diag = new RigidBody('frigate');
+      const diag = new RigidBody('nebulon_b');
       diag.sasActive = false;
       diag.commandPilot({ strafe: 1.0, rcsForward: 1.0 });
       diag.update(DT);
@@ -162,7 +162,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('prevents SAS from double-firing lateral/vertical banks beyond 1.0 throttle during full strafe or heave', () => {
-      const b = new RigidBody('corvette');
+      const b = new RigidBody('rocinante');
       b.sasActive = true;
       b.omega = 0.6; // active yaw spin to fight
       b.pitchOmega = 0.6; // active pitch spin to fight
@@ -178,18 +178,18 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
   describe('3. Pure computeAutoDodgeCommand 3D Evasion Controller', () => {
     it('fires transverse 3D evasion perpendicular to an incoming 900 m/s railgun slug on collision course', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: 0, y: 0, z: 0 };
       body.vel = { x: 0, y: 0, z: 0 };
       body.angle = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: true, targetAvailable: true };
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: true, targetAvailable: true };
       const enemy = {
         id: 'omega',
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         destroyed: false,
         hullHp: 2400,
-        body: new RigidBody('dreadnought'),
+        body: new RigidBody('yamato'),
         weaponsOnline: true,
         weapons: { charging: false, chargeProgress: 0 },
       };
@@ -219,15 +219,15 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('executes enemy-charging jinks with orbital bias vs nearby Dreadnought and avoids asteroids', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: 0, y: 0, z: 0 };
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: true, targetAvailable: true };
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: true, targetAvailable: true };
 
-      const enemyBody = new RigidBody('dreadnought');
+      const enemyBody = new RigidBody('yamato');
       enemyBody.pos = { x: 800, y: 0, z: 0 };
       const enemy = {
         id: 'omega',
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         destroyed: false,
         hullHp: 2400,
         body: enemyBody,
@@ -263,11 +263,11 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('steers away from broken thruster axis and falls back safely when idle without enemy lock', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.thrusters.bowPort.health = 0;
       body.thrusters.sternPort.health = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: false, targetAvailable: false };
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: false, targetAvailable: false };
       const cmd = computeAutoDodgeCommand(ship, null, null, 0.2);
       expect(cmd.activeThreat).toBe('weave');
       // Starboard positive strafe uses bowPort + sternPort (0 HP), so strafe must not rely on broken +Y bank
@@ -275,17 +275,17 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('suppresses reverse rcsForward when both front RCS jets are destroyed', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: 0, y: 0, z: 0 };
       body.vel = { x: 0, y: 0, z: 0 };
       body.angle = 0;
       body.thrusters.bowPort.health = 0;
       body.thrusters.bowStarboard.health = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: true, targetAvailable: true };
-      const enemyBody = new RigidBody('corvette');
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: true, targetAvailable: true };
+      const enemyBody = new RigidBody('rocinante');
       enemyBody.pos = { x: 0, y: 600, z: 0 };
-      const enemy = { id: 'omega', hullClass: 'corvette', destroyed: false, hullHp: 600, body: enemyBody, weaponsOnline: true, weapons: {} };
+      const enemy = { id: 'omega', hullClass: 'rocinante', destroyed: false, hullHp: 600, body: enemyBody, weaponsOnline: true, weapons: {} };
       const roomState = {
         sector: {
           arenaRadius: 5250,
@@ -315,7 +315,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
   describe('4. Auto-Dodge Mutual Exclusivity & Gating (RigidBody & GameRoom)', () => {
     it('enforces mutual exclusivity between autoDodge, autoOrientMode, and turnAndBurn on RigidBody', () => {
-      const b = new RigidBody('corvette');
+      const b = new RigidBody('rocinante');
       b.setAutoOrientMode('target');
       expect(b.autoOrientMode).toBe('target');
 
@@ -341,8 +341,8 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
     it('cancels autoDodge on manual helm steering/translation and when RCS power is 0 in GameRoom', () => {
       const room = new GameRoom({ id: 'autododge_room', seed: 11, aiEnabled: false });
-      room.configureDrydock('alpha', { hullClass: 'corvette' });
-      room.configureDrydock('omega', { hullClass: 'dreadnought' });
+      room.configureDrydock('alpha', { hullClass: 'rocinante' });
+      room.configureDrydock('omega', { hullClass: 'yamato' });
       room.startMatch(11);
       room.addPlayer('h_alpha', 'HelmAlpha', { team: 'alpha', station: 'helm' });
 
@@ -396,17 +396,17 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('holds heading (turn === 0, pitch === 0) and uses pure strafe/heave when facing enemy across weave, enemy_charging, and incoming_slug', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: 0, y: 0, z: 0 };
       body.vel = { x: 0, y: 0, z: 0 };
       body.angle = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: true, targetAvailable: true };
-      const enemyBody = new RigidBody('frigate');
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: true, targetAvailable: true };
+      const enemyBody = new RigidBody('nebulon_b');
       enemyBody.pos = { x: 2000, y: 0, z: 0 };
       const enemy = {
         id: 'omega',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         destroyed: false,
         hullHp: 1200,
         body: enemyBody,
@@ -454,17 +454,17 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('holds Battlestar broadside (angle = -PI/2) without turning and evades via rcsForward + heave', () => {
-      const body = new RigidBody('battlestar');
+      const body = new RigidBody('galactica');
       body.pos = { x: 0, y: 0, z: 0 };
       body.vel = { x: 0, y: 0, z: 0 };
       body.angle = -Math.PI / 2;
 
-      const ship = { id: 'alpha', hullClass: 'battlestar', body, sensorsOnline: true, targetAvailable: true };
-      const enemyBody = new RigidBody('dreadnought');
+      const ship = { id: 'alpha', hullClass: 'galactica', body, sensorsOnline: true, targetAvailable: true };
+      const enemyBody = new RigidBody('yamato');
       enemyBody.pos = { x: 2500, y: 0, z: 0 };
       const enemy = {
         id: 'omega',
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         destroyed: false,
         hullHp: 2400,
         body: enemyBody,
@@ -508,16 +508,16 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('holds heading for healthy Dreadnought and Battlestar facing an unavoidable center-mass slug', () => {
-      for (const hullClass of ['dreadnought', 'battlestar']) {
+      for (const hullClass of ['yamato', 'galactica']) {
         const body = new RigidBody(hullClass);
         body.pos = { x: 0, y: 0, z: 0 };
         body.vel = { x: 0, y: 0, z: 0 };
         body.angle = 0;
 
         const ship = { id: 'alpha', hullClass, body, sensorsOnline: true, targetAvailable: true };
-        const enemyBody = new RigidBody('frigate');
+        const enemyBody = new RigidBody('nebulon_b');
         enemyBody.pos = { x: 2500, y: 0, z: 0 };
-        const enemy = { id: 'omega', hullClass: 'frigate', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
+        const enemy = { id: 'omega', hullClass: 'nebulon_b', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
         const room = {
           sector: emptySector(),
           projectiles: [{
@@ -541,13 +541,13 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
     it('Trigger 1 (damaged_jets): holds heading when only one lateral side is dead, turns toward healthy axis when lateral + vertical evasion axes are crippled', () => {
       // Case A: Only starboard-pushing lateral banks dead (bowPort + sternPort), Port & Heave healthy -> holds heading
-      const oneSideBody = new RigidBody('corvette');
+      const oneSideBody = new RigidBody('rocinante');
       oneSideBody.thrusters.bowPort.health = 0;
       oneSideBody.thrusters.sternPort.health = 0;
-      const oneSideShip = { id: 'alpha', hullClass: 'corvette', body: oneSideBody, sensorsOnline: true, targetAvailable: true };
-      const enemyBody = new RigidBody('corvette');
+      const oneSideShip = { id: 'alpha', hullClass: 'rocinante', body: oneSideBody, sensorsOnline: true, targetAvailable: true };
+      const enemyBody = new RigidBody('rocinante');
       enemyBody.pos = { x: 1800, y: 0, z: 0 };
-      const enemy = { id: 'omega', hullClass: 'corvette', destroyed: false, hullHp: 600, body: enemyBody, weaponsOnline: true, weapons: {} };
+      const enemy = { id: 'omega', hullClass: 'rocinante', destroyed: false, hullHp: 600, body: enemyBody, weaponsOnline: true, weapons: {} };
       const roomClear = { sector: emptySector(), projectiles: [] };
 
       for (let i = 0; i < 6; i++) {
@@ -558,14 +558,14 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       }
 
       // Case B: Starboard + dorsal/ventral crippled and Port (-Y) blocked by asteroid -> bestPerpCap < 0.25, turns healthy -Y toward +Y
-      const crippledBody = new RigidBody('corvette');
+      const crippledBody = new RigidBody('rocinante');
       crippledBody.thrusters.bowPort.health = 0;
       crippledBody.thrusters.sternPort.health = 0;
       crippledBody.thrusters.bowDorsal.health = 0;
       crippledBody.thrusters.sternDorsal.health = 0;
       crippledBody.thrusters.bowVentral.health = 0;
       crippledBody.thrusters.sternVentral.health = 0;
-      const crippledShip = { id: 'alpha2', hullClass: 'corvette', body: crippledBody, sensorsOnline: true, targetAvailable: true };
+      const crippledShip = { id: 'alpha2', hullClass: 'rocinante', body: crippledBody, sensorsOnline: true, targetAvailable: true };
       const roomBlocked = {
         sector: emptySector({
           asteroids: [{ id: 'block_port', pos: { x: 0, y: -150, z: 0 }, radius: 100, destroyed: false }],
@@ -579,7 +579,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('Trigger 2 (urgent_slug) Subcase 2A: turns when slugPerpWorld jets are crippled and alternate healthy jets can clear in time', () => {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: 0, y: 0, z: 0 };
       body.vel = { x: 0, y: 0, z: 0 };
       body.angle = 0;
@@ -590,10 +590,10 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       body.thrusters.bowVentral.health = 0;
       body.thrusters.sternVentral.health = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: true, targetAvailable: true };
-      const enemyBody = new RigidBody('frigate');
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: true, targetAvailable: true };
+      const enemyBody = new RigidBody('nebulon_b');
       enemyBody.pos = { x: 3000, y: 0, z: 0 };
-      const enemy = { id: 'omega', hullClass: 'frigate', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
+      const enemy = { id: 'omega', hullClass: 'nebulon_b', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
       const room = {
         sector: emptySector(),
         projectiles: [{
@@ -614,16 +614,16 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
     });
 
     it('Trigger 2 (urgent_slug) Subcase 2B: broadside capsule hulls (Frigate and Dreadnought) turn edge-on for a grazing tip slug', () => {
-      for (const [hullClass, tipX, startY] of [['frigate', 120, 900], ['dreadnought', 140, 1800]]) {
+      for (const [hullClass, tipX, startY] of [['nebulon_b', 120, 900], ['yamato', 140, 1800]]) {
         const body = new RigidBody(hullClass);
         body.pos = { x: 0, y: 0, z: 0 };
         body.vel = { x: 0, y: 0, z: 0 };
         body.angle = 0;
 
         const ship = { id: 'alpha', hullClass, body, sensorsOnline: true, targetAvailable: true };
-        const enemyBody = new RigidBody('frigate');
+        const enemyBody = new RigidBody('nebulon_b');
         enemyBody.pos = { x: 0, y: 2200, z: 0 };
-        const enemy = { id: 'omega', hullClass: 'frigate', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
+        const enemy = { id: 'omega', hullClass: 'nebulon_b', destroyed: false, hullHp: 1200, body: enemyBody, weaponsOnline: true, weapons: {} };
         const room = {
           sector: emptySector(),
           projectiles: [{
@@ -646,12 +646,12 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
     it('Trigger 3 (hazard_escape): triggers for imminent asteroid with mainDrive, deep black-hole gravity trap, and arena-rim breach, while ignoring benign asteroids', () => {
       // 1. Imminent asteroid collision with mainDrive throttling into it
-      const astBody = new RigidBody('corvette');
+      const astBody = new RigidBody('rocinante');
       astBody.pos = { x: 0, y: 0, z: 0 };
       astBody.vel = { x: 260, y: 0, z: 0 };
       astBody.angle = 0;
       astBody.mainDrive.throttle = 1.0;
-      const astShip = { id: 'alpha', hullClass: 'corvette', body: astBody, sensorsOnline: false, targetAvailable: false };
+      const astShip = { id: 'alpha', hullClass: 'rocinante', body: astBody, sensorsOnline: false, targetAvailable: false };
       const astRoom = {
         sector: emptySector({
           asteroids: [{ id: 'ast_hit', pos: { x: 320, y: 0, z: 0 }, radius: 140, destroyed: false }],
@@ -663,11 +663,11 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       expect(Math.abs(astCmd.turn)).toBeGreaterThan(0.1);
 
       // 2. Deep black-hole gravity trap
-      const bhBody = new RigidBody('dreadnought');
+      const bhBody = new RigidBody('yamato');
       bhBody.pos = { x: 0, y: 0, z: 0 };
       bhBody.vel = { x: 120, y: 0, z: 0 };
       bhBody.angle = 0;
-      const bhShip = { id: 'alpha_bh', hullClass: 'dreadnought', body: bhBody, sensorsOnline: false, targetAvailable: false };
+      const bhShip = { id: 'alpha_bh', hullClass: 'yamato', body: bhBody, sensorsOnline: false, targetAvailable: false };
       const bhRoom = {
         sector: emptySector({
           gravityWells: [{ pos: { x: 320, y: 0, z: 0 }, mass: 1500, wormholeRadius: 100, pullRadius: 1500 }],
@@ -679,21 +679,21 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       expect(Math.abs(bhCmd.turn)).toBeGreaterThan(0.1);
 
       // 3. Arena-rim breach
-      const rimBody = new RigidBody('corvette');
+      const rimBody = new RigidBody('rocinante');
       rimBody.pos = { x: ARENA_RADIUS * 0.94, y: 0, z: 0 };
       rimBody.vel = { x: 240, y: 0, z: 0 };
       rimBody.angle = 0;
-      const rimShip = { id: 'alpha_rim', hullClass: 'corvette', body: rimBody, sensorsOnline: false, targetAvailable: false };
+      const rimShip = { id: 'alpha_rim', hullClass: 'rocinante', body: rimBody, sensorsOnline: false, targetAvailable: false };
       const rimCmd = computeAutoDodgeCommand(rimShip, null, { sector: emptySector(), projectiles: [] }, DT);
       expect(rimCmd.turnReason).toBe('hazard_escape');
       expect(Math.abs(rimCmd.turn)).toBeGreaterThan(0.1);
 
       // 4. Benign nearby asteroid (flyby with generous clearance) keeps turn === 0, pitch === 0
-      const safeBody = new RigidBody('corvette');
+      const safeBody = new RigidBody('rocinante');
       safeBody.pos = { x: 0, y: 0, z: 0 };
       safeBody.vel = { x: 180, y: 0, z: 0 };
       safeBody.angle = 0;
-      const safeShip = { id: 'alpha_safe', hullClass: 'corvette', body: safeBody, sensorsOnline: false, targetAvailable: false };
+      const safeShip = { id: 'alpha_safe', hullClass: 'rocinante', body: safeBody, sensorsOnline: false, targetAvailable: false };
       const safeRoom = {
         sector: emptySector({
           asteroids: [{ id: 'ast_benign', pos: { x: 300, y: 400, z: 0 }, radius: 100, destroyed: false }],
@@ -708,7 +708,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
     it('keeps turn === 0 when all rotational yaw jets are dead even under trigger conditions', () => {
       // 1. Dead yaw jets on arena-rim breach never command yaw (turn === 0), and if pitch jets are also dead -> turnReason === 'none'
-      const body = new RigidBody('corvette', { modules: { helm: 'none' } });
+      const body = new RigidBody('rocinante', { modules: { helm: 'none' } });
       body.pos = { x: ARENA_RADIUS * 0.95, y: 0, z: 0 };
       body.vel = { x: 240, y: 0, z: 0 };
       body.angle = 0;
@@ -717,7 +717,7 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       body.thrusters.bowStarboard.health = 0;
       body.thrusters.sternPort.health = 0;
 
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: false, targetAvailable: false };
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: false, targetAvailable: false };
       const pitchOnlyCmd = computeAutoDodgeCommand(ship, null, { sector: emptySector(), projectiles: [] }, DT);
       expect(pitchOnlyCmd.turn).toBe(0);
 
@@ -731,13 +731,13 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       expect(allDeadCmd.turnReason).toBe('none');
 
       // 2. Dead yaw jets on Subcase 2B broadside capsule hull keep turn === 0 and turnReason === 'none'
-      const frig = new RigidBody('frigate', { modules: { helm: 'none' } });
+      const frig = new RigidBody('nebulon_b', { modules: { helm: 'none' } });
       frig.angle = 0;
       frig.thrusters.bowPort.health = 0;
       frig.thrusters.sternStarboard.health = 0;
       frig.thrusters.bowStarboard.health = 0;
       frig.thrusters.sternPort.health = 0;
-      const frigShip = { id: 'frig_dead_yaw', hullClass: 'frigate', body: frig, sensorsOnline: true, targetAvailable: true };
+      const frigShip = { id: 'frig_dead_yaw', hullClass: 'nebulon_b', body: frig, sensorsOnline: true, targetAvailable: true };
       const slugCmd = computeAutoDodgeCommand(frigShip, null, {
         sector: emptySector(),
         projectiles: [{
@@ -756,11 +756,11 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
 
     it('maintains hysteresis stability across enter/exit boundaries and reserves strafe headroom so RigidBody produces yaw torque', () => {
       // Hysteresis check on arena rim
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.pos = { x: ARENA_RADIUS * 0.94, y: 0, z: 0 };
       body.vel = { x: 240, y: 0, z: 0 };
       body.angle = 0;
-      const ship = { id: 'alpha', hullClass: 'corvette', body, sensorsOnline: false, targetAvailable: false };
+      const ship = { id: 'alpha', hullClass: 'rocinante', body, sensorsOnline: false, targetAvailable: false };
       const room = { sector: emptySector(), projectiles: [] };
 
       const enterCmd = computeAutoDodgeCommand(ship, null, room, 0.05);
@@ -783,12 +783,12 @@ describe('Two-Use RCS, Maneuverability Hierarchy & Auto-Dodge Evasion', () => {
       expect(exitCmd.turn).toBe(0);
 
       // Headroom reservation check in RigidBody: Trigger 2B broadside Frigate
-      const frig = new RigidBody('frigate');
+      const frig = new RigidBody('nebulon_b');
       frig.pos = { x: 0, y: 0, z: 0 };
       frig.vel = { x: 0, y: 0, z: 0 };
       frig.angle = 0;
       frig.startAutoDodge();
-      const frigShip = { id: 'frig', hullClass: 'frigate', body: frig, sensorsOnline: true, targetAvailable: true };
+      const frigShip = { id: 'frig', hullClass: 'nebulon_b', body: frig, sensorsOnline: true, targetAvailable: true };
       const slugRoom = {
         sector: emptySector(),
         projectiles: [{

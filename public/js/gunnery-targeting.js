@@ -168,7 +168,7 @@ export function getTargetBoundingRadius(target = null) {
   if (!target) return 25;
   if (Number.isFinite(target.radius) && target.radius > 0) return target.radius;
   if (target.hullClass && isKnownHullKey(target.hullClass)) {
-    return getHullDescriptor(target.hullClass).ui.bsgRadius;
+    return getHullDescriptor(target.hullClass).ui.targetRadius;
   }
   return 25;
 }

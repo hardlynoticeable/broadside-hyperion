@@ -96,8 +96,8 @@ describe('Slice 2 — capacitor charge separation from grid wire', () => {
   });
 
   it('keeps serializeGridWireNoCharge reference identical while capacitor charge increments across ticks', () => {
-    const room = makeRoom(505, { drydockAlphaHull: 'dreadnought' });
-    room.setDrydockHull?.('alpha', 'dreadnought');
+    const room = makeRoom(505, { drydockAlphaHull: 'yamato' });
+    room.setDrydockHull?.('alpha', 'yamato');
     room.startMatch(505);
     const grid = room.ships.alpha.grid;
 
@@ -215,7 +215,7 @@ describe('Slice 2 — EngineerController capacitorStates integration', () => {
     const frozenGrid = Object.freeze({
       rows: 10,
       cols: 14,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       reactorPos: { row: 2, col: 3 },
       coolantPos: { row: 2, col: 10 },
       reactorPositions: [{ row: 2, col: 3 }],
@@ -226,7 +226,7 @@ describe('Slice 2 — EngineerController capacitorStates integration', () => {
     });
 
     eng.updateHUD({
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       grid: frozenGrid,
       powerMap: { reactorOnline: true, coolantOnline: true, reactorCooled: true },
       drones: [],
@@ -291,7 +291,7 @@ describe('Slice 2 — SpaceRenderer null-pos guards', () => {
       position: { x: 100, y: 200, z: 0, set: vi.fn() },
       rotation: { order: 'ZYX', z: 0, y: 0 },
       scale: { set: vi.fn() },
-      userData: { hullClass: 'frigate' },
+      userData: { hullClass: 'nebulon_b' },
     };
     renderer.shipMeshes.set('omega', fakeMesh);
     renderer.scene = { add: vi.fn(), remove: vi.fn() };
@@ -299,7 +299,7 @@ describe('Slice 2 — SpaceRenderer null-pos guards', () => {
     renderer.syncShips3D({
       omega: {
         team: 'omega',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         destroyed: false,
         pos: null,
         vel: null,

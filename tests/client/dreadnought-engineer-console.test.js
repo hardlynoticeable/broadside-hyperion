@@ -163,7 +163,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     cleanup = () => dom.restore();
 
     const eng = new EngineerController({ isActive: false });
-    const frig = makeShipFromGrid('frigate');
+    const frig = makeShipFromGrid('nebulon_b');
     eng.updateHUD(frig);
     expect(eng.isDualGrid).toBe(false);
     expect(eng.canvasWidth).toBe(CANVAS_WIDTH);
@@ -173,7 +173,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     expect(dom.canvas.classList.contains('dual-grid')).toBe(false);
     expect(dom.titleEl.textContent).toBe('14x10 POWER CONDUIT MATRIX');
 
-    const dn = makeShipFromGrid('dreadnought');
+    const dn = makeShipFromGrid('yamato');
     eng.updateHUD(dn);
     expect(eng.isDualGrid).toBe(true);
     expect(eng.canvasWidth).toBe(DUAL_GRID_CANVAS_WIDTH);
@@ -240,7 +240,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     const sent = [];
     const eng = new EngineerController({ isActive: false, send: (m) => sent.push(m) });
     eng.isActive = true;
-    eng.updateHUD(makeShipFromGrid('dreadnought'));
+    eng.updateHUD(makeShipFromGrid('yamato'));
 
     // Click void cell (row=0, col=10) -> ignored
     const voidX = eng.gridOffsetX + 10 * eng.tileSize + eng.tileSize / 2;
@@ -288,7 +288,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
 
     const wc = new WeaponsController({ isActive: false });
     const baseDn = {
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       hullHp: 2400,
       maxHullHp: 2400,
       targetAvailable: true,
@@ -363,7 +363,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
       getContext: () => null,
       getBoundingClientRect: () => ({ width: 1280, height: 720, left: 0, top: 0 }),
     });
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
     mesh.position.set(0, 0, 0);
     mesh.updateMatrixWorld(true);
     renderer.shipMeshes.set('alpha', mesh);
@@ -394,8 +394,8 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     cleanup = () => dom.restore();
 
     const room = new GameRoom({ id: 'dn_flak_hud', seed: 4242, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'dreadnought' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'yamato' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(4242);
     room.step(1 / 60);
 
@@ -421,7 +421,7 @@ describe('Dreadnought Engineer & Gunnery Console UI', () => {
     cleanup = () => dom.restore();
 
     const eng = new EngineerController({ isActive: false });
-    const dn = makeShipFromGrid('dreadnought');
+    const dn = makeShipFromGrid('yamato');
     eng.updateHUD(dn);
 
     const fillRectCalls = [];

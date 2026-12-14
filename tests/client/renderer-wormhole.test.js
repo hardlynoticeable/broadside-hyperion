@@ -56,7 +56,7 @@ function transitWormhole(timer) {
 function makeShip(team, wormhole) {
   return {
     team,
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     pos: { x: 10, y: 990, z: 0 },
     vel: { x: 0, y: 0, z: 0 },
     angle: 0,

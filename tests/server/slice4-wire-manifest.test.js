@@ -118,7 +118,7 @@ describe('Slice 4 — Match manifest, wire stripping & tuple packing', () => {
 
   it('strips static sector arrays, compacts asteroids, and packs live + replay turrets and projectiles in scopeSnapshotForAudience', () => {
     const room = makeRoom(4242);
-    room.configureDrydock('alpha', { hullClass: 'dreadnought' });
+    room.configureDrydock('alpha', { hullClass: 'yamato' });
     room.startMatch(4242);
     room.projectiles.push({
       id: 'p_live',
@@ -202,8 +202,8 @@ describe('Slice 4 — WebSocket welcome, match_init & SnapshotDeltaDecoder hydra
   beforeEach(async () => {
     clients = [];
     room = new GameRoom({ id: 'slice4_ws', seed: 1234, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'dreadnought' });
-    room.configureDrydock('omega', { hullClass: 'battlestar' });
+    room.configureDrydock('alpha', { hullClass: 'yamato' });
+    room.configureDrydock('omega', { hullClass: 'galactica' });
     room.startMatch(1234);
     port = 19200 + Math.floor(Math.random() * 600);
     appServer = createAppServer({ port, listen: true, autoStartLoop: false, room });
@@ -394,8 +394,8 @@ describe('Slice 4 — Deterministic debris drift & perturbation promotion', () =
 describe('Slice 4 — 7-client 30 Hz wire benchmark', () => {
   it('stays well below 500 KiB/s per-client delta bandwidth across 7 clients over 60 broadcasts', () => {
     const room = new GameRoom({ id: 'bench7', seed: 7777, aiEnabled: true });
-    room.configureDrydock('alpha', { hullClass: 'dreadnought' });
-    room.configureDrydock('omega', { hullClass: 'dreadnought' });
+    room.configureDrydock('alpha', { hullClass: 'yamato' });
+    room.configureDrydock('omega', { hullClass: 'yamato' });
     room.startMatch(7777);
 
     const clients = [

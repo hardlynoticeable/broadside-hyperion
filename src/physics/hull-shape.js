@@ -125,7 +125,7 @@ export function closestPointOnDiscLocal(prim, localPt) {
 /**
  * Returns true when compound hull primitives should be used for `body`:
  * - when `opts.hullOnly === true`, OR
- * - when `body` is a shieldless hull (`nx01`, `battlestar`/`galactica`) with primitives defined.
+ * - when `body` is a shieldless hull (`nx01`, `galactica`) with primitives defined.
  */
 export function shouldUseCompoundPrimitives(body, opts = {}) {
   const key = getBodyHullKey(body);

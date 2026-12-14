@@ -119,7 +119,7 @@ export function resolveBackdropVariant(snapshot) {
   return COSMIC_BACKDROP_VARIANTS.includes(v) ? v : 'black_hole';
 }
 import { PostFx } from './post-fx.js';
-import { isHull, hullCap, resolveHullKey, isKnownHullKey, toLegacyHullKey } from '../../shared/hulls/hull-registry.js';
+import { isHull, hullCap, resolveHullKey, canonicalHullKey, seedHullKey } from '../../shared/hulls/hull-registry.js';
 import { getShipAlliance, getLiveryTeam } from './alliances.js';
 import { getAlliance } from '../../shared/alliances/alliance-registry.js';
 import {
@@ -226,11 +226,6 @@ function getHullDims(hullClass) {
   return HULL_DIMS_BY_ID[resolveHullKey(hullClass, 'nebulon_b')];
 }
 
-/** Legacy hull key for known hulls (keeps explosion PRNG seeds stable across the id switch); raw value otherwise. */
-function seedHullKey(hullClass) {
-  return isKnownHullKey(hullClass) ? toLegacyHullKey(hullClass) : hullClass;
-}
-
 /**
  * POV eye offsets (ship-local x forward, z up) for the Helm and Weapons cameras.
  * The eyes sit on each ship's command deck and inside its shield: dreadnought on the Yamato
@@ -284,13 +279,13 @@ const ROCK_BIT_INSTANCED_CAPACITY = 128;
 const DEBRIS_INSTANCED_CAPACITY = 64;
 const SPARK_INSTANCED_CAPACITY = 160;
 
-export const BSG_HULL_RADII = { corvette: 46, frigate: 300, dreadnought: Math.round(90 * YAMATO_SCALE), battlestar: 360, nx01: 130 };
+export const BSG_HULL_RADII = { rocinante: 46, nebulon_b: 300, yamato: Math.round(90 * YAMATO_SCALE), galactica: 360, nx01: 130 };
 
 export const RCS_JET_SPECS = {
-  corvette:    { nozzleScale: 0.71, plumeLength: 7.5,  outerRadius: 1.67, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  frigate:     { nozzleScale: 3.0,  plumeLength: 32.0, outerRadius: 6.8,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  dreadnought: { nozzleScale: 2.75, plumeLength: 28.5, outerRadius: 5.7,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  battlestar:  { nozzleScale: 4.4,  plumeLength: 48.0, outerRadius: 9.5,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  rocinante:    { nozzleScale: 0.71, plumeLength: 7.5,  outerRadius: 1.67, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  nebulon_b:     { nozzleScale: 3.0,  plumeLength: 32.0, outerRadius: 6.8,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  yamato: { nozzleScale: 2.75, plumeLength: 28.5, outerRadius: 5.7,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  galactica:  { nozzleScale: 4.4,  plumeLength: 48.0, outerRadius: 9.5,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
   nx01:        { nozzleScale: 2.2,  plumeLength: 24.0, outerRadius: 5.0,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
 };
 const RCS_PLUME_OUTER_OPACITY = 0.11;
@@ -1242,8 +1237,8 @@ const EXPLOSION_COLOR_ORANGE = new THREE.Color(0xf97316);
 const EXPLOSION_COLOR_RED = new THREE.Color(0xb91c1c);
 const ENGULF_GLOW_START = new THREE.Color(0xf97316);
 const ENGULF_GLOW_END = new THREE.Color(0xfef08a);
-const HULL_EXPLOSION_LENGTHS = { corvette: 46, frigate: 300, dreadnought: 333, battlestar: 600, nx01: 225 };
-const HULL_EXPLOSION_SCALES = { corvette: 0.75, frigate: 2.2, dreadnought: 2.5, battlestar: 3.6, nx01: 1.7 };
+const HULL_EXPLOSION_LENGTHS = { rocinante: 46, nebulon_b: 300, yamato: 333, galactica: 600, nx01: 225 };
+const HULL_EXPLOSION_SCALES = { rocinante: 0.75, nebulon_b: 2.2, yamato: 2.5, galactica: 3.6, nx01: 1.7 };
 const WARP_GLOW_WHITE = new THREE.Color(0xeaf6ff);
 const WARP_GLOW_AMBER = new THREE.Color(0xffd27a);
 const EXPLOSION_LIGHT_HOT = new THREE.Color(0xfff1b8);
@@ -1608,7 +1603,7 @@ export function computeAsteroidEclipseFactor(shipPos3D, asteroids, sunDir) {
 /**
  * Builds high-detail class-specific 3D starship mesh group.
  *
- * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought'
+ * @param {string} hullClass - 'rocinante' | 'nebulon_b' | 'yamato'
  * @param {string} team - livery key: 'alpha' | 'omega' | 'sigma' (unknown -> alpha)
  * @returns {THREE.Group}
  */
@@ -1632,7 +1627,8 @@ export function isThreeAllianceView(matchMode, shipList = []) {
   return set.size >= 3;
 }
 
-export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
+export function buildShipMesh3D(hullClass = 'nebulon_b', team = 'alpha') {
+  hullClass = canonicalHullKey(hullClass);
   // `team` is a livery key ('alpha' | 'omega' | 'sigma'); unknown keys fall back to alpha via the registry.
   const teamColorHex = getAlliance(team).colorHex;
 
@@ -2400,7 +2396,7 @@ export function buildShipMesh3D(hullClass = 'frigate', team = 'alpha') {
   // roll couples and twin vents straddling dorsal weapons on Corvette/Frigate bow and
   // Yamato stern).
   const rcsPods = new Map();
-  const rcsSpec = RCS_JET_SPECS[hullClass] || RCS_JET_SPECS.frigate;
+  const rcsSpec = RCS_JET_SPECS[hullClass] || RCS_JET_SPECS.nebulon_b;
   const rcsGasTex = getRcsGasJetBitmap();
   const ns = rcsSpec.nozzleScale;
   const nozzleLen = 1.4 * ns;
@@ -5835,7 +5831,7 @@ export class SpaceRenderer {
       return;
     }
 
-    const hc = ship.hullClass || mesh.userData?.hullClass || 'frigate';
+    const hc = ship.hullClass || mesh.userData?.hullClass || 'nebulon_b';
     const { L, W, H } = getHullDims(hc);
 
     const anchors = [];
@@ -6123,7 +6119,7 @@ export class SpaceRenderer {
     this.camera3d.aspect = this.width / Math.max(1, this.height);
     this.camera3d.updateProjectionMatrix();
 
-    const hullClass = myShip.hullClass || 'frigate';
+    const hullClass = myShip.hullClass || 'nebulon_b';
     const eye = getPovEyeOffsets(hullClass).helm;
 
     const sx = myShip.pos?.x || 0;
@@ -6184,7 +6180,7 @@ export class SpaceRenderer {
     this.camera3d.aspect = this.width / Math.max(1, this.height);
     this.camera3d.updateProjectionMatrix();
 
-    const hullClass = myShip.hullClass || 'frigate';
+    const hullClass = myShip.hullClass || 'nebulon_b';
     const eye = getPovEyeOffsets(hullClass).weapons;
 
     const sx = myShip.pos?.x || 0;
@@ -7060,11 +7056,11 @@ export class SpaceRenderer {
   /**
    * Builds high-detail class-specific 3D starship mesh group.
    *
-   * @param {string} hullClass - 'corvette' | 'frigate' | 'dreadnought'
+   * @param {string} hullClass - 'rocinante' | 'nebulon_b' | 'yamato'
    * @param {string} team - 'alpha' | 'omega'
    * @returns {THREE.Group}
    */
-  createShipMesh3D(hullClass = 'frigate', team = 'alpha') {
+  createShipMesh3D(hullClass = 'nebulon_b', team = 'alpha') {
     return buildShipMesh3D(hullClass, team);
   }
 
@@ -8982,13 +8978,13 @@ export class SpaceRenderer {
       // A mesh with no recorded livery key (built before livery tracking, or injected) is
       // adopted as-is; only a known, different livery key forces a rebuild.
       const liveryChanged = mesh && mesh.userData.liveryTeam !== undefined && mesh.userData.liveryTeam !== livery;
-      if (!mesh || mesh.userData.hullClass !== (ship.hullClass || 'frigate') || liveryChanged) {
+      if (!mesh || mesh.userData.hullClass !== (ship.hullClass || 'nebulon_b') || liveryChanged) {
         if (mesh) {
           this.scene.remove(mesh);
           this._disposeShipMeshOwned3D(mesh);
         }
-        mesh = this.createShipMesh3D(ship.hullClass || 'frigate', livery);
-        mesh.userData.hullClass = ship.hullClass || 'frigate';
+        mesh = this.createShipMesh3D(ship.hullClass || 'nebulon_b', livery);
+        mesh.userData.hullClass = ship.hullClass || 'nebulon_b';
         mesh.userData.liveryTeam = livery;
         this.shipMeshes.set(team, mesh);
         this.scene.add(mesh);
@@ -9003,7 +8999,7 @@ export class SpaceRenderer {
           : ((ship.rollState || 0) * Math.PI);
         if (!this.explodedShips.has(team)) {
           const expPos = ship.pos || { x: mesh.position.x, y: -mesh.position.y, z: mesh.position.z };
-          this.triggerShipExplosion3D(team, expPos, ship.hullClass || 'frigate', livery, {
+          this.triggerShipExplosion3D(team, expPos, ship.hullClass || 'nebulon_b', livery, {
             angle: ship.angle || 0,
             pitch: ship.pitch || 0,
             rollAngle,
@@ -9835,7 +9831,7 @@ export class SpaceRenderer {
    * 9 accelerating secondary detonations, a climax at t=1.6s (core, shockwave shell,
    * extra rings, second fragment wave) and a smoke tail. Runs on a real-time clock.
    */
-  triggerShipExplosion3D(shipId, pos, hullClass = 'frigate', team = 'alpha', options = null) {
+  triggerShipExplosion3D(shipId, pos, hullClass = 'nebulon_b', team = 'alpha', options = null) {
     if (this.explodedShips.has(shipId)) return;
     this.explodedShips.add(shipId);
 
@@ -9847,9 +9843,10 @@ export class SpaceRenderer {
     const hasCustomScale = options?.scale !== undefined;
     const optScale = Number.isFinite(options?.scale) ? options.scale : 1;
     const tintHex = options?.color !== undefined ? options.color : null;
-    const baseHullScale = HULL_EXPLOSION_SCALES[hullClass] ?? HULL_EXPLOSION_SCALES.frigate;
+    const explosionHull = canonicalHullKey(hullClass);
+    const baseHullScale = HULL_EXPLOSION_SCALES[explosionHull] ?? HULL_EXPLOSION_SCALES.nebulon_b;
     const scale = baseHullScale * optScale;
-    const L = hasCustomScale ? 0 : (HULL_EXPLOSION_LENGTHS[hullClass] ?? HULL_EXPLOSION_LENGTHS.frigate);
+    const L = hasCustomScale ? 0 : (HULL_EXPLOSION_LENGTHS[explosionHull] ?? HULL_EXPLOSION_LENGTHS.nebulon_b);
     const refMesh = !hasCustomScale ? this.shipMeshes?.get(shipId) : null;
     const shipAngle = Number.isFinite(options?.angle)
       ? options.angle
@@ -10421,14 +10418,14 @@ export class SpaceRenderer {
         if (ev.type === 'killing_blow') {
           const victimId = ev.victimId || ev.shipId || 'unknown';
           const team = ev.victimTeam || (victimId.includes('omega') ? 'omega' : 'alpha');
-          this.triggerShipExplosion3D(victimId, ev.pos, ev.hullClass || 'frigate', team);
+          this.triggerShipExplosion3D(victimId, ev.pos, ev.hullClass || 'nebulon_b', team);
           continue;
         }
 
         if (ev.type === 'derelict_destroyed') {
           // Keyed per derelict (never a ship id); explodedShips dedupes re-processed events.
           const derelictKey = `derelict:${ev.derelictId ?? 'munitions'}`;
-          this.triggerShipExplosion3D(derelictKey, ev.pos, 'corvette', 'alpha', { scale: 0.6, color: 0xf59e0b });
+          this.triggerShipExplosion3D(derelictKey, ev.pos, 'rocinante', 'alpha', { scale: 0.6, color: 0xf59e0b });
           continue;
         }
 
@@ -10442,7 +10439,7 @@ export class SpaceRenderer {
 
         if (ev.type === 'km_transport_destroyed') {
           const transportKey = `km_transport:${ev.transportId ?? 'km_transport'}`;
-          this.triggerShipExplosion3D(transportKey, ev.pos, 'frigate', 'alpha', { scale: 0.85, color: 0xf59e0b });
+          this.triggerShipExplosion3D(transportKey, ev.pos, 'nebulon_b', 'alpha', { scale: 0.85, color: 0xf59e0b });
           continue;
         }
 
@@ -12025,7 +12022,7 @@ export class SpaceRenderer {
       ctx.scale(1.0, lateralScale);
     }
 
-    const hullClass = ship.hullClass || 'frigate';
+    const hullClass = ship.hullClass || 'nebulon_b';
 
     // Edge Dampening Field subtle amber-gold glow halo (2D fallback)
     const dampFactor = Math.max(0, Math.min(1, Number(ship.dampeningFactor ?? (ship.inDampeningField ? 1 : 0)) || 0));
@@ -12093,7 +12090,7 @@ export class SpaceRenderer {
 
   drawRcsThrusterPlumes(ctx, ship, radiusOrClass) {
     const thrusters = ship.thrusters || {};
-    let hullClass = 'frigate';
+    let hullClass = 'nebulon_b';
     if (typeof radiusOrClass === 'string') {
       hullClass = radiusOrClass;
     } else if (ship.hullClass) {

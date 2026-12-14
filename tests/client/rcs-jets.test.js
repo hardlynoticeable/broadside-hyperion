@@ -11,9 +11,9 @@ import { getRocinanteHullGeometry } from '../../public/js/rocinante-mesh.js';
 import { getNebulonHullGeometry } from '../../public/js/nebulon-mesh.js';
 
 const HULL_DIMS = {
-  corvette: { L: 40, W: 20, H: 10 },
-  frigate: { L: 60, W: 28, H: 14 },
-  dreadnought: { L: 140, W: 20, H: 22 },
+  rocinante: { L: 40, W: 20, H: 10 },
+  nebulon_b: { L: 60, W: 28, H: 14 },
+  yamato: { L: 140, W: 20, H: 22 },
 };
 
 function createMockContext() {
@@ -115,7 +115,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
   it('orients every plume cone across all 10 pods and all 3 hull classes with apex facing the ship and wide rim outward', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
 
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       const spec = RCS_JET_SPECS[hullClass];
       const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
       expect(mesh.rcsPods.size).toBe(10);
@@ -152,7 +152,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
     const gasTex = getRcsGasJetBitmap();
 
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       const mesh = renderer.createShipMesh3D(hullClass, 'omega');
       for (const [, pod] of mesh.rcsPods.entries()) {
         for (let i = 0; i < pod.plumes.length; i++) {
@@ -194,7 +194,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
 
   it('seats all emitters flush (< 0.15m) on the Nebulon-B Frigate hull mesh with twin bowDorsal vents', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
     const nebGeo = getNebulonHullGeometry();
 
     for (const [, pod] of mesh.rcsPods.entries()) {
@@ -217,7 +217,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
 
   it('seats all Rocinante corvette emitters flush (< 0.15m) on the hull mesh with twin bowDorsal vents', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const mesh = renderer.createShipMesh3D('rocinante', 'alpha');
     const rociGeo = getRocinanteHullGeometry();
 
     for (const [, pod] of mesh.rcsPods.entries()) {
@@ -240,7 +240,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
 
   it('seats all Yamato dreadnought emitters flush (< 0.15m) on the hull mesh with keel bowVentral and turret-clearing twin sternDorsal vents', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
     const yamatoGeo = getYamatoHullGeometry();
 
     for (const [, pod] of mesh.rcsPods.entries()) {
@@ -267,7 +267,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
   it('implements pure-torque balanced roll couples (dorsalRoll and ventralRoll) and toggles both jets together', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
 
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
 
       const dPod = mesh.rcsPods.get('dorsalRoll');
@@ -343,7 +343,7 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
   it('scales axial plume length and opacity with throttle while keeping apex anchored, and hides all plumes when RCS power is 0', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
     const baseShip = {
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       powerMap: { rcs_thrusters: 1 },
@@ -403,13 +403,13 @@ describe('RCS Cold-Gas Thruster Jets (3D & 2D)', () => {
     renderer.drawRcsThrusterPlumes(
       ctx,
       {
-        hullClass: 'corvette',
+        hullClass: 'rocinante',
         thrusters: {
           bowPort: { isFiring: true, throttle: 1.0 },
           bowStarboard: { isFiring: true, throttle: 0.5 },
         },
       },
-      'corvette'
+      'rocinante'
     );
 
     expect(ctx.moveTo).toHaveBeenCalledWith(0, 0);

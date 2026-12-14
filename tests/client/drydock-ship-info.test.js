@@ -410,7 +410,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
       getTeamLoadout: (team) => (
         team === 'omega'
           ? {
-              hullClass: 'dreadnought',
+              hullClass: 'yamato',
               modules: {
                 helm: 'reinforced_prow',
                 weapons: 'emp_torpedoes',
@@ -418,7 +418,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
               },
             }
           : {
-              hullClass: 'frigate',
+              hullClass: 'nebulon_b',
               modules: {
                 helm: 'overdrive_rcs',
                 weapons: 'heavy_torpedoes',
@@ -448,7 +448,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     expect(panelTag.textContent).toBe('STARSHIP TECHNICAL DATABASE // MSD-47');
     expect(btnShipInfo.textContent).toBe('RETURN TO DRYDOCK');
     expect(btnShipInfo.classList.contains('active')).toBe(true);
-    expect(viewerStub.open).toHaveBeenCalledWith('frigate', 'alpha');
+    expect(viewerStub.open).toHaveBeenCalledWith('nebulon_b', 'alpha');
     expect(viewerStub.setAutoRotate).toHaveBeenCalledWith(true);
     expect(viewerStub.setShowShields).toHaveBeenCalledWith(false);
     expect(viewerStub.setShowDrives).toHaveBeenCalledWith(false);
@@ -465,9 +465,9 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     expect(dossier.textContent).toContain('56,700 N');
 
     // Switch to Rocinante (Corvette)
-    ctrl.setHull('corvette');
+    ctrl.setHull('rocinante');
     expect(sounds.at(-1)).toBe('select');
-    expect(viewerStub.setModel).toHaveBeenCalledWith('corvette', 'alpha');
+    expect(viewerStub.setModel).toHaveBeenCalledWith('rocinante', 'alpha');
     expect(doc.getElementById('msd-loadout-context').textContent).toBe('BASELINE HULL');
     expect(doc.getElementById('msd-viewport-class-tag').textContent).toContain('ROCINANTE');
     expect(dossier.textContent).toContain('NONE — UNEQUIPPED');
@@ -475,7 +475,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
 
     // Switch to Omega (Yamato with EMP Torpedoes + Capacitor Batteries)
     ctrl.open({ team: 'omega', sourceTeam: 'omega' });
-    expect(viewerStub.open).toHaveBeenLastCalledWith('dreadnought', 'omega');
+    expect(viewerStub.open).toHaveBeenLastCalledWith('yamato', 'omega');
     expect(doc.getElementById('msd-loadout-context').textContent).toBe('OMEGA OUTFIT');
     expect(doc.getElementById('msd-viewport-class-tag').textContent).toContain('YAMATO');
     expect(dossier.textContent).toContain('WAVE MOTION GUN');
@@ -485,7 +485,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
 
     // Switch livery only
     ctrl.setTeam('alpha');
-    expect(viewerStub.setModel).toHaveBeenLastCalledWith('dreadnought', 'alpha');
+    expect(viewerStub.setModel).toHaveBeenLastCalledWith('yamato', 'alpha');
     expect(sounds.at(-1)).toBe('select');
 
     // Category filtering
@@ -579,7 +579,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
       }),
     });
     ctrl.init();
-    ctrl.open({ hullClass: 'frigate', team: 'alpha' });
+    ctrl.open({ hullClass: 'nebulon_b', team: 'alpha' });
 
     let bubbledToLobby = false;
     let bubbledToDoc = false;
@@ -642,16 +642,16 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
       players: [],
       drydock: {
         alpha: {
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           modules: { helm: 'overdrive_rcs', weapons: 'heavy_torpedoes', engineer: 'standard_drones' },
         },
         omega: {
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           modules: { helm: 'reaction_wheel', weapons: 'swarm_missiles', engineer: 'turbo_drones' },
         },
       },
     });
-    expect(client.shipInfo.hullClass).toBe('dreadnought');
+    expect(client.shipInfo.hullClass).toBe('yamato');
     expect(doc.getElementById('msd-dossier-body').textContent).toContain('SWARM MISSILES');
     expect(doc.getElementById('msd-dossier-body').textContent).toContain('TURBO DRONES');
     expect(client.shipInfo.viewer.orientation.dot(beforeQuat)).toBeCloseTo(1, 5);
@@ -776,21 +776,21 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
       viewerFactory: () => viewerStub,
     });
     expect(ctrl.init()).toBe(true);
-    ctrl.open({ hullClass: 'frigate', team: 'alpha' });
+    ctrl.open({ hullClass: 'nebulon_b', team: 'alpha' });
 
     const panel = doc.getElementById('lcars-ship-info-panel');
     const hullPills = panel.querySelectorAll('.lcars-msd-hull-pill');
-    const galPill = hullPills.find((p) => p.dataset.msdHull === 'battlestar');
+    const galPill = hullPills.find((p) => p.dataset.msdHull === 'galactica');
     expect(galPill).toBeDefined();
     expect(galPill.textContent).toContain('GALACTICA');
     expect(EMOJI_REGEX.test(galPill.textContent)).toBe(false);
 
     // Click the GALACTICA hull pill
     galPill.click();
-    expect(ctrl.hullClass).toBe('battlestar');
+    expect(ctrl.hullClass).toBe('galactica');
     expect(galPill.classList.contains('active')).toBe(true);
     expect(galPill.getAttribute('aria-pressed')).toBe('true');
-    expect(viewerStub.setModel).toHaveBeenCalledWith('battlestar', 'alpha');
+    expect(viewerStub.setModel).toHaveBeenCalledWith('galactica', 'alpha');
     expect(doc.getElementById('msd-viewport-class-tag').textContent).toBe('BS-75 // GALACTICA (BATTLESTAR)');
 
     const dossier = doc.getElementById('msd-dossier-body');
@@ -816,13 +816,13 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     expect(viewerStub.setShowDrives).toHaveBeenCalledWith(true);
 
     // Explicit _buildDossierBlocks verification for corvette (no FTL) vs battlestar (halved recovery)
-    const corvPropBlock = ctrl._buildDossierBlocks(getShipSpec('corvette')).find((b) => b.id === 'propulsion');
+    const corvPropBlock = ctrl._buildDossierBlocks(getShipSpec('rocinante')).find((b) => b.id === 'propulsion');
     expect(corvPropBlock.title).toBe('PROPULSION & ATTITUDE');
     expect(corvPropBlock.rows.find((r) => r.label === 'HYPERSPACE DRIVE')?.value).toBe(
       'NONE — UNEQUIPPED (NO FTL JUMP CAPABILITY)'
     );
 
-    const bsPropBlock = ctrl._buildDossierBlocks(getShipSpec('battlestar')).find((b) => b.id === 'propulsion');
+    const bsPropBlock = ctrl._buildDossierBlocks(getShipSpec('galactica')).find((b) => b.id === 'propulsion');
     expect(bsPropBlock.title).toBe('PROPULSION, ATTITUDE & HYPERSPACE');
     expect(bsPropBlock.rows.find((r) => r.label === 'STAGED POST-JUMP REBOOT')?.value).toBe(
       '2.0s / 3.5s NOMINAL (1.5s / 2.75s BOOSTED | 2.5s / 4.25s DAMAGED)'
@@ -837,7 +837,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
     const ctrl = new DrydockShipInfoController({ viewerFactory: () => ({ destroy: vi.fn() }) });
     const rowsFor = (hull) => ctrl._buildDossierBlocks(getShipSpec(hull)).find((b) => b.id === 'propulsion').rows;
 
-    for (const hull of ['frigate', 'dreadnought']) {
+    for (const hull of ['nebulon_b', 'yamato']) {
       const rows = rowsFor(hull);
       expect(rows.find((r) => r.label === 'JUMP ENVELOPE')).toBeUndefined();
       const range = rows.find((r) => r.label === 'JUMP RANGE');
@@ -850,7 +850,7 @@ describe('Drydock Ship Info & 3D Model Inspector (MSD)', () => {
       expect(acc.value).toBe('+- 8 deg OF HELM HEADING AT 100% DRIVE HEALTH, WIDENING TO +- 60 deg AT 0%');
     }
 
-    const corv = rowsFor('corvette');
+    const corv = rowsFor('rocinante');
     expect(corv.some((r) => r.label === 'JUMP RANGE' || r.label === 'JUMP ACCURACY')).toBe(false);
   });
 });

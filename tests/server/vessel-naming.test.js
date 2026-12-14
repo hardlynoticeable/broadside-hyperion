@@ -181,7 +181,7 @@ describe('Vessel Naming — Auto-Apply on Deploy, Add Ship & Lifecycle Preservat
     expect(room.handleClientMessage('p1', {
       type: 'add_ship',
       alliance: 'alpha',
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       preferredShipName: 'USS Defiant',
     })).toBe(true);
 
@@ -194,7 +194,7 @@ describe('Vessel Naming — Auto-Apply on Deploy, Add Ship & Lifecycle Preservat
     expect(room.handleClientMessage('p1', {
       type: 'add_ship',
       alliance: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       preferredShipName: 'uss defiant',
     })).toBe(true);
     expect(room.shipNames.alpha_3).toBe('UNS RESOLUTE');
@@ -218,14 +218,14 @@ describe('Vessel Naming — Auto-Apply on Deploy, Add Ship & Lifecycle Preservat
     });
 
     expect(room.configureDrydock('alpha', {
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       modules: { helm: 'reinforced_prow', weapons: 'heavy_torpedoes', engineer: 'turbo_drones' },
     })).toBe(true);
 
     expect(room.shipNames.alpha).toBe('USS Enterprise');
     expect(room.drydock.alpha.name).toBe('USS Enterprise');
     expect(room.ships.alpha.name).toBe('USS Enterprise');
-    expect(room.ships.alpha.hullClass).toBe('dreadnought');
+    expect(room.ships.alpha.hullClass).toBe('yamato');
 
     room.startMatch(100);
     expect(room.ships.alpha.name).toBe('USS Enterprise');

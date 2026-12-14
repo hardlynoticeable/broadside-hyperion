@@ -30,7 +30,7 @@ import {
   hullHasShields,
   hullHasFlak,
   isHull,
-  toLegacyHullKey,
+  canonicalHullKey,
 } from '../../shared/hulls/hull-registry.js';
 
 const DEG = Math.PI / 180;
@@ -121,7 +121,7 @@ export const AI_DREAD_RUN_CLOSE_ALIGN_RAD = (30 * Math.PI) / 180;
  * frigate/capital-ship flight while retaining full authority for emergencies and main-gun runs.
  */
 export const HULL_FLIGHT_DOCTRINES = Object.freeze({
-  corvette: Object.freeze({
+  rocinante: Object.freeze({
     calmTurnCap: 0.90,
     raceTurnCap: 1.0,
     calmPitchCap: 0.90,
@@ -145,7 +145,7 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     preferBowFacing: true,
     useDeckRoll: false,
   }),
-  frigate: Object.freeze({
+  nebulon_b: Object.freeze({
     calmTurnCap: 0.55,
     raceTurnCap: 1.0,
     calmPitchCap: 0.55,
@@ -169,7 +169,7 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     preferBowFacing: true,
     useDeckRoll: false,
   }),
-  dreadnought: Object.freeze({
+  yamato: Object.freeze({
     calmTurnCap: 0.55,
     raceTurnCap: 1.0,
     calmPitchCap: 0.55,
@@ -219,7 +219,7 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     preferBowFacing: true,
     useDeckRoll: false,
   }),
-  battlestar: Object.freeze({
+  galactica: Object.freeze({
     calmTurnCap: 0.48,
     raceTurnCap: 0.85,
     calmPitchCap: 0.48,
@@ -254,11 +254,11 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
  * @returns {object}
  */
 export function getHullFlightDoctrine(ship) {
-  const legacyKey = ship?.hullClass ? toLegacyHullKey(ship.hullClass) : null; // table still keyed by legacy ids (Stage 5)
-  if (legacyKey && Object.hasOwn(HULL_FLIGHT_DOCTRINES, legacyKey)) {
-    return HULL_FLIGHT_DOCTRINES[legacyKey];
+  const key = ship?.hullClass ? canonicalHullKey(ship.hullClass) : null;
+  if (key && Object.hasOwn(HULL_FLIGHT_DOCTRINES, key)) {
+    return HULL_FLIGHT_DOCTRINES[key];
   }
-  return HULL_FLIGHT_DOCTRINES.frigate;
+  return HULL_FLIGHT_DOCTRINES.nebulon_b;
 }
 
 /**
@@ -1390,8 +1390,8 @@ function getEnemyBlastRetreat(ship, enemyShip, state) {
     state.blastRetreat = false;
     return null;
   }
-  const legacyEnemyHull = enemyShip?.hullClass ? toLegacyHullKey(enemyShip.hullClass) : null; // SHIP_EXPLOSION_SPECS still keyed by legacy ids (Stage 5)
-  const spec = (legacyEnemyHull && SHIP_EXPLOSION_SPECS[legacyEnemyHull]) || SHIP_EXPLOSION_SPECS.frigate;
+  const enemyHull = enemyShip?.hullClass ? canonicalHullKey(enemyShip.hullClass) : null;
+  const spec = (enemyHull && SHIP_EXPLOSION_SPECS[enemyHull]) || SHIP_EXPLOSION_SPECS.nebulon_b;
   let maxRatio = 0;
   for (const q of ['fore', 'aft', 'port', 'starboard']) {
     const maxQ = ship.shields?.maxHp?.[q] || 100;

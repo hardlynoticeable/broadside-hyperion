@@ -28,7 +28,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
   let grid;
 
   beforeEach(() => {
-    grid = new ConduitGrid('frigate');
+    grid = new ConduitGrid('nebulon_b');
   });
 
   describe('1. Grid Dimensions & Tile Matrix (Strict 14x10 = 140 tiles)', () => {
@@ -288,7 +288,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
 
   describe('4. Capacitor Batteries Module & Surge Discharge', () => {
     it('spawns 2 capacitors at (3,4) and (4,4) with clean N-S isolation', () => {
-      const capGrid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       const cap1 = capGrid.getTile(3, 4);
       const cap2 = capGrid.getTile(4, 4);
 
@@ -303,7 +303,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('discharging capacitor adds auxiliary feed (+1 side -> 1.0 cap on 1-side connected systems, 1.2 cap on 2+-side connected systems; 0 stays 0); expires after 12s', () => {
-      const capGrid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
 
       // Before discharge: 6 systems (incl. weapons_flak) have 2+ sides and share 8.8 - 5 * 0.70 = 5.3;
       // rcs_thrusters is one of the 5 one-side systems -> 0.70
@@ -352,7 +352,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
 
     it('boosting weapons_flak or discharging 2 capacitors unlocks 1.20 and 1.00 under surge', () => {
       // Case A: Discharging 1 capacitor + boosting weapons_flak gives weapons_flak priority 1.20
-      const capGrid1 = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid1 = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       capGrid1.setSystemBoost('weapons_flak', true);
       capGrid1.dischargeCapacitor(3, 4);
       const powerMap1 = capGrid1.solvePowerFlow(undefined, 0);
@@ -362,7 +362,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
       expect(powerMap1.totalPower).toBe(10.8);
 
       // Case B: Discharging 2 capacitors raises reactorPoolCap to 8.8 + 4.0 = 12.8 >= 12.2 demand (6 two-plus-side systems * 1.20 + 5 one-side systems * 1.00)
-      const capGrid2 = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid2 = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       capGrid2.dischargeCapacitor(3, 4);
       capGrid2.dischargeCapacitor(4, 4);
       const powerMap2 = capGrid2.solvePowerFlow(undefined, 0);
@@ -375,7 +375,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('cannot discharge broken or EMP-disabled capacitor', () => {
-      const capGrid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       capGrid.damageTile(3, 4);
       expect(capGrid.dischargeCapacitor(3, 4)).toBe(false);
     });
@@ -449,7 +449,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
 
       expect(snapshot.rows).toBe(10);
       expect(snapshot.cols).toBe(14);
-      expect(snapshot.hullClass).toBe('frigate');
+      expect(snapshot.hullClass).toBe('nebulon_b');
       expect(snapshot.reactorPos).toEqual({ row: 2, col: 3 });
       expect(snapshot.coolantPos).toEqual({ row: 2, col: 10 });
       expect(snapshot.externalSystems.length).toBe(11);
@@ -764,7 +764,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('confirms default layout yields reactorCooled === true under capacitor_batteries module', () => {
-      const capGrid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       const powerMap = capGrid.solvePowerFlow();
 
       expect(powerMap.reactorCooled).toBe(true);
@@ -1032,13 +1032,13 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
   describe('9. Reactor Output Pool Limit (8.80 = 80% x 11) & Priority Water-Filling', () => {
     it('defines canonical constants BASE_RESOURCE_POOL === 8.8 and per-hull HULL_REACTOR_CAPS (12.8 on dreadnought)', () => {
       expect(BASE_RESOURCE_POOL).toBe(8.8);
-      expect(HULL_REACTOR_CAPS.corvette).toBe(8.8);
-      expect(HULL_REACTOR_CAPS.frigate).toBe(8.8);
-      expect(HULL_REACTOR_CAPS.dreadnought).toBe(12.8);
+      expect(HULL_REACTOR_CAPS.rocinante).toBe(8.8);
+      expect(HULL_REACTOR_CAPS.nebulon_b).toBe(8.8);
+      expect(HULL_REACTOR_CAPS.yamato).toBe(12.8);
 
-      expect(new ConduitGrid('corvette').defaultReactorCap).toBe(8.8);
-      expect(new ConduitGrid('frigate').defaultReactorCap).toBe(8.8);
-      expect(new ConduitGrid('dreadnought').defaultReactorCap).toBe(12.8);
+      expect(new ConduitGrid('rocinante').defaultReactorCap).toBe(8.8);
+      expect(new ConduitGrid('nebulon_b').defaultReactorCap).toBe(8.8);
+      expect(new ConduitGrid('yamato').defaultReactorCap).toBe(12.8);
     });
 
     it('11 systems with 2+ sides connected and 0 boosts -> every system gets exact 0.8, totalPower === 8.8, poolLimited === true', () => {
@@ -1058,7 +1058,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
       }
 
       // End-to-end grid test
-      const testGrid = new ConduitGrid('frigate');
+      const testGrid = new ConduitGrid('nebulon_b');
       testGrid.traceResourcePaths = (src, forb) => {
         if (src.row === 2 && src.col === 3) {
           return {
@@ -1097,7 +1097,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
         sideCounts11[k] = 2;
       }
 
-      const testGrid = new ConduitGrid('frigate');
+      const testGrid = new ConduitGrid('nebulon_b');
       testGrid.setSystemBoost('main_drive', true);
       testGrid.setSystemBoost('weapons_laser', true);
 
@@ -1240,7 +1240,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('capacitor surge: 1 discharging capacitor sets reactorPoolCap === 10.8; 2 discharging capacitors set 12.8; disconnecting/expiring drops back to 8.8', () => {
-      const capGrid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const capGrid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
 
       // Default baseline: no surge
       let powerMap = capGrid.solvePowerFlow();
@@ -1307,7 +1307,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('strictly bounds totalPower <= reactorPoolCap across 0..11 boosted systems on a full 2+-side topology while keeping coolant uncapped', () => {
-      const testGrid = new ConduitGrid('frigate');
+      const testGrid = new ConduitGrid('nebulon_b');
       expect(testGrid.rotateTile(1, 2)).toBe(true);
 
       const baseline = testGrid.solvePowerFlow();
@@ -1396,7 +1396,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
 
   describe('Reactor & Coolant 4-port facility connections (portConnected / reactorPorts / coolantPorts)', () => {
     it('computes Turn-0 DEFAULT_GRID_LAYOUT port states for reactor (2,3) and coolant (2,10) and survives JSON serialization', () => {
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const pm = grid.solvePowerFlow();
 
       expect(pm.reactorPorts['2,3']).toEqual({ N: true, E: false, S: true, W: true });
@@ -1408,7 +1408,7 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
     });
 
     it('disconnecting a single port path flips only that port to false', () => {
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       grid.damageTile(1, 3); // directly North of reactor (2,3)
       grid.damageTile(3, 10); // directly South of coolant (2,10)
       const pm = grid.solvePowerFlow();
@@ -1440,21 +1440,21 @@ describe('ConduitGrid — Core Dual-Resource 14x10 Grid & Dynamic Redistribution
         return g;
       };
 
-      const frigatePm = buildLaserOnlyGrid('frigate').solvePowerFlow();
+      const frigatePm = buildLaserOnlyGrid('nebulon_b').solvePowerFlow();
       expect(frigatePm.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: true });
 
-      const corvettePm = buildLaserOnlyGrid('corvette').solvePowerFlow();
+      const corvettePm = buildLaserOnlyGrid('rocinante').solvePowerFlow();
       expect(corvettePm.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: false });
     });
 
     it('broken or EMP-disabled reactor/coolant sets all 4 ports on that source to false', () => {
-      const gBroken = new ConduitGrid('frigate');
+      const gBroken = new ConduitGrid('nebulon_b');
       gBroken.damageTile(2, 3);
       const pmBroken = gBroken.solvePowerFlow();
       expect(pmBroken.reactorPorts['2,3']).toEqual({ N: false, E: false, S: false, W: false });
       expect(pmBroken.coolantPorts['2,10']).toEqual({ N: false, E: true, S: true, W: false });
 
-      const gEmp = new ConduitGrid('frigate');
+      const gEmp = new ConduitGrid('nebulon_b');
       gEmp.tiles[2][10].empTimer = 5.0;
       const pmEmp = gEmp.solvePowerFlow(null, 0);
       expect(pmEmp.coolantPorts['2,10']).toEqual({ N: false, E: false, S: false, W: false });

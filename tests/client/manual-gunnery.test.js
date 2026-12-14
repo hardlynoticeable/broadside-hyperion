@@ -90,40 +90,40 @@ describe('manual-gunnery pure helpers', () => {
   });
 
   it('frigate bearing: dorsal/ventral turrets forward, broadside turret to its own side only', () => {
-    const ahead = getLaserBearing('frigate', POSE0, { x: 1, y: 0, z: 0 });
+    const ahead = getLaserBearing('nebulon_b', POSE0, { x: 1, y: 0, z: 0 });
     expect(ahead.total).toBe(4);
     expect(ahead.units.filter((u) => u.inArc).map((u) => u.id).sort()).toEqual(['laser_fwd_dorsal', 'laser_fwd_ventral']);
-    expect(getLaserBearing('frigate', POSE0, { x: -1, y: 0, z: 0 }).bearing).toBe(0);
-    const port = getLaserBearing('frigate', POSE0, { x: 0, y: -1, z: 0 });
+    expect(getLaserBearing('nebulon_b', POSE0, { x: -1, y: 0, z: 0 }).bearing).toBe(0);
+    const port = getLaserBearing('nebulon_b', POSE0, { x: 0, y: -1, z: 0 });
     expect(port.units.find((u) => u.id === 'laser_broadside_port').inArc).toBe(true);
     expect(port.units.find((u) => u.id === 'laser_broadside_stbd').inArc).toBe(false);
   });
 
   it('dreadnought bearing: dorsal turrets only, nothing below the keel or level', () => {
-    const up = getLaserBearing('dreadnought', POSE0, { x: 0, y: 0, z: 1 });
+    const up = getLaserBearing('yamato', POSE0, { x: 0, y: 0, z: 1 });
     expect(up.total).toBe(5);
     expect(up.bearing).toBe(5);
-    expect(getLaserBearing('dreadnought', POSE0, { x: 0, y: 0, z: -1 }).bearing).toBe(0);
-    expect(getLaserBearing('dreadnought', POSE0, { x: 0.2, y: 0.1, z: -0.97 }).bearing).toBe(0);
+    expect(getLaserBearing('yamato', POSE0, { x: 0, y: 0, z: -1 }).bearing).toBe(0);
+    expect(getLaserBearing('yamato', POSE0, { x: 0.2, y: 0.1, z: -0.97 }).bearing).toBe(0);
     // A rolled-over ship (inverted) presents its dorsal deck to -Z: below the keel becomes overhead.
-    const inverted = getLaserBearing('dreadnought', { angle: 0, pitch: 0, rollAngle: Math.PI }, { x: 0, y: 0, z: -1 });
+    const inverted = getLaserBearing('yamato', { angle: 0, pitch: 0, rollAngle: Math.PI }, { x: 0, y: 0, z: -1 });
     expect(inverted.bearing).toBe(5);
   });
 
   it('battlestar bearing: five battery groups, broadside vs straight ahead', () => {
-    const ahead = getLaserBearing('battlestar', POSE0, { x: 1, y: 0, z: 0 });
+    const ahead = getLaserBearing('galactica', POSE0, { x: 1, y: 0, z: 0 });
     expect(ahead.total).toBe(5);
     expect(ahead.units.filter((u) => u.inArc).map((u) => u.id)).toEqual(['weapons_laser_fore']);
-    const port = getLaserBearing('battlestar', POSE0, { x: 0, y: -1, z: 0 });
+    const port = getLaserBearing('galactica', POSE0, { x: 0, y: -1, z: 0 });
     expect(port.units.filter((u) => u.inArc).map((u) => u.id).sort())
       .toEqual(['weapons_laser_port_aft', 'weapons_laser_port_fwd']);
-    const stbd = getLaserBearing('battlestar', POSE0, { x: 0, y: 1, z: 0 });
+    const stbd = getLaserBearing('galactica', POSE0, { x: 0, y: 1, z: 0 });
     expect(stbd.units.filter((u) => u.inArc).map((u) => u.id).sort())
       .toEqual(['weapons_laser_stbd_aft', 'weapons_laser_stbd_fwd']);
   });
 
   it('corvette has no laser units', () => {
-    const b = getLaserBearing('corvette', POSE0, { x: 1, y: 0, z: 0 });
+    const b = getLaserBearing('rocinante', POSE0, { x: 1, y: 0, z: 0 });
     expect(b).toMatchObject({ total: 0, bearing: 0, ready: 0, units: [] });
   });
 
@@ -134,18 +134,18 @@ describe('manual-gunnery pure helpers', () => {
       { id: 'laser_f3', failed: true },
       { id: 'laser_a1', health: 0 },
     ];
-    const b = getLaserBearing('dreadnought', POSE0, { x: 0, y: 0, z: 1 }, states);
+    const b = getLaserBearing('yamato', POSE0, { x: 0, y: 0, z: 1 }, states);
     expect(b.bearing).toBe(5);
     expect(b.ready).toBe(1); // only laser_a2 is untouched
     expect(getBearingLightState(b.units.find((u) => u.id === 'laser_a2'))).toBe('lit');
     expect(getBearingLightState(b.units.find((u) => u.id === 'laser_f1'))).toBe('dim');
-    const none = getLaserBearing('dreadnought', POSE0, { x: 1, y: 0, z: 0 }, states);
+    const none = getLaserBearing('yamato', POSE0, { x: 1, y: 0, z: 0 }, states);
     expect(getBearingLightState(none.units[0])).toBe('off');
   });
 
   it('a battery group stays ready while any bearing member is ready', () => {
     const states = [{ id: 'laser_pf_1', powered: false }];
-    const b = getLaserBearing('battlestar', POSE0, { x: 0, y: -1, z: 0 }, states);
+    const b = getLaserBearing('galactica', POSE0, { x: 0, y: -1, z: 0 }, states);
     expect(b.units.find((u) => u.id === 'weapons_laser_port_fwd').ready).toBe(true);
   });
 
@@ -214,7 +214,7 @@ function makeShip(over = {}) {
   return {
     id: 'alpha',
     team: 'alpha',
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     angle: 0,
     pitch: 0,
     rollAngle: 0,
@@ -249,7 +249,7 @@ function makeShip(over = {}) {
 }
 
 function makeSnap(shipOver = {}) {
-  const enemy = makeShip({ id: 'omega', team: 'omega', hullClass: 'corvette', pos: { x: 900, y: 100, z: 0 }, weapons: {} });
+  const enemy = makeShip({ id: 'omega', team: 'omega', hullClass: 'rocinante', pos: { x: 900, y: 100, z: 0 }, weapons: {} });
   return { state: 'playing', replayActive: false, events: [], ships: { alpha: makeShip(shipOver), omega: enemy } };
 }
 
@@ -561,12 +561,12 @@ describe('Manual weapons', () => {
   });
 
   it('deck hides the laser group on the corvette and the railgun button on the battlestar', () => {
-    const corv = createHarness({ hullClass: 'corvette', weapons: { ...makeShip().weapons, hasLasers: false, turrets: undefined } });
+    const corv = createHarness({ hullClass: 'rocinante', weapons: { ...makeShip().weapons, hasLasers: false, turrets: undefined } });
     corv.wc.setManualMode(true);
     corv.wc.updateHUD(corv.snap.ships.alpha, corv.snap.ships.omega);
     expect(corv.map.get('weapons-manual-laser-group').classList.contains('hidden')).toBe(true);
 
-    const bsg = createHarness({ hullClass: 'battlestar', weapons: { ...makeShip().weapons, hasRailgun: false, turrets: [] } });
+    const bsg = createHarness({ hullClass: 'galactica', weapons: { ...makeShip().weapons, hasRailgun: false, turrets: [] } });
     bsg.wc.setManualMode(true);
     bsg.wc.updateHUD(bsg.snap.ships.alpha, bsg.snap.ships.omega);
     expect(bsg.map.get('btn-manual-railgun').classList.contains('hidden')).toBe(true);
@@ -685,7 +685,7 @@ describe('PROW / STERN markers and laser crosshair', () => {
 
   it('a corvette has no crosshair even in manual mode', () => {
     const m = computeGunneryMarkers({
-      ship: makeShip({ hullClass: 'corvette', weapons: { hasLasers: false } }),
+      ship: makeShip({ hullClass: 'rocinante', weapons: { hasLasers: false } }),
       renderer: fakeRenderer, width: 1280, height: 720, manual: true, aim: { yaw: 0, pitch: 0 },
     });
     expect(m.crosshair).toBeNull();
@@ -899,15 +899,15 @@ describe('manual review fixes', () => {
     const pose = { angle: 0, pitch: 0, rollAngle: 0 };
     const states = makeShip().weapons.turrets;
     const dir = { x: 1, y: 0, z: 0 };
-    const base = getLaserBearing('frigate', pose, dir, states, {});
+    const base = getLaserBearing('nebulon_b', pose, dir, states, {});
     expect(base.ready).toBeGreaterThan(0);
-    expect(getLaserBearing('frigate', pose, dir, states, { weaponsOnline: false }).ready).toBe(0);
-    expect(getLaserBearing('frigate', pose, dir, states, { powerMap: { weapons_laser: 0 } }).ready).toBe(0);
-    expect(getLaserBearing('frigate', pose, dir, states, { powerMap: { weapons_laser: 0.7 } }).ready).toBe(base.ready);
+    expect(getLaserBearing('nebulon_b', pose, dir, states, { weaponsOnline: false }).ready).toBe(0);
+    expect(getLaserBearing('nebulon_b', pose, dir, states, { powerMap: { weapons_laser: 0 } }).ready).toBe(0);
+    expect(getLaserBearing('nebulon_b', pose, dir, states, { powerMap: { weapons_laser: 0.7 } }).ready).toBe(base.ready);
     // Per-turret keys: only the powered group counts.
     const dstates = [{ id: 'laser_f1', systemKey: 'weapons_laser_f1', powered: true, health: 100 }];
     const pm = { weapons_laser_f1: 0, weapons_laser_f2: 1 };
-    expect(getLaserBearing('dreadnought', pose, dir, dstates, { powerMap: pm }).ready).toBe(0);
+    expect(getLaserBearing('yamato', pose, dir, dstates, { powerMap: pm }).ready).toBe(0);
   });
 
   it('the markers use the ship weaponsOnline / power for bearing', () => {
@@ -958,7 +958,7 @@ describe('manual review fixes', () => {
     expect(fireBtn.classList.contains('hidden')).toBe(false);
 
     const corvette = makeShip({
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       weapons: { ...snap.ships.alpha.weapons, hasLasers: false, turrets: undefined },
     });
     wc.updateHUD(corvette, snap.ships.omega);

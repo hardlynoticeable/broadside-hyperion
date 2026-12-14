@@ -66,8 +66,8 @@ describe('Wave Motion Gun charge-up', () => {
   it('appears at 0.5, scales up at 0.9, and is removed once charge returns to 0', () => {
     const renderer = new SpaceRenderer(null);
     const ships = (p, charging = true) => ({
-      alpha: makeShip('alpha', 'dreadnought', { weapons: { chargeProgress: p, charging } }),
-      omega: makeShip('omega', 'frigate'),
+      alpha: makeShip('alpha', 'yamato', { weapons: { chargeProgress: p, charging } }),
+      omega: makeShip('omega', 'nebulon_b'),
     });
 
     for (let i = 0; i < 20; i++) step(renderer, makeSnapshot({ ships: ships(0.5) }));
@@ -90,8 +90,8 @@ describe('Wave Motion Gun charge-up', () => {
   it('fades out when charging stops without firing', () => {
     const renderer = new SpaceRenderer(null);
     const mk = (charging) => ({
-      alpha: makeShip('alpha', 'dreadnought', { weapons: { chargeProgress: 0.6, charging } }),
-      omega: makeShip('omega', 'frigate'),
+      alpha: makeShip('alpha', 'yamato', { weapons: { chargeProgress: 0.6, charging } }),
+      omega: makeShip('omega', 'nebulon_b'),
     });
     for (let i = 0; i < 10; i++) step(renderer, makeSnapshot({ ships: mk(true) }));
     expect(stats(renderer).charges).toBe(1);
@@ -102,8 +102,8 @@ describe('Wave Motion Gun charge-up', () => {
   it('is not created for a frigate railgun charge', () => {
     const renderer = new SpaceRenderer(null);
     const ships = {
-      alpha: makeShip('alpha', 'frigate', { weapons: { chargeProgress: 0.8, charging: true } }),
-      omega: makeShip('omega', 'frigate'),
+      alpha: makeShip('alpha', 'nebulon_b', { weapons: { chargeProgress: 0.8, charging: true } }),
+      omega: makeShip('omega', 'nebulon_b'),
     };
     for (let i = 0; i < 10; i++) step(renderer, makeSnapshot({ ships }));
     expect(stats(renderer).charges).toBe(0);
@@ -111,7 +111,7 @@ describe('Wave Motion Gun charge-up', () => {
 });
 
 describe('Wave Motion Gun beam', () => {
-  const ships = () => ({ alpha: makeShip('alpha', 'dreadnought'), omega: makeShip('omega', 'dreadnought') });
+  const ships = () => ({ alpha: makeShip('alpha', 'yamato'), omega: makeShip('omega', 'yamato') });
 
   it('one mainGun railgun_fired event creates exactly one beam, deduped across repeated renders', () => {
     const renderer = new SpaceRenderer(null);
@@ -168,7 +168,7 @@ describe('Wave Motion Gun beam', () => {
     const renderer = new SpaceRenderer(null);
     const ev = { type: 'railgun_fired', shipId: 'alpha', pos: { x: -1000, y: 0, z: 0 } };
     const snap = makeSnapshot({
-      ships: { alpha: makeShip('alpha', 'frigate'), omega: makeShip('omega', 'frigate') },
+      ships: { alpha: makeShip('alpha', 'nebulon_b'), omega: makeShip('omega', 'nebulon_b') },
       events: [ev],
       projectiles: [{ id: 'r1', type: 'railgun', radius: 6, shooterId: 'alpha', pos: { x: -900, y: 0, z: 0 }, vel: { x: 1000, y: 0, z: 0 } }],
     });
@@ -190,7 +190,7 @@ describe('Wave Motion Gun beam', () => {
 describe('Wave Motion Gun impact', () => {
   it('a mainGun railgun_hit creates one impact, capped at 4, gone after 1 s', () => {
     const renderer = new SpaceRenderer(null);
-    const ships = { alpha: makeShip('alpha', 'dreadnought'), omega: makeShip('omega', 'dreadnought') };
+    const ships = { alpha: makeShip('alpha', 'yamato'), omega: makeShip('omega', 'yamato') };
     const hit = (x) => ({ type: 'railgun_hit', targetId: 'omega', mainGun: true, pos: { x, y: 0, z: 0 } });
     const snap = makeSnapshot({ ships, events: [hit(0)] });
     for (let i = 0; i < 5; i++) step(renderer, snap);
@@ -206,8 +206,8 @@ describe('clearEffects3D', () => {
   it('removes every Wave Motion FX and never disposes cached textures', () => {
     const renderer = new SpaceRenderer(null);
     const ships = {
-      alpha: makeShip('alpha', 'dreadnought', { weapons: { chargeProgress: 0.7, charging: true } }),
-      omega: makeShip('omega', 'dreadnought'),
+      alpha: makeShip('alpha', 'yamato', { weapons: { chargeProgress: 0.7, charging: true } }),
+      omega: makeShip('omega', 'yamato'),
     };
     const snap = makeSnapshot({
       ships,
@@ -366,8 +366,8 @@ describe('Wave Motion Gun fixed light pool', () => {
   it('the scene PointLight count is constant across charge, fire, impact, expiry and clear, and lights return to 0', () => {
     const renderer = new SpaceRenderer(null);
     const ships = (p, charging = true) => ({
-      alpha: makeShip('alpha', 'dreadnought', { weapons: { chargeProgress: p, charging } }),
-      omega: makeShip('omega', 'frigate'),
+      alpha: makeShip('alpha', 'yamato', { weapons: { chargeProgress: p, charging } }),
+      omega: makeShip('omega', 'nebulon_b'),
     });
     const hit = (t) => ({ type: 'railgun_hit', targetId: 'omega', mainGun: true, pos: { x: 0, y: 0, z: 0 }, t });
 
@@ -411,7 +411,7 @@ describe('Wave Motion Gun fixed light pool', () => {
 
   it('dispose() removes the pooled lights from the scene and turns update into a no-op', () => {
     const renderer = new SpaceRenderer(null);
-    const ships = { alpha: makeShip('alpha', 'dreadnought', { weapons: { chargeProgress: 0.5, charging: true } }), omega: makeShip('omega', 'frigate') };
+    const ships = { alpha: makeShip('alpha', 'yamato', { weapons: { chargeProgress: 0.5, charging: true } }), omega: makeShip('omega', 'nebulon_b') };
     step(renderer, makeSnapshot({ ships }));
     const fx = renderer.waveMotionFx;
     const before = countPointLights(renderer.scene);
@@ -538,8 +538,8 @@ describe('Wave Motion Gun charge tone follows real progress', () => {
 
 
 describe('Wave Motion Gun charge hidden in own POV', () => {
-  const charging = (team) => makeShip(team, 'dreadnought', { weapons: { chargeProgress: 0.6, charging: true } });
-  const snap = (ships) => makeSnapshot({ ships: { alpha: charging('alpha'), omega: ships.omega ?? makeShip('omega', 'frigate') } });
+  const charging = (team) => makeShip(team, 'yamato', { weapons: { chargeProgress: 0.6, charging: true } });
+  const snap = (ships) => makeSnapshot({ ships: { alpha: charging('alpha'), omega: ships.omega ?? makeShip('omega', 'nebulon_b') } });
 
   for (const cameraMode of ['helm_pov', 'weapons_pov']) {
     it(`hides the own ship's charge glow in ${cameraMode}`, () => {
@@ -564,8 +564,8 @@ describe('Wave Motion Gun charge hidden in own POV', () => {
   it("keeps the enemy's charge glow visible in the own helm POV", () => {
     const renderer = new SpaceRenderer(null);
     const ships = () => ({
-      alpha: makeShip('alpha', 'frigate'),
-      omega: makeShip('omega', 'dreadnought', { weapons: { chargeProgress: 0.6, charging: true } }),
+      alpha: makeShip('alpha', 'nebulon_b'),
+      omega: makeShip('omega', 'yamato', { weapons: { chargeProgress: 0.6, charging: true } }),
     });
     for (let i = 0; i < 10; i++) renderer.render(makeSnapshot({ ships: ships() }), { cameraMode: 'helm_pov', myShipTeam: 'alpha', dt: 0.016 });
     const c = renderer.waveMotionFx.charges.get('omega');

@@ -39,14 +39,9 @@ export const HULL_ID_TO_LEGACY = Object.freeze({
   nx01: 'nx01',
 });
 
-// Transitional aliases (same objects as the LEGACY_* ones).
-export const WIRE_HULL_ALIASES = LEGACY_HULL_ALIASES;
-export const HULL_ID_TO_WIRE = HULL_ID_TO_LEGACY;
-
 export const HULL_REGISTRY = deepFreeze({
   rocinante: {
     id: 'rocinante',
-    wireKey: 'corvette',
     legacyKey: 'corvette',
     name: 'ROCINANTE',
     roleTier: 'CORVETTE',
@@ -89,16 +84,13 @@ export const HULL_REGISTRY = deepFreeze({
       rebootScale: 1.0,
     },
     ui: {
-      bsgRadius: 25,
       targetRadius: 25,
       classTag: 'CORVETTE',
       pipScale: 1.15,
-      diagramKey: 'corvette',
     },
   },
   nebulon_b: {
     id: 'nebulon_b',
-    wireKey: 'frigate',
     legacyKey: 'frigate',
     name: 'NEBULON-B',
     roleTier: 'FRIGATE',
@@ -141,16 +133,13 @@ export const HULL_REGISTRY = deepFreeze({
       rebootScale: 1.0,
     },
     ui: {
-      bsgRadius: 162,
       targetRadius: 162,
       classTag: 'FRIGATE',
       pipScale: 3.8,
-      diagramKey: 'frigate',
     },
   },
   yamato: {
     id: 'yamato',
-    wireKey: 'dreadnought',
     legacyKey: 'dreadnought',
     name: 'YAMATO',
     roleTier: 'DREADNOUGHT',
@@ -193,16 +182,13 @@ export const HULL_REGISTRY = deepFreeze({
       rebootScale: 1.0,
     },
     ui: {
-      bsgRadius: 176,
       targetRadius: 176,
       classTag: 'DREADNOUGHT',
       pipScale: 4.0,
-      diagramKey: 'dreadnought',
     },
   },
   galactica: {
     id: 'galactica',
-    wireKey: 'battlestar',
     legacyKey: 'battlestar',
     name: 'GALACTICA',
     roleTier: 'BATTLESTAR',
@@ -245,16 +231,13 @@ export const HULL_REGISTRY = deepFreeze({
       rebootScale: 0.5,
     },
     ui: {
-      bsgRadius: 195,
       targetRadius: 195,
       classTag: 'BATTLESTAR',
       pipScale: 7.2,
-      diagramKey: 'battlestar',
     },
   },
   nx01: {
     id: 'nx01',
-    wireKey: 'nx01',
     legacyKey: 'nx01',
     name: 'ENTERPRISE',
     roleTier: 'NX-CLASS',
@@ -297,11 +280,9 @@ export const HULL_REGISTRY = deepFreeze({
       rebootScale: 1.0,
     },
     ui: {
-      bsgRadius: 112,
       targetRadius: 112,
       classTag: 'NX01',
       pipScale: 2.9,
-      diagramKey: 'nx01',
     },
   },
 });
@@ -314,7 +295,7 @@ export const HULL_REGISTRY = deepFreeze({
 export function isKnownHullKey(key) {
   if (typeof key !== 'string') return false;
   const k = key.trim().toLowerCase();
-  return Object.hasOwn(HULL_REGISTRY, k) || Object.hasOwn(WIRE_HULL_ALIASES, k);
+  return Object.hasOwn(HULL_REGISTRY, k) || Object.hasOwn(LEGACY_HULL_ALIASES, k);
 }
 
 /**
@@ -365,13 +346,19 @@ export function hullCap(key, path, unknownValue) {
 }
 
 /**
- * Resolves any canonical hull ID or wire alias to its wire hull key.
- *
- * @param {string|null|undefined} key
- * @returns {'corvette' | 'frigate' | 'dreadnought' | 'battlestar' | 'nx01'}
+ * Normalizes a known canonical or legacy hull key to its canonical id; any other value is returned
+ * unchanged so each call site keeps its own unknown-hull fallback.
  */
-export function toWireHullKey(key) {
-  return HULL_ID_TO_WIRE[resolveHullKey(key)];
+export function canonicalHullKey(key) {
+  return isKnownHullKey(key) ? resolveHullKey(key) : key;
+}
+
+/**
+ * Hash-seed hull key (decision D1): known hulls map to their LEGACY id so seeded outputs
+ * (grid layouts, explosion PRNG) stay identical across the id switch; anything else is returned raw.
+ */
+export function seedHullKey(key) {
+  return isKnownHullKey(key) ? toLegacyHullKey(key) : key;
 }
 
 /**

@@ -157,7 +157,7 @@ function createTargetBoxDomHarness() {
   return { map, doc, targetCanvasCtx };
 }
 
-function makeRoom(hullAlpha = 'frigate', hullOmega = 'frigate') {
+function makeRoom(hullAlpha = 'nebulon_b', hullOmega = 'nebulon_b') {
   const room = new GameRoom({ id: 'gunnery_test', seed: 101, aiEnabled: false });
   room.configureDrydock('alpha', { hullClass: hullAlpha });
   room.configureDrydock('omega', { hullClass: hullOmega });
@@ -207,8 +207,8 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
     expect(getWeaponRangeState('torpedo', 1875, 'enemy')).toMatchObject({ state: 'green', inRange: true, maxRange: 2500 });
 
     // 4. Heavy Railgun (Frigate/Corvette: 4500m max, 3375m green) vs Dreadnought Main Gun (+50% = 6750m max, 5062.5m green)
-    const frigate = { hullClass: 'frigate', weapons: {} };
-    const dreadnought = { hullClass: 'dreadnought', weapons: { mainGun: { fixed: true } } };
+    const frigate = { hullClass: 'nebulon_b', weapons: {} };
+    const dreadnought = { hullClass: 'yamato', weapons: { mainGun: { fixed: true } } };
 
     expect(getWeaponMaxRange('railgun', frigate)).toBe(WEAPON_MAX_RANGES.railgun);
     expect(getWeaponMaxRange('railgun', dreadnought)).toBe(YAMATO_RAILGUN_MAX_RANGE);
@@ -229,8 +229,8 @@ describe('1. Pure Gunnery Targeting & All-Weapons Range Rules', () => {
   it('collects all 5 target types, enforces sensor/nebula gating, and handles laser vs ballistic lead math', () => {
     const snap = {
       ships: {
-        alpha: { id: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, sensorsOnline: true, targetAvailable: true },
-        omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'frigate', pos: { x: 900, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
+        alpha: { id: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, sensorsOnline: true, targetAvailable: true },
+        omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'nebulon_b', pos: { x: 900, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
       },
       projectiles: [
         { id: 't_enemy', type: 'torpedo', shooterId: 'omega', pos: { x: 150, y: 0, z: 0 }, vel: { x: -150, y: 0, z: 0 } },
@@ -288,14 +288,14 @@ describe('2. Dreadnought Main Gun +50% Range Physics & Visual Beam Span', () => 
     expect(YAMATO_MAIN_GUN.maxRange).toBe(6750);
     expect(WMG_BEAM_MAX_LENGTH).toBe(3300);
 
-    const dread = new WeaponSystem('dreadnought');
-    const frig = new WeaponSystem('frigate');
+    const dread = new WeaponSystem('yamato');
+    const frig = new WeaponSystem('nebulon_b');
     expect(dread.railgunLifetime).toBe(7.5);
     expect(dread.railgunMaxRange).toBe(6750);
     expect(frig.railgunLifetime).toBe(5.0);
     expect(frig.railgunMaxRange).toBe(4500);
 
-    const body = new RigidBody('dreadnought');
+    const body = new RigidBody('yamato');
     body.id = 'alpha';
     dread.chargeProgress = 1.0;
     const slug = dread.releaseRailgun(body, 0, 1.0, 0);
@@ -306,7 +306,7 @@ describe('2. Dreadnought Main Gun +50% Range Physics & Visual Beam Span', () => 
 
 describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Range Gating', () => {
   it('auto-tracks continuous laser fire at a moving enemy and cancels if enemy exceeds 1600m frigate laser range', () => {
-    const room = makeRoom('frigate', 'frigate');
+    const room = makeRoom('nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: 0, y: 0, z: 0 };
@@ -344,7 +344,7 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
 
   it('enforces Frigate fixed chin railgun bow alignment (+/-9 deg) and +50% Dreadnought railgun range (5500m)', () => {
     // 1. Frigate vs Dreadnought range difference at 5500m
-    const room = makeRoom('dreadnought', 'frigate');
+    const room = makeRoom('yamato', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: -2750, y: 0, z: 0 };
@@ -376,7 +376,7 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
     expect(alpha.weaponsInput.railgunOrderActive).toBe(false);
 
     // 2. Frigate fixed bow railgun order on an asteroid within 4500m: holds fire off-bow, fires when within +/-9 deg
-    const room2 = makeRoom('frigate', 'frigate');
+    const room2 = makeRoom('nebulon_b', 'nebulon_b');
     const a2 = room2.ships.alpha;
     a2.body.pos = { x: 0, y: 0, z: 0 };
     a2.body.angle = 0;
@@ -404,7 +404,7 @@ describe('3. Authoritative GameRoom Target Orders, Non-Ship Torpedo Homing & Ran
   });
 
   it('rejects disallowed weapon-target combinations and out-of-range targeted Flak/Torpedoes; supports homing torpedoes on asteroids & depot', () => {
-    const room = makeRoom('frigate', 'frigate');
+    const room = makeRoom('nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: 0, y: 0, z: 0 };
@@ -665,7 +665,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       myTeam: 'alpha',
     });
 
-    const makeSnap = (torpDist, enemyDist, hullClass = 'frigate') => ({
+    const makeSnap = (torpDist, enemyDist, hullClass = 'nebulon_b') => ({
       state: 'playing',
       replayActive: false,
       ships: {
@@ -675,7 +675,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
           hullClass,
           pos: { x: 0, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
-          hullHp: hullClass === 'dreadnought' ? 2400 : 1000,
+          hullHp: hullClass === 'yamato' ? 2400 : 1000,
           sensorsOnline: true,
           targetAvailable: true,
           weaponsOnline: true,
@@ -685,20 +685,20 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
             railgunHardware: { health: 100 },
             torpedoHardware: { health: 100 },
             flakHardware: { health: 100 },
-            railgunMaxRange: hullClass === 'dreadnought' ? 6750 : 4500,
+            railgunMaxRange: hullClass === 'yamato' ? 6750 : 4500,
             flakBurstRadius: 300,
             magazine: 6,
             maxMagazine: 8,
             flakCooldown: 0,
             chargeProgress: 0,
-            ...(hullClass === 'dreadnought' ? { mainGun: { fixed: true, inCone: false, alignErr: 0.2 } } : {}),
+            ...(hullClass === 'yamato' ? { mainGun: { fixed: true, inCone: false, alignErr: 0.2 } } : {}),
           },
         },
         omega: {
           id: 'omega',
           name: 'KRS VANGUARD',
           team: 'omega',
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           pos: { x: enemyDist, y: 100, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
           hullHp: 1000,
@@ -712,7 +712,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     });
 
     // 1. Frame 1 -> torpedo triangle is acquiring (spinning)
-    let snap = makeSnap(110, 1800, 'frigate');
+    let snap = makeSnap(110, 1800, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     const trackedTorp = wc.trackedTargets.get('torpedo:t_in');
     expect(trackedTorp).toBeDefined();
@@ -751,7 +751,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     sent.length = 0;
 
     // Torpedo at 330m (hypot(330, -100) ~= 344.8m > 300m) -> RED: tapping arms flakOrder without fireFlak; tapping again cancels it
-    snap = makeSnap(330, 1800, 'frigate');
+    snap = makeSnap(330, 1800, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     let torpNow = wc.trackedTargets.get('torpedo:t_in');
     wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
@@ -765,7 +765,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     sent.length = 0;
 
     // Approach to x=250 (hypot(250, -100) ~= 269.3m) -> YELLOW (225m..300m): tapping arms and fires flak
-    snap = makeSnap(250, 1800, 'frigate');
+    snap = makeSnap(250, 1800, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     torpNow = wc.trackedTargets.get('torpedo:t_in');
     wc.handleCanvasTap(torpNow.screenX, torpNow.screenY);
@@ -775,7 +775,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     sent.length = 0;
 
     // Flak not ready (cooldown) -> tapping an in-range torpedo arms flakOrder without fireFlak; tapping again cancels it
-    snap = makeSnap(100, 1800, 'frigate');
+    snap = makeSnap(100, 1800, 'nebulon_b');
     snap.ships.alpha.weapons.flakCooldown = 0.8;
     wc.updateTargetingOverlay(0.1, snap);
     torpNow = wc.trackedTargets.get('torpedo:t_in');
@@ -786,7 +786,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(sent).toEqual([{ type: 'weapons_input', flakOrder: { targetId: 't_in', cancel: true } }]);
     sent.length = 0;
 
-    snap = makeSnap(100, 1800, 'frigate');
+    snap = makeSnap(100, 1800, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
 
     // 2. Enemy target shows Laser (RED at 1800m -> YELLOW at 1300m -> GREEN at 900m), Railgun, Torpedo
@@ -806,42 +806,42 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(railBtn.classList.contains('range-green')).toBe(true);
 
     // Enemy at 2100m -> Torpedo turns YELLOW & enabled
-    snap = makeSnap(110, 2100, 'frigate');
+    snap = makeSnap(110, 2100, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     expect(torpBtn.classList.contains('range-yellow')).toBe(true);
     expect(torpBtn.disabled).toBe(false);
 
     // Enemy at 2600m -> Torpedo turns RED & disabled
-    snap = makeSnap(110, 2600, 'frigate');
+    snap = makeSnap(110, 2600, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     expect(torpBtn.classList.contains('range-red')).toBe(true);
     expect(torpBtn.disabled).toBe(true);
 
     // Enemy closes to 1300m -> Laser turns YELLOW & enabled
-    snap = makeSnap(110, 1300, 'frigate');
+    snap = makeSnap(110, 1300, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     expect(laserBtn.classList.contains('range-yellow')).toBe(true);
     expect(laserBtn.disabled).toBe(false);
 
     // Enemy closes to 900m -> Laser turns GREEN
-    snap = makeSnap(110, 900, 'frigate');
+    snap = makeSnap(110, 900, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     expect(laserBtn.classList.contains('range-green')).toBe(true);
 
     // 3. Dreadnought vs Frigate railgun range at 5500m
-    snap = makeSnap(110, 5500, 'frigate');
+    snap = makeSnap(110, 5500, 'nebulon_b');
     wc.updateTargetingOverlay(0.1, snap);
     expect(actionsEl.children[1].classList.contains('range-red')).toBe(true);
     expect(actionsEl.children[1].disabled).toBe(true);
 
-    snap = makeSnap(110, 5500, 'dreadnought');
+    snap = makeSnap(110, 5500, 'yamato');
     wc.updateTargetingOverlay(0.1, snap);
     expect(actionsEl.children[1].classList.contains('range-yellow')).toBe(true);
     expect(actionsEl.children[1].disabled).toBe(false);
 
     // 4. Weapons Depot (derelict) displays all 4 weapons & surface-distance flak colors (435 red, 395 yellow, 350 green)
     const snapWithDepot = (depotDist) => {
-      const s = makeSnap(110, 900, 'frigate');
+      const s = makeSnap(110, 900, 'nebulon_b');
       s.sector.munitionsDerelict = { id: 'depot_box', pos: { x: depotDist, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hp: 450, maxHp: 450, destroyed: false };
       return s;
     };
@@ -922,8 +922,8 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
       state: 'playing',
       replayActive: false,
       ships: {
-        alpha: { id: 'alpha', team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, sensorsOnline: true },
-        omega: { id: 'omega', name: 'KRS VANGUARD', team: 'omega', hullClass: 'frigate', pos: { x: 900, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
+        alpha: { id: 'alpha', team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, sensorsOnline: true },
+        omega: { id: 'omega', name: 'KRS VANGUARD', team: 'omega', hullClass: 'nebulon_b', pos: { x: 900, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
       },
       projectiles: [],
       sector: { asteroids: [], asteroidFragments: [], ionNebulae: [] },
@@ -969,7 +969,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     const myShip = {
       id: 'alpha',
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       vel: { x: 0, y: 0, z: 0 },
       hullHp: 1000,
@@ -1034,11 +1034,11 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
           hullClass,
           pos: { x: 0, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
-          hullHp: hullClass === 'dreadnought' ? 2400 : 1200,
+          hullHp: hullClass === 'yamato' ? 2400 : 1200,
           sensorsOnline: true,
           weapons: {
-            railgunMaxRange: hullClass === 'dreadnought' ? 6750 : 4500,
-            ...(hullClass === 'dreadnought' ? { mainGun: { fixed: true } } : {}),
+            railgunMaxRange: hullClass === 'yamato' ? 6750 : 4500,
+            ...(hullClass === 'yamato' ? { mainGun: { fixed: true } } : {}),
           },
         },
         omega: { id: 'omega', team: 'omega', pos: { x: -9000, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
@@ -1052,22 +1052,22 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     });
 
     const wcFrig = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcFrig.updateTargetingOverlay(0.1, makeRockSnap('frigate', 5500));
+    wcFrig.updateTargetingOverlay(0.1, makeRockSnap('nebulon_b', 5500));
     expect(wcFrig.trackedTargets.has('asteroid:ast_far')).toBe(true);
     wcFrig.destroy();
 
     const wcFrigOut = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcFrigOut.updateTargetingOverlay(0.1, makeRockSnap('frigate', 6800));
+    wcFrigOut.updateTargetingOverlay(0.1, makeRockSnap('nebulon_b', 6800));
     expect(wcFrigOut.trackedTargets.has('asteroid:ast_far')).toBe(false);
     wcFrigOut.destroy();
 
     const wcDread = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcDread.updateTargetingOverlay(0.1, makeRockSnap('dreadnought', 5500));
+    wcDread.updateTargetingOverlay(0.1, makeRockSnap('yamato', 5500));
     expect(wcDread.trackedTargets.has('asteroid:ast_far')).toBe(true);
     wcDread.destroy();
 
     const wcDreadOut = new WeaponsController({ send: vi.fn(), renderer: mockRenderer, myTeam: 'alpha' });
-    wcDreadOut.updateTargetingOverlay(0.1, makeRockSnap('dreadnought', 6800));
+    wcDreadOut.updateTargetingOverlay(0.1, makeRockSnap('yamato', 6800));
     expect(wcDreadOut.trackedTargets.has('asteroid:ast_far')).toBe(false);
     wcDreadOut.destroy();
   });
@@ -1659,7 +1659,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     const makeNebulonShip = (weaponsOver = {}) => ({
       id: 'alpha',
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       angle: 0,
       pitch: 0,
       pos: { x: 0, y: 0, z: 0 },
@@ -1801,7 +1801,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
 
 describe('5. Railgun order discharges stored charge when the target leaves range', () => {
   it('frigate: a full charge is dumped when the target moves beyond 4500m (no slug fired)', () => {
-    const room = makeRoom('frigate', 'frigate');
+    const room = makeRoom('nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: -1000, y: 0, z: 0 };
@@ -1824,7 +1824,7 @@ describe('5. Railgun order discharges stored charge when the target leaves range
   });
 
   it('dreadnought: a full main-gun charge is dumped when the target moves beyond 6750m (no slug fired)', () => {
-    const room = makeRoom('dreadnought', 'frigate');
+    const room = makeRoom('yamato', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: -1000, y: 0, z: 0 };
@@ -1847,7 +1847,7 @@ describe('5. Railgun order discharges stored charge when the target leaves range
   });
 
   it('a manual cancel (railgunOrder: null) keeps a full charge', () => {
-    const room = makeRoom('frigate', 'frigate');
+    const room = makeRoom('nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     alpha.body.pos = { x: -1000, y: 0, z: 0 };

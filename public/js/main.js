@@ -1759,7 +1759,7 @@ export class BroadsideClient {
   _resolveDrydockShipMeta(snapshot, shipId, { isFfa = false, players = [] } = {}) {
     const cfg = snapshot.drydock?.[shipId] || {};
     const ship = snapshot.ships?.[shipId] || {};
-    const hullClass = cfg.hullClass || ship.hullClass || 'frigate';
+    const hullClass = cfg.hullClass || ship.hullClass || 'nebulon_b';
     const hullOption = getHullOptionLabel(hullClass) || hullClass.toUpperCase();
     const shipName = cfg.name || ship.name || getShipDisplayName({ id: shipId, ...ship });
     const alliance = cfg.alliance || (shipId.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: shipId, ...ship }));
@@ -2300,7 +2300,7 @@ export class BroadsideClient {
     const effectiveShipId = deployedShipId || this.team || 'alpha';
     const deployedCfg = snapshot.drydock?.[effectiveShipId];
     const deployedShipObj = snapshot.ships?.[effectiveShipId];
-    const deployedHullClass = deployedCfg?.hullClass || deployedShipObj?.hullClass || 'frigate';
+    const deployedHullClass = deployedCfg?.hullClass || deployedShipObj?.hullClass || 'nebulon_b';
     const deployedModules = deployedCfg?.modules || {};
     const deployedAlliance = deployedCfg?.alliance
       || (effectiveShipId.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: effectiveShipId, ...deployedShipObj }));
@@ -2481,11 +2481,11 @@ export class BroadsideClient {
       const shipObj = snapshot.ships?.[teamKey];
       const teamLabel = cfg?.name || shipObj?.name || getShipDisplayName({ id: teamKey, ...shipObj });
       const alliance = cfg?.alliance || (teamKey.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: teamKey, ...shipObj }));
-      const hullName = (
+      const hullName = formatHullClassTag(
         cfg?.hullClass ||
         shipObj?.hullClass ||
-        'frigate'
-      ).toUpperCase();
+        'nebulon_b'
+      );
       lcarsShipBadge.textContent = `${teamLabel} (${hullName})`;
       lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${alliance}`;
     }
@@ -3900,7 +3900,7 @@ export class BroadsideClient {
           const fromSnap = this.currentSnapshot?.drydock?.[team];
           if (fromSnap && (fromSnap.hullClass || fromSnap.modules)) {
             return {
-              hullClass: fromSnap.hullClass || 'frigate',
+              hullClass: fromSnap.hullClass || 'nebulon_b',
               modules: {
                 helm: fromSnap.modules?.helm || 'overdrive_rcs',
                 weapons: fromSnap.modules?.weapons || 'heavy_torpedoes',
@@ -3911,7 +3911,7 @@ export class BroadsideClient {
           const myShipId = this.getMyServerPlayer(this.currentSnapshot)?.shipId || this._deployedShipId;
           if (myShipId && team === myShipId && document.getElementById('ship-hull-select')) {
             return {
-              hullClass: document.getElementById('ship-hull-select')?.value || 'frigate',
+              hullClass: document.getElementById('ship-hull-select')?.value || 'nebulon_b',
               modules: {
                 helm: document.getElementById('ship-mod-helm')?.value || 'overdrive_rcs',
                 weapons: document.getElementById('ship-mod-weapons')?.value || 'heavy_torpedoes',
@@ -3921,7 +3921,7 @@ export class BroadsideClient {
           }
           const t = getShipAlliance({ id: team }) === 'omega' ? 'omega' : 'alpha';
           return {
-            hullClass: document.getElementById(`${t}-hull-select`)?.value || 'frigate',
+            hullClass: document.getElementById(`${t}-hull-select`)?.value || 'nebulon_b',
             modules: {
               helm: document.getElementById(`${t}-mod-helm`)?.value || 'overdrive_rcs',
               weapons: document.getElementById(`${t}-mod-weapons`)?.value || 'heavy_torpedoes',
@@ -4083,7 +4083,7 @@ export class BroadsideClient {
    * #telemetry-propulsion-val, #telemetry-armament-val) from authoritative getShipSpec data.
    * @private
    */
-  _updateShipLiveTelemetry(hullClass = 'frigate', modules = {}, alliance = 'alpha') {
+  _updateShipLiveTelemetry(hullClass = 'nebulon_b', modules = {}, alliance = 'alpha') {
     if (typeof document === 'undefined') return;
     const spec = getShipSpec(hullClass, modules, alliance);
 
@@ -4139,7 +4139,7 @@ export class BroadsideClient {
       const snap = this.currentSnapshot || this._lastLobbySnapshot;
       const me = this.getMyServerPlayer(snap);
       const targetShipId = me?.shipId || this._deployedShipId || this.team || 'alpha';
-      const hullClass = hullSelect?.value || 'frigate';
+      const hullClass = hullSelect?.value || 'nebulon_b';
       const modules = {
         helm: modHelm?.value || 'overdrive_rcs',
         weapons: modWeapons?.value || 'heavy_torpedoes',
@@ -4221,7 +4221,7 @@ export class BroadsideClient {
       this.send({
         type: 'drydock_loadout',
         team,
-        hullClass: hullSelect?.value || 'frigate',
+        hullClass: hullSelect?.value || 'nebulon_b',
         modules: {
           helm: modHelm?.value || 'overdrive_rcs',
           weapons: modWeapons?.value || 'heavy_torpedoes',

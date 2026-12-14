@@ -19,7 +19,7 @@
 
 import * as THREE from 'three';
 import { getAlliance } from '../../shared/alliances/alliance-registry.js';
-import { resolveHullKey } from '../../shared/hulls/hull-registry.js';
+import { resolveHullKey, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 
 // Per-hull livery noise seeds keyed by canonical hull id (default 839 for the rest).
 const HULL_LIVERY_SEEDS = { rocinante: 811, nebulon_b: 823 };
@@ -2072,17 +2072,17 @@ export function getFractureInteriorSkinBitmaps() {
 // and weathering are all painted here so the geometry can stay minimal.
 
 const LIVERY_LAYOUT = {
-  corvette: {
+  rocinante: {
     w: 512, h: 256, stencil: 'UNS 04', stencilScale: 3, stencilAt: 0.58,
     paint: [146, 154, 164], weather: 1.0, panelCols: 9, chevronFrom: 0.94,
     dorsalStripe: true, sideBand: false, windowOffsets: [0.075], windowFrom: 0.42, windowTo: 0.84,
   },
-  frigate: {
+  nebulon_b: {
     w: 768, h: 384, stencil: 'UNS 17', stencilScale: 4, stencilAt: 0.52,
     paint: [172, 182, 194], weather: 0.7, panelCols: 13, chevronFrom: 0.92,
     dorsalStripe: true, sideBand: true, windowOffsets: [0.08], windowFrom: 0.30, windowTo: 0.80,
   },
-  dreadnought: {
+  yamato: {
     w: 1024, h: 512, stencil: 'UNS HYPERION', stencilScale: 6, stencilAt: 0.46,
     paint: [212, 220, 230], weather: 0.4, panelCols: 18, chevronFrom: 0.90,
     dorsalStripe: true, sideBand: true, windowOffsets: [0.07, 0.115], windowFrom: 0.22, windowTo: 0.86,
@@ -2296,8 +2296,9 @@ function buildShipLiverySkin(hullClass, teamRgb) {
  * Painted livery skin for one hull class and team: colour, bump (panel seams,
  * rivets) and roughness (wear, seams, glass). Cached per class and team.
  */
-export function getShipLiverySkinBitmaps(hullClass = 'frigate', team = 'alpha') {
-  const cls = LIVERY_LAYOUT[hullClass] ? hullClass : 'frigate';
+export function getShipLiverySkinBitmaps(hullClass = 'nebulon_b', team = 'alpha') {
+  hullClass = canonicalHullKey(hullClass);
+  const cls = LIVERY_LAYOUT[hullClass] ? hullClass : 'nebulon_b';
   const teamKey = resolveLiveryKey(team);
   const key = `${cls}:${teamKey}`;
   if (cache.shipLivery.has(key)) return cache.shipLivery.get(key);

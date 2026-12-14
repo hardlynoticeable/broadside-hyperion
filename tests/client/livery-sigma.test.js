@@ -19,17 +19,17 @@ const hash = (...arrs) => {
 const ORIGINAL = {
   'team:alpha': 'e40c351fc5687a52',
   'canopy:alpha': '49530796d34600c7',
-  'ship:corvette:alpha': 'c7763007dd15d9ee',
-  'ship:frigate:alpha': 'f7195f130155b6f3',
-  'ship:dreadnought:alpha': '7fb6f7299deaa3ef',
-  'ship:battlestar:alpha': 'f7195f130155b6f3',
+  'ship:rocinante:alpha': 'c7763007dd15d9ee',
+  'ship:nebulon_b:alpha': 'f7195f130155b6f3',
+  'ship:yamato:alpha': '7fb6f7299deaa3ef',
+  'ship:galactica:alpha': 'f7195f130155b6f3',
   'nx01:alpha': 'dc4b3821e56300ad',
   'team:omega': '0372b3d11078057c',
   'canopy:omega': '49530796d34600c7',
-  'ship:corvette:omega': 'ddebc9887d8c02bc',
-  'ship:frigate:omega': 'dd566af15522821f',
-  'ship:dreadnought:omega': 'ce8e23e8eb650c3a',
-  'ship:battlestar:omega': 'dd566af15522821f',
+  'ship:rocinante:omega': 'ddebc9887d8c02bc',
+  'ship:nebulon_b:omega': 'dd566af15522821f',
+  'ship:yamato:omega': 'ce8e23e8eb650c3a',
+  'ship:galactica:omega': 'dd566af15522821f',
   'nx01:omega': '06e380690188549c',
 };
 
@@ -37,7 +37,7 @@ function currentHashes(t) {
   const out = {};
   out[`team:${t}`] = hash(...data(getTeamLiverySkinBitmaps(t)));
   out[`canopy:${t}`] = hash(...data(getCanopyGlassSkinBitmaps(t)));
-  for (const cls of ['corvette', 'frigate', 'dreadnought', 'battlestar']) {
+  for (const cls of ['rocinante', 'nebulon_b', 'yamato', 'galactica']) {
     out[`ship:${cls}:${t}`] = hash(...data(getShipLiverySkinBitmaps(cls, t)));
   }
   const n = getNx01SkinBitmaps(t);
@@ -53,7 +53,7 @@ describe('WI-08 sigma livery', () => {
 
   it('unknown keys behave as alpha', () => {
     expect(getTeamLiverySkinBitmaps('bogus')).toBe(getTeamLiverySkinBitmaps('alpha'));
-    expect(getShipLiverySkinBitmaps('frigate', 'bogus')).toBe(getShipLiverySkinBitmaps('frigate', 'alpha'));
+    expect(getShipLiverySkinBitmaps('nebulon_b', 'bogus')).toBe(getShipLiverySkinBitmaps('nebulon_b', 'alpha'));
     expect(getCanopyGlassSkinBitmaps(undefined)).toBe(getCanopyGlassSkinBitmaps('alpha'));
     expect(getNx01SkinBitmaps('bogus')).toBe(getNx01SkinBitmaps('alpha'));
   });
@@ -67,7 +67,7 @@ describe('WI-08 sigma livery', () => {
     expect(getNx01SkinBitmaps('sigma')).not.toBe(getNx01SkinBitmaps('alpha'));
     const s = hash(...data(getTeamLiverySkinBitmaps('sigma')));
     expect(s !== ORIGINAL['team:alpha'] && s !== ORIGINAL['team:omega']).toBe(true);
-    for (const cls of ['corvette', 'frigate', 'dreadnought']) {
+    for (const cls of ['rocinante', 'nebulon_b', 'yamato']) {
       const sg = getShipLiverySkinBitmaps(cls, 'sigma');
       expect(sg).toBe(getShipLiverySkinBitmaps(cls, 'sigma'));
       const h = hash(...data(sg));
@@ -77,7 +77,7 @@ describe('WI-08 sigma livery', () => {
 
   it('sigma ship livery has teal-dominant team pixels, not blue or red', () => {
     const count = (team) => {
-      const px = getShipLiverySkinBitmaps('frigate', team).map.image.data;
+      const px = getShipLiverySkinBitmaps('nebulon_b', team).map.image.data;
       let teal = 0; let blue = 0; let red = 0;
       for (let i = 0; i < px.length; i += 4) {
         const [r, g, b] = [px[i], px[i + 1], px[i + 2]];

@@ -33,7 +33,7 @@ function applyMove(grid, move) {
 }
 
 function randomGrid(rand) {
-  const grid = new ConduitGrid('frigate');
+  const grid = new ConduitGrid('nebulon_b');
   for (const row of grid.tiles) {
     for (const t of row) {
       if (ROTATABLE.has(t.type)) t.orientation = Math.floor(rand() * 4);
@@ -70,7 +70,7 @@ describe('grid-routing: parity with solvePowerFlow (T1)', () => {
   });
 
   it('scores the default grid as fully cooled with every system on 2+ sides or per tier rules', () => {
-    const res = evaluateGridRouting(new ConduitGrid('frigate'));
+    const res = evaluateGridRouting(new ConduitGrid('nebulon_b'));
     expect(res.reactorCooled).toBe(true);
     let expected = ROUTING_SCORE_COOLED;
     for (const key of SUBSYSTEM_NODES) {
@@ -99,7 +99,7 @@ describe('grid-routing: purity (T2)', () => {
 
 describe('grid-routing: search correctness (T3)', () => {
   it('returns null or a strictly improving move on the default grid', () => {
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     const move = findBestRerouteMove(grid);
     if (move) {
       expect(move.toScore).toBeGreaterThan(move.fromScore);
@@ -111,7 +111,7 @@ describe('grid-routing: search correctness (T3)', () => {
   });
 
   it('restores reactor cooling when (2,4) is rotated and the bypasses are broken', () => {
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     grid.rotateTile(2, 4);
     grid.damageTile(1, 3);
     grid.damageTile(3, 3);
@@ -132,7 +132,7 @@ describe('grid-routing: search correctness (T3)', () => {
   it('never moves broken, EMP, empty, reactor, coolant, capacitor or cross_bridge tiles', () => {
     const rand = mulberry32(4242);
     for (let n = 0; n < 40; n++) {
-      const grid = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+      const grid = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
       for (const row of grid.tiles) {
         for (const t of row) {
           if (ROTATABLE.has(t.type)) t.orientation = Math.floor(rand() * 4);
@@ -157,7 +157,7 @@ describe('grid-routing: search correctness (T3)', () => {
 
   it('finds an adjacent pair when no single rotation improves (seeded scenario)', () => {
     const rand = mulberry32(2);
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     for (const row of grid.tiles) {
       for (const t of row) {
         if (ROTATABLE.has(t.type) && rand() < 0.1) t.orientation = Math.floor(rand() * 4);
@@ -190,7 +190,7 @@ describe('grid-routing: search correctness (T3)', () => {
   });
 
   it('signature changes when orientation, status or EMP state changes', () => {
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     const s0 = computeGridSignature(grid);
     grid.rotateTile(4, 2);
     const s1 = computeGridSignature(grid);
@@ -207,7 +207,7 @@ describe('grid-routing: performance (T6)', () => {
   it('completes a full singles + pairs search (no improving move) within 50 ms', () => {
     // Heavily damaged grid, climbed to a local optimum so the full pair search runs
     const rand = mulberry32(31337);
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     for (let i = 0; i < 30; i++) {
       grid.tiles[Math.floor(rand() * GRID_ROWS)][Math.floor(rand() * GRID_COLS)].status = 'broken';
     }

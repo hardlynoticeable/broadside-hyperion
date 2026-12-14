@@ -9,6 +9,7 @@
  *   - src/systems/conduit-grid.js, hyperspace.js, drones.js
  */
 
+import { canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import {
   ROCINANTE_DIMS,
   ROCINANTE_HAS_LASERS,
@@ -339,8 +340,8 @@ export function computeComparativeRatings(specsMap) {
 }
 
 const RAW_SHIP_SPECS = {
-  corvette: {
-    id: 'corvette',
+  rocinante: {
+    id: 'rocinante',
     name: 'ROCINANTE',
     hullClassName: 'CORVETTE',
     classification: 'FAST ATTACK CORVETTE',
@@ -482,8 +483,8 @@ const RAW_SHIP_SPECS = {
     },
   },
 
-  frigate: {
-    id: 'frigate',
+  nebulon_b: {
+    id: 'nebulon_b',
     name: 'NEBULON-B',
     hullClassName: 'FRIGATE',
     classification: 'EF76 ESCORT FRIGATE',
@@ -600,8 +601,8 @@ const RAW_SHIP_SPECS = {
     },
   },
 
-  dreadnought: {
-    id: 'dreadnought',
+  yamato: {
+    id: 'yamato',
     name: 'YAMATO',
     hullClassName: 'DREADNOUGHT',
     classification: 'HEAVY DREADNOUGHT',
@@ -718,8 +719,8 @@ const RAW_SHIP_SPECS = {
     },
   },
 
-  battlestar: {
-    id: 'battlestar',
+  galactica: {
+    id: 'galactica',
     name: 'GALACTICA',
     className: 'BATTLESTAR',
     hullClassName: 'BATTLESTAR',
@@ -1016,13 +1017,14 @@ export const SHIP_SPECS = deepFreeze(RAW_SHIP_SPECS);
 /**
  * Resolves full ship specification merged with team registry and equipped Drydock modules.
  *
- * @param {string} [hullClass='frigate'] - 'corvette' | 'frigate' | 'dreadnought' | 'battlestar' | 'nx01'
+ * @param {string} [hullClass='nebulon_b'] - 'rocinante' | 'nebulon_b' | 'yamato' | 'galactica' | 'nx01'
  * @param {object} [modules={}] - { helm, weapons, engineer }
  * @param {string} [team='alpha'] - 'alpha' | 'omega'
  * @returns {object}
  */
-export function getShipSpec(hullClass = 'frigate', modules = {}, team = 'alpha') {
-  const resolvedHull = SHIP_SPECS[hullClass] ? hullClass : 'frigate';
+export function getShipSpec(hullClass = 'nebulon_b', modules = {}, team = 'alpha') {
+  hullClass = canonicalHullKey(hullClass);
+  const resolvedHull = SHIP_SPECS[hullClass] ? hullClass : 'nebulon_b';
   const base = SHIP_SPECS[resolvedHull];
   const resolvedTeam = getShipAlliance({ id: typeof team === 'string' ? team : '' });
   const registry = TEAM_REGISTRIES[resolvedTeam];

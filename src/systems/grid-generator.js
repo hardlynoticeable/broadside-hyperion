@@ -22,6 +22,7 @@ import {
   parseLayoutCell,
   getTilePorts,
 } from './conduit-grid.js';
+import { canonicalHullKey, seedHullKey } from '../../shared/hulls/hull-registry.js';
 import { createPrng, hashStr } from '../../public/js/asteroid-fracture.js';
 
 const N = 1;
@@ -214,7 +215,7 @@ function buildContext(hullClass) {
 
 const CTX_CACHE = new Map();
 function getContext(hullClass) {
-  const key = `${hullClass}`;
+  const key = `${canonicalHullKey(hullClass)}`;
   let ctx = CTX_CACHE.get(key);
   if (!ctx) { ctx = buildContext(hullClass); CTX_CACHE.set(key, ctx); }
   return ctx;
@@ -729,8 +730,8 @@ function attemptGenerate(ctx, rng, opts = {}) {
 export function generateRandomGridLayoutDetailed(hullClass, seed, opts = {}) {
   const ctx = getContext(hullClass);
   const { rows, cols, cells, kind, base } = ctx;
-  // D1: hash seed must use the legacy hull key (Stage 5)
-  const rng = createPrng(hashStr(`${seed}:grid:${hullClass}`));
+  // D1: hash seed uses the legacy hull key so seeded layouts never change
+  const rng = createPrng(hashStr(`${seed}:grid:${seedHullKey(hullClass)}`));
 
   let res = null;
   let attempts = 0;
@@ -757,8 +758,8 @@ export function generateRandomGridLayoutDetailed(hullClass, seed, opts = {}) {
 
   const scramble = Math.max(0, Math.floor(opts.scramble || 0));
   if (scramble > 0 && res) {
-    // D1: hash seed must use the legacy hull key (Stage 5)
-    const srng = createPrng(hashStr(`${seed}:grid:${hullClass}:scramble`));
+    // D1: hash seed uses the legacy hull key so seeded layouts never change
+    const srng = createPrng(hashStr(`${seed}:grid:${seedHullKey(hullClass)}:scramble`));
     const cand = [];
     for (const i of carved) {
       const code = layout[(i / cols) | 0][i % cols];

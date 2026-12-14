@@ -33,8 +33,8 @@ describe('GameRoom — Lobby, Teams & Drydock Loadouts', () => {
     expect(room.state).toBe('lobby');
     expect(room.ships.alpha).toBeDefined();
     expect(room.ships.omega).toBeDefined();
-    expect(room.ships.alpha.hullClass).toBe('frigate');
-    expect(room.ships.omega.hullClass).toBe('frigate');
+    expect(room.ships.alpha.hullClass).toBe('nebulon_b');
+    expect(room.ships.omega.hullClass).toBe('nebulon_b');
     expect(room.ships.alpha.name).toBe('UNS HYPERION');
     expect(room.ships.omega.name).toBe('KRS VANGUARD');
     expect(room.players.size).toBe(0);
@@ -75,12 +75,12 @@ describe('GameRoom — Lobby, Teams & Drydock Loadouts', () => {
 
   it('configures drydock loadouts and rebuilds ship in lobby', () => {
     room.configureDrydock('alpha', {
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       modules: { helm: 'reinforced_prow', weapons: 'swarm_missiles', engineer: 'turbo_drones' },
     });
 
-    expect(room.drydock.alpha.hullClass).toBe('dreadnought');
-    expect(room.ships.alpha.hullClass).toBe('dreadnought');
+    expect(room.drydock.alpha.hullClass).toBe('yamato');
+    expect(room.ships.alpha.hullClass).toBe('yamato');
     expect(room.ships.alpha.maxHullHp).toBe(2400);
     expect(room.ships.alpha.weapons.torpedoType).toBe('swarm_missiles');
     expect(room.ships.alpha.drones.droneModule).toBe('turbo_drones');
@@ -2579,7 +2579,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
     expect(shipSnap.id).toBe('alpha');
     expect(shipSnap.name).toBe('UNS HYPERION');
     expect(shipSnap.team).toBe('alpha');
-    expect(shipSnap.hullClass).toBe('frigate');
+    expect(shipSnap.hullClass).toBe('nebulon_b');
     expect(typeof shipSnap.destroyed).toBe('boolean');
     expect(typeof shipSnap.hullHp).toBe('number');
     expect(typeof shipSnap.maxHullHp).toBe('number');
@@ -4174,22 +4174,22 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
 
   describe('GameRoom — Reactor Output Pool Limit (Phase 24 Slice 2)', () => {
     it('HULL_CLASSES.{corvette,frigate}.maxReactorPower === 8.8 and dreadnought === 12.8 in GameRoom', () => {
-      expect(HULL_CLASSES.corvette.maxReactorPower).toBe(8.8);
-      expect(HULL_CLASSES.frigate.maxReactorPower).toBe(8.8);
-      expect(HULL_CLASSES.dreadnought.maxReactorPower).toBe(12.8);
+      expect(HULL_CLASSES.rocinante.maxReactorPower).toBe(8.8);
+      expect(HULL_CLASSES.nebulon_b.maxReactorPower).toBe(8.8);
+      expect(HULL_CLASSES.yamato.maxReactorPower).toBe(12.8);
 
       const room = new GameRoom({ id: 'pool_limit_init_test', seed: 42 });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
       expect(room.ships.omega.powerMap.reactorPoolCap).toBe(8.8);
 
       // Drydock configuration sets 8.8 on Corvette/Frigate and 12.8 on Dreadnought
-      room.configureDrydock('alpha', { hullClass: 'corvette' });
+      room.configureDrydock('alpha', { hullClass: 'rocinante' });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
 
-      room.configureDrydock('alpha', { hullClass: 'dreadnought' });
+      room.configureDrydock('alpha', { hullClass: 'yamato' });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(12.8);
 
-      room.configureDrydock('alpha', { hullClass: 'frigate' });
+      room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
       expect(room.ships.alpha.powerMap.reactorPoolCap).toBe(8.8);
     });
 
@@ -4404,7 +4404,7 @@ describe('GameRoom — Replay Ring Buffer & 30Hz Playback (Phase 14 Slice 1)', (
 
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
-      const spec = SHIP_EXPLOSION_SPECS[alpha.hullClass] || SHIP_EXPLOSION_SPECS.frigate;
+      const spec = SHIP_EXPLOSION_SPECS[alpha.hullClass] || SHIP_EXPLOSION_SPECS.nebulon_b;
 
       alpha.body.pos = { x: 0, y: 0, z: 0 };
       alpha.body.vel = { x: 0, y: 0, z: 0 };

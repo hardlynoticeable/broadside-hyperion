@@ -10,9 +10,9 @@ import { getShipLiverySkinBitmaps } from '../../public/js/textures.js';
 import { SpaceRenderer } from '../../public/js/renderer.js';
 
 const CLASSES = {
-  corvette: { L: 40, W: 20, H: 10 },
-  frigate: { L: 60, W: 28, H: 14 },
-  dreadnought: { L: 90, W: 40, H: 22 },
+  rocinante: { L: 40, W: 20, H: 10 },
+  nebulon_b: { L: 60, W: 28, H: 14 },
+  yamato: { L: 90, W: 40, H: 22 },
 };
 
 function headlessCanvas() {
@@ -39,10 +39,10 @@ describe('painted livery skins', () => {
   }
 
   it('is cached per class and team, and the team colour changes the paint', () => {
-    const alpha = getShipLiverySkinBitmaps('frigate', 'alpha');
+    const alpha = getShipLiverySkinBitmaps('nebulon_b', 'alpha');
     // Boolean identity checks: vitest formats failing toBe() values eagerly, which is slow on pixel arrays.
-    expect(getShipLiverySkinBitmaps('frigate', 'alpha') === alpha).toBe(true);
-    const omega = getShipLiverySkinBitmaps('frigate', 'omega');
+    expect(getShipLiverySkinBitmaps('nebulon_b', 'alpha') === alpha).toBe(true);
+    const omega = getShipLiverySkinBitmaps('nebulon_b', 'omega');
     expect(omega === alpha).toBe(false);
     let diff = 0;
     const a = alpha.map.image.data;
@@ -62,11 +62,11 @@ describe('redesigned ship meshes', () => {
 
       const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
       expect(hull).toBeDefined();
-      if (hullClass === 'dreadnought') {
+      if (hullClass === 'yamato') {
         // The dreadnought is the decoded Yamato mesh: flat shaded, vertex coloured, no UV map.
         expect(hull.material.vertexColors).toBe(true);
         expect(hull.material.flatShading).toBe(true);
-      } else if (hullClass === 'corvette') {
+      } else if (hullClass === 'rocinante') {
         // The corvette is the Rocinante mesh: zero-texture procedural shader.
         expect(hull.material.isRocinanteShader).toBe(true);
         expect(hull.material.isMeshStandardMaterial).toBe(true);
@@ -89,7 +89,7 @@ describe('redesigned ship meshes', () => {
       expect(mesh.railgunGroup).toBeDefined();
       expect(mesh.turretGroup.name).toBe('turretGroup');
       expect(mesh.barrelRecoilGroup.name).toBe('barrelRecoilGroup');
-      if (hullClass === 'corvette') {
+      if (hullClass === 'rocinante') {
         expect(mesh.hasShields).toBe(false);
         expect(mesh.shieldQuads).toBeNull();
       } else {
@@ -105,7 +105,7 @@ describe('redesigned ship meshes', () => {
         const g = o.geometry;
         triangles += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
       });
-      expect(meshes).toBeLessThan(hullClass === 'frigate' ? 140 : 110);
+      expect(meshes).toBeLessThan(hullClass === 'nebulon_b' ? 140 : 110);
       expect(triangles).toBeLessThan(40000);
     });
   }

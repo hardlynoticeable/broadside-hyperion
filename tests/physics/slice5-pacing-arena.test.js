@@ -47,27 +47,27 @@ describe('Arena Presets & Hull Cruise Speeds (Slice 5A)', () => {
 
   it('exports CRUISE_GOVERNOR_COEFF and per-hull cruiseSpeed values', () => {
     expect(CRUISE_GOVERNOR_COEFF).toBe(0.004);
-    expect(HULL_CLASSES.corvette.cruiseSpeed).toBe(520);
-    expect(HULL_CLASSES.frigate.cruiseSpeed).toBe(420);
+    expect(HULL_CLASSES.rocinante.cruiseSpeed).toBe(520);
+    expect(HULL_CLASSES.nebulon_b.cruiseSpeed).toBe(420);
     expect(HULL_CLASSES.nx01.cruiseSpeed).toBe(400);
-    expect(HULL_CLASSES.dreadnought.cruiseSpeed).toBe(360);
-    expect(HULL_CLASSES.battlestar.cruiseSpeed).toBe(350);
+    expect(HULL_CLASSES.yamato.cruiseSpeed).toBe(360);
+    expect(HULL_CLASSES.galactica.cruiseSpeed).toBe(350);
   });
 });
 
 describe('RigidBody Cruise Governor (Slice 5A)', () => {
   it('initializes cruiseSpeed from hull spec and respects explicit overrides', () => {
-    expect(new RigidBody('corvette').cruiseSpeed).toBe(520);
-    expect(new RigidBody('frigate').cruiseSpeed).toBe(420);
+    expect(new RigidBody('rocinante').cruiseSpeed).toBe(520);
+    expect(new RigidBody('nebulon_b').cruiseSpeed).toBe(420);
     expect(new RigidBody('nx01').cruiseSpeed).toBe(400);
-    expect(new RigidBody('dreadnought').cruiseSpeed).toBe(360);
-    expect(new RigidBody('battlestar').cruiseSpeed).toBe(350);
-    expect(new RigidBody('frigate', { cruiseSpeed: 600 }).cruiseSpeed).toBe(600);
-    expect(new RigidBody('frigate', { cruiseSpeed: 0 }).cruiseSpeed).toBe(0);
+    expect(new RigidBody('yamato').cruiseSpeed).toBe(360);
+    expect(new RigidBody('galactica').cruiseSpeed).toBe(350);
+    expect(new RigidBody('nebulon_b', { cruiseSpeed: 600 }).cruiseSpeed).toBe(600);
+    expect(new RigidBody('nebulon_b', { cruiseSpeed: 0 }).cruiseSpeed).toBe(0);
   });
 
   it('applies zero drag at or below cruiseSpeed', () => {
-    const body = new RigidBody('frigate', { vx: 300, vy: 200, vz: 100, sasActive: false });
+    const body = new RigidBody('nebulon_b', { vx: 300, vy: 200, vz: 100, sasActive: false });
     const speed0 = Math.hypot(body.vel.x, body.vel.y, body.vel.z);
     expect(speed0).toBeLessThan(body.cruiseSpeed);
 
@@ -81,7 +81,7 @@ describe('RigidBody Cruise Governor (Slice 5A)', () => {
   });
 
   it('decelerates smoothly above cruiseSpeed using quadratic excess formula and preserves direction', () => {
-    const body = new RigidBody('frigate', { vx: 600, vy: 300, vz: 300, sasActive: false });
+    const body = new RigidBody('nebulon_b', { vx: 600, vy: 300, vz: 300, sasActive: false });
     const speed0 = Math.hypot(600, 300, 300);
     const excess = speed0 - 420;
     const dt = 1 / 60;
@@ -97,7 +97,7 @@ describe('RigidBody Cruise Governor (Slice 5A)', () => {
   });
 
   it('clamps deceleration so a large timestep never drops speed below cruiseSpeed', () => {
-    const body = new RigidBody('corvette', { vx: 1500, vy: 0, vz: 0, sasActive: false });
+    const body = new RigidBody('rocinante', { vx: 1500, vy: 0, vz: 0, sasActive: false });
     body.update(10); // huge dt so quadratic decel exceeds excess
     expect(Math.hypot(body.vel.x, body.vel.y, body.vel.z)).toBeCloseTo(520, 6);
   });

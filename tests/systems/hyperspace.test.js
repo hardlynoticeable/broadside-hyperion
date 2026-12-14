@@ -436,7 +436,7 @@ describe('Corvette Hyperspace Removal (hasHyperspace: false)', () => {
     expect(hs.health).toBe(0);
     expect(hs.state).toBe('ready');
 
-    const corvette = { hullClass: 'corvette', hasHyperspace: false, hyperspace: hs };
+    const corvette = { hullClass: 'rocinante', hasHyperspace: false, hyperspace: hs };
     const restr = getHyperspaceRestrictions(corvette);
     expect(restr.hyperspaceOnline).toBe(false);
     expect(restr.enginesOnline).toBe(true);
@@ -445,7 +445,7 @@ describe('Corvette Hyperspace Removal (hasHyperspace: false)', () => {
 
   it('updateHyperspaceState cancels charging or jumping to ready with charge: 0 and jumpTimer: 0 without thermal failure', () => {
     const ship = {
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       hasHyperspace: false,
       body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0 },
       powerMap: { hyperspace: 1.4, coolantMap: { hyperspace: 0 } },
@@ -476,7 +476,7 @@ describe('Corvette Hyperspace Removal (hasHyperspace: false)', () => {
 
   it('beginIonSurgeReboot on Corvette runs full 4.0s / 7.0s reboot without damaged <50 penalty and emits reboot_stage1 and reboot_complete', () => {
     const ship = {
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       hasHyperspace: false,
       body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0 },
       powerMap: { hyperspace: 0, coolantMap: { hyperspace: 0 } },
@@ -516,28 +516,28 @@ describe('Corvette Hyperspace Removal (hasHyperspace: false)', () => {
 describe('Battlestar Galactica 50% Hyperspace Recovery Reduction', () => {
   it('getHyperspaceRebootDurations returns halved durations for jump reboots and full 4.0 / 7.0 for ion_surge', () => {
     const baseShip = {
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       powerMap: { hyperspace: 1.0 },
       hyperspace: createHyperspaceState(true),
     };
     expect(getHyperspaceRebootDurations(baseShip)).toEqual({ stage1Sec: 2.0, totalSec: 3.5 });
 
     const boostedShip = {
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       powerMap: { hyperspace: 1.2 },
       hyperspace: createHyperspaceState(true),
     };
     expect(getHyperspaceRebootDurations(boostedShip)).toEqual({ stage1Sec: 1.5, totalSec: 2.75 });
 
     const damagedShip = {
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       powerMap: { hyperspace: 1.0 },
       hyperspace: { ...createHyperspaceState(true), health: 40 },
     };
     expect(getHyperspaceRebootDurations(damagedShip)).toEqual({ stage1Sec: 2.5, totalSec: 4.25 });
 
     const ionSurgeShip = {
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       powerMap: { hyperspace: 1.0 },
       hyperspace: { ...createHyperspaceState(true), health: 100, rebootCause: 'ion_surge' },
     };
@@ -546,7 +546,7 @@ describe('Battlestar Galactica 50% Hyperspace Recovery Reduction', () => {
 
   it('transitions Galactica jump cycle through exit_hyperspace, reboot_stage1 at 2.0s, and reboot_complete at 3.5s', () => {
     const ship = {
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       body: { pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, length: 600 },
       powerMap: { hyperspace: 1.0, coolantMap: { hyperspace: 1.0 } },
       hyperspace: createHyperspaceState(true),

@@ -20,7 +20,7 @@ import { AIHelm } from '../../src/server/ai-crew.js';
 describe('RigidBody Physics & Dynamics', () => {
   describe('Hull Specs & Initial State', () => {
     it('initializes with default Corvette specs', () => {
-      const ship = new RigidBody('corvette');
+      const ship = new RigidBody('rocinante');
       expect(ship.mass).toBe(1000);
       expect(ship.length).toBe(46);
       expect(ship.width).toBe(23);
@@ -38,7 +38,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('initializes Frigate and Dreadnought specs correctly', () => {
-      const frigate = new RigidBody('frigate');
+      const frigate = new RigidBody('nebulon_b');
       expect(frigate.mass).toBe(2000);
       expect(frigate.length).toBe(300);
       expect(frigate.width).toBe(80);
@@ -54,7 +54,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(frigate.maxManualPitchRate).toBe(0.56);
       expect(frigate.maxManualRollRate).toBe(1.05);
 
-      const dread = new RigidBody('dreadnought');
+      const dread = new RigidBody('yamato');
       expect(dread.mass).toBe(5120);
       expect(dread.length).toBe(333);
       expect(dread.width).toBeCloseTo(20 * YAMATO_SCALE, 6);
@@ -66,7 +66,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Newtonian Kinematics (Zero Friction in Vacuum)', () => {
     it('retains constant linear velocity indefinitely without applied forces', () => {
-      const ship = new RigidBody('corvette', { vx: 150, vy: 0 });
+      const ship = new RigidBody('rocinante', { vx: 150, vy: 0 });
       const dt = 1 / 60;
 
       // Simulate 100 ticks
@@ -82,7 +82,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('retains constant angular velocity when SAS is disabled', () => {
-      const ship = new RigidBody('corvette', { omega: 1.5, sasActive: false });
+      const ship = new RigidBody('rocinante', { omega: 1.5, sasActive: false });
       const dt = 1 / 60;
 
       for (let i = 0; i < 100; i++) {
@@ -93,7 +93,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('accelerates linearly under main drive thrust', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'none' } });
+      const ship = new RigidBody('rocinante', { modules: { helm: 'none' } });
       ship.setMainDriveThrottle(1.0);
       const dt = 1 / 60;
 
@@ -107,8 +107,8 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('RCS Thruster Torque & Geometry', () => {
     it('produces positive torque when firing bowPort and negative torque for sternPort', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'none' }, sasActive: false });
-      const mounts = getThrusterMounts('corvette');
+      const ship = new RigidBody('rocinante', { modules: { helm: 'none' }, sasActive: false });
+      const mounts = getThrusterMounts('rocinante');
       const dt = 1 / 60;
 
       // bowPort is at rx = +0.4 L, ry = -0.5 W, fy = +1
@@ -121,7 +121,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(ship.omega).toBeGreaterThan(0);
 
       // Reset and test sternPort
-      const ship2 = new RigidBody('corvette', { modules: { helm: 'none' }, sasActive: false });
+      const ship2 = new RigidBody('rocinante', { modules: { helm: 'none' }, sasActive: false });
       ship2.fireThruster('sternPort', 1.0);
       ship2.update(dt);
       expect(ship2.omega).toBeCloseTo(-expectedAlpha * dt, 4);
@@ -129,7 +129,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('produces zero net torque and pure lateral acceleration during symmetrical strafe', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       ship.commandPilot({ strafe: 1.0 }); // Starboard strafe fires bowPort + sternPort
       const dt = 1 / 60;
 
@@ -143,7 +143,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('spins the ship when bowPort is damaged (thruster damage asymmetry)', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       // Damage bowPort to 0 health
       ship.thrusters.bowPort.health = 0;
 
@@ -161,7 +161,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('spins in reverse when sternPort is damaged during strafe', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       ship.thrusters.sternPort.health = 0;
 
       ship.commandPilot({ strafe: 1.0 });
@@ -176,7 +176,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Stability Augmentation System (SAS) PID Controller', () => {
     it('damps spinning ship (omega = 2.0 rad/s) to |omega| < 0.01 within 2 seconds when powered', () => {
-      const ship = new RigidBody('corvette', { omega: 2.0, sasActive: true });
+      const ship = new RigidBody('rocinante', { omega: 2.0, sasActive: true });
       const dt = 1 / 60;
       const ticks = 120; // 2.0 seconds
 
@@ -188,7 +188,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('maintains angular rate without deceleration when SAS is unpowered', () => {
-      const ship = new RigidBody('corvette', { omega: 2.0, sasActive: true });
+      const ship = new RigidBody('rocinante', { omega: 2.0, sasActive: true });
       const dt = 1 / 60;
       const ticks = 120;
 
@@ -201,7 +201,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('maintains angular rate without deceleration when SAS is toggled off', () => {
-      const ship = new RigidBody('corvette', { omega: 1.8, sasActive: false });
+      const ship = new RigidBody('rocinante', { omega: 1.8, sasActive: false });
       const dt = 1 / 60;
 
       for (let i = 0; i < 60; i++) {
@@ -214,7 +214,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Physical Roll RCS & Stop-Roll Kinematics', () => {
     it('fires dorsalRoll to produce positive roll torque, increasing rollOmega and rollAngle', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'none' } });
+      const ship = new RigidBody('rocinante', { modules: { helm: 'none' } });
       const dt = 1 / 60;
 
       // Single bank roll torque: 0.5 * W * F_rcs = 0.5 * 20 * 30,000 = 300,000 N*m
@@ -232,7 +232,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('fires ventralRoll to produce negative roll torque, decreasing rollOmega and rollAngle', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'none' } });
+      const ship = new RigidBody('rocinante', { modules: { helm: 'none' } });
       const dt = 1 / 60;
 
       ship.fireThruster('ventralRoll', 1.0);
@@ -247,7 +247,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('allocates roll controls via commandPilot({ roll })', () => {
-      const ship = new RigidBody('corvette');
+      const ship = new RigidBody('rocinante');
       ship.commandPilot({ roll: 0.75 });
       expect(ship.thrusters.dorsalRoll.throttle).toBe(0.75);
       expect(ship.thrusters.ventralRoll.throttle).toBe(0);
@@ -260,7 +260,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('retains constant rollOmega indefinitely in vacuum (zero drag)', () => {
-      const ship = new RigidBody('corvette', { rollOmega: 2.5 });
+      const ship = new RigidBody('rocinante', { rollOmega: 2.5 });
       const dt = 1 / 60;
 
       for (let i = 0; i < 120; i++) {
@@ -273,7 +273,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('stopRoll(true) fires opposing roll RCS thruster to damp rollOmega to 0', () => {
-      const ship = new RigidBody('corvette', { rollOmega: 2.0 });
+      const ship = new RigidBody('rocinante', { rollOmega: 2.0 });
       const dt = 1 / 60;
 
       ship.stopRoll(true);
@@ -297,7 +297,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('fails to stop roll if the opposing roll RCS thruster is destroyed', () => {
-      const ship = new RigidBody('corvette', { rollOmega: 2.0 });
+      const ship = new RigidBody('rocinante', { rollOmega: 2.0 });
       const dt = 1 / 60;
 
       // Opposing thruster (ventralRoll) is destroyed
@@ -316,7 +316,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Auto-Orientation Modes & Controller', () => {
     it('sets valid modes and falls back to null for invalid modes', () => {
-      const ship = new RigidBody('corvette');
+      const ship = new RigidBody('rocinante');
       ship.setAutoOrientMode('prograde');
       expect(ship.autoOrientMode).toBe('prograde');
       expect(ship.sasActive).toBe(true);
@@ -327,7 +327,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('aligns to prograde velocity heading', () => {
       // Ship moving in +Y direction (heading = PI / 2)
-      const ship = new RigidBody('corvette', { vx: 0, vy: 80, angle: 0 });
+      const ship = new RigidBody('rocinante', { vx: 0, vy: 80, angle: 0 });
       ship.setAutoOrientMode('prograde');
       const dt = 1 / 60;
 
@@ -341,7 +341,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('aligns to retrograde velocity heading', () => {
       // Ship moving in +X direction (heading = 0; retrograde = PI)
-      const ship = new RigidBody('corvette', { vx: 80, vy: 0, angle: 0 });
+      const ship = new RigidBody('rocinante', { vx: 80, vy: 0, angle: 0 });
       ship.setAutoOrientMode('retrograde');
       const dt = 1 / 60;
 
@@ -357,7 +357,7 @@ describe('RigidBody Physics & Dynamics', () => {
     it('caps instantaneous auto-orient slew rate at <= 2.1 rad/s (yaw) and <= 1.8 rad/s (pitch) over large orientation errors', () => {
       // Large yaw error (facing 0, target enemy at -X, error ~ 180 deg)
       // Large pitch error (facing pitch 0, target enemy pitched up)
-      const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
       ship.setAutoOrientMode('target');
       const dt = 1 / 60;
       // Enemy at (-1000, 0, 800) -> requires large 180° yaw slew and ~38.6° pitch slew
@@ -388,7 +388,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('aligns to target enemy position when enemy is known', () => {
       // Ship at (0, 0), enemy at (0, 600) -> target angle = PI / 2
-      const ship = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
       ship.setAutoOrientMode('target');
       const dt = 1 / 60;
       const navContext = { enemyPos: { x: 0, y: 600 }, enemyKnown: true };
@@ -403,7 +403,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('aligns to anti_target away from enemy position', () => {
       // Ship at (0, 0), enemy at (600, 0) -> vector away is (-600, 0), angle = PI
-      const ship = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
       ship.setAutoOrientMode('anti_target');
       const dt = 1 / 60;
       const navContext = { enemyPos: { x: 600, y: 0 }, enemyKnown: true };
@@ -417,7 +417,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('masks target orientation when in nebula (enemyKnown: false)', () => {
-      const ship = new RigidBody('corvette', { x: 0, y: 0, angle: 0, omega: 1.0 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, angle: 0, omega: 1.0 });
       ship.setAutoOrientMode('target');
       const navContext = { enemyPos: { x: 0, y: 600 }, enemyKnown: false };
 
@@ -431,7 +431,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('cancels auto-orientation when manual turn is commanded', () => {
-      const ship = new RigidBody('corvette');
+      const ship = new RigidBody('rocinante');
       ship.setAutoOrientMode('prograde');
       expect(ship.autoOrientMode).toBe('prograde');
 
@@ -444,8 +444,8 @@ describe('RigidBody Physics & Dynamics', () => {
       const navContext = { enemyPos: { x: 0, y: 600 }, enemyKnown: true }; // Target = +PI/2
 
       // 1. Healthy ship vs ship with broken bowPort (only sternStarboard fires for +torque)
-      const healthyShip = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
-      const damagedTurnShip = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
+      const healthyShip = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
+      const damagedTurnShip = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
       damagedTurnShip.thrusters.bowPort.health = 0; // Broken bowPort!
 
       healthyShip.setAutoOrientMode('target');
@@ -460,7 +460,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(Math.abs(damagedTurnShip.vel.y)).toBeGreaterThan(0.1); // Unbalanced single jet -> lateral drift!
 
       // 2. When both braking jets (bowStarboard & sternPort) are broken, the ship cannot arrest its turn and overshoots wildly!
-      const brokenBrakeShip = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
+      const brokenBrakeShip = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
       brokenBrakeShip.thrusters.bowStarboard.health = 0;
       brokenBrakeShip.thrusters.sternPort.health = 0;
       brokenBrakeShip.setAutoOrientMode('target');
@@ -473,7 +473,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(brokenBrakeShip.angle).toBeGreaterThan(Math.PI / 2 + 0.1);
 
       // 3. When both turning jets (bowPort & sternStarboard) are broken, it cannot initiate positive turn at all
-      const deadTurnShip = new RigidBody('corvette', { x: 0, y: 0, angle: 0 });
+      const deadTurnShip = new RigidBody('rocinante', { x: 0, y: 0, angle: 0 });
       deadTurnShip.thrusters.bowPort.health = 0;
       deadTurnShip.thrusters.sternStarboard.health = 0;
       deadTurnShip.setAutoOrientMode('target');
@@ -484,8 +484,8 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Drydock Helm Modules', () => {
     it('overdrive_rcs increases RCS thrust and torque by +35%', () => {
-      const normalShip = new RigidBody('corvette', { modules: { helm: 'none' }, sasActive: false });
-      const overdriveShip = new RigidBody('corvette', { modules: { helm: 'overdrive_rcs' }, sasActive: false });
+      const normalShip = new RigidBody('rocinante', { modules: { helm: 'none' }, sasActive: false });
+      const overdriveShip = new RigidBody('rocinante', { modules: { helm: 'overdrive_rcs' }, sasActive: false });
       const dt = 1 / 60;
 
       normalShip.fireThruster('bowPort', 1.0);
@@ -498,7 +498,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('reaction_wheel provides emergency torque when all RCS thrusters are unpowered/destroyed', () => {
-      const ship = new RigidBody('corvette', { modules: { helm: 'reaction_wheel' }, sasActive: false });
+      const ship = new RigidBody('rocinante', { modules: { helm: 'reaction_wheel' }, sasActive: false });
       // Unpower RCS
       ship.commandPilot({ turn: 1.0 });
       const dt = 1 / 60;
@@ -516,7 +516,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Effective Quadrant Mapping with 180° Roll', () => {
     it('correctly maps 4 quadrants when normal (rollState = 0)', () => {
-      const ship = new RigidBody('corvette', { angle: 0 }); // Facing East (+X)
+      const ship = new RigidBody('rocinante', { angle: 0 }); // Facing East (+X)
       expect(ship.getEffectiveQuadrant(0)).toBe('fore');
       expect(ship.getEffectiveQuadrant(Math.PI / 2)).toBe('starboard');
       expect(ship.getEffectiveQuadrant(Math.PI)).toBe('aft');
@@ -524,7 +524,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('swaps Port and Starboard in world space when inverted (rollState = 1)', () => {
-      const ship = new RigidBody('corvette', { angle: 0, rollState: 1 });
+      const ship = new RigidBody('rocinante', { angle: 0, rollState: 1 });
       expect(ship.getEffectiveQuadrant(0)).toBe('fore');
       expect(ship.getEffectiveQuadrant(Math.PI / 2)).toBe('port'); // Inverted!
       expect(ship.getEffectiveQuadrant(Math.PI)).toBe('aft');
@@ -532,7 +532,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('derives rollState dynamically from physical rollAngle crossing +/-90 degrees', () => {
-      const ship = new RigidBody('corvette', { angle: 0, rollAngle: 0 });
+      const ship = new RigidBody('rocinante', { angle: 0, rollAngle: 0 });
       expect(ship.rollState).toBe(0);
       expect(ship.getEffectiveQuadrant(Math.PI / 2)).toBe('starboard');
 
@@ -553,8 +553,8 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('scales thrust and torque continuously with numeric power inputs (0.8 RCS, 0.5 Main Drive)', () => {
-      const fullShip = new RigidBody('corvette', { sasActive: false });
-      const scaledShip = new RigidBody('corvette', { sasActive: false });
+      const fullShip = new RigidBody('rocinante', { sasActive: false });
+      const scaledShip = new RigidBody('rocinante', { sasActive: false });
       const dt = 1 / 60;
 
       fullShip.commandPilot({ forward: 1.0, turn: 1.0 });
@@ -571,8 +571,8 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(scaledShip.omega / fullShip.omega).toBeCloseTo(0.8, 2);
 
       // Pure RCS without forward thrust (forward: 0) scales purely with RCS power (0.8x)
-      const rcsFull = new RigidBody('corvette', { sasActive: false });
-      const rcsScaled = new RigidBody('corvette', { sasActive: false });
+      const rcsFull = new RigidBody('rocinante', { sasActive: false });
+      const rcsScaled = new RigidBody('rocinante', { sasActive: false });
       rcsFull.commandPilot({ forward: 0, turn: 1.0 });
       rcsScaled.commandPilot({ forward: 0, turn: 1.0 });
       rcsFull.update(dt, 1.0, 1.0, 1.0);
@@ -583,7 +583,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('3D Pitch Dynamics, RCS Couplers & Attitude Control', () => {
     it('initializes pitch properties and 3D position/velocity specs', () => {
-      const ship = new RigidBody('corvette', { z: 120, vz: -15, pitch: 0.2, pitchOmega: 0.1 });
+      const ship = new RigidBody('rocinante', { z: 120, vz: -15, pitch: 0.2, pitchOmega: 0.1 });
       expect(ship.pos.z).toBe(120);
       expect(ship.vel.z).toBe(-15);
       expect(ship.pitch).toBe(0.2);
@@ -596,7 +596,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('commandPilot({ pitch: 1.0 }) fires bowVentral and sternDorsal to produce positive pitch torque (nose up)', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       ship.commandPilot({ pitch: 1.0 });
 
       expect(ship.thrusters.bowVentral.throttle).toBe(1.0);
@@ -616,7 +616,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('commandPilot({ pitch: -1.0 }) fires bowDorsal and sternVentral to produce negative pitch torque (nose down)', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       ship.commandPilot({ pitch: -1.0 });
 
       expect(ship.thrusters.bowDorsal.throttle).toBe(1.0);
@@ -637,7 +637,7 @@ describe('RigidBody Physics & Dynamics', () => {
     it('accelerates in 3D along forward vector (cosA*cosP, sinA*cosP, sinP) under main drive', () => {
       const pitch = Math.PI / 6; // 30 degrees
       const angle = 0;           // East (+X)
-      const ship = new RigidBody('corvette', { angle, pitch, sasActive: false });
+      const ship = new RigidBody('rocinante', { angle, pitch, sasActive: false });
       ship.setMainDriveThrottle(1.0);
 
       const dt = 1 / 60;
@@ -655,7 +655,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('clamps pitch strictly within [-MAX_PITCH_RAD, +MAX_PITCH_RAD] and zeroes pitchOmega upon hitting limit', () => {
-      const ship = new RigidBody('corvette', { pitch: MAX_PITCH_RAD - 0.01, sasActive: false });
+      const ship = new RigidBody('rocinante', { pitch: MAX_PITCH_RAD - 0.01, sasActive: false });
       ship.commandPilot({ pitch: 1.0 });
       const dt = 1 / 60;
 
@@ -681,7 +681,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('Pitch SAS damps pitchOmega to near zero within 2 seconds when powered', () => {
-      const ship = new RigidBody('corvette', { pitchOmega: 1.5, sasActive: true });
+      const ship = new RigidBody('rocinante', { pitchOmega: 1.5, sasActive: true });
       const dt = 1 / 60;
 
       for (let i = 0; i < 120; i++) {
@@ -692,7 +692,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('maps 3D hit vectors correctly to effective quadrants and accounts for pitch/roll', () => {
-      const ship = new RigidBody('corvette', { angle: 0, pitch: 0, rollAngle: 0 });
+      const ship = new RigidBody('rocinante', { angle: 0, pitch: 0, rollAngle: 0 });
 
       // Fore / Aft / Starboard / Port in 3D direction vectors
       expect(ship.getEffectiveQuadrant({ x: 1, y: 0, z: 0 })).toBe('fore');
@@ -711,7 +711,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('resolves 3D target pitch angle for prograde, retrograde, and enemy target modes', () => {
       // Prograde pitch
-      const ship = new RigidBody('corvette', { vx: 100, vy: 0, vz: 100 });
+      const ship = new RigidBody('rocinante', { vx: 100, vy: 0, vz: 100 });
       ship.setAutoOrientMode('prograde');
       // Velocity vector at 45 degrees up in XZ plane
       expect(ship.resolveAutoOrientPitch()).toBeCloseTo(Math.PI / 4, 4);
@@ -733,7 +733,7 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Phase 12: Engine Gimbal Vectoring, Thermal Overheat & RCS Cooperation', () => {
     it('produces zero gimbal yaw, zero gimbal pitch, and zero gimbal torque when forward thrust is zero', () => {
-      const ship = new RigidBody('frigate', { sasActive: false });
+      const ship = new RigidBody('nebulon_b', { sasActive: false });
       ship.commandPilot({ forward: 0, turn: 1.0, pitch: 1.0 });
       ship.update(1 / 60, 1, 1, 1);
 
@@ -744,8 +744,8 @@ describe('RigidBody Physics & Dynamics', () => {
 
     it('deflects gimbal up to MAX_GIMBAL_RAD (20°) under thrust and scales torque proportionally with thrust', () => {
       const dt = 1 / 60;
-      const shipFull = new RigidBody('frigate', { sasActive: false });
-      const shipHalf = new RigidBody('frigate', { sasActive: false });
+      const shipFull = new RigidBody('nebulon_b', { sasActive: false });
+      const shipHalf = new RigidBody('nebulon_b', { sasActive: false });
 
       shipFull.commandPilot({ forward: 1.0, turn: 1.0, pitch: 1.0 });
       shipHalf.commandPilot({ forward: 0.5, turn: 1.0, pitch: 1.0 });
@@ -767,7 +767,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('enables gimbal-only yaw and pitch steering when rcs_thrusters is completely unpowered/offline', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       ship.commandPilot({ forward: 1.0, turn: -1.0, pitch: 1.0 });
 
       // RCS powered = 0, SAS powered = 0, Main Drive powered = 1
@@ -790,8 +790,8 @@ describe('RigidBody Physics & Dynamics', () => {
     it('cooperates cleanly between RCS and Gimbal without duplicate fighting or excessive overshooting', () => {
       const dt = 1 / 60;
       // Under SAS stabilization with main drive active, gimbal torque is deducted from desired torque (tauRemaining = tauDesired - tauGimbalYaw)
-      const shipSasWithMain = new RigidBody('corvette', { omega: 1.0, sasActive: true });
-      const shipSasNoMain = new RigidBody('corvette', { omega: 1.0, sasActive: true });
+      const shipSasWithMain = new RigidBody('rocinante', { omega: 1.0, sasActive: true });
+      const shipSasNoMain = new RigidBody('rocinante', { omega: 1.0, sasActive: true });
 
       shipSasWithMain.commandPilot({ forward: 1.0 });
       shipSasNoMain.commandPilot({ forward: 0 });
@@ -806,7 +806,7 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(shipSasWithMain.thrusters.bowStarboard.throttle).toBeLessThan(shipSasNoMain.thrusters.bowStarboard.throttle);
 
       // Manual turn under thrust combines both RCS and gimbal torque cleanly
-      const shipManual = new RigidBody('corvette', { sasActive: false });
+      const shipManual = new RigidBody('rocinante', { sasActive: false });
       shipManual.commandPilot({ forward: 1.0, turn: 1.0 });
       shipManual.update(dt, 1, 1, 1);
       expect(shipManual.maxGimbalRad).toBeCloseTo(MAX_GIMBAL_RAD * 1.25, 6);
@@ -816,7 +816,7 @@ describe('RigidBody Physics & Dynamics', () => {
     });
 
     it('degrades subsystem performance to 0.30x on thermal overheat without coolant and recovers after cooling below 75 heat', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       const dt = 0.1;
       const zeroCoolantCtx = {
         coolantMap: {
@@ -869,8 +869,8 @@ describe('RigidBody Physics & Dynamics', () => {
 
   describe('Phase 13 Slice 2 — 120% Power & Coolant Consumer Unclamping', () => {
     it('scales thrust and torque cleanly to 1.2x with 1.2 RCS and Main Drive power', () => {
-      const baseShip = new RigidBody('corvette', { sasActive: false });
-      const boostedShip = new RigidBody('corvette', { sasActive: false });
+      const baseShip = new RigidBody('rocinante', { sasActive: false });
+      const boostedShip = new RigidBody('rocinante', { sasActive: false });
       const dt = 1 / 60;
 
       // Pure forward main drive acceleration at 1.0 vs 1.2
@@ -881,8 +881,8 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(boostedShip.vel.x / baseShip.vel.x).toBeCloseTo(1.2, 3);
 
       // Pure RCS yaw torque at 1.0 vs 1.2
-      const rcsBase = new RigidBody('corvette', { sasActive: false });
-      const rcsBoosted = new RigidBody('corvette', { sasActive: false });
+      const rcsBase = new RigidBody('rocinante', { sasActive: false });
+      const rcsBoosted = new RigidBody('rocinante', { sasActive: false });
       rcsBase.commandPilot({ forward: 0, turn: 1.0 });
       rcsBoosted.commandPilot({ forward: 0, turn: 1.0 });
       rcsBase.update(dt, 1.0, 1.0, 1.0);
@@ -890,8 +890,8 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(rcsBoosted.omega / rcsBase.omega).toBeCloseTo(1.2, 3);
 
       // Pure RCS pitch torque at 1.0 vs 1.2
-      const pitchBase = new RigidBody('corvette', { sasActive: false });
-      const pitchBoosted = new RigidBody('corvette', { sasActive: false });
+      const pitchBase = new RigidBody('rocinante', { sasActive: false });
+      const pitchBoosted = new RigidBody('rocinante', { sasActive: false });
       pitchBase.commandPilot({ forward: 0, pitch: 1.0 });
       pitchBoosted.commandPilot({ forward: 0, pitch: 1.0 });
       pitchBase.update(dt, 1.0, 1.0, 1.0);
@@ -903,8 +903,8 @@ describe('RigidBody Physics & Dynamics', () => {
       const dt = 1 / 60;
 
       // 1. SAS yaw damping: initial omega = 0.05 (unsaturated throttle)
-      const shipSas1 = new RigidBody('corvette', { omega: 0.05, sasActive: true });
-      const shipSas12 = new RigidBody('corvette', { omega: 0.05, sasActive: true });
+      const shipSas1 = new RigidBody('rocinante', { omega: 0.05, sasActive: true });
+      const shipSas12 = new RigidBody('rocinante', { omega: 0.05, sasActive: true });
       shipSas1.update(dt, 1.2, 1.0, 1.0); // rcs=1.2, sas=1.0
       shipSas12.update(dt, 1.2, 1.0, 1.2); // rcs=1.2, sas=1.2
 
@@ -914,8 +914,8 @@ describe('RigidBody Physics & Dynamics', () => {
       expect(Math.abs(shipSas12.omega)).toBeLessThan(Math.abs(shipSas1.omega));
 
       // 2. SAS pitch damping: initial pitchOmega = 0.05
-      const pitchSas1 = new RigidBody('corvette', { pitchOmega: 0.05, sasActive: true });
-      const pitchSas12 = new RigidBody('corvette', { pitchOmega: 0.05, sasActive: true });
+      const pitchSas1 = new RigidBody('rocinante', { pitchOmega: 0.05, sasActive: true });
+      const pitchSas12 = new RigidBody('rocinante', { pitchOmega: 0.05, sasActive: true });
       pitchSas1.update(dt, 1.2, 1.0, 1.0);
       pitchSas12.update(dt, 1.2, 1.0, 1.2);
 
@@ -928,8 +928,8 @@ describe('RigidBody Physics & Dynamics', () => {
         enemyPos: { x: 500, y: 10, z: 0 },
         enemyKnown: true,
       };
-      const autoOrient1 = new RigidBody('corvette', { angle: 0, sasActive: true, autoOrientMode: 'target' });
-      const autoOrient12 = new RigidBody('corvette', { angle: 0, sasActive: true, autoOrientMode: 'target' });
+      const autoOrient1 = new RigidBody('rocinante', { angle: 0, sasActive: true, autoOrientMode: 'target' });
+      const autoOrient12 = new RigidBody('rocinante', { angle: 0, sasActive: true, autoOrientMode: 'target' });
       autoOrient1.update(dt, 1.2, 1.0, 1.0, navCtx);
       autoOrient12.update(dt, 1.2, 1.0, 1.2, navCtx);
 
@@ -943,7 +943,7 @@ describe('Turn and Burn', () => {
   const dt = 1 / 60;
 
   it('flips retrograde, burns, and self-cancels once velocity is zero', () => {
-    const ship = new RigidBody('frigate');
+    const ship = new RigidBody('nebulon_b');
     ship.vel.x = 60;
     ship.angle = 0;
     expect(ship.startTurnAndBurn()).toBe(true);
@@ -962,14 +962,14 @@ describe('Turn and Burn', () => {
   });
 
   it('does not engage when already stationary', () => {
-    const ship = new RigidBody('corvette');
+    const ship = new RigidBody('rocinante');
     expect(ship.startTurnAndBurn()).toBe(false);
     expect(ship.turnAndBurn).toBe(false);
   });
 
   it('is cancelled by steering, thrust, strafe, roll, or rcsForward input', () => {
     for (const input of [{ turn: 1 }, { pitch: -1 }, { forward: 0.5 }, { strafe: 1 }, { roll: 1 }, { rcsForward: 1 }, { rcsForward: -1 }]) {
-      const ship = new RigidBody('frigate');
+      const ship = new RigidBody('nebulon_b');
       ship.vel.x = 60;
       ship.startTurnAndBurn();
       ship.commandPilot({ forward: 0, strafe: 0, turn: 0, roll: 0, pitch: 0, ...input });
@@ -978,7 +978,7 @@ describe('Turn and Burn', () => {
   });
 
   it('is cancelled when another auto-orient mode is selected', () => {
-    const ship = new RigidBody('frigate');
+    const ship = new RigidBody('nebulon_b');
     ship.vel.x = 60;
     ship.startTurnAndBurn();
     ship.setAutoOrientMode('prograde');
@@ -990,7 +990,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   const dt = 1 / 60;
 
   it('moves the ship forward (vel.x > 0) via RCS only when rcsForward = 1.0', () => {
-    const ship = new RigidBody('corvette', { angle: 0 });
+    const ship = new RigidBody('rocinante', { angle: 0 });
     ship.commandPilot({ rcsForward: 1.0 });
 
     expect(ship.rcsForward).toBe(1.0);
@@ -1004,7 +1004,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   it('moves the ship backward (vel.x < 0) via front RCS jets only when rcsForward = -1.0', () => {
-    const ship = new RigidBody('corvette', { angle: 0 });
+    const ship = new RigidBody('rocinante', { angle: 0 });
     ship.commandPilot({ rcsForward: -1.0 });
 
     expect(ship.rcsForward).toBe(-1.0);
@@ -1024,7 +1024,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   it('produces zero backward thrust when front RCS jets are destroyed even if stern jets are intact, and keeps turn+reverse clean across ticks', () => {
-    const brokenFront = new RigidBody('corvette', { angle: 0, sasActive: false });
+    const brokenFront = new RigidBody('rocinante', { angle: 0, sasActive: false });
     brokenFront.thrusters.bowPort.health = 0;
     brokenFront.thrusters.bowStarboard.health = 0;
     brokenFront.commandPilot({ rcsForward: -1.0 });
@@ -1033,7 +1033,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     expect(brokenFront.thrusters.bowPort.isFiring).toBe(false);
     expect(brokenFront.thrusters.bowStarboard.isFiring).toBe(false);
 
-    const brokenStern = new RigidBody('corvette', { angle: 0, sasActive: false });
+    const brokenStern = new RigidBody('rocinante', { angle: 0, sasActive: false });
     brokenStern.thrusters.sternPort.health = 0;
     brokenStern.thrusters.sternStarboard.health = 0;
     brokenStern.commandPilot({ rcsForward: -1.0 });
@@ -1043,7 +1043,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     expect(brokenStern.thrusters.bowStarboard.isFiring).toBe(true);
 
     // Combining turn + reverse across multiple update() ticks must not leak bowStarboard firing into unwanted positive yaw
-    const combo = new RigidBody('corvette', { angle: 0, sasActive: false });
+    const combo = new RigidBody('rocinante', { angle: 0, sasActive: false });
     combo.commandPilot({ turn: 1.0, rcsForward: -1.0 });
     combo.update(dt, 1.0, 1.0, 1.0);
     const omegaAfterTick1 = combo.omega;
@@ -1053,7 +1053,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   it('works when mainDrivePowered = 0 and rcsPowered = 1', () => {
-    const ship = new RigidBody('corvette', { angle: 0 });
+    const ship = new RigidBody('rocinante', { angle: 0 });
     ship.commandPilot({ rcsForward: 1.0 });
 
     // mainDrivePowered = 0, rcsPowered = 1
@@ -1064,7 +1064,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   it('produces zero thrust when rcsPowered = 0', () => {
-    const ship = new RigidBody('corvette', { angle: 0 });
+    const ship = new RigidBody('rocinante', { angle: 0 });
     ship.commandPilot({ rcsForward: 1.0 });
 
     // rcsPowered = 0, mainDrivePowered = 1
@@ -1075,7 +1075,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   });
 
   it('cancels active turnAndBurn when rcsForward is commanded', () => {
-    const ship = new RigidBody('frigate');
+    const ship = new RigidBody('nebulon_b');
     ship.vel.x = 50;
     expect(ship.startTurnAndBurn()).toBe(true);
     expect(ship.turnAndBurn).toBe(true);
@@ -1086,7 +1086,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
   describe('Slice 1: Body-Frame Angular Kinematics, Governors & SAS Windup Fix', () => {
     it('produces negative world omega when commanding turn: 1.0 while inverted (rollAngle = Math.PI)', () => {
-      const ship = new RigidBody('corvette', { rollAngle: Math.PI, sasActive: false });
+      const ship = new RigidBody('rocinante', { rollAngle: Math.PI, sasActive: false });
       ship.commandPilot({ turn: 1.0 });
       ship.update(1 / 60);
 
@@ -1095,7 +1095,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('produces negative world pitchOmega when commanding pitch: 1.0 while inverted (rollAngle = Math.PI)', () => {
-      const ship = new RigidBody('corvette', { rollAngle: Math.PI, sasActive: false });
+      const ship = new RigidBody('rocinante', { rollAngle: Math.PI, sasActive: false });
       ship.commandPilot({ pitch: 1.0 });
       ship.update(1 / 60);
 
@@ -1104,7 +1104,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('couples body pitch into world omega when banked 90° (rollAngle = Math.PI / 2)', () => {
-      const ship = new RigidBody('corvette', { rollAngle: Math.PI / 2, sasActive: false });
+      const ship = new RigidBody('rocinante', { rollAngle: Math.PI / 2, sasActive: false });
       ship.commandPilot({ pitch: 1.0 });
       ship.update(1 / 60);
 
@@ -1114,7 +1114,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('holding turn: 1.0 + forward: 1.0 converges smoothly to maxManualYawRate without runaway spin', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       const dt = 1 / 60;
       const maxYaw = ship.maxManualYawRate;
       expect(maxYaw).toBe(1.2);
@@ -1139,7 +1139,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('holding pitch: 1.0 + forward: 1.0 converges smoothly to maxManualPitchRate', () => {
-      const ship = new RigidBody('frigate', { sasActive: false });
+      const ship = new RigidBody('nebulon_b', { sasActive: false });
       const dt = 1 / 60;
       const maxPitch = ship.maxManualPitchRate;
       expect(maxPitch).toBe(0.56);
@@ -1156,7 +1156,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('maintains 100% full authority when braking opposite to current spin', () => {
-      const ship = new RigidBody('corvette', { omega: 1.5, sasActive: false });
+      const ship = new RigidBody('rocinante', { omega: 1.5, sasActive: false });
       const dt = 1 / 60;
 
       // Pilot commands reverse turn (-1.0) while spinning positive (+1.5)
@@ -1169,7 +1169,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('does not clamp or damp coasting velocity or external collision impulses when no manual input is commanded', () => {
       // Ship given external spin 2.5 rad/s (> maxManualYawRate of 1.2)
-      const ship = new RigidBody('corvette', { omega: 2.5, sasActive: false });
+      const ship = new RigidBody('rocinante', { omega: 2.5, sasActive: false });
       const dt = 1 / 60;
 
       for (let i = 0; i < 60; i++) {
@@ -1181,7 +1181,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('resets sasPid.integralError and sasPitchPid.integralError to 0 during manual commands and when rates <= 1e-4', () => {
-      const ship = new RigidBody('corvette', { sasActive: true });
+      const ship = new RigidBody('rocinante', { sasActive: true });
       const dt = 1 / 60;
 
       // Accumulate some integral error with small residual rates
@@ -1211,7 +1211,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('SAS successfully damps spinning ship even when inverted (rollAngle = Math.PI)', () => {
-      const ship = new RigidBody('corvette', { rollAngle: Math.PI, omega: 1.2, sasActive: true });
+      const ship = new RigidBody('rocinante', { rollAngle: Math.PI, omega: 1.2, sasActive: true });
       const dt = 1 / 60;
 
       for (let i = 0; i < 180; i++) {
@@ -1224,7 +1224,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('AIHelm steers towards target correctly when inverted (rollState = 1 / rollAngle = Math.PI)', () => {
       const ship = {
-        body: new RigidBody('corvette', { angle: 0, rollAngle: Math.PI }),
+        body: new RigidBody('rocinante', { angle: 0, rollAngle: Math.PI }),
         shields: {
           power: { fore: 1, aft: 1, port: 1, starboard: 1 },
           maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 },
@@ -1235,7 +1235,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       };
       const enemyShip = {
         id: 'omega',
-        body: new RigidBody('corvette', { x: 0, y: 700 }),
+        body: new RigidBody('rocinante', { x: 0, y: 700 }),
         hullHp: 600,
       };
 
@@ -1279,7 +1279,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('enforces invariant |omega|, |pitchOmega|, |rollOmega| <= Math.PI across extreme initial spin in constructor and update()', () => {
-      const ship = new RigidBody('corvette', {
+      const ship = new RigidBody('rocinante', {
         omega: 12.0,
         pitchOmega: -8.0,
         rollOmega: 20.0,
@@ -1299,7 +1299,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('caps omega even under 1/cos(pitch) amplification at extreme pitch (80°)', () => {
       // At pitch = 80 deg (MAX_PITCH_RAD), cosP is ~0.1736. 1/cosP is ~5.75x!
-      const ship = new RigidBody('corvette', { pitch: MAX_PITCH_RAD, sasActive: false });
+      const ship = new RigidBody('rocinante', { pitch: MAX_PITCH_RAD, sasActive: false });
       ship.commandPilot({ turn: 1.0 });
 
       // Run multiple ticks to spin up
@@ -1311,7 +1311,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('caps omega and rollOmega under asymmetric damaged strafing', () => {
-      const ship = new RigidBody('corvette', { sasActive: false });
+      const ship = new RigidBody('rocinante', { sasActive: false });
       // Break diagonal thrusters to maximize net torque during strafe
       ship.thrusters.bowPort.health = 0;
       ship.thrusters.sternStarboard.health = 0;
@@ -1357,7 +1357,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     const dt = 1 / 60;
 
     it('converges manual yaw, pitch, and roll to 0.18, 0.16, and 0.295 rad/s without exceeding caps', () => {
-      const yawShip = new RigidBody('dreadnought', { sasActive: false });
+      const yawShip = new RigidBody('yamato', { sasActive: false });
       yawShip.commandPilot({ turn: 1.0 });
       for (let i = 0; i < 180; i++) {
         yawShip.update(dt);
@@ -1366,7 +1366,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(yawShip.omega).toBeGreaterThan(0.18 * 0.9);
       expect(yawShip.omega).toBeLessThanOrEqual(0.18 + 1e-4);
 
-      const pitchShip = new RigidBody('dreadnought', { sasActive: false });
+      const pitchShip = new RigidBody('yamato', { sasActive: false });
       pitchShip.commandPilot({ pitch: 1.0 });
       for (let i = 0; i < 180; i++) {
         pitchShip.update(dt);
@@ -1375,7 +1375,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(pitchShip.pitchOmega).toBeGreaterThan(0.16 * 0.9);
       expect(pitchShip.pitchOmega).toBeLessThanOrEqual(0.16 + 1e-4);
 
-      const rollShip = new RigidBody('dreadnought', { sasActive: false });
+      const rollShip = new RigidBody('yamato', { sasActive: false });
       rollShip.commandPilot({ roll: 1.0 });
       for (let i = 0; i < 180; i++) {
         rollShip.update(dt);
@@ -1395,8 +1395,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // 1. Single-tick initial angular acceleration must match identically (torque & inertia unchanged)
       for (const cmd of [{ turn: 1.0 }, { pitch: 1.0 }, { roll: 1.0 }]) {
-        const cur = new RigidBody('dreadnought', { sasActive: false });
-        const leg = new RigidBody('dreadnought', legacyOpts);
+        const cur = new RigidBody('yamato', { sasActive: false });
+        const leg = new RigidBody('yamato', legacyOpts);
         cur.commandPilot(cmd);
         leg.commandPilot(cmd);
         cur.update(dt);
@@ -1408,7 +1408,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // 2. Spin-up ticks from 0 to 90% of max manual yaw rate
       const spinUpTicks = (opts, targetRate) => {
-        const s = new RigidBody('dreadnought', opts);
+        const s = new RigidBody('yamato', opts);
         s.commandPilot({ turn: 1.0 });
         for (let t = 1; t <= 600; t++) {
           s.update(dt);
@@ -1423,7 +1423,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // 3. Reverse-brake ticks from max manual yaw rate to <= 0 under turn: -1
       const brakeTicks = (opts, initialOmega) => {
-        const s = new RigidBody('dreadnought', { ...opts, omega: initialOmega });
+        const s = new RigidBody('yamato', { ...opts, omega: initialOmega });
         s.commandPilot({ turn: -1.0 });
         for (let t = 1; t <= 600; t++) {
           s.update(dt);
@@ -1438,7 +1438,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // 4. stopRoll(true) ticks from max manual roll rate to stop
       const stopRollTicks = (opts, initialRollOmega) => {
-        const s = new RigidBody('dreadnought', { ...opts, rollOmega: initialRollOmega });
+        const s = new RigidBody('yamato', { ...opts, rollOmega: initialRollOmega });
         s.stopRoll(true);
         for (let t = 1; t <= 600; t++) {
           s.update(dt);
@@ -1453,7 +1453,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('caps dreadnought autoOrientMode=target at 0.18 rad/s yaw and 0.16 rad/s pitch on every tick and converges', () => {
-      const ship = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      const ship = new RigidBody('yamato', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
       ship.setAutoOrientMode('target');
       // 180 deg yaw error and ~38.6 deg pitch error
       const navContext = { enemyPos: { x: -1000, y: 0, z: 800 }, enemyKnown: true };
@@ -1480,7 +1480,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('caps dreadnought startTurnAndBurn angular velocity at 0.18 rad/s and completes retrograde burn', () => {
-      const ship = new RigidBody('dreadnought', { vx: 60, vy: 0, angle: 0 });
+      const ship = new RigidBody('yamato', { vx: 60, vy: 0, angle: 0 });
       expect(ship.startTurnAndBurn()).toBe(true);
 
       let maxYaw = 0;
@@ -1500,7 +1500,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('leaves corvette and frigate maxAutoOrientYawRate and maxAutoOrientPitchRate as null', () => {
-      for (const hull of ['corvette', 'frigate']) {
+      for (const hull of ['rocinante', 'nebulon_b']) {
         const ship = new RigidBody(hull);
         expect(ship.maxAutoOrientYawRate).toBeNull();
         expect(ship.maxAutoOrientPitchRate).toBeNull();
@@ -1511,13 +1511,13 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const baseOpts = { sasActive: false, modules: { helm: 'none' } };
 
       // Expected 1st-tick torque: full RCS (0.8 * L * rcsThrust) + full gimbal (0.5 * L * mainThrust * sin(MAX_GIMBAL_RAD))
-      const L = HULL_CLASSES.dreadnought.length;
+      const L = HULL_CLASSES.yamato.length;
       const expectedYawTau = 0.8 * L * 72000 + 0.5 * L * 288000 * Math.sin(MAX_GIMBAL_RAD);
       const expectedPitchTau = 0.8 * L * 72000 + 0.5 * L * 288000 * Math.sin(MAX_GIMBAL_RAD);
 
       // Yaw: engine ON vs engine OFF
-      const yawOff = new RigidBody('dreadnought', baseOpts);
-      const yawOn = new RigidBody('dreadnought', baseOpts);
+      const yawOff = new RigidBody('yamato', baseOpts);
+      const yawOn = new RigidBody('yamato', baseOpts);
       yawOff.commandPilot({ forward: 0, turn: 1.0 });
       yawOn.commandPilot({ forward: 1.0, turn: 1.0 });
       yawOff.update(dt);
@@ -1526,8 +1526,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(yawOn.omega).toBeGreaterThan(yawOff.omega);
 
       // Pitch: engine ON vs engine OFF
-      const pitchOff = new RigidBody('dreadnought', baseOpts);
-      const pitchOn = new RigidBody('dreadnought', baseOpts);
+      const pitchOff = new RigidBody('yamato', baseOpts);
+      const pitchOn = new RigidBody('yamato', baseOpts);
       pitchOff.commandPilot({ forward: 0, pitch: 1.0 });
       pitchOn.commandPilot({ forward: 1.0, pitch: 1.0 });
       pitchOff.update(dt);
@@ -1537,7 +1537,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // Spin-up to 90% and steady-state cap
       const countSpinUp = (forward, axis, target) => {
-        const s = new RigidBody('dreadnought', baseOpts);
+        const s = new RigidBody('yamato', baseOpts);
         const cmd = axis === 'omega' ? { forward, turn: 1.0 } : { forward, pitch: 1.0 };
         let reached = null;
         for (let t = 1; t <= 180; t++) {
@@ -1553,7 +1553,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // Reverse-braking from max manual rate to <= 0 is strictly faster with engine ON
       const countBrake = (forward, axis, startRate) => {
-        const s = new RigidBody('dreadnought', { ...baseOpts, [axis]: startRate });
+        const s = new RigidBody('yamato', { ...baseOpts, [axis]: startRate });
         const cmd = axis === 'omega' ? { forward, turn: -1.0 } : { forward, pitch: -1.0 };
         for (let t = 1; t <= 180; t++) {
           s.commandPilot(cmd);
@@ -1567,7 +1567,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('governs dreadnought yaw rate at <= 0.18 rad/s even under simultaneous turn + strafe + main engine', () => {
-      const ship = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+      const ship = new RigidBody('yamato', { sasActive: false, modules: { helm: 'none' } });
       ship.commandPilot({ forward: 1.0, turn: 1.0, strafe: 1.0 });
 
       for (let i = 0; i < 180; i++) {
@@ -1581,7 +1581,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('uses gimbal torque in dreadnought Auto-Orient alphaAvail when RCS is offline and engine is ON', () => {
-      const ship = new RigidBody('dreadnought', {
+      const ship = new RigidBody('yamato', {
         x: 0,
         y: 0,
         z: 0,
@@ -1616,8 +1616,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('produces strictly stronger first-tick SAS braking on dreadnought with engine ON than engine OFF (up to tauDesired)', () => {
-      const shipOff = new RigidBody('dreadnought', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
-      const shipOn = new RigidBody('dreadnought', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
+      const shipOff = new RigidBody('yamato', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
+      const shipOn = new RigidBody('yamato', { omega: 0.18, sasActive: true, modules: { helm: 'none' } });
 
       shipOff.commandPilot({ forward: 0 });
       shipOn.commandPilot({ forward: 1.0 });
@@ -1637,9 +1637,9 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     const dt = 1 / 60;
 
     it('applies +25% mainThrust, rcsThrust, maxGimbalRad, and manual rate governors on corvette while keeping 20° baseline on frigate & dreadnought', () => {
-      const corvette = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
-      const frigate = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
-      const dreadnought = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
+      const corvette = new RigidBody('rocinante', { sasActive: false, modules: { helm: 'none' } });
+      const frigate = new RigidBody('nebulon_b', { sasActive: false, modules: { helm: 'none' } });
+      const dreadnought = new RigidBody('yamato', { sasActive: false, modules: { helm: 'none' } });
 
       expect(corvette.mainThrust).toBe(150000);
       expect(corvette.rcsThrust).toBe(30000);
@@ -1653,13 +1653,13 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('produces higher gimbal-only and RCS angular acceleration on corvette than a 20° baseline corvette and frigate', () => {
-      const corvetteUpgraded = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
-      const corvette20DegBaseline = new RigidBody('corvette', {
+      const corvetteUpgraded = new RigidBody('rocinante', { sasActive: false, modules: { helm: 'none' } });
+      const corvette20DegBaseline = new RigidBody('rocinante', {
         sasActive: false,
         modules: { helm: 'none' },
         maxGimbalRad: MAX_GIMBAL_RAD,
       });
-      const frigate = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
+      const frigate = new RigidBody('nebulon_b', { sasActive: false, modules: { helm: 'none' } });
 
       // Gimbal-only turn (RCS unpowered, main drive powered)
       corvetteUpgraded.commandPilot({ forward: 1.0, turn: 1.0, pitch: 1.0 });
@@ -1681,8 +1681,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(corvetteUpgraded.pitchOmega).toBeGreaterThan(frigate.pitchOmega);
 
       // RCS-only turn + roll (main drive unpowered): upgraded corvette out-accelerates frigate
-      const corvetteRcs = new RigidBody('corvette', { sasActive: false, modules: { helm: 'none' } });
-      const frigateRcs = new RigidBody('frigate', { sasActive: false, modules: { helm: 'none' } });
+      const corvetteRcs = new RigidBody('rocinante', { sasActive: false, modules: { helm: 'none' } });
+      const frigateRcs = new RigidBody('nebulon_b', { sasActive: false, modules: { helm: 'none' } });
 
       corvetteRcs.commandPilot({ turn: 1.0, pitch: 1.0, roll: 1.0 });
       frigateRcs.commandPilot({ turn: 1.0, pitch: 1.0, roll: 1.0 });
@@ -1698,7 +1698,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
   describe('Ship Rescale Physics Preservation (dv, RCS alpha, gimbal turn, SAS damping)', () => {
     const dt = 1 / 60;
     const PRE_RESCALE_BASELINES = {
-      corvette: {
+      rocinante: {
         mass: 1000,
         length: 40,
         width: 20,
@@ -1714,7 +1714,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
         maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
         stackGimbalTorque: false,
       },
-      frigate: {
+      nebulon_b: {
         mass: 2000,
         length: 60,
         width: 16,
@@ -1730,7 +1730,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
         maxGimbalRad: MAX_GIMBAL_RAD,
         stackGimbalTorque: false,
       },
-      dreadnought: {
+      yamato: {
         mass: 5120,
         length: 140,
         width: 20,
@@ -1837,7 +1837,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
 
       for (const mode of ['target', 'face_enemy']) {
-        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: -1.1, pitch: 0.4 });
+        const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: -1.1, pitch: 0.4 });
         ship.setAutoOrientMode(mode);
         for (let i = 0; i < 240; i++) {
           ship.update(dt, 1, 1, 1, navContext);
@@ -1849,7 +1849,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       }
 
       for (const mode of ['anti_target', 'away_enemy']) {
-        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.2, pitch: -0.35 });
+        const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0.2, pitch: -0.35 });
         ship.setAutoOrientMode(mode);
         for (let i = 0; i < 240; i++) {
           ship.update(dt, 1, 1, 1, navContext);
@@ -1861,7 +1861,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       }
 
       for (const mode of ['level', 'stabilize']) {
-        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.4, pitch: 0.6, omega: 0.4, pitchOmega: 0.3 });
+        const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0.4, pitch: 0.6, omega: 0.4, pitchOmega: 0.3 });
         ship.setAutoOrientMode(mode);
         for (let i = 0; i < 240; i++) {
           ship.update(dt, 1, 1, 1, navContext);
@@ -1874,7 +1874,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('tracks a moving/crossing 3D enemy within < 2 deg using enemyVel and handles overhead rho -> 0 safely', () => {
       // 1. Crossing 3D trajectory
-      const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: -0.4, pitch: 0.1 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: -0.4, pitch: 0.1 });
       ship.setAutoOrientMode('target');
       const enemyPos = { x: 800, y: -300, z: 120 };
       const enemyVel = { x: -60, y: 180, z: 55 };
@@ -1895,7 +1895,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(Math.abs(ship.pitch - expectedPitch)).toBeLessThan(2.0 * DEG);
 
       // 2. Overhead rho -> 0 crossing: no NaN and rate caps preserved
-      const overheadShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 1.2 });
+      const overheadShip = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0, pitch: 1.2 });
       overheadShip.setAutoOrientMode('target');
       const overPos = { x: -120, y: 0, z: 500 };
       const overVel = { x: 160, y: 0, z: 0 };
@@ -1912,7 +1912,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('maintains < 2 deg alignment under simultaneous full strafe + heave via single-bank deficit redistribution', () => {
-      const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
       ship.setAutoOrientMode('target');
       const enemyPos = { x: 600, y: 500, z: 220 };
       const navContext = { enemyPos, enemyVel: { x: 0, y: 0, z: 0 }, enemyKnown: true };
@@ -1938,7 +1938,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       const expectedPitch = Math.atan2(enemyPos.z, Math.hypot(enemyPos.x, enemyPos.y));
 
       for (const rollDeg of [90, 180]) {
-        const ship = new RigidBody('corvette', {
+        const ship = new RigidBody('rocinante', {
           x: 0,
           y: 0,
           z: 0,
@@ -1956,8 +1956,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // First-tick cosP invariance: small unsaturated yaw error produces identical world yaw rate at pitch 0 vs 60 deg
       const smallTarget = { x: Math.cos(0.05) * 1000, y: Math.sin(0.05) * 1000, z: 0 };
-      const s0 = new RigidBody('corvette', { angle: 0, pitch: 0 });
-      const s60 = new RigidBody('corvette', { angle: 0, pitch: 60 * DEG });
+      const s0 = new RigidBody('rocinante', { angle: 0, pitch: 0 });
+      const s60 = new RigidBody('rocinante', { angle: 0, pitch: 60 * DEG });
       s0.setAutoOrientMode('target');
       s60.setAutoOrientMode('target');
       s0.update(dt, 1, 1, 1, { enemyPos: smallTarget, enemyKnown: true });
@@ -1973,7 +1973,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('achieves < 1.5 deg steady-state with broken bowPort and keeps balanced couple drift < 1e-3 under asymmetric bank damage', () => {
       // 1. Broken bowPort (health = 0) steady-state accuracy via deficit spill + integral trim
-      const brokenShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0 });
+      const brokenShip = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0 });
       brokenShip.thrusters.bowPort.health = 0;
       brokenShip.setAutoOrientMode('target');
       const targetPos = { x: 600, y: 250, z: 0 };
@@ -1985,7 +1985,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(Math.abs(wrapAngle(brokenShip.angle - Math.atan2(dy, dx)))).toBeLessThan(1.5 * DEG);
 
       // 2. Asymmetric damage (bowPort=50%, sternStarboard=100%) stays balanced with < 1e-3 lateral drift on modest turn
-      const asymShip = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0 });
+      const asymShip = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0 });
       asymShip.thrusters.bowPort.health = 50;
       asymShip.thrusters.sternStarboard.health = 100;
       asymShip.setAutoOrientMode('target');
@@ -1997,7 +1997,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('preserves dreadnought rate caps (<= 0.18 rad/s yaw, <= 0.16 rad/s pitch) on every tick with a fast-moving enemy', () => {
-      const ship = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+      const ship = new RigidBody('yamato', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
       ship.setAutoOrientMode('target');
       const enemyPos = { x: 250, y: 180, z: 120 };
       const enemyVel = { x: -350, y: 450, z: 220 };
@@ -2020,7 +2020,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       for (const rollState of [0, 1]) {
         const rollAngle = rollState === 0 ? 0 : Math.PI;
         for (const mode of ['port_enemy', 'starboard_enemy']) {
-          const ship = new RigidBody('corvette', {
+          const ship = new RigidBody('rocinante', {
             x: 0,
             y: 0,
             z: 0,
@@ -2062,7 +2062,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('tracks a moving/crossing 3D enemy in broadside modes within < 2 deg via yawLos while holding pitch near 0', () => {
       for (const mode of ['port_enemy', 'starboard_enemy']) {
-        const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0.3, pitch: 0.25 });
+        const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0.3, pitch: 0.25 });
         ship.setAutoOrientMode(mode);
         const enemyPos = { x: 800, y: -300, z: 120 };
         const enemyVel = { x: -60, y: 180, z: 55 };
@@ -2090,7 +2090,7 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     });
 
     it('returns null for resolveAutoOrientAngle and resolveAutoOrientPitch in broadside modes when enemyKnown is false', () => {
-      const ship = new RigidBody('corvette');
+      const ship = new RigidBody('rocinante');
       const hiddenContext = { enemyPos: { x: 500, y: 300, z: 100 }, enemyKnown: false };
 
       for (const mode of ['port_enemy', 'starboard_enemy']) {
@@ -2107,8 +2107,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
     const dt = 1 / 60;
 
     it('gives Galactica strictly lower main-drive linear acceleration (30.0 vs 56.25 m/s^2) and longer time to 200 m/s', () => {
-      const yamato = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
-      const galactica = new RigidBody('battlestar', { sasActive: false, modules: { helm: 'none' } });
+      const yamato = new RigidBody('yamato', { sasActive: false, modules: { helm: 'none' } });
+      const galactica = new RigidBody('galactica', { sasActive: false, modules: { helm: 'none' } });
 
       yamato.commandPilot({ forward: 1.0 });
       galactica.commandPilot({ forward: 1.0 });
@@ -2120,8 +2120,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(galactica.vel.x).toBeLessThan(yamato.vel.x);
 
       // Simulate from rest until each reaches 200 m/s
-      const yRace = new RigidBody('dreadnought', { sasActive: false, modules: { helm: 'none' } });
-      const gRace = new RigidBody('battlestar', { sasActive: false, modules: { helm: 'none' } });
+      const yRace = new RigidBody('yamato', { sasActive: false, modules: { helm: 'none' } });
+      const gRace = new RigidBody('galactica', { sasActive: false, modules: { helm: 'none' } });
       let yTicks = 0;
       while (yRace.vel.x < 200 && yTicks < 1000) {
         yRace.commandPilot({ forward: 1.0 });
@@ -2143,8 +2143,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       for (const helmMod of ['none', 'overdrive_rcs']) {
         // Forward & reverse rcsForward
         for (const rcsDir of [1.0, -1.0]) {
-          const y = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
-          const g = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+          const y = new RigidBody('yamato', { sasActive: false, modules: { helm: helmMod } });
+          const g = new RigidBody('galactica', { sasActive: false, modules: { helm: helmMod } });
           y.commandPilot({ rcsForward: rcsDir });
           g.commandPilot({ rcsForward: rcsDir });
           y.update(dt, 1, 1, 1);
@@ -2154,8 +2154,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
         }
 
         // Lateral strafe (+Y)
-        const yStrafe = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
-        const gStrafe = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+        const yStrafe = new RigidBody('yamato', { sasActive: false, modules: { helm: helmMod } });
+        const gStrafe = new RigidBody('galactica', { sasActive: false, modules: { helm: helmMod } });
         yStrafe.commandPilot({ strafe: 1.0 });
         gStrafe.commandPilot({ strafe: 1.0 });
         yStrafe.update(dt, 1, 1, 1);
@@ -2164,8 +2164,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
         expect(gStrafe.vel.y).toBeLessThan(yStrafe.vel.y);
 
         // Vertical heave (+Z)
-        const yHeave = new RigidBody('dreadnought', { sasActive: false, modules: { helm: helmMod } });
-        const gHeave = new RigidBody('battlestar', { sasActive: false, modules: { helm: helmMod } });
+        const yHeave = new RigidBody('yamato', { sasActive: false, modules: { helm: helmMod } });
+        const gHeave = new RigidBody('galactica', { sasActive: false, modules: { helm: helmMod } });
         yHeave.commandPilot({ heave: 1.0 });
         gHeave.commandPilot({ heave: 1.0 });
         yHeave.update(dt, 1, 1, 1);
@@ -2177,8 +2177,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('gives Galactica strictly lower rotational angular acceleration on yaw, pitch, and roll axes', () => {
       // RCS-only yaw
-      const yYaw = new RigidBody('dreadnought', { sasActive: false });
-      const gYaw = new RigidBody('battlestar', { sasActive: false });
+      const yYaw = new RigidBody('yamato', { sasActive: false });
+      const gYaw = new RigidBody('galactica', { sasActive: false });
       yYaw.commandPilot({ turn: 1.0 });
       gYaw.commandPilot({ turn: 1.0 });
       yYaw.update(dt, 1, 1, 1);
@@ -2187,8 +2187,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gYaw.omega).toBeLessThan(yYaw.omega);
 
       // RCS + gimbal yaw
-      const yYawG = new RigidBody('dreadnought', { sasActive: false });
-      const gYawG = new RigidBody('battlestar', { sasActive: false });
+      const yYawG = new RigidBody('yamato', { sasActive: false });
+      const gYawG = new RigidBody('galactica', { sasActive: false });
       yYawG.commandPilot({ forward: 1.0, turn: 1.0 });
       gYawG.commandPilot({ forward: 1.0, turn: 1.0 });
       yYawG.update(dt, 1, 1, 1);
@@ -2197,8 +2197,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gYawG.omega).toBeLessThan(yYawG.omega);
 
       // RCS-only pitch
-      const yPitch = new RigidBody('dreadnought', { sasActive: false });
-      const gPitch = new RigidBody('battlestar', { sasActive: false });
+      const yPitch = new RigidBody('yamato', { sasActive: false });
+      const gPitch = new RigidBody('galactica', { sasActive: false });
       yPitch.commandPilot({ pitch: 1.0 });
       gPitch.commandPilot({ pitch: 1.0 });
       yPitch.update(dt, 1, 1, 1);
@@ -2207,8 +2207,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gPitch.pitchOmega).toBeLessThan(yPitch.pitchOmega);
 
       // RCS + gimbal pitch
-      const yPitchG = new RigidBody('dreadnought', { sasActive: false });
-      const gPitchG = new RigidBody('battlestar', { sasActive: false });
+      const yPitchG = new RigidBody('yamato', { sasActive: false });
+      const gPitchG = new RigidBody('galactica', { sasActive: false });
       yPitchG.commandPilot({ forward: 1.0, pitch: 1.0 });
       gPitchG.commandPilot({ forward: 1.0, pitch: 1.0 });
       yPitchG.update(dt, 1, 1, 1);
@@ -2217,8 +2217,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gPitchG.pitchOmega).toBeLessThan(yPitchG.pitchOmega);
 
       // RCS roll
-      const yRoll = new RigidBody('dreadnought', { sasActive: false });
-      const gRoll = new RigidBody('battlestar', { sasActive: false });
+      const yRoll = new RigidBody('yamato', { sasActive: false });
+      const gRoll = new RigidBody('galactica', { sasActive: false });
       yRoll.commandPilot({ roll: 1.0 });
       gRoll.commandPilot({ roll: 1.0 });
       yRoll.update(dt, 1, 1, 1);
@@ -2229,8 +2229,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('enforces Galactica manual rate caps (0.075 yaw, 0.065 pitch, 0.11 roll), auto-orient cap (0.075), and slower 90-deg turn', () => {
       // Manual yaw cap (0.075 vs Yamato 0.18)
-      const gYaw = new RigidBody('battlestar', { sasActive: false });
-      const yYaw = new RigidBody('dreadnought', { sasActive: false });
+      const gYaw = new RigidBody('galactica', { sasActive: false });
+      const yYaw = new RigidBody('yamato', { sasActive: false });
       for (let i = 0; i < 600; i++) {
         gYaw.commandPilot({ turn: 1.0 });
         yYaw.commandPilot({ turn: 1.0 });
@@ -2242,8 +2242,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gYaw.omega).toBeLessThan(yYaw.omega);
 
       // Manual pitch cap (0.065 vs Yamato 0.16)
-      const gPitch = new RigidBody('battlestar', { sasActive: false, pitch: -0.7 });
-      const yPitch = new RigidBody('dreadnought', { sasActive: false, pitch: -0.7 });
+      const gPitch = new RigidBody('galactica', { sasActive: false, pitch: -0.7 });
+      const yPitch = new RigidBody('yamato', { sasActive: false, pitch: -0.7 });
       for (let i = 0; i < 600; i++) {
         gPitch.commandPilot({ pitch: 1.0 });
         yPitch.commandPilot({ pitch: 1.0 });
@@ -2255,8 +2255,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
       expect(gPitch.pitchOmega).toBeLessThan(yPitch.pitchOmega);
 
       // Manual roll cap (0.11 vs Yamato 0.295)
-      const gRoll = new RigidBody('battlestar', { sasActive: false });
-      const yRoll = new RigidBody('dreadnought', { sasActive: false });
+      const gRoll = new RigidBody('galactica', { sasActive: false });
+      const yRoll = new RigidBody('yamato', { sasActive: false });
       for (let i = 0; i < 600; i++) {
         gRoll.commandPilot({ roll: 1.0 });
         yRoll.commandPilot({ roll: 1.0 });
@@ -2269,8 +2269,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
       // Auto-orient 'target' yaw cap (0.075 vs Yamato 0.18) and 90-deg turn time
       const targetPos = { x: 0, y: 10000, z: 0 }; // +90 deg from angle = 0
-      const gAuto = new RigidBody('battlestar', { angle: 0, pitch: 0 });
-      const yAuto = new RigidBody('dreadnought', { angle: 0, pitch: 0 });
+      const gAuto = new RigidBody('galactica', { angle: 0, pitch: 0 });
+      const yAuto = new RigidBody('yamato', { angle: 0, pitch: 0 });
       gAuto.setAutoOrientMode('target');
       yAuto.setAutoOrientMode('target');
 
@@ -2299,8 +2299,8 @@ describe('RCS Longitudinal Translation (Decoupled KeyW / KeyS)', () => {
 
     it('gives Galactica strictly longer yaw spin-up (0 -> 90% maxManualYawRate) and SAS stop-turn times than Yamato with overdrive_rcs and none', () => {
       for (const helmMod of ['overdrive_rcs', 'none']) {
-        const gShip = new RigidBody('battlestar', { sasActive: true, modules: { helm: helmMod } });
-        const yShip = new RigidBody('dreadnought', { sasActive: true, modules: { helm: helmMod } });
+        const gShip = new RigidBody('galactica', { sasActive: true, modules: { helm: helmMod } });
+        const yShip = new RigidBody('yamato', { sasActive: true, modules: { helm: helmMod } });
         const gTarget = gShip.maxManualYawRate * 0.90;
         const yTarget = yShip.maxManualYawRate * 0.90;
 

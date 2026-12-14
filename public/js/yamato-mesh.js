@@ -2,7 +2,7 @@
  * BROADSIDE HYPERION — Yamato-class dreadnought mesh helpers (renderer side).
  *
  * Decodes the generated `YAMATO_MODEL` (public/js/yamato-model-data.js) into three.js
- * geometry and builds the pieces the renderer assembles for the `dreadnought` hull:
+ * geometry and builds the pieces the renderer assembles for the `yamato` hull:
  * the vertex-coloured hull, five articulated laser turrets, the instanced flak guns,
  * and the four-piece capsule shield. Everything is in the ship-local three.js frame
  * (nose +X, PORT +Y, dorsal +Z, metres) and is headless safe (no DOM, no WebGL).

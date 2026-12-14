@@ -349,18 +349,18 @@ function makeLobbySnapshot({
   shipOrder = ['alpha', 'omega'],
   players = [],
   ships = {
-    alpha: { id: 'alpha', name: 'UNS HYPERION', hullClass: 'frigate', hullHp: 1200 },
-    omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'frigate', hullHp: 1200 },
+    alpha: { id: 'alpha', name: 'UNS HYPERION', hullClass: 'nebulon_b', hullHp: 1200 },
+    omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'nebulon_b', hullHp: 1200 },
   },
   drydock = {
     alpha: {
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       alliance: 'alpha',
       name: 'UNS HYPERION',
       modules: { helm: 'overdrive_rcs', weapons: 'heavy_torpedoes', engineer: 'standard_drones' },
     },
     omega: {
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       alliance: 'omega',
       name: 'KRS VANGUARD',
       modules: { helm: 'overdrive_rcs', weapons: 'heavy_torpedoes', engineer: 'standard_drones' },
@@ -747,7 +747,7 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
       ],
     });
     snapNoAi.aiEnabled = false;
-    snapNoAi.drydock.omega.hullClass = 'dreadnought';
+    snapNoAi.drydock.omega.hullClass = 'yamato';
     snapNoAi.drydock.omega.modules.helm = 'reinforced_prow';
     client.updateLobbyUI(snapNoAi);
 
@@ -797,7 +797,7 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
 
     // Local <select> change to Battlestar (shieldless, no railgun) updates telemetry immediately
     const hullSelect = doc.getElementById('ship-hull-select');
-    hullSelect.value = 'battlestar';
+    hullSelect.value = 'galactica';
     hullSelect.dispatchEvent({ type: 'change', bubbles: true });
     expect(doc.getElementById('telemetry-hull-val').textContent).toContain('4200 HP');
     expect(doc.getElementById('telemetry-shields-val').textContent).toContain('SHIELDLESS');
@@ -811,7 +811,7 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
     expect(doc.getElementById('telemetry-armament-val').textContent).toContain('PHASE CANNONS');
     expect(doc.getElementById('telemetry-armament-val').textContent).not.toContain('FLAK');
 
-    hullSelect.value = 'corvette';
+    hullSelect.value = 'rocinante';
     hullSelect.dispatchEvent({ type: 'change', bubbles: true });
     expect(doc.getElementById('telemetry-hull-val').textContent).toContain('600 HP');
     expect(doc.getElementById('telemetry-armament-val').textContent).toContain('FIXED BOW RAILGUN');
@@ -824,14 +824,14 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
       drydockStage: 'fleet_staging',
       shipOrder: ['alpha', 'omega', 'ship_3'],
       ships: {
-        alpha: { id: 'alpha', name: 'UNS HYPERION', hullClass: 'frigate', hullHp: 1200 },
-        omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'dreadnought', hullHp: 2400 },
-        ship_3: { id: 'ship_3', name: 'GALACTICA', hullClass: 'battlestar', hullHp: 4200 },
+        alpha: { id: 'alpha', name: 'UNS HYPERION', hullClass: 'nebulon_b', hullHp: 1200 },
+        omega: { id: 'omega', name: 'KRS VANGUARD', hullClass: 'yamato', hullHp: 2400 },
+        ship_3: { id: 'ship_3', name: 'GALACTICA', hullClass: 'galactica', hullHp: 4200 },
       },
       drydock: {
-        alpha: { hullClass: 'frigate', alliance: 'alpha', name: 'UNS HYPERION', modules: {} },
-        omega: { hullClass: 'dreadnought', alliance: 'omega', name: 'KRS VANGUARD', modules: {} },
-        ship_3: { hullClass: 'battlestar', alliance: 'ffa', name: 'GALACTICA', modules: {} },
+        alpha: { hullClass: 'nebulon_b', alliance: 'alpha', name: 'UNS HYPERION', modules: {} },
+        omega: { hullClass: 'yamato', alliance: 'omega', name: 'KRS VANGUARD', modules: {} },
+        ship_3: { hullClass: 'galactica', alliance: 'ffa', name: 'GALACTICA', modules: {} },
       },
     });
     client.updateLobbyUI(snap);
@@ -867,7 +867,7 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
     const detailPath = doc.getElementById('deployed-ship-hull-detail');
     const hullSelect = doc.getElementById('ship-hull-select');
 
-    // Deployed to Omega (dreadnought -> yamato)
+    // Deployed to Omega (legacy 'dreadnought' input -> yamato)
     const snap = makeLobbySnapshot({
       drydockStage: 'fleet_staging',
       players: [{ id: 'me', name: 'Apollo', shipId: 'omega', team: 'omega', station: 'helm', isSpectator: false }],
@@ -903,16 +903,16 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
       matchMode: '2v2',
       shipOrder: ['alpha', 'alpha_2', 'omega', 'omega_2'],
       ships: {
-        alpha: { id: 'alpha', name: 'GALACTICA', hullClass: 'battlestar', hullHp: 4200 },
-        alpha_2: { id: 'alpha_2', name: 'PEGASUS', hullClass: 'dreadnought', hullHp: 2400 },
-        omega: { id: 'omega', name: 'BASESTAR-1', hullClass: 'frigate', hullHp: 1200 },
-        omega_2: { id: 'omega_2', name: 'RAIDER-LEAD', hullClass: 'corvette', hullHp: 600 },
+        alpha: { id: 'alpha', name: 'GALACTICA', hullClass: 'galactica', hullHp: 4200 },
+        alpha_2: { id: 'alpha_2', name: 'PEGASUS', hullClass: 'yamato', hullHp: 2400 },
+        omega: { id: 'omega', name: 'BASESTAR-1', hullClass: 'nebulon_b', hullHp: 1200 },
+        omega_2: { id: 'omega_2', name: 'RAIDER-LEAD', hullClass: 'rocinante', hullHp: 600 },
       },
       drydock: {
-        alpha: { hullClass: 'battlestar', alliance: 'alpha', name: 'GALACTICA', modules: {} },
-        alpha_2: { hullClass: 'dreadnought', alliance: 'alpha', name: 'PEGASUS', modules: {} },
-        omega: { hullClass: 'frigate', alliance: 'omega', name: 'BASESTAR-1', modules: {} },
-        omega_2: { hullClass: 'corvette', alliance: 'omega', name: 'RAIDER-LEAD', modules: {} },
+        alpha: { hullClass: 'galactica', alliance: 'alpha', name: 'GALACTICA', modules: {} },
+        alpha_2: { hullClass: 'yamato', alliance: 'alpha', name: 'PEGASUS', modules: {} },
+        omega: { hullClass: 'nebulon_b', alliance: 'omega', name: 'BASESTAR-1', modules: {} },
+        omega_2: { hullClass: 'rocinante', alliance: 'omega', name: 'RAIDER-LEAD', modules: {} },
       },
       players: [
         { id: 'me', name: 'Adama', shipId: 'alpha', team: 'alpha', station: 'helm', isSpectator: false },

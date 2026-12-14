@@ -40,8 +40,8 @@ function getMount(id) {
 
 function makeRoom(seed = 313) {
   const room = new GameRoom({ id: 'frigate_nebulon_test', seed, aiEnabled: false });
-  room.configureDrydock('alpha', { hullClass: 'frigate' });
-  room.configureDrydock('omega', { hullClass: 'frigate' });
+  room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
+  room.configureDrydock('omega', { hullClass: 'nebulon_b' });
   room.startMatch(seed);
   room.sector.gravityWells = [];
   room.sector.asteroids = [];
@@ -128,10 +128,10 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
   });
 
   it('fires 4-turret volleys with 14 dmg/bolt, 0.35s cooldown, 1600m max range, and center-barrel muzzle origins', () => {
-    const body = new RigidBody('frigate', { x: 20, y: -10, z: 5, angle: 0.3, pitch: 0.1 });
+    const body = new RigidBody('nebulon_b', { x: 20, y: -10, z: 5, angle: 0.3, pitch: 0.1 });
     body.rollAngle = 0.2;
     body.id = 'alpha';
-    const w = new WeaponSystem('frigate');
+    const w = new WeaponSystem('nebulon_b');
     expect(w.turrets).toHaveLength(4);
     expect(w.laserMaxRange).toBe(NEBULON_LASER_MAX_RANGE);
     expect(NEBULON_LASER_MAX_RANGE).toBe(1600);
@@ -251,10 +251,10 @@ describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
       isWaveMotionGun: false,
     }));
 
-    const body = new RigidBody('frigate', { x: 10, y: 20, z: -5, angle: 0.4, pitch: 0.1 });
+    const body = new RigidBody('nebulon_b', { x: 10, y: 20, z: -5, angle: 0.4, pitch: 0.1 });
     body.rollAngle = 0.25;
     body.id = 'alpha';
-    const w = new WeaponSystem('frigate');
+    const w = new WeaponSystem('nebulon_b');
 
     // Charges in 1.35s at nominal power/coolant (not before 1.33s)
     w.startRailgunCharge();
@@ -311,10 +311,10 @@ describe('Nebulon-B Frigate +/-45 deg Forward Torpedo Arc & Bow Tubes', () => {
     expect(NEBULON_TORPEDO_TUBES.coneHalfAngle).toBeCloseTo(45 * DEG, 12);
     expect(NEBULON_TORPEDO_TUBES.tubes).toHaveLength(2);
 
-    const body = new RigidBody('frigate', { x: 50, y: -30, z: 10, angle: 0.25, pitch: 0.08 });
+    const body = new RigidBody('nebulon_b', { x: 50, y: -30, z: 10, angle: 0.25, pitch: 0.08 });
     body.rollAngle = 0.3;
     body.id = 'alpha';
-    const w = new WeaponSystem('frigate');
+    const w = new WeaponSystem('nebulon_b');
     const pose = { angle: body.angle, pitch: body.pitch, rollAngle: body.rollAngle };
 
     // Pure alignment helper & WeaponSystem helper
@@ -349,7 +349,7 @@ describe('Nebulon-B Frigate +/-45 deg Forward Torpedo Arc & Bow Tubes', () => {
 
     // Full 3D homing post-launch even when target moves aft/elevated (> 45 deg off shooter bow)
     const targetAftUp = { id: 'omega', pos: { x: -400, y: 200, z: 300 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000 };
-    const flatBody = new RigidBody('frigate', { x: 0, y: 0, z: 0, angle: 0 });
+    const flatBody = new RigidBody('nebulon_b', { x: 0, y: 0, z: 0, angle: 0 });
     flatBody.id = 'alpha';
     w.torpedoCooldown = 0;
     const t3 = w.launchTorpedo(flatBody, 0, 'omega', 1.0, 0);

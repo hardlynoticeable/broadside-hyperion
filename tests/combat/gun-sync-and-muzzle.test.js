@@ -26,10 +26,10 @@ const DT = 1 / 60;
 describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking & Serialization', () => {
   it('spawns Corvette and Frigate railgun slugs at muzzleX/Y/Z and returns muzzlePos', () => {
     // Corvette
-    const corvBody = new RigidBody('corvette', { x: 100, y: -50, z: 25, angle: 0.45, pitch: 0.12 });
+    const corvBody = new RigidBody('rocinante', { x: 100, y: -50, z: 25, angle: 0.45, pitch: 0.12 });
     corvBody.rollAngle = 0.25;
     corvBody.id = 'alpha';
-    const corvW = new WeaponSystem('corvette');
+    const corvW = new WeaponSystem('rocinante');
     corvW.chargeProgress = 1.0;
 
     const corvSlug = corvW.releaseRailgun(corvBody, corvBody.angle, 1.0, corvBody.pitch);
@@ -57,10 +57,10 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(Math.hypot(corvSlug.pos.x - (100 + corvAnchor.x), corvSlug.pos.y - (-50 + corvAnchor.y), corvSlug.pos.z - (25 + corvAnchor.z))).toBeGreaterThan(2);
 
     // Frigate
-    const frigBody = new RigidBody('frigate', { x: -40, y: 80, z: -10, angle: -0.6, pitch: -0.08 });
+    const frigBody = new RigidBody('nebulon_b', { x: -40, y: 80, z: -10, angle: -0.6, pitch: -0.08 });
     frigBody.rollAngle = -0.35;
     frigBody.id = 'omega';
-    const frigW = new WeaponSystem('frigate');
+    const frigW = new WeaponSystem('nebulon_b');
     frigW.chargeProgress = 1.0;
 
     const frigSlug = frigW.releaseRailgun(frigBody, frigBody.angle, 1.0, frigBody.pitch);
@@ -87,18 +87,18 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
 
   it('wires torpedoTubes and +/-45 deg bow cone on Corvette, Frigate, and Dreadnought with getActiveTorpedoMuzzleWorld and tubePos', () => {
     for (const [hullArg, expectedTubes] of [
-      ['corvette', ROCINANTE_TORPEDO_TUBES.tubes],
+      ['rocinante', ROCINANTE_TORPEDO_TUBES.tubes],
       [ROCINANTE_ARMAMENT, ROCINANTE_TORPEDO_TUBES.tubes],
-      ['frigate', NEBULON_TORPEDO_TUBES.tubes],
+      ['nebulon_b', NEBULON_TORPEDO_TUBES.tubes],
       [NEBULON_ARMAMENT, NEBULON_TORPEDO_TUBES.tubes],
-      ['dreadnought', YAMATO_TORPEDO_TUBES.tubes],
+      ['yamato', YAMATO_TORPEDO_TUBES.tubes],
       [YAMATO_ARMAMENT, YAMATO_TORPEDO_TUBES.tubes],
     ]) {
       const w = new WeaponSystem(hullArg);
       expect(w.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 9);
       expect(w.torpedoTubes).toHaveLength(expectedTubes.length);
 
-      const body = new RigidBody(typeof hullArg === 'string' ? hullArg : 'frigate', {
+      const body = new RigidBody(typeof hullArg === 'string' ? hullArg : 'nebulon_b', {
         x: 20, y: -15, z: 5, angle: 0.3, pitch: 0.05,
       });
       body.rollAngle = 0.2;
@@ -144,14 +144,14 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
   });
 
   it('slews Corvette and Frigate PDCs, rejects occluded fireFlak without consuming cooldown, and emits pdcIds/pdcMuzzles', () => {
-    const corvW = new WeaponSystem('corvette');
-    const frigW = new WeaponSystem('frigate');
-    const dreadW = new WeaponSystem('dreadnought');
+    const corvW = new WeaponSystem('rocinante');
+    const frigW = new WeaponSystem('nebulon_b');
+    const dreadW = new WeaponSystem('yamato');
     expect(corvW.pdcs).toHaveLength(ROCINANTE_PDC_MOUNTS.length);
     expect(frigW.pdcs).toHaveLength(NEBULON_PDC_MOUNTS.length);
     expect(dreadW.pdcs).toBeNull();
 
-    const body = new RigidBody('corvette', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+    const body = new RigidBody('rocinante', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
     body.id = 'alpha';
 
     // Target strictly on starboard (+Y) -> starboard & dorsal/ventral mounts bear, port mounts do not
@@ -189,7 +189,7 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(stbdPdc.onTarget).toBe(false);
 
     // Frigate dead-ahead centerline (x=60, y=0, z=0) is occluded by the forward neck across all 4 PDCs
-    const frigBody = new RigidBody('frigate', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+    const frigBody = new RigidBody('nebulon_b', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
     frigBody.id = 'alpha';
     const occludedTarget = { x: 60, y: 0, z: 0 };
     expect(frigW.getPdcBearingMounts(frigBody, occludedTarget)).toHaveLength(0);
@@ -222,8 +222,8 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
   });
 
   it('enforces Dreadnought flak vertical hull clearance above superstructure and below keel while preserving broadsides', () => {
-    const dnW = new WeaponSystem('dreadnought');
-    const dnBody = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+    const dnW = new WeaponSystem('yamato');
+    const dnBody = new RigidBody('yamato', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
     dnBody.rollAngle = 0;
 
     // Directly above superstructure & directly below keel centerline -> blocked on both sides
@@ -242,8 +242,8 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
 
   it('wires GameRoom muzzlePos/tubePos/pdcIds/pdcMuzzles events and snapshot/replay weapons.pdcs', () => {
     const room = new GameRoom({ id: 'slice3_room', seed: 91, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(91);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -339,13 +339,13 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
 
   it('AIWeapons uses tube muzzle lead, enforces +/-45 deg torpedo cone on Corvette/Dreadnought, and skips occluded flak threats', () => {
     // Dreadnought AI torpedo cone gating
-    const dnBody = new RigidBody('dreadnought', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+    const dnBody = new RigidBody('yamato', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
     dnBody.id = 'alpha';
     const dnShip = {
       id: 'alpha',
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       body: dnBody,
-      weapons: new WeaponSystem('dreadnought', 'heavy_torpedoes'),
+      weapons: new WeaponSystem('yamato', 'heavy_torpedoes'),
       powerMap: {
         weapons_laser_f1: 1, weapons_laser_f2: 1, weapons_laser_f3: 1,
         weapons_laser_a1: 1, weapons_laser_a2: 1,
@@ -357,7 +357,7 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     };
     const enemyBehind = {
       id: 'omega',
-      body: new RigidBody('frigate', { x: -800, y: 0, z: 0 }),
+      body: new RigidBody('nebulon_b', { x: -800, y: 0, z: 0 }),
       hullHp: 1200,
     };
     const roomState = { state: 'playing', projectiles: [], events: [], sector: { asteroids: [] } };
@@ -367,7 +367,7 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     // Enemy ahead within +/-45 deg launches from Dreadnought bow tube & emits tubePos
     const enemyAhead = {
       id: 'omega',
-      body: new RigidBody('frigate', { x: 800, y: 100, z: 0 }),
+      body: new RigidBody('nebulon_b', { x: 800, y: 100, z: 0 }),
       hullHp: 1200,
     };
     dnShip.aiWeaponsState.decisionTimer = 0;
@@ -379,13 +379,13 @@ describe('Slice 3 — Authoritative Muzzle Spawns, Torpedo Cones, PDC Tracking &
     expect(torpEv?.tubePos).toEqual(dnTorps[0].tubePos);
 
     // AIWeapons flak skips occluded torpedo on Frigate
-    const frigBody = new RigidBody('frigate', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
+    const frigBody = new RigidBody('nebulon_b', { x: 0, y: 0, z: 0, angle: 0, pitch: 0 });
     frigBody.id = 'alpha';
     const frigShip = {
       id: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       body: frigBody,
-      weapons: new WeaponSystem('frigate', 'heavy_torpedoes'),
+      weapons: new WeaponSystem('nebulon_b', 'heavy_torpedoes'),
       powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1, weapons_flak: 1 },
       weaponsInput: { aimAngle: 0, aimPitch: 0, firingLaser: false, chargingRailgun: false },
       weaponsOnline: true,

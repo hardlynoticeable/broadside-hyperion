@@ -55,7 +55,7 @@ function makeClient(ships = {}) {
 }
 
 describe('NX-01 audio routing', () => {
-  const ships = { alpha: { hullClass: 'nx01' }, omega: { hullClass: 'frigate' } };
+  const ships = { alpha: { hullClass: 'nx01' }, omega: { hullClass: 'nebulon_b' } };
 
   it('nx01 laser_fired uses the phase cannon only', () => {
     const c = makeClient(ships);
@@ -115,7 +115,7 @@ describe('NX-01 audio routing', () => {
     c.updateEngineSound({ state: 'playing', ships: { alpha: { hullClass: 'nx01', mainDrive: md } } });
     expect(c.sound.updateNx01Impulse).toHaveBeenLastCalledWith(0.5);
     expect(c.sound.updateEngine).toHaveBeenLastCalledWith(0);
-    c.updateEngineSound({ state: 'playing', ships: { alpha: { hullClass: 'frigate', mainDrive: md } } });
+    c.updateEngineSound({ state: 'playing', ships: { alpha: { hullClass: 'nebulon_b', mainDrive: md } } });
     expect(c.sound.updateNx01Impulse).toHaveBeenLastCalledWith(0);
     expect(c.sound.updateEngine).toHaveBeenLastCalledWith(0.5);
   });

@@ -1071,11 +1071,11 @@ describe('Frontend Client Modules & Controllers', () => {
         'btn-station-helm': makeMockEl(['station-tab-btn']),
         'btn-station-weapons': makeMockEl(['station-tab-btn']),
         'btn-station-engineer': makeMockEl(['station-tab-btn']),
-        'alpha-hull-select': makeMockEl([], { value: 'frigate' }),
+        'alpha-hull-select': makeMockEl([], { value: 'nebulon_b' }),
         'alpha-mod-helm': makeMockEl([], { value: 'overdrive_rcs' }),
         'alpha-mod-weapons': makeMockEl([], { value: 'heavy_torpedoes' }),
         'alpha-mod-engineer': makeMockEl([], { value: 'standard_drones' }),
-        'omega-hull-select': makeMockEl([], { value: 'frigate' }),
+        'omega-hull-select': makeMockEl([], { value: 'nebulon_b' }),
         'omega-mod-helm': makeMockEl([], { value: 'overdrive_rcs' }),
         'omega-mod-weapons': makeMockEl([], { value: 'heavy_torpedoes' }),
         'omega-mod-engineer': makeMockEl([], { value: 'standard_drones' }),
@@ -1162,11 +1162,11 @@ describe('Frontend Client Modules & Controllers', () => {
           ],
           drydock: {
             alpha: {
-              hullClass: 'dreadnought',
+              hullClass: 'yamato',
               modules: { helm: 'reinforced_prow', weapons: 'swarm_missiles', engineer: 'turbo_drones' },
             },
             omega: {
-              hullClass: 'corvette',
+              hullClass: 'rocinante',
               modules: { helm: 'overdrive_rcs', weapons: 'flak_specialist', engineer: 'capacitor_batteries' },
             },
           },
@@ -1184,9 +1184,9 @@ describe('Frontend Client Modules & Controllers', () => {
         expect(mockSlotButtons[1].classList.contains('selected')).toBe(false);
 
         // Drydock selects synced
-        expect(mockElements['alpha-hull-select'].value).toBe('dreadnought');
+        expect(mockElements['alpha-hull-select'].value).toBe('yamato');
         expect(mockElements['alpha-mod-weapons'].value).toBe('swarm_missiles');
-        expect(mockElements['omega-hull-select'].value).toBe('corvette');
+        expect(mockElements['omega-hull-select'].value).toBe('rocinante');
 
         // 5. Test updatePreGameBanner across 'lobby', 'playing', 'gameover'
         // In 'lobby'
@@ -3669,7 +3669,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
     const report = buildEnemyDamageReport({
       hullHp: 350,
       maxHullHp: 1000,
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       reactorOnline: false,
       shields: {
         hp: { fore: 80, aft: 0, port: 45, starboard: 100 },
@@ -3739,7 +3739,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       shields: { hp: { fore: 100, aft: 60, port: 25, starboard: 0 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } },
     });
 
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       const textCalls = [];
       const ctx = {
         clearRect: vi.fn(),
@@ -3756,7 +3756,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       };
 
       drawEnemyDiagram(ctx, 240, 190, baseReport, { hullClass });
-      if (hullClass === 'corvette') {
+      if (hullClass === 'rocinante') {
         expect(textCalls.length).toBeGreaterThanOrEqual(1);
       } else {
         expect(textCalls.length).toBeGreaterThanOrEqual(5);
@@ -6796,7 +6796,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
     it('drawTile renders #22c55e and #334155 connector rects from powerMap and positions cooling dot at (x + size - 6, y + 6)', () => {
       const eng = new EngineerController({ isActive: false });
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const pm = grid.solvePowerFlow();
       eng.grid = grid.serialize();
       eng.powerMap = pm;
@@ -6827,7 +6827,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
 
     it('falls back to computeSourcePortConnections when powerMap omits reactorPorts/coolantPorts', () => {
       const eng = new EngineerController({ isActive: false });
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const ser = grid.serialize();
       delete ser.lastPowerMap;
       eng.grid = ser;
@@ -6844,7 +6844,7 @@ describe('Phase 15: Enemy Top-Down Status Diagram, Weapons Optical Zoom & BSG Re
       expect(spy.fillRects.filter(r => r.color === '#334155')).toHaveLength(1);
 
       // Corvette disabled weapons_laser is ignored in pure fallback too
-      const corv = new ConduitGrid('corvette');
+      const corv = new ConduitGrid('rocinante');
       for (let r = 0; r < corv.rows; r++) {
         for (let c = 0; c < corv.cols; c++) {
           const t = corv.tiles[r][c];

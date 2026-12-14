@@ -193,7 +193,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('breaks 1-3 tiles on target 10x10 grid on unshielded penetration', () => {
-      const targetGrid = new ConduitGrid('frigate');
+      const targetGrid = new ConduitGrid('nebulon_b');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -269,7 +269,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('damages railgunHardware, stabilizerHardware, and laserHardware when targeted in applyRailgunImpact', () => {
-      const targetGrid = new ConduitGrid('frigate');
+      const targetGrid = new ConduitGrid('nebulon_b');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -283,7 +283,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       targetShields.hp.starboard = 0;
       targetShields.hp.aft = 0;
 
-      const targetWeapons = new WeaponSystem('frigate');
+      const targetWeapons = new WeaponSystem('nebulon_b');
       expect(targetWeapons.railgunHardware.health).toBe(100);
       expect(targetWeapons.stabilizerHardware.health).toBe(100);
       expect(targetWeapons.laserHardware.health).toBe(100);
@@ -311,7 +311,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('damages hyperspace hardware (25..40 damage clamped to >= 0) when targeted in applyRailgunImpact', () => {
-      const targetGrid = new ConduitGrid('frigate');
+      const targetGrid = new ConduitGrid('nebulon_b');
       const targetShip = {
         id: 'target',
         pos: { x: 100, y: 0 },
@@ -403,7 +403,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
   describe('Homing Torpedoes & Finite Magazine', () => {
     it('decrements magazine and refuses to fire when empty', () => {
-      const weapons = new WeaponSystem('corvette', 'heavy_torpedoes');
+      const weapons = new WeaponSystem('rocinante', 'heavy_torpedoes');
       expect(weapons.magazine).toBe(6);
 
       const ship = { id: 's1', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
@@ -425,13 +425,13 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('scales magazine to 16 for swarm_missiles module', () => {
-      const weapons = new WeaponSystem('frigate', 'swarm_missiles');
+      const weapons = new WeaponSystem('nebulon_b', 'swarm_missiles');
       expect(weapons.magazine).toBe(16);
       expect(weapons.maxMagazine).toBe(16);
     });
 
     it('steers toward target, but breaks lock when entering Ion Nebula', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const ship = { id: 'shooter', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
       const target = { id: 'target_omega', pos: { x: 500, y: 300 }, vel: { x: 0, y: 0 }, hullHp: 1000 };
 
@@ -455,7 +455,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('applies EMP blast to grid on EMP torpedo impact', () => {
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const target = { id: 't1', pos: { x: 0, y: 0 }, hullHp: 500 };
       const shields = new ShieldSystem(0);
 
@@ -475,7 +475,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('scales conduit damage on target grid with torpedo overflow (Math.floor(overflow / 90))', () => {
-      const grid = new ConduitGrid('frigate');
+      const grid = new ConduitGrid('nebulon_b');
       const target = { id: 't1', pos: { x: 0, y: 0 }, hullHp: 1000 };
       const shields = new ShieldSystem(0);
 
@@ -494,7 +494,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
   describe('Point-Defense Flak Cannon', () => {
     it('destroys enemy torpedoes within 300m radius at 100% power/coolant/health', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const ship = { id: 'my_ship', pos: { x: 0, y: 0 } };
 
       const projectiles = [
@@ -521,7 +521,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       const derelict = { id: 'd1', pos: { x: 0, y: 50, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
 
       // 1. Zero power
-      const wNoPwr = new WeaponSystem('frigate');
+      const wNoPwr = new WeaponSystem('nebulon_b');
       const t1 = { id: 't1', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 50, z: 0 }, destroyed: false };
       const resNoPwr = wNoPwr.fireFlak(ship, [t1], derelict, { power: 0, coolant: 1 });
       expect(resNoPwr.fired).toBe(false);
@@ -530,7 +530,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(derelict.hp).toBe(300);
 
       // 2. Zero coolant still fires, sets cooldown, and accumulates heat
-      const wNoCol = new WeaponSystem('frigate');
+      const wNoCol = new WeaponSystem('nebulon_b');
       const tNoCol = { id: 't_nocol', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 50, z: 0 }, destroyed: false };
       const dNoCol = { id: 'd_nocol', pos: { x: 0, y: 50, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const resNoCol = wNoCol.fireFlak(ship, [tNoCol], dNoCol, { power: 1, coolant: 0 });
@@ -541,7 +541,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(dNoCol.hp).toBe(240);
 
       // 3. Zero health
-      const wBroken = new WeaponSystem('frigate');
+      const wBroken = new WeaponSystem('nebulon_b');
       wBroken.flakHardware.health = 0;
       const resBroken = wBroken.fireFlak(ship, [t1], derelict, { power: 1, coolant: 1 });
       expect(resBroken.fired).toBe(false);
@@ -554,7 +554,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       const ship = { id: 'my_ship', pos: { x: 0, y: 0, z: 0 } };
 
       // 50% health, 100% power -> eff 0.5 -> radius 217.5m (collateral 271.875m), chance 0.675, derelict damage 30
-      const wHalf = new WeaponSystem('frigate');
+      const wHalf = new WeaponSystem('nebulon_b');
       wHalf.flakHardware.health = 50;
       const farTorp = { id: 'far', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 280, z: 0 }, destroyed: false };
       const nearTorpMiss = { id: 'near_m', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 80, z: 0 }, destroyed: false };
@@ -582,7 +582,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(nearTorpHit.destroyed).toBe(true);
 
       // 70% power, 100% health -> eff 0.7 -> radius 250.5m, chance 0.805, derelict damage 42
-      const wSingleSide = new WeaponSystem('frigate');
+      const wSingleSide = new WeaponSystem('nebulon_b');
       const d2 = { id: 'd2', pos: { x: 0, y: 100, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r70 = wSingleSide.fireFlak(ship, [], d2, { power: 0.7, coolant: 1.0 });
       expect(r70.effectiveRadius).toBeCloseTo(250.5, 5);
@@ -590,7 +590,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(d2.hp).toBeCloseTo(258, 5);
 
       // 120% boost, 100% health -> eff 1.2 -> radius 333m, chance capped at 1.0, derelict damage 72
-      const wBoost = new WeaponSystem('frigate');
+      const wBoost = new WeaponSystem('nebulon_b');
       const boostTorp = { id: 'boost_t', shooterId: 'enemy', type: 'torpedo', pos: { x: 0, y: 320, z: 0 }, destroyed: false };
       const d3 = { id: 'd3', pos: { x: 0, y: 200, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const r120 = wBoost.fireFlak(ship, [boostTorp], d3, { power: 1.2, coolant: 1.0 });
@@ -600,7 +600,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(d3.hp).toBeCloseTo(228, 5);
 
       // Combined: 50% health + 120% boost -> effectiveness 0.6 -> radius 234m, chance 0.74, derelict damage 36
-      const wCombined = new WeaponSystem('frigate');
+      const wCombined = new WeaponSystem('nebulon_b');
       wCombined.flakHardware.health = 50;
       const d4 = { id: 'd4', pos: { x: 0, y: 100, z: 0 }, hp: 300, maxHp: 300, destroyed: false };
       const rCombo = wCombined.fireFlak(ship, [], d4, { power: 1.2, coolant: 1.0 });
@@ -610,7 +610,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('scales flakCooldown recovery with coolantMap.weapons_flak thermal efficiency', () => {
-      const w = new WeaponSystem('frigate');
+      const w = new WeaponSystem('nebulon_b');
       w.flakCooldown = 2.0;
       w.update(1.0, { coolantMap: { weapons_flak: 0 } }); // eff = 0.4
       expect(w.flakCooldown).toBeCloseTo(1.6, 5);
@@ -664,7 +664,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('ShieldSystem setSystemOnline gates power, effective HP, recharge, and damage absorption', () => {
-      const s = new ShieldSystem('frigate');
+      const s = new ShieldSystem('nebulon_b');
       expect(s.systemOnline).toBe(true);
       expect(DEFAULT_QUADRANT_SUBSYSTEMS.starboard).toContain('hyperspace');
 
@@ -749,8 +749,8 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(wHighCool.heat).toBeCloseTo(38, 5);
     });
 
-    it('ShieldSystem("frigate") initializes { fore: 300, aft: 200, port: 200, starboard: 200 } and takes >= 5 laser hits to collapse', () => {
-      const frigateShields = new ShieldSystem('frigate');
+    it('ShieldSystem("nebulon_b") initializes { fore: 300, aft: 200, port: 200, starboard: 200 } and takes >= 5 laser hits to collapse', () => {
+      const frigateShields = new ShieldSystem('nebulon_b');
       expect(frigateShields.maxHp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
       expect(frigateShields.hp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
 
@@ -765,7 +765,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(hits).toBe(11); // 300 / 28.8 = 10.42 -> 11 hits
 
       // Also check unpowered 36 dmg/shot takes >= 5 hits
-      const frigateShieldsUnpowered = new ShieldSystem('frigate');
+      const frigateShieldsUnpowered = new ShieldSystem('nebulon_b');
       let hitsUnpowered = 0;
       while (frigateShieldsUnpowered.hp.fore > 0) {
         hitsUnpowered++;
@@ -782,11 +782,11 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('verifies Frigate +50% forward shield recharge, 1.2x boost cap (360), 50% ion surge drain, and forward absorption before hull bleed', () => {
-      const frigateWeaponsFromObj = new WeaponSystem(HULL_CLASSES.frigate);
-      expect(frigateWeaponsFromObj.hullClass).toBe('frigate');
+      const frigateWeaponsFromObj = new WeaponSystem(HULL_CLASSES.nebulon_b);
+      expect(frigateWeaponsFromObj.hullClass).toBe('nebulon_b');
       expect(frigateWeaponsFromObj.dualFlak).toBe(false);
 
-      const s = new ShieldSystem('frigate');
+      const s = new ShieldSystem('nebulon_b');
       expect(s.maxHp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
       expect(s.hp).toEqual({ fore: 300, aft: 200, port: 200, starboard: 200 });
 
@@ -815,7 +815,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(s.hp).toEqual({ fore: 150, aft: 100, port: 100, starboard: 100 });
 
       // Forward damage absorption before bleeding to hull (via absorbDamage and applyRailgunImpact)
-      const sFresh = new ShieldSystem('frigate');
+      const sFresh = new ShieldSystem('nebulon_b');
       sFresh.updatePower({ shields_fore: 1.0 });
       const firstHit = sFresh.absorbDamage(250, 0, 0, 0);
       expect(firstHit.quadrant).toBe('fore');
@@ -830,7 +830,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(sFresh.hp.fore).toBe(0);
 
       // Railgun impact absorbs up to 300 HP fore shield before overflowing to hull
-      const sRail = new ShieldSystem('frigate');
+      const sRail = new ShieldSystem('nebulon_b');
       sRail.updatePower({ shields_fore: 1.0 });
       const target = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
       const railAbsorbed = applyRailgunImpact({ damage: 250, pos: { x: 100, y: 0 } }, target, sRail, null);
@@ -839,7 +839,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(sRail.hp.fore).toBe(0);
       expect(target.hullHp).toBe(1200);
 
-      const sRail2 = new ShieldSystem('frigate');
+      const sRail2 = new ShieldSystem('nebulon_b');
       sRail2.updatePower({ shields_fore: 1.0 });
       const railBleed = applyRailgunImpact({ damage: 360, pos: { x: 100, y: 0 } }, target, sRail2, null);
       expect(railBleed.absorbed).toBe(300);
@@ -850,7 +850,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
     it('collapses struck quadrant shield to 0 on 1 Railgun hit and 1 Torpedo hit with accurate overflow', () => {
       // 1a. Generic Railgun (250 damage) vs Frigate aft (200 HP shield)
-      const frigateShields = new ShieldSystem('frigate');
+      const frigateShields = new ShieldSystem('nebulon_b');
       const targetNebulon = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 1200 };
       const aftSlug = { damage: 250, pos: { x: -50, y: 0 } }; // hits aft
       const preAftHp = frigateShields.hp.aft; // 200
@@ -871,7 +871,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetNebulon.hullHp).toBe(1090);
 
       // 2. EMP Torpedo (150 damage) vs Dreadnought (260 HP shield)
-      const dreadShields = new ShieldSystem('dreadnought');
+      const dreadShields = new ShieldSystem('yamato');
       expect(dreadShields.maxHp.fore).toBe(260);
       expect(dreadShields.hp.fore).toBe(260);
 
@@ -888,7 +888,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetDread.hullHp).toBe(2000); // zero hull damage!
 
       // 3. Heavy Torpedo (400 damage) vs Corvette (shieldless -> 0 shield, full 400 hull bleed)
-      const corvetteShields = new ShieldSystem('corvette');
+      const corvetteShields = new ShieldSystem('rocinante');
       expect(corvetteShields.hasShields).toBe(false);
       expect(corvetteShields.maxHp.aft).toBe(0);
       const targetRocinante = { pos: { x: 0, y: 0 }, angle: 0, hullHp: 600 };
@@ -993,7 +993,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
     it('absorbs Railgun and Torpedo impacts while discharging (> 0 HP), then bypasses once drained or system offline', () => {
       // 1. Railgun vs discharging Frigate fore shield with remaining HP -> hardness 0.525 at 5% power -> absorbs 157.5, overflows 92.5
-      const frigateShields = new ShieldSystem('frigate');
+      const frigateShields = new ShieldSystem('nebulon_b');
       frigateShields.updatePower({ shields_fore: 0.05 }); // 5% power < 10% cutoff, still holds 300 HP
       expect(frigateShields.isQuadrantPowered('fore')).toBe(false);
       expect(frigateShields.isQuadrantOnline('fore')).toBe(true);
@@ -1017,7 +1017,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(targetNebulon.hullHp).toBeCloseTo(857.5, 5);
 
       // 2. Torpedo vs discharging Dreadnought shield with remaining HP (hardness 0.5 at 0% power -> absorbs 130, overflows 20), vs systemOnline === false
-      const dreadShields = new ShieldSystem('dreadnought');
+      const dreadShields = new ShieldSystem('yamato');
       dreadShields.updatePower({ shields_fore: 0.0 }); // 0% power, still holds 260 HP
       expect(dreadShields.isQuadrantPowered('fore')).toBe(false);
       expect(dreadShields.isQuadrantOnline('fore')).toBe(true);
@@ -1164,7 +1164,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('steers 3D homing torpedoes converging toward elevated and depressed targets', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const ship = { id: 'shooter', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
 
       // Target elevated at z = 400
@@ -1193,7 +1193,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('deflects railgun slug kinetic trajectory in 3D (including vel.z and aimPitch) upon hitting debris', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const slug = {
         id: 'slug_3d_deflect',
         type: 'railgun',
@@ -1270,7 +1270,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('curves torpedoes via homing steering toward targets, and curves via gravity when lock is broken', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const ship = { id: 'shooter', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
       const gravityWells = [{ x: 0, y: 500, z: 0, mass: 5000 }];
 
@@ -1300,7 +1300,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('generates unique sequential projectile IDs across rapid burst firing', () => {
-      const weapons = new WeaponSystem('frigate', 'swarm_missiles');
+      const weapons = new WeaponSystem('nebulon_b', 'swarm_missiles');
       const ship = { id: 'ship_burst', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
 
       const ids = [];
@@ -1346,7 +1346,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     const testShip = { id: 'ship_alpha', pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } };
 
     it('prevents uncharged railgun from charging at 0 power, but allows pre-charged railgun to fire with 0 power', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
 
       // 1. Uncharged railgun cannot build charge at 0 power
       weapons.startRailgunCharge();
@@ -1374,7 +1374,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('overheats railgun, torpedoes, and shields when operated without coolant, operating at reduced effectiveness', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const dt = 0.1;
       const zeroCoolantMap = {
         weapons_railgun: 1.0,
@@ -1425,7 +1425,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(weapons.torpedoCooldown).toBeGreaterThan(0.7); // recovered much less than 0.5s
 
       // 3. Shield quadrant overheat with low coolant (0.2 >= MIN_SHIELD_COOLANT) and discharge at 0 coolant
-      const shields = new ShieldSystem('frigate');
+      const shields = new ShieldSystem('nebulon_b');
       shields.hp.fore = 50; // Damaged, actively regenerating
       const shieldLowCoolant = {
         shields_fore: 1.0,
@@ -1462,7 +1462,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('keeps projectiles active at 4000m and culls them past the expanded ARENA_RADIUS (5250m)', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
 
       const projInArena = {
         id: 'laser_test_in',
@@ -1536,7 +1536,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('boosts torpedo damage (480) and turn rate (1.8) with 1.2 power, clamps coolant cooldown recovery at 1.0, and scales <= 1.0 power', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
 
       // 1.2 power scales damage to 480 (400 * 1.2) and turnRate to 1.8 (2.5 * SHIP_PACING_SCALE * 1.2)
       const boostedTorp = weapons.launchTorpedo(testShip, 0, 'enemy1', 1.2);
@@ -1594,7 +1594,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(TORPEDO_COOLDOWN_SEC).toBeCloseTo(5 / 3, 5);
       expect(TORPEDO_LIFETIME_SEC).toBeCloseTo(25.0, 5);
 
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       const ship = { id: 'ship1', pos: { x: 0, y: 0 }, vel: { x: 0, y: 0 } };
 
       // Torpedo launch sets muzzle speed to 150, frigate cooldown to 2.0s, lifetime to 25.0
@@ -1634,7 +1634,7 @@ describe('Combat Systems: Weapons & Shields', () => {
         coolantMap: { weapons_torpedo: 1.4 },
       };
 
-      const frigateWeapons = new WeaponSystem('frigate');
+      const frigateWeapons = new WeaponSystem('nebulon_b');
       expect(frigateWeapons.torpedoCooldownSec).toBe(2.0);
       expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
       expect(frigateWeapons.torpedoCooldown).toBe(2.0);
@@ -1648,7 +1648,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(frigateWeapons.torpedoCooldown).toBe(0);
       expect(frigateWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
 
-      const dreadWeapons = new WeaponSystem('dreadnought');
+      const dreadWeapons = new WeaponSystem('yamato');
       expect(dreadWeapons.torpedoCooldownSec).toBe(3.0);
       expect(dreadWeapons.launchTorpedo(ship, 0, 'target1', 1.4)).not.toBeNull();
       expect(dreadWeapons.torpedoCooldown).toBe(3.0);
@@ -1667,17 +1667,17 @@ describe('Combat Systems: Weapons & Shields', () => {
   describe('Phase 25 Slice 1: Ship Explosion Blast & Mutual Destruction', () => {
     it('defines SHIP_EXPLOSION_SPECS for corvette, frigate, and dreadnought hull classes', () => {
       expect(SHIP_EXPLOSION_SPECS).toBeDefined();
-      expect(SHIP_EXPLOSION_SPECS.corvette).toEqual({
+      expect(SHIP_EXPLOSION_SPECS.rocinante).toEqual({
         radius: 450,
         maxDamage: 450,
         impulse: 120000,
       });
-      expect(SHIP_EXPLOSION_SPECS.frigate).toEqual({
+      expect(SHIP_EXPLOSION_SPECS.nebulon_b).toEqual({
         radius: 600,
         maxDamage: 700,
         impulse: 200000,
       });
-      expect(SHIP_EXPLOSION_SPECS.dreadnought).toEqual({
+      expect(SHIP_EXPLOSION_SPECS.yamato).toEqual({
         radius: 800,
         maxDamage: 1100,
         impulse: 320000,
@@ -1705,18 +1705,18 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('applies falloff-scaled shield-first damage + radial impulse to nearby opposing ship inside radius and zero outside radius', () => {
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         body: { pos: { x: 0, y: 0, z: 0 } },
       };
 
       // Target ship is at (300, 0, 0), facing East (angle = 0, rollState = 0).
       // Blast comes from West -> hitVec is (-300, 0, 0) -> quadrant is 'aft'.
-      const targetShields = new ShieldSystem('frigate');
+      const targetShields = new ShieldSystem('nebulon_b');
       targetShields.hp.aft = 150;
 
       const otherShipInside = {
         id: 'omega',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         hullHp: 1000,
         shields: targetShields,
         body: {
@@ -1763,9 +1763,9 @@ describe('Combat Systems: Weapons & Shields', () => {
       // Now verify opposing ship outside blast radius takes zero damage
       const otherShipOutside = {
         id: 'omega2',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         hullHp: 1000,
-        shields: new ShieldSystem('frigate'),
+        shields: new ShieldSystem('nebulon_b'),
         body: {
           pos: { x: 700, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
@@ -1790,7 +1790,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('damages ship directly when shields are absent', () => {
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'corvette', // radius = 450, maxDamage = 450, impulse = 120000
+        hullClass: 'rocinante', // radius = 450, maxDamage = 450, impulse = 120000
         pos: { x: 0, y: 0, z: 0 },
       };
 
@@ -1826,7 +1826,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('skips same ship, dead ships, and hyperspace jumping ships', () => {
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         body: { pos: { x: 0, y: 0, z: 0 } },
       };
 
@@ -1868,7 +1868,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('damages and shatters nearby asteroids, spawning dynamic debris chunks with outward velocity', () => {
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'dreadnought', // radius = 800, maxDamage = 1100, impulse = 320000
+        hullClass: 'yamato', // radius = 800, maxDamage = 1100, impulse = 320000
         pos: { x: 0, y: 0, z: 0 },
       };
 
@@ -1922,7 +1922,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     it('scatters debris chunks with radial impulse and pushes munitions derelict', () => {
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'frigate', // radius = 600, impulse = 200000
+        hullClass: 'nebulon_b', // radius = 600, impulse = 200000
         pos: { x: 0, y: 0, z: 0 },
       };
 
@@ -1973,7 +1973,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
       const explodingShip = {
         id: 'alpha',
-        hullClass: 'dreadnought', // radius = 800, maxDamage = 1100, impulse = 320000
+        hullClass: 'yamato', // radius = 800, maxDamage = 1100, impulse = 320000
         pos: { x: 0, y: 0, z: 0 },
       };
 
@@ -1981,7 +1981,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       const targetShip = {
         id: 'omega',
         hullHp: 1000,
-        shields: new ShieldSystem('frigate'),
+        shields: new ShieldSystem('nebulon_b'),
         body: {
           pos: { x: 0, y: 0, z: 400 },
           vel: { x: 0, y: 0, z: 0 },
@@ -2006,7 +2006,7 @@ describe('Combat Systems: Weapons & Shields', () => {
 
   describe('Thermal Safety: Railgun Full-Charge Hold & Torpedo Reload', () => {
     it('does not accumulate railgunHeat or unsafeTime while holding a full charge (chargeProgress === 1.0) at 1.2 power / 1.0 coolant', () => {
-      const weapons = new WeaponSystem('frigate');
+      const weapons = new WeaponSystem('nebulon_b');
       weapons.startRailgunCharge();
       weapons.chargeProgress = 1.0;
       weapons.railgunCooldown = 0;
@@ -2026,7 +2026,7 @@ describe('Combat Systems: Weapons & Shields', () => {
     });
 
     it('does not accumulate torpedoHeat or unsafeTime during torpedoCooldown reload at 1.2 power / 1.0 coolant, while low coolant (0.70) at 1.0 power still heats', () => {
-      const boostedWeapons = new WeaponSystem('frigate');
+      const boostedWeapons = new WeaponSystem('nebulon_b');
       boostedWeapons.torpedoCooldown = 5.0;
 
       for (let i = 0; i < 30; i++) {
@@ -2041,7 +2041,7 @@ describe('Combat Systems: Weapons & Shields', () => {
       expect(boostedWeapons.torpedoThermal.heat).toBe(0);
       expect(boostedWeapons.torpedoThermal.unsafeTime).toBe(0);
 
-      const lowCoolantWeapons = new WeaponSystem('frigate');
+      const lowCoolantWeapons = new WeaponSystem('nebulon_b');
       lowCoolantWeapons.torpedoCooldown = 5.0;
 
       for (let i = 0; i < 30; i++) {

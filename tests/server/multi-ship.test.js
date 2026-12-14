@@ -170,8 +170,8 @@ describe('Slice 9 — Multi-Ship Core (2-6 Ships) & Target Coupling', () => {
     expect(room.handleClientMessage('p1', { type: 'join_station', team: 'alpha', station: 'helm' })).toBe(true);
 
     // Add an extra Alpha wing ship and an extra Omega ship
-    expect(room.handleClientMessage('p1', { type: 'add_ship', alliance: 'alpha', hullClass: 'corvette' })).toBe(true);
-    expect(room.handleClientMessage('p2', { type: 'add_ship', alliance: 'omega', hullClass: 'dreadnought' })).toBe(true);
+    expect(room.handleClientMessage('p1', { type: 'add_ship', alliance: 'alpha', hullClass: 'rocinante' })).toBe(true);
+    expect(room.handleClientMessage('p2', { type: 'add_ship', alliance: 'omega', hullClass: 'yamato' })).toBe(true);
     expect(room.shipOrder).toEqual(['alpha', 'omega', 'alpha_2', 'omega_2']);
 
     // Existing player on alpha stays seated!

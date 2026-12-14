@@ -10,7 +10,7 @@ import {
 
 const DT = 1 / 60;
 
-function makeRoom({ alphaHull = 'nx01', omegaHull = 'frigate', seed = 4242, aiEnabled = true } = {}) {
+function makeRoom({ alphaHull = 'nx01', omegaHull = 'nebulon_b', seed = 4242, aiEnabled = true } = {}) {
   const room = new GameRoom({ id: 'ai_nx01', seed, aiEnabled, randomizeGrid: true });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });

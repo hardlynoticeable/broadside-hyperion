@@ -136,7 +136,7 @@ function makeMockDocument(extraIds = []) {
 function makeRocinante(overrides = {}) {
   const { weapons: wOver, grid: gOver, powerMap: pmOver, ...rest } = overrides;
   return {
-    hullClass: 'corvette',
+    hullClass: 'rocinante',
     hasHyperspace: false,
     team: 'alpha',
     hullHp: 600,
@@ -163,7 +163,7 @@ function makeRocinante(overrides = {}) {
     grid: {
       rows: 10,
       cols: 14,
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       disabledSystems: ['weapons_laser', 'hyperspace'],
       tiles: [],
       ...(gOver || {}),
@@ -195,7 +195,7 @@ function makeRocinante(overrides = {}) {
 function makeNebulon(overrides = {}) {
   const { weapons: wOver, ...rest } = overrides;
   return {
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     team: 'alpha',
     hullHp: 1200,
     maxHullHp: 1200,
@@ -242,7 +242,7 @@ function makeNebulon(overrides = {}) {
 function makeYamato(overrides = {}) {
   const { weapons: wOver, ...rest } = overrides;
   return {
-    hullClass: 'dreadnought',
+    hullClass: 'yamato',
     team: 'alpha',
     hullHp: 2400,
     maxHullHp: 2400,
@@ -306,7 +306,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
 
       // Even without explicit railgunMaxRange, fixed-bow Corvette stays at 4500m (not Dreadnought 6750m)
       const bareRocinante = {
-        hullClass: 'corvette',
+        hullClass: 'rocinante',
         weapons: { hasLasers: false, mainGun: { fixed: true, waveMotion: false } },
       };
       expect(getWeaponMaxRange('laser', bareRocinante)).toBe(0);
@@ -607,7 +607,7 @@ describe('Phase 2 Slice 3: Corvette Consoles, HUD & Threat Warning', () => {
 
       // Battlestar shows #btn-hyperspace visibility as well
       helm.updateHUD({
-        hullClass: 'battlestar',
+        hullClass: 'galactica',
         hasShields: false,
         hasHyperspace: true,
         pos: { x: 0, y: 0, z: 0 },

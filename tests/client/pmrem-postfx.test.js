@@ -247,7 +247,7 @@ describe('SpaceRenderer PostFx Main Viewport & Context Recovery', () => {
         alpha: {
           id: 'alpha',
           team: 'alpha',
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           pos: { x: 0, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
           angle: 0,
@@ -404,7 +404,7 @@ describe('Deterministic Seeded Ship Explosions across Replay Passes', () => {
     const pos = { x: 420, y: -180, z: 65 };
 
     // Pass 1
-    r.triggerShipExplosion3D('omega', pos, 'frigate', 'omega');
+    r.triggerShipExplosion3D('omega', pos, 'nebulon_b', 'omega');
     expect(r.explosions3D).toHaveLength(1);
     const pass1Snap = captureExplosionSnapshot(r.explosions3D[0]);
     const pass1Trace = advanceExplosionTrace(r, 150, 1 / 60); // spans t=0..2.5s (pre + post climax)
@@ -414,7 +414,7 @@ describe('Deterministic Seeded Ship Explosions across Replay Passes', () => {
     expect(r.explosions3D).toHaveLength(0);
 
     // Pass 2
-    r.triggerShipExplosion3D('omega', pos, 'frigate', 'omega');
+    r.triggerShipExplosion3D('omega', pos, 'nebulon_b', 'omega');
     expect(r.explosions3D).toHaveLength(1);
     const pass2Snap = captureExplosionSnapshot(r.explosions3D[0]);
     const pass2Trace = advanceExplosionTrace(r, 150, 1 / 60);

@@ -25,7 +25,7 @@ function makeDepot(x = 0, y = 0) {
 }
 
 function makePlainShip(id, x, y, { vx = 0, reactorOnline = true } = {}) {
-  const weapons = new WeaponSystem('frigate');
+  const weapons = new WeaponSystem('nebulon_b');
   weapons.magazine = 2;
   return {
     id,
@@ -58,14 +58,14 @@ describe('derelictResupplyGap (surface gap, hull-aware)', () => {
   });
 
   it('subtracts the sphere contact radius (length * 0.4) for corvette and capsule radius for frigate', () => {
-    const corvette = new RigidBody('corvette');
+    const corvette = new RigidBody('rocinante');
     corvette.pos = { x: 0, y: 0, z: 0 };
     const depot = makeDepot(0, 300);
     const expectedCorv = 300 - corvette.length * 0.4 - DEPOT_SURFACE_R;
     expect(derelictResupplyGap(corvette, depot)).toBeCloseTo(expectedCorv, 6);
     expect(derelictResupplyGap({ body: corvette, pos: corvette.pos }, depot)).toBeCloseTo(expectedCorv, 6);
 
-    const frigate = new RigidBody('frigate');
+    const frigate = new RigidBody('nebulon_b');
     frigate.pos = { x: 0, y: 0, z: 0 };
     const expectedFrig = 300 - frigate.hull.shieldCapsule.radius - DEPOT_SURFACE_R;
     expect(derelictResupplyGap(frigate, depot)).toBeCloseTo(expectedFrig, 6);
@@ -73,7 +73,7 @@ describe('derelictResupplyGap (surface gap, hull-aware)', () => {
   });
 
   it('uses the dreadnought capsule: bow-on is closer than broadside at the same centre distance', () => {
-    const body = new RigidBody('dreadnought');
+    const body = new RigidBody('yamato');
     body.pos = { x: 0, y: 0, z: 0 };
     body.angle = 0;
     body.pitch = 0;

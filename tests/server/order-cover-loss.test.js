@@ -10,10 +10,10 @@ const DT = 1 / 60;
 const COVER_POS = { x: 0, y: 0, z: 0 };
 const CLEAR_POS = { x: 0, y: 900, z: 0 };
 
-function makeRoom(hull = 'frigate') {
+function makeRoom(hull = 'nebulon_b') {
   const room = new GameRoom({ id: 'order_cover_test', seed: 101, aiEnabled: false });
   room.configureDrydock('alpha', { hullClass: hull });
-  room.configureDrydock('omega', { hullClass: 'frigate' });
+  room.configureDrydock('omega', { hullClass: 'nebulon_b' });
   room.startMatch(101);
   room.sector.gravityWells = [];
   room.sector.ionNebulae = [];

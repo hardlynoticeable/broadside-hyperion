@@ -88,17 +88,17 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
   it('mounts torpedoTubesGroup inside hullRollGroup for corvette, frigate, and dreadnought', () => {
     const renderer = makeRenderer();
 
-    const corv = renderer.createShipMesh3D('corvette', 'alpha');
+    const corv = renderer.createShipMesh3D('rocinante', 'alpha');
     expect(corv.torpedoTubesGroup).toBeDefined();
     expect(corv.torpedoTubesGroup.parent).toBe(corv.hullRollGroup);
     expect(corv.torpedoTubesGroup.children).toHaveLength(ROCINANTE_TORPEDO_TUBES.tubes.length);
 
-    const frig = renderer.createShipMesh3D('frigate', 'alpha');
+    const frig = renderer.createShipMesh3D('nebulon_b', 'alpha');
     expect(frig.torpedoTubesGroup).toBeDefined();
     expect(frig.torpedoTubesGroup.parent).toBe(frig.hullRollGroup);
     expect(frig.torpedoTubesGroup.children).toHaveLength(NEBULON_TORPEDO_TUBES.tubes.length);
 
-    const dread = renderer.createShipMesh3D('dreadnought', 'omega');
+    const dread = renderer.createShipMesh3D('yamato', 'omega');
     expect(dread.torpedoTubesGroup).toBeDefined();
     expect(dread.torpedoTubesGroup.parent).toBe(dread.hullRollGroup);
     expect(dread.torpedoTubesGroup.children).toHaveLength(YAMATO_TORPEDO_TUBES.tubes.length);
@@ -109,7 +109,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
     const corvShip = {
       id: 'alpha',
       team: 'alpha',
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       pitch: 0,
@@ -134,7 +134,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
     const fallbackShip = {
       id: 'omega',
       team: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       pitch: 0,
@@ -152,7 +152,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
 
   it('spawnFlakMountMuzzleFlashes flashes ONLY ev.pdcIds when provided, 0 when empty, all when omitted, and spawns tracer streaks with pdcMuzzles + targetPos', () => {
     const renderer = makeRenderer();
-    const mesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const mesh = renderer.createShipMesh3D('rocinante', 'alpha');
     mesh.position.set(10, -20, 5);
     mesh.updateMatrixWorld(true);
     renderer.shipMeshes.set('alpha', mesh);
@@ -206,7 +206,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
 
   it('spawnTurretMuzzleFlashes uses elevGroup.matrixWorld barrel tips for rolled/pitched/elevated Yamato', () => {
     const renderer = makeRenderer();
-    const mesh = renderer.createShipMesh3D('dreadnought', 'alpha');
+    const mesh = renderer.createShipMesh3D('yamato', 'alpha');
     mesh.position.set(100, -40, 20);
     mesh.rotation.order = 'ZYX';
     mesh.rotation.set(0, -0.25, -0.5);
@@ -238,7 +238,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
     const renderer = makeRenderer();
 
     // 1. Corvette with mesh -> uses mesh.railgunGroup.barrelTipLocal
-    const corv = renderer.createShipMesh3D('corvette', 'alpha');
+    const corv = renderer.createShipMesh3D('rocinante', 'alpha');
     corv.position.set(50, -30, 10);
     corv.rotation.order = 'ZYX';
     corv.rotation.set(0, -0.1, -0.3);
@@ -325,7 +325,7 @@ describe('Slice 4: Renderer Gun Sync, Torpedo Tubes & Muzzle Spawns', () => {
           { id: 'laser_broadside_port', yaw: 0, elev: (55 * Math.PI) / 180 },
         ],
       },
-    }, 'frigate');
+    }, 'nebulon_b');
 
     expect(rotations[0]).toBeCloseTo(0, 4);
     expect(rotations[2]).toBeCloseTo(-(55 * Math.PI) / 180, 4);
@@ -345,7 +345,7 @@ describe('Slice 4: Gunnery Torpedo ±45° & Flak Bearing Arc Gating', () => {
   });
 
   it('enforces ±45° forward torpedo cone on Corvette, Frigate, and Dreadnought in gunnery-targeting.js', () => {
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       const ship = { hullClass, pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
       const ahead = isTargetInForwardTorpedoArc(ship, { x: 1000, y: 100, z: 0 });
       expect(ahead.hasCone).toBe(true);
@@ -380,7 +380,7 @@ describe('Slice 4: Gunnery Torpedo ±45° & Flak Bearing Arc Gating', () => {
 
     const frigate = {
       id: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       vel: { x: 0, y: 0, z: 0 },
       angle: 0,
@@ -454,7 +454,7 @@ describe('Slice 4: Gunnery Torpedo ±45° & Flak Bearing Arc Gating', () => {
     // Dreadnought with starboard flak destroyed: starboard target is OUT OF ARC
     const dread = {
       id: 'alpha',
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       pitch: 0,

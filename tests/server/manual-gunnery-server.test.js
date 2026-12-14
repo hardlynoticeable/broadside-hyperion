@@ -3,7 +3,7 @@ import { GameRoom } from '../../src/server/game-room.js';
 
 const DT = 1 / 60;
 
-function makeRoom({ alphaHull = 'dreadnought', omegaHull = 'frigate', seed = 4242 } = {}) {
+function makeRoom({ alphaHull = 'yamato', omegaHull = 'nebulon_b', seed = 4242 } = {}) {
   const room = new GameRoom({ id: 'mg_room', seed, aiEnabled: false });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });
@@ -29,7 +29,7 @@ function place(room, alphaPos, enemyPos, angle = 0, pitch = 0) {
 
 describe('manual gunnery server protocol', () => {
   it('releaseRailgun with boresight flies along the bow and leaves weaponsInput.aim untouched', () => {
-    for (const hull of ['dreadnought', 'frigate', 'corvette']) {
+    for (const hull of ['yamato', 'nebulon_b', 'rocinante']) {
       const room = makeRoom({ alphaHull: hull });
       place(room, { x: 0, y: 0, z: 0 }, { x: -4000, y: 3000, z: 0 }, 0.3, 0.1);
       room.handleClientMessage('w', { type: 'weapons_input', aimAngle: 2.0, aimPitch: -0.4 });
@@ -47,7 +47,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('a plain release on a fixed-bow hull still follows the gunner aim (boresight is opt-in)', () => {
-    const room = makeRoom({ alphaHull: 'dreadnought' });
+    const room = makeRoom({ alphaHull: 'yamato' });
     place(room, { x: 0, y: 0, z: 0 }, { x: -4000, y: 3000, z: 0 }, 0, 0);
     room.handleClientMessage('w', { type: 'weapons_input', aimAngle: 0.01, aimPitch: 0 });
     const ship = room.ships.alpha;
@@ -59,7 +59,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('dumbfire torpedo flies straight along the bow and never homes on the enemy', () => {
-    const room = makeRoom({ alphaHull: 'dreadnought' });
+    const room = makeRoom({ alphaHull: 'yamato' });
     // Enemy far off to the north-west of a ship whose bow points east.
     place(room, { x: 0, y: 0, z: 0 }, { x: 600, y: 2500, z: 0 }, 0, 0);
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, dumbfire: true });
@@ -76,7 +76,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('dumbfire torpedo still damages a ship in its path and never hits the shooter', () => {
-    const room = makeRoom({ alphaHull: 'dreadnought', omegaHull: 'corvette' });
+    const room = makeRoom({ alphaHull: 'yamato', omegaHull: 'rocinante' });
     place(room, { x: 0, y: 0, z: 0 }, { x: 900, y: 0, z: 0 }, 0, 0);
     const enemy = room.ships.omega;
     const hullBefore = enemy.hullHp;
@@ -96,7 +96,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('dumbfire respects the torpedo cooldown and magazine', () => {
-    const room = makeRoom({ alphaHull: 'frigate' });
+    const room = makeRoom({ alphaHull: 'nebulon_b' });
     place(room, { x: 0, y: 0, z: 0 }, { x: 3000, y: 3000, z: 0 }, 0, 0);
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, dumbfire: true });
     room.handleClientMessage('w', { type: 'weapons_input', launchTorpedo: true, dumbfire: true });
@@ -104,7 +104,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('boresight and dumbfire follow body yaw / pitch with a non-zero roll', () => {
-    for (const hull of ['dreadnought', 'frigate', 'corvette']) {
+    for (const hull of ['yamato', 'nebulon_b', 'rocinante']) {
       const room = makeRoom({ alphaHull: hull });
       place(room, { x: 0, y: 0, z: 0 }, { x: -4000, y: 3000, z: 0 }, 0.4, 0.15);
       room.ships.alpha.body.rollAngle = 1.1;
@@ -126,7 +126,7 @@ describe('manual gunnery server protocol', () => {
   });
 
   it('station isolation: only the weapons seat can send boresight / dumbfire', () => {
-    const room = makeRoom({ alphaHull: 'dreadnought' });
+    const room = makeRoom({ alphaHull: 'yamato' });
     place(room, { x: 0, y: 0, z: 0 }, { x: 4000, y: 4000, z: 0 });
     room.ships.alpha.weapons.chargeProgress = 1.0;
     for (const id of ['h', 'e', 's']) {

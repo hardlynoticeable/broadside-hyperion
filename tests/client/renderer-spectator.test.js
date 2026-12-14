@@ -132,7 +132,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
 
-    const classes = ['corvette', 'frigate', 'dreadnought'];
+    const classes = ['rocinante', 'nebulon_b', 'yamato'];
     for (const hullClass of classes) {
       const mesh = renderer.createShipMesh3D(hullClass, 'alpha');
       expect(mesh).toBeDefined();
@@ -161,7 +161,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
       expect(mesh.radiatorMaterial.isMaterial).toBe(true);
 
       // Shield materials use THREE.FrontSide, depthWrite: false, and default opacities (corvette is shieldless)
-      if (hullClass === 'corvette') {
+      if (hullClass === 'rocinante') {
         expect(mesh.hasShields).toBe(false);
         expect(mesh.shieldQuads).toBeNull();
         expect(mesh.shieldGroup.visible).toBe(false);
@@ -186,7 +186,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
 
     const shipAlpha = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
         maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -194,7 +194,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
     };
     const shipOmega = {
       team: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
         maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -242,7 +242,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
 
     const shipAlpha = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
         maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -250,7 +250,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
     };
     const shipOmega = {
       team: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
         maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -322,8 +322,8 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
       tick: 1,
       state: 'playing',
       ships: {
-        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -100, y: 0 }, angle: 0, shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } } },
-        omega: { team: 'omega', hullClass: 'frigate', pos: { x: 100, y: 0 }, angle: Math.PI, shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } } },
+        alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -100, y: 0 }, angle: 0, shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } } },
+        omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 100, y: 0 }, angle: Math.PI, shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } } },
       },
     };
 
@@ -337,7 +337,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
 
     // drawHullPlates should be called once (only for omega)
     expect(drawHullPlatesSpy).toHaveBeenCalledTimes(1);
-    expect(drawHullPlatesSpy).toHaveBeenCalledWith(expect.any(Object), snapshot.ships.omega, 'frigate', '#f43f5e');
+    expect(drawHullPlatesSpy).toHaveBeenCalledWith(expect.any(Object), snapshot.ships.omega, 'nebulon_b', '#f43f5e');
 
     // drawHexagonalShields should be called twice (for both alpha and omega)
     expect(drawHexShieldsSpy).toHaveBeenCalledTimes(2);
@@ -371,7 +371,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
 
     const shipAlpha = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       pitch: 0,
@@ -419,7 +419,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
       pos: { x: 0, y: 0 },
       angle: 0,
       rollAngle: 0.75 * Math.PI,
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       weapons: { heat: 0 },
       shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } },
       thrusters: {
@@ -442,7 +442,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
       pos: { x: 100, y: 100 },
       angle: Math.PI / 2,
       rollAngle: Math.PI,
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       weapons: { heat: 80 },
       shields: { hp: { fore: 50, aft: 50, port: 50, starboard: 50 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } },
       thrusters: {
@@ -475,7 +475,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
         alpha: {
           id: 'ship_alpha',
           team: 'alpha',
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           pos: { x: -400, y: 0 },
           vel: { x: 10, y: 0 },
           angle: 0,
@@ -498,7 +498,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
         omega: {
           id: 'ship_omega',
           team: 'omega',
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           pos: { x: 400, y: 0 },
           vel: { x: -5, y: 0 },
           angle: Math.PI,
@@ -577,7 +577,7 @@ describe('SpaceRenderer (public/js/renderer.js)', () => {
     const rollingShip = {
       pos: { x: 0, y: 0 },
       angle: 0,
-      hullClass: 'corvette',
+      hullClass: 'rocinante',
       isRolling: true,
       rollProgress: 0.5,
       rollState: 0,
@@ -1441,7 +1441,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
   it('verifies 3D rcsPods coordinates (+Y Port, -Y Starboard, +Z Dorsal, -Z Ventral), plume orientations, and 2D drawRcsThrusterPlumes angles', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
 
     const pods = mesh.rcsPods;
     const bowPort = pods.get('bowPort');
@@ -1469,18 +1469,18 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(bowPort.group.userData.dir).toEqual([0, 1, 0]);
 
     // 3. Verify non-zero plume geometry parameters
-    expect(bowPort.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.frigate.plumeLength);
-    expect(bowStarboard.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.frigate.plumeLength);
+    expect(bowPort.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.nebulon_b.plumeLength);
+    expect(bowStarboard.plume.geometry.parameters.height).toBe(RCS_JET_SPECS.nebulon_b.plumeLength);
 
     // 4. Verify 2D drawRcsThrusterPlumes angles (Math.PI Port vs 0 Starboard)
     const ship = {
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       thrusters: {
         bowPort: { isFiring: true },
         bowStarboard: { isFiring: true },
       },
     };
-    renderer.drawRcsThrusterPlumes(renderer.ctx, ship, 'frigate');
+    renderer.drawRcsThrusterPlumes(renderer.ctx, ship, 'nebulon_b');
     const mounts = renderer.rcsMounts2d;
     expect(mounts.find(m => m.id === 'bowPort').angle).toBe(Math.PI);
     expect(mounts.find(m => m.id === 'bowStarboard').angle).toBe(0);
@@ -1496,7 +1496,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(Object.keys(mesh.nebulonTurrets)).toHaveLength(4);
     renderer.syncShips3D({
       alpha: {
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0 },
         angle: 0,
         weapons: {
@@ -1633,7 +1633,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
           pos: { x: -200, y: 50 },
           angle: 0.2,
           rollAngle: 0.4,
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           weapons: { heat: 0, turretAngle: 0.5, railgunAngle: 0.3 },
           targetAvailable: true,
         },
@@ -1641,7 +1641,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
           team: 'omega',
           pos: { x: 400, y: 0 },
           angle: Math.PI,
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           radius: 45,
           destroyed: false,
         },
@@ -1690,7 +1690,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       { angle: 1.3, pitch: 0.2, rollAngle: Math.PI },
     ];
     for (const c of cases) {
-      renderer.updateHelmCamera3D({ pos: { x: 100, y: -50, z: 20 }, hullClass: 'frigate', ...c });
+      renderer.updateHelmCamera3D({ pos: { x: 100, y: -50, z: 20 }, hullClass: 'nebulon_b', ...c });
       // Camera looks down its local -Z axis (matrixWorld column 2, negated).
       const e = renderer.camera3d.matrixWorld.elements;
       const look = { x: -e[8], y: -e[9], z: -e[10] };
@@ -1715,7 +1715,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       pos: { x: 0, y: 0 },
       angle: 0,
       rollAngle: 0.5,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
     };
 
     // 1. Helm Camera
@@ -1741,7 +1741,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       angle: 0.3,
       pitch: 0.45,
       rollAngle: 0.2,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       weapons: { heat: 0 },
       shields: { hp: { fore: 100, aft: 100, port: 100, starboard: 100 }, maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 } },
       thrusters: {
@@ -1791,7 +1791,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       angle: 0.2,
       pitch: 0.5,
       rollAngle: 0.1,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
     };
 
     // Helm camera mounts at ship altitude and pitches
@@ -2023,7 +2023,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
 
     const makeShip = (hp, online = true) => ({
       team: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: hp, aft: hp, port: hp, starboard: hp },
         maxHp: { fore: 100, aft: 100, port: 100, starboard: 100 },
@@ -2091,12 +2091,12 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         omega: {
           team: 'omega',
           pos: { x: 200, y: -150, z: 50 },
-          hullClass: 'frigate',
+          hullClass: 'nebulon_b',
           destroyed: true,
         },
       },
       events: [
-        { type: 'killing_blow', victimId: 'omega', pos: { x: 200, y: -150, z: 50 }, hullClass: 'frigate' },
+        { type: 'killing_blow', victimId: 'omega', pos: { x: 200, y: -150, z: 50 }, hullClass: 'nebulon_b' },
       ],
       sector: {},
       projectiles: [],
@@ -2135,7 +2135,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       tick: 60,
       state: 'playing',
       ships: {
-        omega: { team: 'omega', pos: { x: 0, y: 0, z: 0 }, hullClass: 'frigate', destroyed: false },
+        omega: { team: 'omega', pos: { x: 0, y: 0, z: 0 }, hullClass: 'nebulon_b', destroyed: false },
       },
       sector: {},
     }, { dt: 0.016 });
@@ -2196,7 +2196,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
 
-    const classes = ['corvette', 'frigate', 'dreadnought'];
+    const classes = ['rocinante', 'nebulon_b', 'yamato'];
     const thrusterIds = [
       'bowPort', 'bowStarboard', 'sternPort', 'sternStarboard',
       'dorsalRoll', 'ventralRoll', 'bowDorsal', 'bowVentral',
@@ -2253,13 +2253,13 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       expect(dorsalStrobe.material).toBe(mesh.userData.navStrobeMat);
 
       // Shared turret and railgun enrichment
-      if (hullClass === 'dreadnought') {
+      if (hullClass === 'yamato') {
         // Yamato: the legacy ventral turret is an empty hidden group, the main gun is a fixed
         // (child-less) group at the bow muzzle, and the visible guns are the 5 Yamato turrets.
         expect(mesh.turretGroup.visible).toBe(false);
         expect(mesh.userData.fixedMainGun).toBe(true);
         expect(mesh.railgunGroup.position.x).toBeCloseTo(166.5, 3);
-      } else if (hullClass === 'corvette') {
+      } else if (hullClass === 'rocinante') {
         // Rocinante: legacy ventral turret is hidden, bow railgun is fixed, and 6 PDC turrets articulate.
         expect(mesh.turretGroup.visible).toBe(false);
         expect(mesh.userData.fixedMainGun).toBe(true);
@@ -2273,9 +2273,9 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       }
 
       // Class-specific enriched sub-mesh counts
-      if (hullClass === 'corvette') {
+      if (hullClass === 'rocinante') {
         expect(mesh.userData.commsDish).toBeDefined();
-      } else if (hullClass === 'frigate') {
+      } else if (hullClass === 'nebulon_b') {
         const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
         expect(hull).toBeDefined();
         expect(hull.material.vertexColors).toBe(true);
@@ -2288,7 +2288,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         expect(mesh.nebulonPdcs).toHaveLength(4);
         expect(mesh.torpedoTubesGroup).toBeDefined();
         expect(mesh.enginePlumes).toHaveLength(7);
-      } else if (hullClass === 'dreadnought') {
+      } else if (hullClass === 'yamato') {
         // Yamato: one vertex-coloured hull mesh, 5 articulated laser turrets, 30 instanced flak guns
         const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
         expect(hull).toBeDefined();
@@ -2306,7 +2306,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     const ships = {
       alpha: {
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,
@@ -2395,7 +2395,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     const canvas = createMockCanvas();
     const renderer = new SpaceRenderer(canvas);
 
-    const classes = ['corvette', 'frigate', 'dreadnought'];
+    const classes = ['rocinante', 'nebulon_b', 'yamato'];
     for (const hc of classes) {
       const mesh = renderer.createShipMesh3D(hc, 'alpha');
       expect(mesh.gimbalPivotGroup).toBeDefined();
@@ -2406,7 +2406,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     // syncShips3D applies gimbal yaw and pitch to gimbalPivotGroup
     const ship = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0, z: 0 },
       angle: 0,
       pitch: 0,
@@ -2428,10 +2428,10 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
   describe('Phase 15 Slice 1: Core 3D BSG (2003) Replay Camera Director', () => {
     it('exports BSG_HULL_RADII with exact hull radii', () => {
       expect(BSG_HULL_RADII).toEqual({
-        corvette: 46,
-        frigate: 300,
-        dreadnought: 214,
-        battlestar: 360,
+        rocinante: 46,
+        nebulon_b: 300,
+        yamato: 214,
+        galactica: 360,
         nx01: 130,
       });
     });
@@ -2499,7 +2499,7 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         ships: {
           alpha: {
             team: 'alpha',
-            hullClass: 'frigate',
+            hullClass: 'nebulon_b',
             pos: { x: 50, y: 100, z: 10 },
             angle: 0.5,
             pitch: 0.1,
@@ -2525,8 +2525,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         tick: 10,
         replayProgress: 0.05,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 800 },
-          omega: { team: 'omega', hullClass: 'dreadnought', pos: { x: 200, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 800 },
+          omega: { team: 'omega', hullClass: 'yamato', pos: { x: 200, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
         },
       };
       renderer.updateBsgReplayCamera3D(snapDestroyed);
@@ -2540,8 +2540,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         winner: 'omega',
         replayProgress: 0.05,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 500, maxHullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 200, y: 0, z: 0 }, destroyed: false, hullHp: 500, maxHullHp: 1000 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 500, maxHullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 200, y: 0, z: 0 }, destroyed: false, hullHp: 500, maxHullHp: 1000 },
         },
       };
       renderer.updateBsgReplayCamera3D(snapWinner);
@@ -2554,8 +2554,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         tick: 12,
         replayProgress: 0.05,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 900, maxHullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 200, y: 0, z: 0 }, destroyed: false, hullHp: 200, maxHullHp: 1000 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -200, y: 0, z: 0 }, destroyed: false, hullHp: 900, maxHullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 200, y: 0, z: 0 }, destroyed: false, hullHp: 200, maxHullHp: 1000 },
         },
       };
       renderer.updateBsgReplayCamera3D(snapHp);
@@ -2595,8 +2595,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
       const baseSnap = {
         tick: 100,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -300, y: 0, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 300, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -300, y: 0, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 300, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
         },
         projectiles: [
           { id: 'torp_1', type: 'torpedo', shooterId: 'alpha', pos: { x: -50, y: 0, z: 0 }, vel: { x: 200, y: 0, z: 0 } },
@@ -2635,8 +2635,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         tick: 200,
         replayProgress: 0.15,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -300, y: 0, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 300, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -300, y: 0, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 300, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
         },
       };
 
@@ -2659,8 +2659,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         tick: 50,
         replayProgress: 0.65,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -100, y: 0, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 100, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -100, y: 0, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 100, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
         },
         events: [{ type: 'killing_blow' }],
       };
@@ -2683,8 +2683,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         tick: 1,
         replayProgress: 0.70,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'dreadnought', pos: { x: 50, y: 50, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'yamato', pos: { x: 50, y: 50, z: 0 }, destroyed: true, hullHp: 0 },
         },
         sector: {
           asteroids: [
@@ -2711,8 +2711,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         replayActive: true,
         replayProgress: 0.2,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -100, y: 0, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 100, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -100, y: 0, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 100, y: 0, z: 0 }, destroyed: true, hullHp: 0 },
         },
       };
 
@@ -2739,8 +2739,8 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
         replayActive: true,
         replayProgress: 0.5,
         ships: {
-          alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -200, y: 100, z: 0 }, hullHp: 1000 },
-          omega: { team: 'omega', hullClass: 'frigate', pos: { x: 200, y: -100, z: 0 }, destroyed: true, hullHp: 0 },
+          alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -200, y: 100, z: 0 }, hullHp: 1000 },
+          omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 200, y: -100, z: 0 }, destroyed: true, hullHp: 0 },
         },
       };
 
@@ -2778,8 +2778,8 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
       tick: 120,
       winner: 'alpha',
       ships: {
-        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -450, y: -100, z: 0 }, angle: 0.2, hullHp: 850, maxHullHp: 1000 },
-        omega: { team: 'omega', hullClass: 'dreadnought', pos: { x: 450, y: 120, z: 40 }, angle: Math.PI, destroyed: true, hullHp: 0, maxHullHp: 2400 },
+        alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -450, y: -100, z: 0 }, angle: 0.2, hullHp: 850, maxHullHp: 1000 },
+        omega: { team: 'omega', hullClass: 'yamato', pos: { x: 450, y: 120, z: 40 }, angle: Math.PI, destroyed: true, hullHp: 0, maxHullHp: 2400 },
       },
       projectiles: [
         { id: 'torp_9', type: 'torpedo', shooterId: 'alpha', pos: { x: 0, y: 0, z: 10 }, vel: { x: 250, y: 50, z: 0 } },
@@ -2850,7 +2850,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
         ships: {
           alpha: {
             team: 'alpha',
-            hullClass: 'frigate',
+            hullClass: 'nebulon_b',
             pos: alphaPos,
             destroyed: sc.alphaDead,
             hullHp: sc.alphaDead ? 0 : 120,
@@ -2858,7 +2858,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
           },
           omega: {
             team: 'omega',
-            hullClass: 'dreadnought',
+            hullClass: 'yamato',
             pos: omegaPos,
             destroyed: sc.omegaDead,
             hullHp: sc.omegaDead ? 0 : 150,
@@ -2942,8 +2942,8 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
       replayPass,
       replayProgress: omegaDestroyed ? 0.85 : 0.25,
       ships: {
-        alpha: { team: 'alpha', hullClass: 'frigate', pos: { x: -250, y: 0, z: 0 }, angle: 0, destroyed: false, hullHp: 900 },
-        omega: { team: 'omega', hullClass: 'frigate', pos: { x: 250, y: 0, z: 0 }, angle: Math.PI, destroyed: omegaDestroyed, hullHp: omegaDestroyed ? 0 : 120 },
+        alpha: { team: 'alpha', hullClass: 'nebulon_b', pos: { x: -250, y: 0, z: 0 }, angle: 0, destroyed: false, hullHp: 900 },
+        omega: { team: 'omega', hullClass: 'nebulon_b', pos: { x: 250, y: 0, z: 0 }, angle: Math.PI, destroyed: omegaDestroyed, hullHp: omegaDestroyed ? 0 : 120 },
       },
       sector: { time: tick / 60 },
       projectiles: [],
@@ -2958,7 +2958,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
 
     triggerSpy.mockClear();
     renderer.render(makeReplaySnap(1, 150, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
-    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'nebulon_b', 'omega');
     expect(renderer.explodedShips.has('omega')).toBe(true);
     expect(renderer.explosions3D.length).toBe(1);
 
@@ -2989,7 +2989,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
     // Climax on Pass 2 re-triggers ship explosion cleanly
     triggerSpy.mockClear();
     renderer.render(makeReplaySnap(2, 150, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
-    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'nebulon_b', 'omega');
     expect(renderer.explodedShips.has('omega')).toBe(true);
     expect(renderer.explosions3D.length).toBe(1);
 
@@ -3004,7 +3004,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
     // Climax on Pass 3 re-triggers ship explosion cleanly
     triggerSpy.mockClear();
     renderer.render(makeReplaySnap(3, 180, true, [{ type: 'killing_blow', victimId: 'omega', victimTeam: 'omega', pos: { x: 250, y: 0, z: 0 } }]));
-    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'frigate', 'omega');
+    expect(triggerSpy).toHaveBeenCalledWith('omega', expect.any(Object), 'nebulon_b', 'omega');
     expect(renderer.explodedShips.has('omega')).toBe(true);
     expect(renderer.explosions3D.length).toBe(1);
   });
@@ -3059,7 +3059,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
         ships: {
           alpha: {
             team: 'alpha',
-            hullClass: 'dreadnought',
+            hullClass: 'yamato',
             pos: cfg.alphaPos,
             destroyed: true,
             hullHp: 0,
@@ -3067,7 +3067,7 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
           },
           omega: {
             team: 'omega',
-            hullClass: 'dreadnought',
+            hullClass: 'yamato',
             pos: cfg.omegaPos,
             destroyed: true,
             hullHp: 0,
@@ -3097,11 +3097,11 @@ describe('BSG 3-Pass Replay Camera Director & Tie Framing (Slice 2)', () => {
 describe('Shield quadrant orientation', () => {
   it('places each shield patch on its matching hull side (fore +X, aft -X, starboard -Y, port +Y) and rides the hull roll group', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
-    const corvMesh = renderer.createShipMesh3D('corvette', 'alpha');
+    const corvMesh = renderer.createShipMesh3D('rocinante', 'alpha');
     expect(corvMesh.hasShields).toBe(false);
     expect(corvMesh.shieldQuads).toBeNull();
 
-    for (const hc of ['frigate', 'dreadnought']) {
+    for (const hc of ['nebulon_b', 'yamato']) {
       const mesh = renderer.createShipMesh3D(hc, 'alpha');
       expect(mesh.shieldGroup.parent).toBe(mesh.hullRollGroup);
       const center = (key) => {
@@ -3120,7 +3120,7 @@ describe('Shield quadrant orientation', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
     const R = 62;
     const tipHalf = 162;
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
 
     const box = (key) => {
       const geo = mesh.shieldQuads[key].surface.geometry;
@@ -3161,8 +3161,8 @@ describe('Shield quadrant orientation', () => {
   it('builds frigate and dreadnought shields as capsules split into port/starboard barrel+end zones and fore/aft caps', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
     const capsuleSpecs = {
-      frigate: { R: 62, tipHalfLength: 162 },
-      dreadnought: { R: 52.33, tipHalfLength: 176.01 },
+      nebulon_b: { R: 62, tipHalfLength: 162 },
+      yamato: { R: 52.33, tipHalfLength: 176.01 },
     };
     const meshes = {};
     for (const [hullClass, { R, tipHalfLength }] of Object.entries(capsuleSpecs)) {
@@ -3223,8 +3223,8 @@ describe('Shield quadrant orientation', () => {
     }
 
     // Frigate and Dreadnought use separately cached capsule geometries
-    expect(meshes.frigate.shieldQuads.fore.surface.geometry).not.toBe(
-      meshes.dreadnought.shieldQuads.fore.surface.geometry
+    expect(meshes.nebulon_b.shieldQuads.fore.surface.geometry).not.toBe(
+      meshes.yamato.shieldQuads.fore.surface.geometry
     );
   });
 });
@@ -3257,23 +3257,23 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
 
     // Galactica (battlestar) clears external blackout at 2.0s for jump reboot, but stays blacked out until 4.0s for ion_surge
     expect(isExternalBlackoutActive({
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hyperspace: { state: 'rebooting', rebootTimer: 1.9, rebootCause: 'hyperspace' },
     }, 'helm_pov')).toBe(true);
     expect(isExternalBlackoutActive({
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hyperspace: { state: 'rebooting', rebootTimer: 2.1, rebootCause: 'hyperspace' },
     }, 'helm_pov')).toBe(false);
     expect(isExternalBlackoutActive({
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hyperspace: { state: 'rebooting', rebootTimer: 2.1, rebootCause: 'ion_surge' },
     }, 'helm_pov')).toBe(true);
     expect(isExternalBlackoutActive({
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hyperspace: { state: 'rebooting', rebootTimer: 3.9, rebootCause: 'ion_surge' },
     }, 'weapons_pov')).toBe(true);
     expect(isExternalBlackoutActive({
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hyperspace: { state: 'rebooting', rebootTimer: 4.1, rebootCause: 'ion_surge' },
     }, 'weapons_pov')).toBe(false);
   });
@@ -3340,7 +3340,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     // 1. Jump entry (jt = 0.20 < 0.40): elongated forward, visible
     const jumpingEarly = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 100, y: 50, z: 0 },
       angle: 0,
       pitch: 0,
@@ -3389,7 +3389,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     // jt = 1.0s >= 0.40s: vanished, drawHullPlates should not be called
     const shipJumpingMid = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       pos: { x: 0, y: 0 },
       angle: 0,
       hyperspace: { state: 'jumping', jumpTimer: 1.0 },
@@ -3423,7 +3423,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     // 1. During < 7.0s reboot: shields completely invisible (opacity = 0)
     const shipRebootShieldsOffline = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         online: { fore: false, aft: false, port: false, starboard: false },
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -3442,7 +3442,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     // 2. Also handles missing shields.online fallback during < 7.0s reboot
     const shipFallbackOffline = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
         maxHp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -3458,7 +3458,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     // 3. At >= 7.0s reboot complete: shields online restored
     const shipRebootShieldsRestored = {
       team: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       shields: {
         online: { fore: true, aft: true, port: true, starboard: true },
         hp: { fore: 200, aft: 200, port: 200, starboard: 200 },
@@ -3607,7 +3607,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
     it('initializes hullGlowMaterials and dampeningAuraMesh on shipGroup without polluting hullRollGroup.children', () => {
       const canvas = createMockCanvas();
       const renderer = new SpaceRenderer(canvas);
-      const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+      const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
 
       // 1. Baseline glow materials defined on userData
       expect(mesh.userData.hullGlowMaterials).toBeDefined();
@@ -3634,7 +3634,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
 
       const shipAlpha = {
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         rollAngle: 0.5,
@@ -3706,7 +3706,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
       const renderer = new SpaceRenderer(canvas);
 
       const shipWithDamp = {
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         team: 'alpha',
         pos: { x: 100, y: 200 },
         angle: 0.2,
@@ -3791,7 +3791,7 @@ describe('Phase 16 Slice 5: Star Trek 3D/2D Warp VFX, 4s External Blackout, Shie
 
       const shipAlpha = {
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,
@@ -4025,7 +4025,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     const renderer = new SpaceRenderer(createMockCanvas());
 
     // 1. All 3 starship hull classes & teams
-    for (const hullClass of ['corvette', 'frigate', 'dreadnought']) {
+    for (const hullClass of ['rocinante', 'nebulon_b', 'yamato']) {
       for (const team of ['alpha', 'omega']) {
         const shipGroup = renderer.createShipMesh3D(hullClass, team);
         let mappedMeshes = 0;
@@ -4040,7 +4040,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
         expect(mappedMeshes).toBeGreaterThanOrEqual(15);
 
         // Shield hex quad keeps Phase 11 opacity & culling invariants alongside hex bitmap (corvette is shieldless)
-        if (hullClass === 'corvette') {
+        if (hullClass === 'rocinante') {
           expect(shipGroup.hasShields).toBe(false);
           expect(shipGroup.shieldQuads).toBeNull();
         } else {
@@ -4123,7 +4123,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     expect(torpFlare.material.depthWrite).toBe(false);
 
     // 8. Ship explosion alloy shards
-    renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+    renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'alpha');
     expect(renderer.explosions3D.length).toBeGreaterThan(0);
     const exp = renderer.explosions3D[0];
     const plateFrags = exp.fragments.filter(f => f.mesh?.geometry?.type === 'BoxGeometry');
@@ -4140,7 +4140,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
 
     it('fires the 9 secondaries by the climax at t=1.6s and the shock shell only after it', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
-      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'omega');
       const exp = renderer.explosions3D[0];
       expect(exp.secondaries.length).toBe(9);
       expect(exp.shock.visible).toBe(false);
@@ -4165,7 +4165,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
       const debrisMap = getDebrisSkinBitmaps().map;
       const texSpy = vi.spyOn(debrisMap, 'dispose');
-      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       const exp = renderer.explosions3D[0];
       const plate = exp.fragments.find(f => f.mesh.geometry?.type === 'BoxGeometry');
       const geoSpy = vi.spyOn(plate.mesh.geometry, 'dispose');
@@ -4181,7 +4181,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       expect(texSpy).not.toHaveBeenCalled();
 
       // clearEffects3D also disposes without touching the shared texture
-      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'omega');
       const exp2 = renderer.explosions3D[0];
       const coreMat2 = vi.spyOn(exp2.core.material, 'dispose');
       const ring0Mat2 = vi.spyOn(exp2.rings[0].material, 'dispose');
@@ -4200,7 +4200,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
 
     it('uses ShaderMaterial on plasma spheres, TorusGeometry rings, shock shell, and smoke clouds', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
-      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       const exp = renderer.explosions3D[0];
 
       expect(exp.core.material.isShaderMaterial).toBe(true);
@@ -4228,7 +4228,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
 
     it('advances uTime and uProgress uniforms on rings, fireball, shock, and smoke across climax', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
-      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'frigate', 'omega');
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'omega');
       const exp = renderer.explosions3D[0];
 
       expect(exp.rings[0].material.uniforms.uTime.value).toBe(0);
@@ -4266,7 +4266,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
       const debrisMap = getDebrisSkinBitmaps().map;
       const texSpy = vi.spyOn(debrisMap, 'dispose');
-      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      renderer.triggerShipExplosion3D('alpha', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       const exp = renderer.explosions3D[0];
       const ring0MatSpy = vi.spyOn(exp.rings[0].material, 'dispose');
       const fireballMatSpy = vi.spyOn(exp.fireball.material, 'dispose');
@@ -4295,7 +4295,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       renderer.camera3d.position.set(10, 20, 30);
       const quatBefore = renderer.camera3d.quaternion.clone();
 
-      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 30 }, 'frigate', 'omega');
+      renderer.triggerShipExplosion3D('omega', { x: 0, y: 0, z: 30 }, 'nebulon_b', 'omega');
       expect(renderer.explosionShake).toBeGreaterThan(0);
 
       renderer.render({ tick: 5, state: 'playing', ships: {}, events: [], sector: {} }, { dt: 0.016 });
@@ -4323,11 +4323,11 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
 
     it('caps concurrent explosions at 4, disposing the oldest', () => {
       const renderer = new SpaceRenderer(createMockCanvas());
-      renderer.triggerShipExplosion3D('s0', { x: 0, y: 0, z: 0 }, 'frigate', 'alpha');
+      renderer.triggerShipExplosion3D('s0', { x: 0, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       const oldest = renderer.explosions3D[0];
       const oldestSpy = vi.spyOn(oldest.core.material, 'dispose');
       for (let i = 1; i < 6; i++) {
-        renderer.triggerShipExplosion3D(`s${i}`, { x: i, y: 0, z: 0 }, 'frigate', 'alpha');
+        renderer.triggerShipExplosion3D(`s${i}`, { x: i, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       }
       expect(renderer.explosions3D.length).toBe(4);
       expect(renderer.explosions3D.map(e => e.id)).toEqual(['s2', 's3', 's4', 's5']);
@@ -4336,7 +4336,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     });
 
     it('keeps large ships (frigate 300m, dreadnought 333m) visible until climax engulfment (t=1.72s) with shields/plumes hidden, then transitions to hull chunks', () => {
-      for (const [hullClass, expectedScale] of [['frigate', 2.2], ['dreadnought', 2.5]]) {
+      for (const [hullClass, expectedScale] of [['nebulon_b', 2.2], ['yamato', 2.5]]) {
         const canvas = createMockCanvas();
         const renderer = new SpaceRenderer(canvas);
         const ship = {
@@ -4421,7 +4421,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
       const renderer = new SpaceRenderer(canvas);
       const shipAlpha = {
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 100, y: 50, z: 0 },
         angle: 0,
         pitch: 0,
@@ -4448,7 +4448,7 @@ describe('Phase 20: Procedural PBR Bitmap Skinning for All 3D Models', () => {
     });
 
     it('scales frigate (2.2) and dreadnought (2.5) explosions and distributes secondaries/puffs/smoke/hull chunks along rotated hull axis', () => {
-      for (const [hullClass, L, expectedScale] of [['corvette', 46, 0.75], ['frigate', 300, 2.2], ['dreadnought', 333, 2.5]]) {
+      for (const [hullClass, L, expectedScale] of [['rocinante', 46, 0.75], ['nebulon_b', 300, 2.2], ['yamato', 333, 2.5]]) {
         const renderer = new SpaceRenderer(createMockCanvas());
         const angle = 0.7;
         const pitch = 0.25;

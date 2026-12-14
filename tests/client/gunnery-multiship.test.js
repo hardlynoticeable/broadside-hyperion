@@ -28,7 +28,7 @@ function ship(id, x, over = {}) {
   return {
     id,
     team: id,
-    hullClass: 'corvette',
+    hullClass: 'rocinante',
     pos: { x, y: 0, z: 0 },
     vel: { x: 0, y: 0, z: 0 },
     angle: 0,

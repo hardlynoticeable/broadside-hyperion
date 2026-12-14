@@ -33,15 +33,15 @@ function capsuleAxisDistance(x, y, z, spec) {
 
 describe('getPovEyeOffsets', () => {
   it('returns the command-deck eyes per hull class', () => {
-    expect(getPovEyeOffsets('corvette')).toEqual({
+    expect(getPovEyeOffsets('rocinante')).toEqual({
       helm: { x: 16.8 * ROCINANTE_SCALE, z: 2.6 * ROCINANTE_SCALE },
       weapons: { x: 16.0 * ROCINANTE_SCALE, z: 3.2 * ROCINANTE_SCALE },
     });
-    expect(getPovEyeOffsets('frigate')).toEqual({
+    expect(getPovEyeOffsets('nebulon_b')).toEqual({
       helm: { x: 25.0 * NEBULON_SCALE, z: 8.6 * NEBULON_SCALE },
       weapons: { x: 23.8 * NEBULON_SCALE, z: 9.4 * NEBULON_SCALE },
     });
-    expect(getPovEyeOffsets('dreadnought')).toEqual({
+    expect(getPovEyeOffsets('yamato')).toEqual({
       helm: { x: -6.5 * YAMATO_SCALE, z: 19.5 * YAMATO_SCALE },
       weapons: { x: -9 * YAMATO_SCALE, z: 20.8 * YAMATO_SCALE },
     });
@@ -51,9 +51,9 @@ describe('getPovEyeOffsets', () => {
 describe('POV camera eyes sit on the command deck inside the shield', () => {
   it('corvette: helm and weapons cameras match the command-deck offsets and lie inside the compound hull', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const ship = { hullClass: 'corvette', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
-    const body = new RigidBody('corvette');
-    const offsets = getPovEyeOffsets('corvette');
+    const ship = { hullClass: 'rocinante', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 };
+    const body = new RigidBody('rocinante');
+    const offsets = getPovEyeOffsets('rocinante');
 
     renderer.updateHelmCamera3D(ship);
     const helm = renderer.camera3d.position;
@@ -71,8 +71,8 @@ describe('POV camera eyes sit on the command deck inside the shield', () => {
   });
 
   for (const [hullClass, spec] of [
-    ['frigate', NEBULON_SHIELD_CAPSULE],
-    ['dreadnought', YAMATO_SHIELD_CAPSULE],
+    ['nebulon_b', NEBULON_SHIELD_CAPSULE],
+    ['yamato', YAMATO_SHIELD_CAPSULE],
   ]) {
     it(`${hullClass}: helm and weapons cameras match offsets and lie strictly inside the shield capsule`, () => {
       const renderer = new SpaceRenderer(headlessCanvas());

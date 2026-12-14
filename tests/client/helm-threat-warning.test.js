@@ -126,7 +126,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
     it('stays inactive during non-playing states, replay, idle/broken/jammed/out-of-range enemy railguns, or nebula/sensor loss', () => {
       const myShip = makeShip({ pos: { x: 2000, y: 0, z: 0 } });
       const enemy = makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         pos: { x: 0, y: 0, z: 0 },
         weapons: { charging: true, chargeProgress: 0.5, railgunHealth: 100, mainGun: { fixed: true } },
       });
@@ -141,7 +141,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       expect(evaluateRailgunThreat(myShip, { ...enemy, weapons: { charging: false, chargeProgress: 0 } }, { state: 'playing', replayActive: false }).active).toBe(false);
 
       // Range cutoff: 5000m > Frigate 4500m, whereas 6000m <= Dreadnought 6750m
-      const farNebulon = makeShip({ hullClass: 'frigate', weapons: { charging: true, chargeProgress: 0.6, railgunHealth: 100 } });
+      const farNebulon = makeShip({ hullClass: 'nebulon_b', weapons: { charging: true, chargeProgress: 0.6, railgunHealth: 100 } });
       expect(evaluateRailgunThreat(makeShip({ pos: { x: 5000, y: 0, z: 0 } }), farNebulon, { state: 'playing', replayActive: false }).active).toBe(false);
       expect(evaluateRailgunThreat(makeShip({ pos: { x: 6000, y: 0, z: 0 } }), enemy, { state: 'playing', replayActive: false }).active).toBe(true);
       expect(evaluateRailgunThreat(makeShip({ pos: { x: 7000, y: 0, z: 0 } }), enemy, { state: 'playing', replayActive: false }).active).toBe(false);
@@ -152,15 +152,15 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       const snap = { state: 'playing', replayActive: false };
 
       const t20 = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         weapons: { charging: true, chargeProgress: 0.2, mainGun: { fixed: true } },
       }), snap);
       const t85 = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         weapons: { charging: true, chargeProgress: 0.85, mainGun: { fixed: true } },
       }), snap);
       const tArmed = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         weapons: { charging: false, chargeProgress: 1.0, mainGun: { fixed: true } },
       }), snap);
 
@@ -176,17 +176,17 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
       const snap = { state: 'playing', replayActive: false };
 
       const wide = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         angle: Math.PI / 3, // 60 deg off
         weapons: { charging: true, chargeProgress: 0.6, railgunAngle: 0, mainGun: { fixed: true } }, // Dreadnought ignores turret field
       }), snap);
       const near = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         angle: (12 * Math.PI) / 180,
         weapons: { charging: true, chargeProgress: 0.6, mainGun: { fixed: true } },
       }), snap);
       const deadOn = evaluateRailgunThreat(myShip, makeShip({
-        hullClass: 'dreadnought',
+        hullClass: 'yamato',
         angle: 0,
         weapons: { charging: true, chargeProgress: 0.6, mainGun: { fixed: true } },
       }), snap);
@@ -199,7 +199,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
 
       // Lead-vector threat: target moving perpendicular at 140 m/s; enemy aiming at exact lead point triggers inSights
       const movingTarget = makeShip({ pos: { x: 2500, y: 0, z: 500 }, vel: { x: 0, y: 140, z: 0 } });
-      const frigate = makeShip({ hullClass: 'frigate', angle: Math.PI, weapons: { charging: true, chargeProgress: 0.7 } });
+      const frigate = makeShip({ hullClass: 'nebulon_b', angle: Math.PI, weapons: { charging: true, chargeProgress: 0.7 } });
       const lead = computeTargetLeadAim(frigate.pos, frigate.vel, movingTarget.pos, movingTarget.vel, 900, true);
       frigate.weapons.railgunAngle = lead.aimAngle;
       frigate.weapons.railgunPitch = lead.aimPitch;
@@ -255,7 +255,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
         ships: {
           alpha: { pos: { x: 1800, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, sensorsOnline: true, targetAvailable: true },
           omega: {
-            hullClass: 'dreadnought',
+            hullClass: 'yamato',
             pos: { x: 0, y: 0, z: 0 },
             vel: { x: 0, y: 0, z: 0 },
             angle: 0,
@@ -371,7 +371,7 @@ describe('Helm Railgun Threat Warning, Audio RWR, Heave & Auto-Dodge UI', () => 
           thrusters: { bowPort: { health: 100 } },
         },
         {
-          hullClass: 'dreadnought',
+          hullClass: 'yamato',
           pos: { x: 0, y: 0, z: 0 },
           vel: { x: 0, y: 0, z: 0 },
           angle: 0,

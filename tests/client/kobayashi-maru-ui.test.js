@@ -316,8 +316,8 @@ describe('Kobayashi Maru Client UI & Spectator (Slice 3)', () => {
       const ships = {};
       const drydock = {};
       for (const id of shipIds) {
-        ships[id] = { id, name: id.toUpperCase(), hullClass: 'frigate', hullHp: 1200 };
-        drydock[id] = { alliance: 'alpha', hullClass: 'frigate', name: id.toUpperCase() };
+        ships[id] = { id, name: id.toUpperCase(), hullClass: 'nebulon_b', hullHp: 1200 };
+        drydock[id] = { alliance: 'alpha', hullClass: 'nebulon_b', name: id.toUpperCase() };
       }
       return {
         state: 'lobby',
@@ -371,7 +371,7 @@ describe('Kobayashi Maru Client UI & Spectator (Slice 3)', () => {
       tick: 120,
       state: 'playing',
       matchMode: 'kobayashi_maru',
-      ships: { alpha_1: { id: 'alpha_1', hullClass: 'frigate', hullHp: 1200 } },
+      ships: { alpha_1: { id: 'alpha_1', hullClass: 'nebulon_b', hullHp: 1200 } },
       sector: {
         kmTransport: {
           id: 'km_transport',

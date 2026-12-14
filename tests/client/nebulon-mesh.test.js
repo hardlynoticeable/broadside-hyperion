@@ -65,7 +65,7 @@ function makeNebulonShip(extra = {}) {
   return {
     id: 'alpha',
     team: 'alpha',
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     pos: { x: 0, y: 0, z: 0 },
     angle: 0,
     pitch: 0,
@@ -184,7 +184,7 @@ describe('Nebulon-B model data & decoding', () => {
 describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {
   it('builds 4 laser turrets with yaw/elev pivots at rotational base, 4 PDCs, fixed chin railgun, 2 bow torpedo tubes, 7 plumes, and 10 flush RCS pods', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
     const hullGeo = getNebulonHullGeometry();
 
     // 4 articulated laser turrets
@@ -266,7 +266,7 @@ describe('Nebulon-B Frigate createShipMesh3D & turret pose helpers', () => {
 
   it('applyNebulonTurretPoses updates yawGroup.rotation.z & elevGroup.rotation.y and matches getNebulonTurretMuzzleLocal', () => {
     const renderer = new SpaceRenderer(headlessCanvas());
-    const mesh = renderer.createShipMesh3D('frigate', 'alpha');
+    const mesh = renderer.createShipMesh3D('nebulon_b', 'alpha');
 
     applyNebulonTurretPoses(mesh.nebulonTurrets, [
       { id: 'laser_fwd_dorsal', yaw: 0.45, elev: 0.3 },

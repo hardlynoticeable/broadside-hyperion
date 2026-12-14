@@ -28,8 +28,8 @@ describe('GameRoom random grids', () => {
     const a = room.ships.alpha.grid;
     const o = room.ships.omega.grid;
     expect(room.ships.alpha.hullClass).toBe(room.ships.omega.hullClass);
-    expect(a.defaultLayout).toEqual(createMatchGridLayout('frigate', '99:alpha:frigate'));
-    expect(o.defaultLayout).toEqual(createMatchGridLayout('frigate', '99:omega:frigate'));
+    expect(a.defaultLayout).toEqual(createMatchGridLayout('nebulon_b', '99:alpha:frigate'));
+    expect(o.defaultLayout).toEqual(createMatchGridLayout('nebulon_b', '99:omega:frigate'));
     expect(layoutSig(a.defaultLayout)).not.toBe(layoutSig(o.defaultLayout));
     expect(tileSig(a)).not.toBe(tileSig(o));
     const again = new GameRoom({ id: 'g1b', seed: 5, randomizeGrid: true, gridSeed: 99 });
@@ -39,7 +39,7 @@ describe('GameRoom random grids', () => {
   it('drydock rebuild keeps the seed; lobby start keeps the grid; restart changes it', () => {
     const room = new GameRoom({ id: 'g2', seed: 5, randomizeGrid: true, gridSeed: 7, aiEnabled: false });
     const before = tileSig(room.ships.alpha.grid);
-    room.configureDrydock('alpha', { hullClass: 'frigate', modules: { engineer: 'turbo_drones' } });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b', modules: { engineer: 'turbo_drones' } });
     expect(tileSig(room.ships.alpha.grid)).toBe(before);
     expect(room.gridSeed).toBe(7);
 
@@ -51,7 +51,7 @@ describe('GameRoom random grids', () => {
     expect(room.gridSeed).not.toBe(7);
     expect(tileSig(room.ships.alpha.grid)).not.toBe(before);
     expect(room.ships.alpha.grid.defaultLayout).toEqual(
-      createMatchGridLayout('frigate', `${room.gridSeed}:alpha:frigate`)
+      createMatchGridLayout('nebulon_b', `${room.gridSeed}:alpha:frigate`)
     );
   });
 

@@ -43,23 +43,23 @@ describe('NX-01 client UI', () => {
   it('uses warp wording only for the NX-01', () => {
     expect(usesWarpWording({ hullClass: 'nx01' })).toBe(true);
     expect(usesWarpWording({ hyperspace: { label: 'GO TO WARP' } })).toBe(true);
-    expect(usesWarpWording({ hullClass: 'frigate' })).toBe(false);
+    expect(usesWarpWording({ hullClass: 'nebulon_b' })).toBe(false);
     expect(usesWarpWording(null)).toBe(false);
   });
 
   it('Helm button reads GO TO WARP for nx01 and HYPERSPACE for frigate', () => {
     const base = { hyperspace: { state: 'ready', charge: 0, health: 100 }, powerMap: { hyperspace: 1 } };
     expect(runHelm({ ...base, hullClass: 'nx01' }).textContent).toBe('GO TO WARP [H]');
-    expect(runHelm({ ...base, hullClass: 'frigate' }).textContent).toBe('HYPERSPACE [H]');
+    expect(runHelm({ ...base, hullClass: 'nebulon_b' }).textContent).toBe('HYPERSPACE [H]');
   });
 
   it('flak is suppressed for the NX-01 only', () => {
     expect(hasShipFlak({ hullClass: 'nx01' })).toBe(false);
     expect(hasShipFlak({ hasFlak: false })).toBe(false);
-    expect(hasShipFlak({ hullClass: 'frigate' })).toBe(true);
+    expect(hasShipFlak({ hullClass: 'nebulon_b' })).toBe(true);
     expect(hasShipFlak(null)).toBe(true);
     const nx = { hullClass: 'nx01', hasFlak: false };
-    const withFlak = getAllowedWeaponsForTarget('derelict', { hullClass: 'frigate' });
+    const withFlak = getAllowedWeaponsForTarget('derelict', { hullClass: 'nebulon_b' });
     const noFlak = getAllowedWeaponsForTarget('derelict', nx);
     expect(withFlak).toContain('flak');
     expect(noFlak).not.toContain('flak');

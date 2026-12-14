@@ -61,11 +61,11 @@ function applyMutation(grid, kind, rng, pick) {
 }
 
 const LOADOUTS = [
-  ['corvette', {}],
-  ['frigate', {}],
-  ['battlestar', {}],
-  ['dreadnought', {}],
-  ['frigate', { engineer: 'capacitor_batteries' }],
+  ['rocinante', {}],
+  ['nebulon_b', {}],
+  ['galactica', {}],
+  ['yamato', {}],
+  ['nebulon_b', { engineer: 'capacitor_batteries' }],
 ];
 
 describe('ConduitGrid flow cache', () => {
@@ -106,7 +106,7 @@ describe('ConduitGrid flow cache', () => {
     it('traces once for 100 unchanged solves, re-traces on rotation and EMP expiry', () => {
       const spy = vi.spyOn(ConduitGrid.prototype, 'traceResourcePaths');
       try {
-        const g = new ConduitGrid('frigate');
+        const g = new ConduitGrid('nebulon_b');
         for (let i = 0; i < 100; i++) g.solvePowerFlow(null, 1 / 60);
         expect(spy).toHaveBeenCalledTimes(2); // power + coolant, once
 
@@ -139,7 +139,7 @@ describe('ConduitGrid flow cache', () => {
     it('boost toggles and capacitor discharge do not re-trace but change output', () => {
       const spy = vi.spyOn(ConduitGrid.prototype, 'traceResourcePaths');
       try {
-        const g = new ConduitGrid('frigate', { engineer: 'capacitor_batteries' });
+        const g = new ConduitGrid('nebulon_b', { engineer: 'capacitor_batteries' });
         const base = g.solvePowerFlow(null, 0);
         spy.mockClear();
         const baseTotal = base.totalPower;
@@ -160,7 +160,7 @@ describe('ConduitGrid flow cache', () => {
 
   describe('T3 mock safety', () => {
     it('instance override of traceResourcePaths is called on every solve', () => {
-      const g = new ConduitGrid('frigate');
+      const g = new ConduitGrid('nebulon_b');
       const orig = ConduitGrid.prototype.traceResourcePaths;
       let calls = 0;
       g.traceResourcePaths = function (...args) {
@@ -174,8 +174,8 @@ describe('ConduitGrid flow cache', () => {
 
   describe('T4 direct tile mutation invalidates', () => {
     it('changing a tile orientation directly changes the traced result', () => {
-      const g = new ConduitGrid('frigate');
-      const ref = new ConduitGrid('frigate');
+      const g = new ConduitGrid('nebulon_b');
+      const ref = new ConduitGrid('nebulon_b');
       ref.flowCacheEnabled = false;
       g.solvePowerFlow(null, 0);
       let target = null;
@@ -200,7 +200,7 @@ describe('ConduitGrid flow cache', () => {
 
   describe('T5 serialize unaffected', () => {
     it('serialize keys are identical with and without cache use and contain no cache data', () => {
-      const g = new ConduitGrid('frigate');
+      const g = new ConduitGrid('nebulon_b');
       const keysBefore = Object.keys(g.serialize()).sort();
       g.solvePowerFlow(null, 0);
       g.solvePowerFlow(null, 0);

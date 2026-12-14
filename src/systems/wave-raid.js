@@ -15,30 +15,30 @@ export const WAVE_DEFINITIONS = Object.freeze([
   Object.freeze({
     wave: 1,
     label: 'WAVE 1 — SCOUT VANGUARD',
-    ships: Object.freeze([{ hullClass: 'corvette' }, { hullClass: 'corvette' }]),
+    ships: Object.freeze([{ hullClass: 'rocinante' }, { hullClass: 'rocinante' }]),
   }),
   Object.freeze({
     wave: 2,
     label: 'WAVE 2 — FRIGATE SKIRMISHERS',
-    ships: Object.freeze([{ hullClass: 'frigate' }, { hullClass: 'frigate' }, { hullClass: 'corvette' }]),
+    ships: Object.freeze([{ hullClass: 'nebulon_b' }, { hullClass: 'nebulon_b' }, { hullClass: 'rocinante' }]),
   }),
   Object.freeze({
     wave: 3,
     label: 'WAVE 3 — HEAVY ASSAULT WING',
-    ships: Object.freeze([{ hullClass: 'frigate' }, { hullClass: 'frigate' }, { hullClass: 'frigate' }, { hullClass: 'corvette' }]),
+    ships: Object.freeze([{ hullClass: 'nebulon_b' }, { hullClass: 'nebulon_b' }, { hullClass: 'nebulon_b' }, { hullClass: 'rocinante' }]),
   }),
   Object.freeze({
     wave: 4,
     label: 'WAVE 4 — DREADNOUGHT STRIKE GROUP',
-    ships: Object.freeze([{ hullClass: 'dreadnought' }, { hullClass: 'frigate' }, { hullClass: 'frigate' }]),
+    ships: Object.freeze([{ hullClass: 'yamato' }, { hullClass: 'nebulon_b' }, { hullClass: 'nebulon_b' }]),
   }),
   Object.freeze({
     wave: 5,
     label: 'WAVE 5 — COMMAND DREADNOUGHT BOSS',
     ships: Object.freeze([
-      { hullClass: 'dreadnought', isBoss: true, hpMultiplier: 1.4, name: 'KRS LEVIATHAN' },
-      { hullClass: 'frigate' },
-      { hullClass: 'frigate' },
+      { hullClass: 'yamato', isBoss: true, hpMultiplier: 1.4, name: 'KRS LEVIATHAN' },
+      { hullClass: 'nebulon_b' },
+      { hullClass: 'nebulon_b' },
     ]),
   }),
 ]);

@@ -25,7 +25,7 @@ import {
 
 describe('HULL_CLASSES specs', () => {
   it('defines the upgraded corvette entry with +25% engine, gimbal, and turning specs', () => {
-    expect(HULL_CLASSES.corvette).toEqual({
+    expect(HULL_CLASSES.rocinante).toEqual({
       mass: 1000,
       length: 46,
       width: 23,
@@ -50,7 +50,7 @@ describe('HULL_CLASSES specs', () => {
   });
 
   it('defines the Nebulon-B frigate entry with 4 laser turrets, fixed chin railgun, capsule hit shape, and 45 deg bow torpedo cone', () => {
-    expect(HULL_CLASSES.frigate).toEqual({
+    expect(HULL_CLASSES.nebulon_b).toEqual({
       mass: 2000,
       length: 300,
       width: 80,
@@ -84,14 +84,14 @@ describe('HULL_CLASSES specs', () => {
       turretLaserOverheatCooldown: NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
       turretLaserLifetime: NEBULON_TURRET_LASER_LIFETIME,
     });
-    expect(HULL_CLASSES.frigate.turrets).toHaveLength(4);
-    expect(HULL_CLASSES.frigate.mainGun.id).toBe('nebulon_railgun');
-    expect(HULL_CLASSES.frigate.mainGun.isWaveMotionGun).toBe(false);
-    expect(HULL_CLASSES.frigate.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
+    expect(HULL_CLASSES.nebulon_b.turrets).toHaveLength(4);
+    expect(HULL_CLASSES.nebulon_b.mainGun.id).toBe('nebulon_railgun');
+    expect(HULL_CLASSES.nebulon_b.mainGun.isWaveMotionGun).toBe(false);
+    expect(HULL_CLASSES.nebulon_b.torpedoConeHalfAngle).toBeCloseTo(45 * DEG, 12);
   });
 
   it('defines the Yamato-class dreadnought numbers', () => {
-    const d = HULL_CLASSES.dreadnought;
+    const d = HULL_CLASSES.yamato;
     expect(d.mass).toBe(5120);
     expect(d.length).toBe(333);
     expect(d.width).toBeCloseTo(20 * YAMATO_SCALE, 6);
@@ -114,7 +114,7 @@ describe('HULL_CLASSES specs', () => {
   });
 
   it('gives the dreadnought a capsule hit shape, shield capsule, five turrets and a main gun', () => {
-    const d = HULL_CLASSES.dreadnought;
+    const d = HULL_CLASSES.yamato;
     expect(d.hitShape).toBe('capsule');
     expect(d.shieldCapsule).toEqual({ radius: 52.33, tipHalfLength: 176.01 });
     expect(d.turrets.length).toBe(5);
@@ -123,20 +123,20 @@ describe('HULL_CLASSES specs', () => {
   });
 
   it('keeps hull-class separation for capsule, turret, gimbal, Wave Motion Gun, and auto-orient overrides', () => {
-    expect(HULL_CLASSES.corvette.hitShape).toBeUndefined();
-    expect(HULL_CLASSES.corvette.shieldCapsule).toBeUndefined();
-    expect(HULL_CLASSES.frigate.hitShape).toBe('capsule');
-    expect(HULL_CLASSES.frigate.shieldCapsule).toEqual({ radius: 62, tipHalfLength: 162 });
-    for (const key of ['corvette', 'frigate']) {
+    expect(HULL_CLASSES.rocinante.hitShape).toBeUndefined();
+    expect(HULL_CLASSES.rocinante.shieldCapsule).toBeUndefined();
+    expect(HULL_CLASSES.nebulon_b.hitShape).toBe('capsule');
+    expect(HULL_CLASSES.nebulon_b.shieldCapsule).toEqual({ radius: 62, tipHalfLength: 162 });
+    for (const key of ['rocinante', 'nebulon_b']) {
       const h = HULL_CLASSES[key];
       expect(h.maxAutoOrientYawRate).toBeUndefined();
       expect(h.maxAutoOrientPitchRate).toBeUndefined();
       expect(h.stackGimbalTorque).toBeUndefined();
     }
-    expect(HULL_CLASSES.corvette.turrets).toBeUndefined();
-    expect(HULL_CLASSES.corvette.mainGun).toBeUndefined();
-    expect(HULL_CLASSES.frigate.mainGun.isWaveMotionGun).toBe(false);
-    expect(HULL_CLASSES.frigate.maxGimbalRad).toBeUndefined();
-    expect(HULL_CLASSES.dreadnought.maxGimbalRad).toBeUndefined();
+    expect(HULL_CLASSES.rocinante.turrets).toBeUndefined();
+    expect(HULL_CLASSES.rocinante.mainGun).toBeUndefined();
+    expect(HULL_CLASSES.nebulon_b.mainGun.isWaveMotionGun).toBe(false);
+    expect(HULL_CLASSES.nebulon_b.maxGimbalRad).toBeUndefined();
+    expect(HULL_CLASSES.yamato.maxGimbalRad).toBeUndefined();
   });
 });

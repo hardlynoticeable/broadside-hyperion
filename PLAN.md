@@ -75,8 +75,8 @@ Companion `scripts/codemods/split-imports.mjs`: rewrites imports of `<rel>/dread
 Rule: each rewrite gives identical results on the 13-input truth table; if no flag fits keep `isHull(x,'id')` with `// ship-specific:`. Acceptance: identity-check count in src+public/js <= ~10 non-annotated... all remaining annotated.
 
 ### Stage 5 - Hull id switch
-- W5.1 Codemod quoted/key/prop/attr `corvette`->`rocinante`, `frigate`->`nebulon_b`, `dreadnought`->`yamato`, `battlestar`->`galactica` (deny registry alias tables, the 4 mixed tests, `ship-specs.js` prose); ingress normalization (`drydock-catalog` `isValidHull`, game-room `configureDrydock`/`addShipToLobby`/`add_ship`, constructors per D8); D1 seed sites use `toLegacyHullKey`; D10 badges use `ui.classTag`; remove `WIRE_*`/`wireKey`/`toWireHullKey`/`diagramKey` aliases; golden seed test unchanged. Status: todo
-- W5.2 `tests/server/legacy-hull-ingress.test.js`. Status: todo
+- W5.1 Codemod quoted/key/prop/attr `corvette`->`rocinante`, `frigate`->`nebulon_b`, `dreadnought`->`yamato`, `battlestar`->`galactica` (deny registry alias tables, the 4 mixed tests, `ship-specs.js` prose); ingress normalization (`drydock-catalog` `isValidHull`, game-room `configureDrydock`/`addShipToLobby`/`add_ship`, constructors per D8); D1 seed sites use `toLegacyHullKey`; D10 badges use `ui.classTag`; remove `WIRE_*`/`wireKey`/`toWireHullKey`/`diagramKey` aliases; golden seed test unchanged. Status: done (codemod 1651 replacements in 135 files; `canonicalHullKey`/`seedHullKey` added to registry; WIRE_*/wireKey/toWireHullKey/diagramKey/bsgRadius removed; legacy seed hashes verified identical)
+- W5.2 `tests/server/legacy-hull-ingress.test.js`. Status: done
 
 ### Stage 6 - Station id rename
 - W6.1 Accept new + old names (message type aliases incl. `msg.action`, `resolveStationId` in join/switch/requestStation, module key normalization). Status: todo

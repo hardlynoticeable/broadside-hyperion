@@ -23,7 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, '../../public');
 
 const CANONICAL_HULLS = ['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01'];
-const WIRE_ALIAS_MAP = {
+const LEGACY_ALIAS_MAP = {
   corvette: 'rocinante',
   frigate: 'nebulon_b',
   dreadnought: 'yamato',
@@ -132,7 +132,7 @@ describe('HULL_DIAGRAM_SPECS & getHullDiagramSpec', () => {
       expect(getHullDiagramSpec(hullId).id).toBe(hullId);
       expect(getHullDiagramSpec(hullId.toUpperCase()).id).toBe(hullId);
     }
-    for (const [alias, canonical] of Object.entries(WIRE_ALIAS_MAP)) {
+    for (const [alias, canonical] of Object.entries(LEGACY_ALIAS_MAP)) {
       expect(getHullDiagramSpec(alias).id).toBe(canonical);
       expect(getHullDiagramSpec(` ${alias.toUpperCase()} `).id).toBe(canonical);
     }
@@ -227,7 +227,7 @@ describe('applyHullDiagramLayout', () => {
     const svg = elements.get('rcs-ship-diagram');
     const outline = elements.get('helm-hull-outline');
 
-    applyHullDiagramLayout(svg, 'frigate', { prefix: 'helm', doc });
+    applyHullDiagramLayout(svg, 'nebulon_b', { prefix: 'helm', doc });
     expect(outline.setAttribute).toHaveBeenCalledTimes(1);
 
     // Canonical alias resolves to same hull -> memoized no-op
@@ -235,7 +235,7 @@ describe('applyHullDiagramLayout', () => {
     expect(outline.setAttribute).toHaveBeenCalledTimes(1);
 
     // Different hull -> re-applies
-    applyHullDiagramLayout(svg, 'dreadnought', { prefix: 'helm', doc });
+    applyHullDiagramLayout(svg, 'yamato', { prefix: 'helm', doc });
     expect(outline.setAttribute).toHaveBeenCalledTimes(2);
     expect(svg.getAttribute('data-hull')).toBe('yamato');
 
@@ -403,7 +403,7 @@ describe('HULL_OUTLINE_VIEWBOX, createHullOutlineSvg & updateHullOutlineSvg', ()
 
   it('resolves wire aliases and unknown hull fallback in createHullOutlineSvg', () => {
     const { doc } = createNsSvgDoc();
-    for (const [alias, canonical] of Object.entries(WIRE_ALIAS_MAP)) {
+    for (const [alias, canonical] of Object.entries(LEGACY_ALIAS_MAP)) {
       const svg = createHullOutlineSvg(alias, { doc });
       expect(svg.getAttribute('data-hull')).toBe(canonical);
       expect(svg._appliedHullKey).toBe(canonical);
@@ -469,7 +469,7 @@ describe('HULL_OUTLINE_VIEWBOX, createHullOutlineSvg & updateHullOutlineSvg', ()
     // Same hull via wire alias -> memoized no-op
     outlineEl.setAttribute.mockClear();
     detailEl.setAttribute.mockClear();
-    const memoSpec = updateHullOutlineSvg(svg, 'frigate');
+    const memoSpec = updateHullOutlineSvg(svg, 'nebulon_b');
     expect(memoSpec.id).toBe('nebulon_b');
     expect(svg.querySelector).not.toHaveBeenCalled();
     expect(outlineEl.setAttribute).not.toHaveBeenCalled();
@@ -486,7 +486,7 @@ describe('HULL_OUTLINE_VIEWBOX, createHullOutlineSvg & updateHullOutlineSvg', ()
 
     // includeDetail: false -> skips updating detail path
     detailEl.setAttribute.mockClear();
-    updateHullOutlineSvg(svg, 'dreadnought', { includeDetail: false });
+    updateHullOutlineSvg(svg, 'yamato', { includeDetail: false });
     expect(outlineEl.getAttribute('d')).toBe(HULL_DIAGRAM_SPECS.yamato.outlinePath);
     expect(detailEl.setAttribute).not.toHaveBeenCalled();
 

@@ -8,7 +8,7 @@ describe('DroneManager — Repair Drone Management', () => {
 
   beforeEach(() => {
     manager = new DroneManager('standard_drones');
-    grid = new ConduitGrid('frigate');
+    grid = new ConduitGrid('nebulon_b');
   });
 
   describe('1. Drone Module Configuration & Initial State', () => {

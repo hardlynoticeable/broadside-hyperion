@@ -14,7 +14,7 @@ import { ShipViewer3D } from './ship-viewer-3d.js';
 import { ALLIANCE_IDS } from '../../shared/alliances/alliance-registry.js';
 import { isHull } from '../../shared/hulls/hull-registry.js';
 
-const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
+const VALID_HULLS = new Set(['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']);
 // Any ship id whose prefix is a real alliance ('alpha', 'alpha_2', 'sigma_3', ...) or FFA ('ship_1', ...)
 const VALID_TEAMS = {
   has(id) {
@@ -94,7 +94,7 @@ export class DrydockShipInfoController {
     this.viewerFactory = typeof viewerFactory === 'function' ? viewerFactory : null;
 
     this._open = false;
-    this.hullClass = 'frigate';
+    this.hullClass = 'nebulon_b';
     this.team = 'alpha';
     this.sourceTeam = null;
     this.category = 'all';
@@ -183,7 +183,7 @@ export class DrydockShipInfoController {
         const galPill = document.createElement('button');
         galPill.className = 'lcars-msd-pill lcars-msd-hull-pill';
         galPill.type = 'button';
-        galPill.dataset.msdHull = 'battlestar';
+        galPill.dataset.msdHull = 'galactica';
         galPill.textContent = 'GALACTICA (BATTLESTAR)';
         hullGroup.appendChild(galPill);
         this._hullPills.push(galPill);
@@ -374,7 +374,7 @@ export class DrydockShipInfoController {
     } else if (loadout?.hullClass && VALID_HULLS.has(loadout.hullClass)) {
       this.hullClass = loadout.hullClass;
     } else if (!VALID_HULLS.has(this.hullClass)) {
-      this.hullClass = 'frigate';
+      this.hullClass = 'nebulon_b';
     }
 
     this.modules = this.sourceTeam ? this._resolveModules(loadout) : { ...BASELINE_MODULES };

@@ -207,7 +207,7 @@ describe('Slice 3b.4: Galactica 36 turrets InstancedMesh', () => {
 
     // SpaceRenderer builds battlestar with instanced turrets on hullRollGroup
     const renderer = makeRenderer();
-    const ship = renderer.createShipMesh3D('battlestar', 'alpha');
+    const ship = renderer.createShipMesh3D('galactica', 'alpha');
     expect(ship.galacticaTurrets._instancedGroup).toBeDefined();
     expect(ship.hullRollGroup.children).toContain(ship.galacticaTurrets._instancedGroup);
   });

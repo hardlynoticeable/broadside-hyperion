@@ -84,10 +84,10 @@ describe('closestPointOnDiscLocal (rounded-disc Minkowski core)', () => {
 describe('shouldUseCompoundPrimitives & shield vs hullOnly routing', () => {
   it('enables compound primitives automatically for shieldless hulls and on hullOnly for shielded hulls', () => {
     const nx = new RigidBody('nx01');
-    const bs = new RigidBody('battlestar');
-    const fr = new RigidBody('frigate');
-    const dr = new RigidBody('dreadnought');
-    const co = new RigidBody('corvette');
+    const bs = new RigidBody('galactica');
+    const fr = new RigidBody('nebulon_b');
+    const dr = new RigidBody('yamato');
+    const co = new RigidBody('rocinante');
 
     expect(shouldUseCompoundPrimitives(nx)).toBe(true);
     expect(shouldUseCompoundPrimitives(bs)).toBe(true);
@@ -105,7 +105,7 @@ describe('shouldUseCompoundPrimitives & shield vs hullOnly routing', () => {
   });
 
   it('distinguishes shielded capsule from compound hullOnly geometry on nebulon_b', () => {
-    const fr = new RigidBody('frigate');
+    const fr = new RigidBody('nebulon_b');
     // At (0, 50, 0): inside 62m shield capsule, outside thin 16m spar at z=24!
     expect(shipPointHit(fr, { x: 0, y: 50, z: 0 }, 0)).toBe(true);
     expect(shipPointHit(fr, { x: 0, y: 50, z: 0 }, 0, { hullOnly: true })).toBe(false);
@@ -140,7 +140,7 @@ describe('Compound hull queries (nx01 & galactica, posed)', () => {
   });
 
   it('accurately models Galactica narrow bow and side flight pods', () => {
-    const bs = new RigidBody('battlestar');
+    const bs = new RigidBody('galactica');
     // Bow spine hit (r = 48)
     expect(shipPointHit(bs, { x: 250, y: 40, z: 0 }, 0)).toBe(true);
     // Narrow bow misses at y = 70 (outside r = 48 and well forward of pod at x = 85)
@@ -151,7 +151,7 @@ describe('Compound hull queries (nx01 & galactica, posed)', () => {
     expect(shipPointHit(bs, { x: 0, y: 56, z: 20 }, 0)).toBe(false);
 
     // Posed Galactica rotated 90 deg yaw (+X becomes +Y)
-    const posed = new RigidBody('battlestar', { x: 100, y: 200, z: 0, angle: Math.PI / 2 });
+    const posed = new RigidBody('galactica', { x: 100, y: 200, z: 0, angle: Math.PI / 2 });
     expect(shipPointHit(posed, { x: 100, y: 200 + 290, z: 0 }, 0)).toBe(true);
     expect(shipPointHit(posed, { x: 100 + 70, y: 200 + 200, z: 0 }, 0)).toBe(false);
     const n = shipHitNormal(posed, { x: 100, y: 200 + 300, z: 0 });
@@ -175,7 +175,7 @@ describe('Compound hull queries (nx01 & galactica, posed)', () => {
     expect(rimCol.depth).toBeCloseTo(66 + 15 - 75, 4);
 
     // Ship-vs-ship contact: NX-01 saucer against Frigate hullOnly (spar at z+24 => align at z=-10)
-    const fr = new RigidBody('frigate', { x: 35, y: 70, z: -10 });
+    const fr = new RigidBody('nebulon_b', { x: 35, y: 70, z: -10 });
     const ss = shipShipContact(nx, fr, { hullOnly: true });
     expect(ss.hit).toBe(true);
     expect(ss.depth).toBeGreaterThan(0);

@@ -7,8 +7,8 @@ const DT = 1 / 60;
 describe('Corvette AI Crew', () => {
   it('Corvette AI aligns bow for fixed railgun, fires railgun_fired without mainGun: true, and never emits laser_fired', () => {
     const room = new GameRoom({ id: 'ai_corv_duel', seed: 1337, aiEnabled: true });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'nebulon_b' });
     room.startMatch(1337);
     room.sector.gravityWells = [];
     room.sector.asteroids = [];
@@ -42,8 +42,8 @@ describe('Corvette AI Crew', () => {
 
   it('Corvette AIEngineer never boosts or assigns repair drones to weapons_laser and skips weapons_laser on enemy corvettes', () => {
     const room = new GameRoom({ id: 'ai_corv_eng', seed: 99, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'corvette' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'rocinante' });
     room.startMatch(99);
 
     const alpha = room.ships.alpha;
@@ -73,8 +73,8 @@ describe('Corvette AI Crew', () => {
 
   it('Corvette AIEngineer never boosts or assigns repair drones to hyperspace', () => {
     const room = new GameRoom({ id: 'ai_corv_no_hs', seed: 101, aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'corvette' });
-    room.configureDrydock('omega', { hullClass: 'corvette' });
+    room.configureDrydock('alpha', { hullClass: 'rocinante' });
+    room.configureDrydock('omega', { hullClass: 'rocinante' });
     room.startMatch(101);
 
     const alpha = room.ships.alpha;

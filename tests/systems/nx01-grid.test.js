@@ -53,7 +53,7 @@ describe('NX-01 14x10 Engineering grid', () => {
 
   it('routing evaluator ignores disabled systems and does not share a topology cache with the frigate', () => {
     const nx = new ConduitGrid('nx01');
-    const fr = new ConduitGrid('frigate');
+    const fr = new ConduitGrid('nebulon_b');
     const sNx = evaluateGridRouting(nx).score;
     const sFr = evaluateGridRouting(fr).score;
     expect(sNx).toBeLessThan(sFr);

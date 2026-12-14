@@ -140,7 +140,7 @@ function makeSnap(opts = {}) {
       alpha: {
         id: 'alpha',
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         angle: 0,
         pitch: 0,
         pos: { x: 0, y: 0, z: 0 },
@@ -165,7 +165,7 @@ function makeSnap(opts = {}) {
         id: 'omega',
         name: 'KRS VANGUARD',
         team: 'omega',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: enemyPos,
         vel: { x: 0, y: 0, z: 0 },
         hullHp: 1000,

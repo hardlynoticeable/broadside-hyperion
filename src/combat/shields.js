@@ -85,16 +85,16 @@ export function getQuadrantForAngle(worldHitAngle, shipAngle = 0, rollState = 0)
 
 export class ShieldSystem {
   /**
-   * @param {number|string|object} maxPerQuadrant - number (default 100), hullClassKey ('corvette'|'frigate'|'dreadnought'), or quad map
+   * @param {number|string|object} maxPerQuadrant - number (default 100), hullClassKey ('rocinante'|'nebulon_b'|'yamato'), or quad map
    */
   constructor(maxPerQuadrant = 100) {
     let baseHp = 100;
     let foreOverride = null;
     const isHullString = typeof maxPerQuadrant === 'string' && isKnownHullKey(maxPerQuadrant);
     const hullDesc = isHullString ? getHullDescriptor(maxPerQuadrant) : null;
-    const wireKey = hullDesc ? hullDesc.wireKey : null;
-    this.hullClass = wireKey;
-    this.hullConfig = wireKey ? (HULL_CLASSES[wireKey] || null) : null;
+    const hullId = hullDesc ? hullDesc.id : null;
+    this.hullClass = hullId;
+    this.hullConfig = hullId ? (HULL_CLASSES[hullId] || null) : null;
     this.hasShields =
       (hullDesc ? hullDesc.shields.enabled : true) &&
       this.hullConfig?.hasShields !== false &&

@@ -45,7 +45,7 @@ function harness() {
 
 function ship(id, alliance, x) {
   return {
-    id, team: id, alliance, hullClass: 'frigate', hullHp: 900, maxHullHp: 1200, weaponsOnline: true, destroyed: false,
+    id, team: id, alliance, hullClass: 'nebulon_b', hullHp: 900, maxHullHp: 1200, weaponsOnline: true, destroyed: false,
     pos: { x, y: 0, z: 0, tag: id },
     shields: { hasShields: true, hp: { fore: 1, aft: 1, port: 1, starboard: 1 }, maxHp: { fore: 1, aft: 1, port: 1, starboard: 1 }, online: {} },
   };

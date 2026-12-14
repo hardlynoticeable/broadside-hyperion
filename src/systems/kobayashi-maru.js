@@ -43,7 +43,7 @@ export const KM_CONFIG = Object.freeze({
     survivorsTotal: 600,
   }),
   hold: Object.freeze({ maxGapM: 500, maxRelSpeed: 20, transferPerSec: 5 }),
-  capacity: Object.freeze({ corvette: 150, nx01: 200, frigate: 250, dreadnought: 350, battlestar: 500 }),
+  capacity: Object.freeze({ rocinante: 150, nx01: 200, nebulon_b: 250, yamato: 350, galactica: 500 }),
   waves: Object.freeze({
     firstWaveSec: 30,
     intervalSec: 40,
@@ -59,7 +59,7 @@ export const KM_CONFIG = Object.freeze({
     hpScalePerWave: 0.06,
     hpScaleCap: 1.6,
   }),
-  killPoints: Object.freeze({ corvette: 100, nx01: 150, frigate: 200, dreadnought: 400, battlestar: 500 }),
+  killPoints: Object.freeze({ rocinante: 100, nx01: 150, nebulon_b: 200, yamato: 400, galactica: 500 }),
   score: Object.freeze({ perSurvivor: 10, perSecond: 2 }),
   withdrawal: Object.freeze({ rocinanteDwellSec: 5, dampeningWidth: 1125 }),
   missionCapSec: 1800,
@@ -203,11 +203,11 @@ export function planWave(n, prng, lastBearings = null) {
   const W = KM_CONFIG.waves;
   const count = 2 + Math.floor((n - 1) / 2);
   let pool;
-  if (n <= 2) pool = ['corvette'];
-  else if (n <= 4) pool = ['corvette', 'frigate'];
-  else if (n <= 6) pool = ['frigate', 'nx01'];
-  else if (n <= 8) pool = ['frigate', 'nx01', 'dreadnought'];
-  else pool = ['frigate', 'nx01', 'dreadnought', 'battlestar'];
+  if (n <= 2) pool = ['rocinante'];
+  else if (n <= 4) pool = ['rocinante', 'nebulon_b'];
+  else if (n <= 6) pool = ['nebulon_b', 'nx01'];
+  else if (n <= 8) pool = ['nebulon_b', 'nx01', 'yamato'];
+  else pool = ['nebulon_b', 'nx01', 'yamato', 'galactica'];
   const hulls = [];
   for (let i = 0; i < count; i++) hulls.push(pool[Math.min(pool.length - 1, Math.floor(prng() * pool.length))]);
   let a;

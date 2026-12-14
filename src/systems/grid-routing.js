@@ -171,7 +171,7 @@ function getTopology(grid) {
   const disabledKey = disabledSet && disabledSet.size > 0
     ? Array.from(disabledSet).sort().join(',')
     : '';
-  const hullKey = grid?.hullClass || (isDual ? 'dreadnought' : 'default');
+  const hullKey = grid?.hullClass || (isDual ? 'yamato' : 'default');
   const extKey = ext.map(s => s.key).join(',');
   const key = `${hullKey}:${rows}x${cols}:${extKey}:${disabledKey}`;
   let topo = TOPOLOGY_CACHE.get(key);

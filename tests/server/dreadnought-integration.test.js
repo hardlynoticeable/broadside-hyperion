@@ -12,7 +12,7 @@ const NEBULON_SHIP_KEYS = {
   weapons: ["activeOrders","aimPitch","chargeProgress","charging","cooldown","flakBurstRadius","flakCooldown","flakEffectiveness","flakHealth","flakOnline","hasLasers","heat","laserHealth","laserMaxRange","magazine","mainGun","maxHeat","maxMagazine","overheated","pdcs","railgunAngle","railgunCooldown","railgunHealth","railgunHeat","railgunJammed","railgunLocalAngle","railgunLocalPitch","railgunMaxRange","railgunOverheated","railgunPitch","railgunSlewRate","railgunTargetAngle","railgunTargetPitch","stabilizerHealth","stabilizerPower","stabilizerPowered","targetedSubsystem","torpedoConeHalfAngle","torpedoCooldown","torpedoHealth","torpedoHeat","torpedoOverheated","torpedoType","turretPitch","turrets"],
 };
 
-function makeRoom({ alphaHull = 'dreadnought', omegaHull = 'frigate', seed = 4242 } = {}) {
+function makeRoom({ alphaHull = 'yamato', omegaHull = 'nebulon_b', seed = 4242 } = {}) {
   const room = new GameRoom({ id: 'dn_room', seed, aiEnabled: false });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });
@@ -132,7 +132,7 @@ describe('dreadnought integration (WI-6)', () => {
     expect(wire.mainGun).toBe(true);
   });
 
-  function slugOffNose(room, offDeg, hull = 'dreadnought') {
+  function slugOffNose(room, offDeg, hull = 'yamato') {
     place(room, { x: 0, y: 0, z: 0 }, { x: 4000, y: 4000, z: 0 });
     const aim = (offDeg * Math.PI) / 180;
     room.handleClientMessage('w', { type: 'weapons_input', aimAngle: aim, aimPitch: 0, startRailgunCharge: true });
@@ -156,7 +156,7 @@ describe('dreadnought integration (WI-6)', () => {
 
   it('frigate railgun release clamps to +/-9 deg cone without mainGun flag', () => {
     const DEG = Math.PI / 180;
-    const room = makeRoom({ alphaHull: 'frigate' });
+    const room = makeRoom({ alphaHull: 'nebulon_b' });
     const { slug, ev } = slugOffNose(room, 15);
     expect(slug).toBeTruthy();
     expect(slug.mainGun).toBeUndefined();
@@ -230,7 +230,7 @@ describe('dreadnought integration (WI-6)', () => {
     run(room, 4);
     expect(room.getSnapshot().ships.alpha.mainGunAlignRequest).toBe(0);
 
-    const fr = makeRoom({ alphaHull: 'frigate' });
+    const fr = makeRoom({ alphaHull: 'nebulon_b' });
     fr.handleClientMessage('w', { type: 'weapons_input', requestBowAlign: true });
     expect(fr.getSnapshot().ships.alpha.mainGunAlignRequest).toBe(5);
     run(fr, 2);
@@ -245,7 +245,7 @@ describe('dreadnought integration (WI-6)', () => {
   });
 
   it('replay frames carry turret yaw/elev for dreadnought (5) and frigate (4), absent for corvette', () => {
-    const room = makeRoom({ alphaHull: 'dreadnought', omegaHull: 'frigate' });
+    const room = makeRoom({ alphaHull: 'yamato', omegaHull: 'nebulon_b' });
     run(room, 0.2);
     const frame = room.captureReplayFrame();
     expect(frame.ships.alpha.weapons.turrets).toHaveLength(5);
@@ -253,7 +253,7 @@ describe('dreadnought integration (WI-6)', () => {
     expect(frame.ships.omega.weapons.turrets).toHaveLength(4);
     expect(Object.keys(frame.ships.omega.weapons.turrets[0]).sort()).toEqual(['elev', 'id', 'yaw']);
 
-    const corvRoom = makeRoom({ alphaHull: 'corvette', omegaHull: 'frigate' });
+    const corvRoom = makeRoom({ alphaHull: 'rocinante', omegaHull: 'nebulon_b' });
     run(corvRoom, 0.2);
     expect(corvRoom.captureReplayFrame().ships.alpha.weapons.turrets).toBeUndefined();
   });
@@ -273,7 +273,7 @@ describe('dreadnought integration (WI-6)', () => {
 
   it('reports delta size with alpha as dreadnought (informational)', () => {
     const room = new GameRoom({ id: 'dn_delta', seed: 4242 });
-    room.configureDrydock('alpha', { hullClass: 'dreadnought' });
+    room.configureDrydock('alpha', { hullClass: 'yamato' });
     room.startMatch(4242);
     const encoder = createSnapshotDeltaEncoder();
     let bytes = 0;

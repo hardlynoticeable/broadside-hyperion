@@ -125,7 +125,7 @@ function makeShip(id, overrides = {}) {
     name: `UNS ${id.toUpperCase()}`,
     team: id,
     alliance: overrides.alliance ?? id,
-    hullClass: 'frigate',
+    hullClass: 'nebulon_b',
     hullHp: 900,
     maxHullHp: 1200,
     armor: 50,
@@ -152,7 +152,7 @@ describe('buildSpectatorShipCardData', () => {
   it('extracts hull, shield, alliance, and ENGAGED status for serialized shielded hulls', () => {
     const ship = makeShip('alpha_1', {
       alliance: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       hullHp: 900,
       maxHullHp: 1200,
       shields: {
@@ -168,7 +168,7 @@ describe('buildSpectatorShipCardData', () => {
       id: 'alpha_1',
       name: 'UNS ALPHA_1',
       alliance: 'alpha',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       hullPct: 75,
       hullHp: 900,
       maxHullHp: 1200,
@@ -185,7 +185,7 @@ describe('buildSpectatorShipCardData', () => {
   it('supports shieldless hulls (battlestar / nx01) with hasShields=false', () => {
     const galactica = makeShip('gamma_1', {
       alliance: 'gamma',
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hasShields: false,
       hullHp: 3500,
       maxHullHp: 4200,

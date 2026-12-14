@@ -6,7 +6,7 @@
 import {
   getHullDescriptor,
   resolveHullKey,
-  toWireHullKey,
+  canonicalHullKey,
 } from '../../shared/hulls/hull-registry.js';
 import { YAMATO_SHIELD_CAPSULE, YAMATO_TURRETS, YAMATO_MAIN_GUN, YAMATO_TORPEDO_TUBES } from '../../public/js/yamato-spec.js';
 import {
@@ -129,10 +129,10 @@ export const RCS_THRUSTER_KEYS = Object.freeze([
 ]);
 
 export const RCS_TRANSLATION_SCALE = Object.freeze({
-  corvette: 1.15,
-  frigate: 0.80,
-  dreadnought: 0.55,
-  battlestar: 0.50,
+  rocinante: 1.15,
+  nebulon_b: 0.80,
+  yamato: 0.55,
+  galactica: 0.50,
   nx01: 0.55,
 });
 
@@ -141,21 +141,22 @@ export const RCS_TRANSLATION_SCALE = Object.freeze({
  * Guarantees strict Corvette > Frigate > Dreadnought translational agility separation
  * while keeping rotational torque constants unchanged.
  */
-export function getRcsTranslationScale(hullClassKey = 'corvette') {
+export function getRcsTranslationScale(hullClassKey = 'rocinante') {
   if (typeof hullClassKey === 'object' && hullClassKey !== null) {
     if (Number.isFinite(hullClassKey.rcsTranslationScale)) {
       return hullClassKey.rcsTranslationScale;
     }
-    if (typeof hullClassKey.hullClassKey === 'string' && RCS_TRANSLATION_SCALE[hullClassKey.hullClassKey] !== undefined) {
-      return RCS_TRANSLATION_SCALE[hullClassKey.hullClassKey];
+    const objKey = typeof hullClassKey.hullClassKey === 'string' ? canonicalHullKey(hullClassKey.hullClassKey) : null;
+    if (objKey !== null && RCS_TRANSLATION_SCALE[objKey] !== undefined) {
+      return RCS_TRANSLATION_SCALE[objKey];
     }
     return 1.0;
   }
-  return RCS_TRANSLATION_SCALE[hullClassKey] ?? 1.0;
+  return RCS_TRANSLATION_SCALE[canonicalHullKey(hullClassKey)] ?? 1.0;
 }
 
 export const HULL_CLASSES = {
-  corvette: {
+  rocinante: {
     mass: 1000,
     length: 46,
     width: 23,
@@ -167,17 +168,17 @@ export const HULL_CLASSES = {
     rcsThrust: 30000,
     mainThrust: 150000,
     cruiseSpeed: 520,
-    maxReactorPower: getHullDescriptor('corvette').grid.poolCap,
-    maxTorpedoes: getHullDescriptor('corvette').weapons.torpedoMax,
+    maxReactorPower: getHullDescriptor('rocinante').grid.poolCap,
+    maxTorpedoes: getHullDescriptor('rocinante').weapons.torpedoMax,
     rollMomentOfInertia: ROCINANTE_SCALE * ((1 / 6) * 1000 * (20 * 20)),
     maxManualYawRate: 1.2,
     maxManualPitchRate: 0.975,
     maxManualRollRate: 1.65,
     maxGimbalRad: MAX_GIMBAL_RAD * 1.25,
-    hasShields: getHullDescriptor('corvette').shields.enabled,
-    hasHyperspace: getHullDescriptor('corvette').ftl.enabled,
+    hasShields: getHullDescriptor('rocinante').shields.enabled,
+    hasHyperspace: getHullDescriptor('rocinante').ftl.enabled,
   },
-  frigate: {
+  nebulon_b: {
     mass: 2000,
     length: 300,
     width: 80,
@@ -189,8 +190,8 @@ export const HULL_CLASSES = {
     rcsThrust: 42000,
     mainThrust: 210000,
     cruiseSpeed: 420,
-    maxReactorPower: getHullDescriptor('frigate').grid.poolCap,
-    maxTorpedoes: getHullDescriptor('frigate').weapons.torpedoMax,
+    maxReactorPower: getHullDescriptor('nebulon_b').grid.poolCap,
+    maxTorpedoes: getHullDescriptor('nebulon_b').weapons.torpedoMax,
     rollMomentOfInertia: NEBULON_SCALE * 240000,
     maxManualYawRate: 0.68,
     maxManualPitchRate: 0.56,
@@ -211,7 +212,7 @@ export const HULL_CLASSES = {
     turretLaserOverheatCooldown: NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN,
     turretLaserLifetime: NEBULON_TURRET_LASER_LIFETIME,
   },
-  dreadnought: {
+  yamato: {
     mass: 5120,
     length: 333,
     width: 20 * YAMATO_SCALE,
@@ -223,8 +224,8 @@ export const HULL_CLASSES = {
     rcsThrust: 72000,
     mainThrust: 288000,
     cruiseSpeed: 360,
-    maxReactorPower: getHullDescriptor('dreadnought').grid.poolCap,
-    maxTorpedoes: getHullDescriptor('dreadnought').weapons.torpedoMax,
+    maxReactorPower: getHullDescriptor('yamato').grid.poolCap,
+    maxTorpedoes: getHullDescriptor('yamato').weapons.torpedoMax,
     rollMomentOfInertia: YAMATO_SCALE * 860000, // explicit override (Yamato roll inertia), read by RigidBody
     maxManualYawRate: 0.18,
     maxManualPitchRate: 0.16,
@@ -236,9 +237,9 @@ export const HULL_CLASSES = {
     shieldCapsule: YAMATO_SHIELD_CAPSULE,
     turrets: YAMATO_TURRETS,
     mainGun: YAMATO_MAIN_GUN,
-    dualFlak: getHullDescriptor('dreadnought').weapons.dualFlak,
+    dualFlak: getHullDescriptor('yamato').weapons.dualFlak,
   },
-  battlestar: {
+  galactica: {
     mass: 11000,
     length: GALACTICA_DIMS.L,
     width: GALACTICA_DIMS.W,
@@ -250,11 +251,11 @@ export const HULL_CLASSES = {
     rcsThrust: 56000,
     mainThrust: 330000,
     cruiseSpeed: 350,
-    maxReactorPower: getHullDescriptor('battlestar').grid.poolCap,
-    maxTorpedoes: getHullDescriptor('battlestar').weapons.torpedoMax,
-    torpedoCooldownSec: getHullDescriptor('battlestar').weapons.torpedoCooldownSec,
-    torpedoDamageMultiplier: getHullDescriptor('battlestar').weapons.torpedoDamageMult,
-    torpedoSpeedMultiplier: getHullDescriptor('battlestar').weapons.torpedoSpeedMult,
+    maxReactorPower: getHullDescriptor('galactica').grid.poolCap,
+    maxTorpedoes: getHullDescriptor('galactica').weapons.torpedoMax,
+    torpedoCooldownSec: getHullDescriptor('galactica').weapons.torpedoCooldownSec,
+    torpedoDamageMultiplier: getHullDescriptor('galactica').weapons.torpedoDamageMult,
+    torpedoSpeedMultiplier: getHullDescriptor('galactica').weapons.torpedoSpeedMult,
     rollMomentOfInertia: 100000000,
     maxManualYawRate: 0.075,
     maxManualPitchRate: 0.065,
@@ -263,11 +264,11 @@ export const HULL_CLASSES = {
     maxAutoOrientPitchRate: 0.065,
     stackGimbalTorque: false,
     maxGimbalRad: (10 * Math.PI) / 180,
-    hasShields: getHullDescriptor('battlestar').shields.enabled,
-    hasRailgun: getHullDescriptor('battlestar').weapons.hasRailgun,
-    hasLasers: getHullDescriptor('battlestar').weapons.hasLasers,
-    dualFlak: getHullDescriptor('battlestar').weapons.dualFlak,
-    hyperspaceRebootScale: getHullDescriptor('battlestar').ftl.rebootScale,
+    hasShields: getHullDescriptor('galactica').shields.enabled,
+    hasRailgun: getHullDescriptor('galactica').weapons.hasRailgun,
+    hasLasers: getHullDescriptor('galactica').weapons.hasLasers,
+    dualFlak: getHullDescriptor('galactica').weapons.dualFlak,
+    hyperspaceRebootScale: getHullDescriptor('galactica').ftl.rebootScale,
     conduitDamageThreshold: 270,
     hardwareDamageScale: 0.45,
     hitShape: 'capsule',
@@ -331,7 +332,7 @@ export const HULL_CLASSES = {
   },
 };
 
-export { getHullDescriptor, resolveHullKey, toWireHullKey };
+export { getHullDescriptor, resolveHullKey };
 
 export const ROCINANTE_ARMAMENT = Object.freeze({
   hasLasers: ROCINANTE_HAS_LASERS,
@@ -395,10 +396,10 @@ export function getHullArmament(hullClassKey = 'nebulon_b') {
 }
 
 export const SHIP_EXPLOSION_SPECS = {
-  corvette: { radius: 450, maxDamage: 450, impulse: 120000 },
-  frigate: { radius: 600, maxDamage: 700, impulse: 200000 },
-  dreadnought: { radius: 800, maxDamage: 1100, impulse: 320000 },
-  battlestar: { radius: 1000, maxDamage: 1400, impulse: 420000 },
+  rocinante: { radius: 450, maxDamage: 450, impulse: 120000 },
+  nebulon_b: { radius: 600, maxDamage: 700, impulse: 200000 },
+  yamato: { radius: 800, maxDamage: 1100, impulse: 320000 },
+  galactica: { radius: 1000, maxDamage: 1400, impulse: 420000 },
   nx01: { radius: 600, maxDamage: 700, impulse: 200000 },
 };
 
@@ -471,10 +472,10 @@ export const DRYDOCK_MODULES = {
  * Returns physical coordinates { rx, ry } relative to Center of Mass and unit force direction { fx, fy }
  * in ship-local space (+x = forward/Bow, -x = aft/Stern, -y = Port, +y = Starboard).
  */
-export function getThrusterMounts(hullClassKey = 'corvette') {
+export function getThrusterMounts(hullClassKey = 'rocinante') {
   const hull = (typeof hullClassKey === 'object' && hullClassKey !== null)
     ? hullClassKey
-    : (HULL_CLASSES[hullClassKey] || HULL_CLASSES.corvette);
+    : (HULL_CLASSES[canonicalHullKey(hullClassKey)] || HULL_CLASSES.rocinante);
 
   const L = hull.length;
   const W = hull.width;

@@ -261,7 +261,7 @@ describe('GameRoom — 3-Tier Drydock State Machine & Protocol (Slice 1)', () =>
     room.addPlayer('spec', 'Spec', { isSpectator: true });
     room.addPlayer('p1', 'Alice');
     room.joinStation('p1', 'alpha_1', 'helm');
-    room.handleClientMessage('p1', { type: 'drydock_loadout', shipId: 'alpha_1', hullClass: 'dreadnought' });
+    room.handleClientMessage('p1', { type: 'drydock_loadout', shipId: 'alpha_1', hullClass: 'yamato' });
 
     room.startMatch(100);
     const prevMatchId = room.matchId;
@@ -280,7 +280,7 @@ describe('GameRoom — 3-Tier Drydock State Machine & Protocol (Slice 1)', () =>
     expect(room.matchId).toBe(prevMatchId + 1);
     expect(room.matchMode).toBe('2v2');
     expect(room.shipOrder).toEqual(['alpha_1', 'alpha_2', 'omega_1', 'omega_2']);
-    expect(room.ships.alpha_1.hullClass).toBe('dreadnought');
+    expect(room.ships.alpha_1.hullClass).toBe('yamato');
     expect(room.winner).toBeNull();
     expect(room.replayActive).toBe(false);
   });

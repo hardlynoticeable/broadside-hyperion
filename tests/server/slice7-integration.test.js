@@ -369,7 +369,7 @@ describe('Slice 7B — Compound Hulls, 3D Collision Scraping & Kinetic Hazards',
           },
         },
         _getMyShipPos: BroadsideClient.prototype._getMyShipPos,
-        _getShipHullClass: () => 'frigate',
+        _getShipHullClass: () => 'nebulon_b',
         playIonOrDerelictEventSound: () => false,
         sound: {
           playAtVolume(vol, fn) {

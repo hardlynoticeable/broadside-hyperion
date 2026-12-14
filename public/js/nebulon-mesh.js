@@ -2,7 +2,7 @@
  * BROADSIDE HYPERION — EF76 Nebulon-B Escort Frigate 3D Mesh Builder
  *
  * Decodes the generated `NEBULON_MODEL` (public/js/nebulon-model-data.js) into
- * three.js geometry and builds the pieces the renderer assembles for the `frigate` hull:
+ * three.js geometry and builds the pieces the renderer assembles for the `nebulon_b` hull:
  *   - vertex-coloured Nebulon-B hull
  *   - 4 articulated twin-barrel laser turrets
  *   - 4 articulated Flak PD turrets

@@ -16,9 +16,9 @@ const RPOWER = { weapons_railgun: 1, coolantMap: { weapons_railgun: 1 } };
 const DEG = Math.PI / 180;
 
 function makeShip(opts = {}) {
-  const body = new RigidBody('dreadnought', opts);
+  const body = new RigidBody('yamato', opts);
   body.id = 'alpha';
-  return { body, weapons: new WeaponSystem('dreadnought') };
+  return { body, weapons: new WeaponSystem('yamato') };
 }
 
 function charged(weapons) {
@@ -27,7 +27,7 @@ function charged(weapons) {
 
 describe('Dreadnought fixed main gun', () => {
   it('charges in 4.0 s at full power and coolant, not at 3.9 s', () => {
-    const w = new WeaponSystem('dreadnought');
+    const w = new WeaponSystem('yamato');
     w.startRailgunCharge();
     for (let i = 0; i < 233; i++) w.update(DT, RPOWER); // 3.88 s
     expect(w.chargeProgress).toBeLessThan(1);
@@ -117,7 +117,7 @@ describe('Dreadnought fixed main gun', () => {
     expect(a.coneRad).toBeCloseTo(2 * DEG, 12);
     expect(weapons.getMainGunAlignment(body, 1 * DEG, 0).inCone).toBe(true);
     expect(new WeaponSystem(GENERIC_HULL).getMainGunAlignment(body, 0, 0)).toBeNull();
-    expect(new WeaponSystem('frigate').getMainGunAlignment(body, 0, 0).coneRad).toBeCloseTo(9 * DEG, 12);
+    expect(new WeaponSystem('nebulon_b').getMainGunAlignment(body, 0, 0).coneRad).toBeCloseTo(9 * DEG, 12);
   });
 
   it('railgun traverse is fixed to the hull', () => {
@@ -139,14 +139,14 @@ describe('Dreadnought fixed main gun', () => {
       const res = applyRailgunImpact(slug, target, shields, null);
       return { hp: target.hullHp, overflow: res.overflow };
     };
-    const c = hit('corvette', HULL_CLASSES.corvette.maxHullHp);
+    const c = hit('rocinante', HULL_CLASSES.rocinante.maxHullHp);
     expect(c.overflow).toBe(1750);
     expect(c.hp).toBe(0);
-    const f = hit('frigate', HULL_CLASSES.frigate.maxHullHp);
+    const f = hit('nebulon_b', HULL_CLASSES.nebulon_b.maxHullHp);
     expect(f.overflow).toBe(1450);
     expect(f.hp).toBe(0);
     // Armor is not applied to railgun overflow by applyRailgunImpact: 2400 - (1750 - 260) = 910
-    const d = hit('dreadnought', HULL_CLASSES.dreadnought.maxHullHp);
+    const d = hit('yamato', HULL_CLASSES.yamato.maxHullHp);
     expect(d.overflow).toBe(1490);
     expect(d.hp).toBe(910);
   });
@@ -162,7 +162,7 @@ describe('Dreadnought fixed main gun', () => {
       return p;
     };
     const debris = { pos: { x: 10, y: 0, z: 0 }, radius: 20 };
-    const w = new WeaponSystem('dreadnought');
+    const w = new WeaponSystem('yamato');
     const normal = make(false);
     w.updateProjectiles([normal], DT, [], [], [], [debris]);
     expect(normal.deflected).toBe(true);
@@ -198,7 +198,7 @@ describe('Generic rotating railgun & Nebulon-B Frigate fixed chin railgun', () =
   });
 
   it('frigate fixed chin railgun uses 1.35s charge, 360 dmg, 2.5s cooldown, +/-9 deg cone, and isWaveMotionGun: false', () => {
-    const w = new WeaponSystem('frigate');
+    const w = new WeaponSystem('nebulon_b');
     expect(w.mainGun.id).toBe('nebulon_railgun');
     expect(w.mainGun.isWaveMotionGun).toBe(false);
     expect(w.chargeTime).toBe(1.35);
@@ -207,7 +207,7 @@ describe('Generic rotating railgun & Nebulon-B Frigate fixed chin railgun', () =
     w.updateRailgunTraverse(DT, 0, 1, RPOWER, 0, 0);
     expect(w.railgunSlewRate).toBe(0);
 
-    const body = new RigidBody('frigate', { x: 1, y: 2, z: 3 });
+    const body = new RigidBody('nebulon_b', { x: 1, y: 2, z: 3 });
     body.id = 'alpha';
     w.chargeProgress = 1;
     const slug = w.releaseRailgun(body, 15 * DEG, 1, 0);

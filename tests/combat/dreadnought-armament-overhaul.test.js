@@ -23,8 +23,8 @@ function makeFullDreadPower() {
 
 function makeRoom() {
   const room = new GameRoom({ id: 'dn_arm_test', seed: 101, aiEnabled: false });
-  room.configureDrydock('alpha', { hullClass: 'dreadnought' });
-  room.configureDrydock('omega', { hullClass: 'corvette' });
+  room.configureDrydock('alpha', { hullClass: 'yamato' });
+  room.configureDrydock('omega', { hullClass: 'rocinante' });
   room.startMatch(101);
   room.sector.gravityWells = [];
   room.sector.asteroids = [];
@@ -42,9 +42,9 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
       expect(Array.isArray(m.elevZones) && m.elevZones.length).toBeGreaterThan(0);
     }
 
-    const body = new RigidBody('dreadnought', {});
+    const body = new RigidBody('yamato', {});
     body.id = 'alpha';
-    const w = new WeaponSystem('dreadnought');
+    const w = new WeaponSystem('yamato');
     const pm = makeFullDreadPower();
 
     // Slightly above level at +95 deg starboard (inside +/-100 deg even after bow turret parallax)
@@ -88,9 +88,9 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     const baseBolt = baseW.fireLaser(baseBody, 0, 1.0, 0);
     const baseCd = baseW.cooldown;
 
-    const dnBody = new RigidBody('dreadnought', {});
+    const dnBody = new RigidBody('yamato', {});
     dnBody.id = 'dn';
-    const dnW = new WeaponSystem('dreadnought');
+    const dnW = new WeaponSystem('yamato');
     const pm = makeFullDreadPower();
     for (let i = 0; i < 120; i++) {
       dnW.update(DT, pm);
@@ -113,10 +113,10 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
     expect(TARGETING_DN_LASER_RANGE).toBeCloseTo(WEAPON_MAX_RANGES.laser * 1.2, 6);
     expect(dnBolt.speed * dnBolt.lifetime).toBeCloseTo(LASER_MUZZLE_SPEED * YAMATO_TURRET_LASER_LIFETIME, 6);
     expect(dnBolt.speed * dnBolt.lifetime).toBe(1800);
-    expect(getWeaponMaxRange('laser', { hullClass: 'dreadnought', weapons: { turrets: [] } })).toBe(1800);
-    expect(getWeaponMaxRange('laser', { hullClass: 'frigate', weapons: {} })).toBe(1600);
+    expect(getWeaponMaxRange('laser', { hullClass: 'yamato', weapons: { turrets: [] } })).toBe(1800);
+    expect(getWeaponMaxRange('laser', { hullClass: 'nebulon_b', weapons: {} })).toBe(1600);
     expect(getWeaponMaxRange('laser', { hullClass: 'generic', weapons: {} })).toBe(1500);
-    const frigW = new WeaponSystem('frigate');
+    const frigW = new WeaponSystem('nebulon_b');
     expect(frigW.turrets).toHaveLength(4);
     expect(frigW.laserMaxRange).toBe(1600);
     expect(frigW.turretLaserCooldown).toBe(0.35);
@@ -124,9 +124,9 @@ describe('Dreadnought 5-Turret Laser Cannons & Dual Port/Starboard Flak Overhaul
   });
 
   it('isolates per-turret power, coolant, heat, and hardware health across the 5 turrets', () => {
-    const body = new RigidBody('dreadnought', {});
+    const body = new RigidBody('yamato', {});
     body.id = 'alpha';
-    const w = new WeaponSystem('dreadnought');
+    const w = new WeaponSystem('yamato');
     const pm = makeFullDreadPower();
     // Cut power to ONLY laser_f1
     pm.weapons_laser_f1 = 0;

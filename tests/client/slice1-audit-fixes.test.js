@@ -128,7 +128,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
   it('buildEnemyDamageReport treats partial nx01 mock as shieldless and railgunless', () => {
     const report = buildEnemyDamageReport(
       { hullClass: 'nx01', hullHp: 1800, maxHullHp: 1800 },
-      { hullClass: 'frigate' }
+      { hullClass: 'nebulon_b' }
     );
     expect(report.signal).toBe(true);
     expect(report.shields.fore.unshielded).toBe(true);
@@ -193,7 +193,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
       weapons: { laserHardware: { health: 0 } },
       shields: {},
     };
-    const key = selectOptimalSubsystemTarget({ hullClass: 'frigate' }, partialNx, 'brawler');
+    const key = selectOptimalSubsystemTarget({ hullClass: 'nebulon_b' }, partialNx, 'brawler');
     expect(key).toBe('weapons_torpedo');
   });
 
@@ -216,7 +216,7 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
       }
     }
 
-    const bsShield = new ShieldSystem('battlestar');
+    const bsShield = new ShieldSystem('galactica');
     expect(bsShield.hasShields).toBe(false);
     bsShield.hasShields = true;
     for (const [quad, angle] of [['fore', 0], ['aft', Math.PI], ['port', -Math.PI / 2], ['starboard', Math.PI / 2]]) {
@@ -230,8 +230,8 @@ describe('Slice 1.1: NX-01 classification drift fixes', () => {
 
 describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
   it('findBestRerouteMove with pairRadius=3 and maxPairEvaluations=160 completes in < 5 ms on a 21x11 dual grid', () => {
-    const layout = createMatchGridLayout('dreadnought', 'slice1-perf-seed');
-    const grid = new ConduitGrid('dreadnought', { layout });
+    const layout = createMatchGridLayout('yamato', 'slice1-perf-seed');
+    const grid = new ConduitGrid('yamato', { layout });
     // Damage 8 tiles to force a fruitless pair search after climbing singles
     for (const [r, c] of [[2, 4], [2, 16], [5, 5], [5, 15], [8, 4], [8, 16], [4, 10], [6, 10]]) {
       grid.damageTile(r, c);
@@ -260,7 +260,7 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
   });
 
   it('findBestRerouteMove never accepts a move that un-cools a reactor while gaining a system connection', () => {
-    const grid = new ConduitGrid('frigate');
+    const grid = new ConduitGrid('nebulon_b');
     // Sever all bypasses so (2,4) is the sole cooling bridge into reactor (2,3)
     for (const [r, c] of [[1, 3], [3, 3], [2, 2], [9, 3]]) grid.damageTile(r, c);
     // Give (2,4) a t_split that currently cools reactor via W-E, and put a 0-side system next to (2,4)
@@ -275,8 +275,8 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
   });
 
   it('AIEngineer.update on a 21x11 random grid with 1 non-critical broken tile does not unlock latent upgrades or spike > 15 ms', () => {
-    const layout = createMatchGridLayout('dreadnought', 'slice1-noncrit-seed');
-    const grid = new ConduitGrid('dreadnought', { layout });
+    const layout = createMatchGridLayout('yamato', 'slice1-noncrit-seed');
+    const grid = new ConduitGrid('yamato', { layout });
     const baseRouting = evaluateGridRouting(grid);
 
     // Find a rotatable conduit tile whose breakage keeps reactor cooled, score >= defScore, and all active systems >= 1 side
@@ -304,7 +304,7 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
     const beforeOrientations = grid.tiles.map((row) => row.map((t) => t.orientation));
     const ship = {
       id: 'alpha',
-      hullClass: 'dreadnought',
+      hullClass: 'yamato',
       hull: { maxReactorPower: grid.defaultReactorCap },
       grid,
       powerMap: grid.solvePowerFlow(),
@@ -314,7 +314,7 @@ describe('Slice 1.2: AIEngineer 2-tile pair reroute stall elimination', () => {
     };
     const enemy = {
       id: 'omega',
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       body: { pos: { x: 2000, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 } },
     };
 
@@ -340,7 +340,7 @@ describe('Slice 1.3: Pooled explosion PointLights in SpaceRenderer', () => {
 
     // Trigger 6 explosions (wrap-around cap at 4)
     for (let i = 0; i < 6; i++) {
-      renderer.triggerShipExplosion3D(`ship_${i}`, { x: i * 100, y: 0, z: 0 }, 'frigate', 'alpha');
+      renderer.triggerShipExplosion3D(`ship_${i}`, { x: i * 100, y: 0, z: 0 }, 'nebulon_b', 'alpha');
       expect(countScenePointLights(renderer.scene)).toBe(baselineLights);
     }
     expect(renderer.explosions3D).toHaveLength(4);

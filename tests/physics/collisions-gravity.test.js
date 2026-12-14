@@ -64,9 +64,9 @@ describe('Collisions & Impulse Resolution', () => {
   describe('resolveImpulse (Rigid Body Dynamics)', () => {
     it('transfers linear momentum and induces rotational spin based on contact offset', () => {
       // Body A moving East at 100 m/s
-      const shipA = new RigidBody('corvette', { x: 0, y: 0, vx: 100, vy: 0 });
+      const shipA = new RigidBody('rocinante', { x: 0, y: 0, vx: 100, vy: 0 });
       // Stationary Body B at (50, 0)
-      const shipB = new RigidBody('corvette', { x: 50, y: 0, vx: 0, vy: 0 });
+      const shipB = new RigidBody('rocinante', { x: 50, y: 0, vx: 0, vy: 0 });
 
       // Contact point is offset along Y axis at (25, 10), inducing torque on both
       const contactPoint = { x: 25, y: 10 };
@@ -90,8 +90,8 @@ describe('Collisions & Impulse Resolution', () => {
     });
 
     it('does not resolve impulse when bodies are separating', () => {
-      const shipA = new RigidBody('corvette', { x: 0, y: 0, vx: -50, vy: 0 });
-      const shipB = new RigidBody('corvette', { x: 50, y: 0, vx: 50, vy: 0 });
+      const shipA = new RigidBody('rocinante', { x: 0, y: 0, vx: -50, vy: 0 });
+      const shipB = new RigidBody('rocinante', { x: 50, y: 0, vx: 50, vy: 0 });
       const contactPoint = { x: 25, y: 0 };
       const normal = { x: 1, y: 0 };
 
@@ -105,14 +105,14 @@ describe('Collisions & Impulse Resolution', () => {
 
     it('reinforced_prow module reduces self damage by 60% and increases target damage by 150%', () => {
       // Standard ramming baseline (no prow module)
-      const attackerStd = new RigidBody('corvette', {
+      const attackerStd = new RigidBody('rocinante', {
         x: 0,
         y: 0,
         vx: 80,
         angle: 0, // Facing East, Bow is at +X
         modules: { helm: 'none' },
       });
-      const defenderStd = new RigidBody('corvette', {
+      const defenderStd = new RigidBody('rocinante', {
         x: 40,
         y: 0,
         vx: 0,
@@ -125,14 +125,14 @@ describe('Collisions & Impulse Resolution', () => {
       const resStd = resolveImpulse(attackerStd, defenderStd, contactStd, normalStd);
 
       // Now with reinforced_prow on attacker
-      const attackerProw = new RigidBody('corvette', {
+      const attackerProw = new RigidBody('rocinante', {
         x: 0,
         y: 0,
         vx: 80,
         angle: 0,
         modules: { helm: 'reinforced_prow' },
       });
-      const defenderProw = new RigidBody('corvette', {
+      const defenderProw = new RigidBody('rocinante', {
         x: 40,
         y: 0,
         vx: 0,
@@ -150,9 +150,9 @@ describe('Collisions & Impulse Resolution', () => {
 
     it('resolves 3D collision impulse and velocity delta along normal.z', () => {
       // Body A moving Dorsal (+Z) at 60 m/s
-      const shipA = new RigidBody('corvette', { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 60 });
+      const shipA = new RigidBody('rocinante', { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 60 });
       // Stationary Body B at (0, 0, 40)
-      const shipB = new RigidBody('corvette', { x: 0, y: 0, z: 40, vx: 0, vy: 0, vz: 0 });
+      const shipB = new RigidBody('rocinante', { x: 0, y: 0, z: 40, vx: 0, vy: 0, vz: 0 });
 
       const contactPoint = { x: 0, y: 0, z: 20 };
       const normal = { x: 0, y: 0, z: 1 }; // Normal points from A to B along +Z
@@ -168,8 +168,8 @@ describe('Collisions & Impulse Resolution', () => {
 
     it('clamps ship omega to Math.PI when resolveImpulse produces violent rotational impulse, while preserving isDebris fast tumbling', () => {
       // Massive dreadnought vs corvette offset collision with huge velocity
-      const shipA = new RigidBody('dreadnought', { x: 0, y: 0, vx: 500, vy: 0 });
-      const shipB = new RigidBody('corvette', { x: 40, y: 0, vx: -500, vy: 0 });
+      const shipA = new RigidBody('yamato', { x: 0, y: 0, vx: 500, vy: 0 });
+      const shipB = new RigidBody('rocinante', { x: 40, y: 0, vx: -500, vy: 0 });
       const contactPoint = { x: 20, y: 15 };
       const normal = { x: 1, y: 0 };
 
@@ -186,7 +186,7 @@ describe('Collisions & Impulse Resolution', () => {
         mass: 10,
         inertia: 50,
       };
-      const heavyShip = new RigidBody('dreadnought', { x: 0, y: 0, vx: 500, vy: 0 });
+      const heavyShip = new RigidBody('yamato', { x: 0, y: 0, vx: 500, vy: 0 });
       resolveImpulse(heavyShip, debris, contactPoint, normal, 1.0);
       expect(Math.abs(heavyShip.omega)).toBeLessThanOrEqual(MAX_SPIN_RATE);
       // debris omega can exceed Math.PI because isDebris = true
@@ -213,7 +213,7 @@ describe('Gravitational Mechanics', () => {
   });
 
   it('applies gravity to a rigid body velocity over dt', () => {
-    const ship = new RigidBody('corvette', { x: 0, y: 0, vx: 0, vy: 0 });
+    const ship = new RigidBody('rocinante', { x: 0, y: 0, vx: 0, vy: 0 });
     const dt = 1 / 60;
 
     applyGravity(ship, gravityWells, dt, G);
@@ -250,7 +250,7 @@ describe('Gravitational Mechanics', () => {
 
   it('applies 3D gravitational acceleration to body vel.z over dt', () => {
     const well3D = [{ x: 0, y: 0, z: -500, mass: 1000, epsilon: 10 }];
-    const ship = new RigidBody('corvette', { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
+    const ship = new RigidBody('rocinante', { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 });
     const dt = 1 / 60;
 
     applyGravity(ship, well3D, dt, G);

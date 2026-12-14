@@ -9,10 +9,10 @@ const DT = 1 / 60;
 const POWER = { weapons_laser: 1, coolantMap: { weapons_laser: 1 } };
 
 function makeShip(opts = {}) {
-  const body = new RigidBody('dreadnought', opts);
+  const body = new RigidBody('yamato', opts);
   if (opts.rollAngle !== undefined) body.rollAngle = opts.rollAngle;
   body.id = 'alpha';
-  const weapons = new WeaponSystem('dreadnought');
+  const weapons = new WeaponSystem('yamato');
   return { body, weapons };
 }
 
@@ -31,9 +31,9 @@ function settle(weapons, body, aim, seconds, range = 1000) {
 describe('Dreadnought laser turrets', () => {
   it('dreadnought (5) and frigate (4) have turrets while corvette and generic hull do not', () => {
     const GENERIC_HULL = { mass: 1800, length: 60, width: 28, height: 18, armor: 75, maxHullHp: 1000, maxTorpedoes: 8 };
-    expect(new WeaponSystem('dreadnought').turrets).toHaveLength(5);
-    expect(new WeaponSystem('frigate').turrets).toHaveLength(4);
-    expect(new WeaponSystem('corvette').turrets).toBeUndefined();
+    expect(new WeaponSystem('yamato').turrets).toHaveLength(5);
+    expect(new WeaponSystem('nebulon_b').turrets).toHaveLength(4);
+    expect(new WeaponSystem('rocinante').turrets).toBeUndefined();
     expect(new WeaponSystem(GENERIC_HULL).turrets).toBeUndefined();
   });
 
@@ -232,7 +232,7 @@ describe('Dreadnought laser turrets', () => {
   });
 
   it('turret mounts match the hull spec', () => {
-    expect(HULL_CLASSES.dreadnought.turrets).toBe(YAMATO_TURRETS);
+    expect(HULL_CLASSES.yamato.turrets).toBe(YAMATO_TURRETS);
   });
 });
 

@@ -244,9 +244,9 @@ describe('SpectatorApp Integration (Engagement, Camera Director, Boxes & Multi-A
       tick: 120,
       state: 'playing',
       ships: {
-        alpha: { id: 'alpha', name: 'UNS HYPERION', alliance: 'alpha', hullClass: 'frigate', pos: { x: -600, y: 0, z: 0 }, hullHp: 850, maxHullHp: 1000 },
-        omega: { id: 'omega', name: 'KRS VANGUARD', alliance: 'omega', hullClass: 'frigate', pos: { x: 600, y: 0, z: 0 }, hullHp: 780, maxHullHp: 1000 },
-        gamma: { id: 'gamma', name: 'IDLE SCOUT', alliance: 'gamma', hullClass: 'corvette', pos: { x: -3500, y: 2000, z: 0 }, hullHp: 500, maxHullHp: 500 },
+        alpha: { id: 'alpha', name: 'UNS HYPERION', alliance: 'alpha', hullClass: 'nebulon_b', pos: { x: -600, y: 0, z: 0 }, hullHp: 850, maxHullHp: 1000 },
+        omega: { id: 'omega', name: 'KRS VANGUARD', alliance: 'omega', hullClass: 'nebulon_b', pos: { x: 600, y: 0, z: 0 }, hullHp: 780, maxHullHp: 1000 },
+        gamma: { id: 'gamma', name: 'IDLE SCOUT', alliance: 'gamma', hullClass: 'rocinante', pos: { x: -3500, y: 2000, z: 0 }, hullHp: 500, maxHullHp: 500 },
       },
       projectiles: [],
       events: [{ type: 'laser_fired', shipId: 'alpha', targetId: 'omega' }],

@@ -154,7 +154,7 @@ describe('ship-level precision', () => {
     expect([...keys].sort()).toEqual([...expected].sort());
 
     const corvRoom = new GameRoom({ id: 'wi1_corv', seed: 4242, aiEnabled: false });
-    corvRoom.configureDrydock('alpha', { hullClass: 'corvette' });
+    corvRoom.configureDrydock('alpha', { hullClass: 'rocinante' });
     corvRoom.startMatch(4242);
     corvRoom.step(DT);
     const corvWeapons = corvRoom.serializeShip(corvRoom.ships.alpha).weapons;

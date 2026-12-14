@@ -177,18 +177,18 @@ describe('clampZoomFactor and computeCameraDistance', () => {
   });
 
   it('scales framing distance across corvette < frigate <= dreadnought and inversely with zoom', () => {
-    const dCorv = computeCameraDistance('corvette', 1.0, 42);
-    const dFrig = computeCameraDistance('frigate', 1.0, 42);
-    const dDread = computeCameraDistance('dreadnought', 1.0, 42);
+    const dCorv = computeCameraDistance('rocinante', 1.0, 42);
+    const dFrig = computeCameraDistance('nebulon_b', 1.0, 42);
+    const dDread = computeCameraDistance('yamato', 1.0, 42);
 
     expect(dCorv).toBeGreaterThan(46);
     expect(dCorv).toBeLessThan(dFrig);
     expect(dFrig).toBeLessThanOrEqual(dDread);
 
     // Zooming in halves distance at 2.0x zoom
-    expect(computeCameraDistance('frigate', 2.0, 42)).toBeCloseTo(dFrig / 2.0, 6);
+    expect(computeCameraDistance('nebulon_b', 2.0, 42)).toBeCloseTo(dFrig / 2.0, 6);
     // Zooming out increases distance
-    expect(computeCameraDistance('dreadnought', 0.55, 42)).toBeCloseTo(dDread / 0.55, 6);
+    expect(computeCameraDistance('yamato', 0.55, 42)).toBeCloseTo(dDread / 0.55, 6);
   });
 });
 
@@ -202,7 +202,7 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
 
     expect(viewer.getState()).toMatchObject({
       active: false,
-      hullClass: 'frigate',
+      hullClass: 'nebulon_b',
       team: 'alpha',
       zoom: 1.0,
       autoRotate: true,
@@ -212,19 +212,19 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
       contextLost: false,
     });
 
-    viewer.open('corvette', 'omega');
+    viewer.open('rocinante', 'omega');
     expect(viewer.getState().active).toBe(true);
-    expect(viewer.getState().hullClass).toBe('corvette');
+    expect(viewer.getState().hullClass).toBe('rocinante');
     expect(viewer.getState().team).toBe('omega');
     expect(viewer._modelCache.size).toBe(1);
 
-    viewer.setModel('dreadnought', 'alpha');
-    expect(viewer.getState().hullClass).toBe('dreadnought');
+    viewer.setModel('yamato', 'alpha');
+    expect(viewer.getState().hullClass).toBe('yamato');
     expect(viewer.getState().team).toBe('alpha');
     expect(viewer._modelCache.size).toBe(2);
 
     // Cache hit when switching back
-    viewer.setModel('corvette', 'omega');
+    viewer.setModel('rocinante', 'omega');
     expect(viewer._modelCache.size).toBe(2);
 
     expect(viewer.setPresetView('dorsal')).toBe(true);
@@ -254,7 +254,7 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
     expect(viewer._activeMesh.drivePlumeGroup.visible).toBe(true);
     expect(viewer._activeMesh.engineLight.intensity).toBeGreaterThan(0);
 
-    viewer.setModel('dreadnought', 'alpha');
+    viewer.setModel('yamato', 'alpha');
     expect(viewer._activeMesh.shieldGroup.visible).toBe(true);
 
     viewer.close();
@@ -288,7 +288,7 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
       const resizeSpy = vi.spyOn(viewer, 'resize');
 
       expect(viewer.getState().presetKey).toBe('iso');
-      viewer.open('frigate', 'alpha');
+      viewer.open('nebulon_b', 'alpha');
       expect(winListeners.get('resize')?.size).toBe(1);
       resizeSpy.mockClear();
 
@@ -298,7 +298,7 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
       viewer.close();
       globalThis.window.dispatch('resize');
       expect(resizeSpy).toHaveBeenCalledTimes(1);
-      viewer.open('frigate', 'alpha');
+      viewer.open('nebulon_b', 'alpha');
 
       // setPresetView updates presetKey; manual pointer drag clears presetKey to null
       expect(viewer.setPresetView('bow')).toBe(true);
@@ -361,12 +361,12 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
     const rociDisposeSpy = vi.spyOn(rociGeo, 'dispose');
 
     const viewer = new ShipViewer3D();
-    viewer.open('corvette', 'alpha');
-    viewer.setModel('frigate', 'alpha');
-    viewer.setModel('dreadnought', 'alpha');
-    viewer.setModel('corvette', 'omega');
-    viewer.setModel('frigate', 'omega');
-    viewer.setModel('dreadnought', 'omega');
+    viewer.open('rocinante', 'alpha');
+    viewer.setModel('nebulon_b', 'alpha');
+    viewer.setModel('yamato', 'alpha');
+    viewer.setModel('rocinante', 'omega');
+    viewer.setModel('nebulon_b', 'omega');
+    viewer.setModel('yamato', 'omega');
     expect(viewer._modelCache.size).toBe(6);
 
     viewer.destroy();
@@ -381,20 +381,20 @@ describe('ShipViewer3D headless lifecycle and controls', () => {
   });
 
   it('frames, orbits, and toggles battlestar (Galactica 600m) with 36 turrets, 4 PDCs, 4 drives, and 0 shields', () => {
-    const dDread = computeCameraDistance('dreadnought', 1.0, 42);
-    const dGalactica = computeCameraDistance('battlestar', 1.0, 42);
+    const dDread = computeCameraDistance('yamato', 1.0, 42);
+    const dGalactica = computeCameraDistance('galactica', 1.0, 42);
     expect(dGalactica).toBeGreaterThan(dDread);
     expect(dGalactica).toBeGreaterThan(600);
-    expect(computeCameraDistance('battlestar', 0.55, 42)).toBeLessThan(8000);
+    expect(computeCameraDistance('galactica', 0.55, 42)).toBeLessThan(8000);
 
     const galGeo = getGalacticaHullGeometry();
     const galDisposeSpy = vi.spyOn(galGeo, 'dispose');
 
     const canvas = createMockCanvas(900, 600);
     const viewer = new ShipViewer3D({ canvas });
-    viewer.open('battlestar', 'alpha');
+    viewer.open('galactica', 'alpha');
 
-    expect(viewer.getState().hullClass).toBe('battlestar');
+    expect(viewer.getState().hullClass).toBe('galactica');
     expect(viewer._camera.position.y).toBeCloseTo(-dGalactica, 4);
 
     const mesh = viewer._activeMesh;

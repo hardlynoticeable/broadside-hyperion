@@ -19,7 +19,7 @@ import {
 const DT = 1 / 60;
 const DEG = Math.PI / 180;
 
-function makeRoom({ hullA = 'frigate', hullB = 'frigate', seed = 4242, aiEnabled = false } = {}) {
+function makeRoom({ hullA = 'nebulon_b', hullB = 'nebulon_b', seed = 4242, aiEnabled = false } = {}) {
   const room = new GameRoom({ id: 'ai_helm_doctrine', seed, aiEnabled });
   room.configureDrydock('alpha', { hullClass: hullA });
   room.configureDrydock('omega', { hullClass: hullB });
@@ -52,12 +52,12 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
   describe('exports & doctrine lookup', () => {
     it('exports frozen HULL_FLIGHT_DOCTRINES and preserves required constant exports', () => {
       expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES)).toBe(true);
-      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.corvette)).toBe(true);
-      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.frigate)).toBe(true);
-      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.dreadnought)).toBe(true);
-      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.battlestar)).toBe(true);
+      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.rocinante)).toBe(true);
+      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.nebulon_b)).toBe(true);
+      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.yamato)).toBe(true);
+      expect(Object.isFrozen(HULL_FLIGHT_DOCTRINES.galactica)).toBe(true);
 
-      const bs = HULL_FLIGHT_DOCTRINES.battlestar;
+      const bs = HULL_FLIGHT_DOCTRINES.galactica;
       expect(bs.calmTurnCap).toBe(0.48);
       expect(bs.raceTurnCap).toBe(0.85);
       expect(bs.calmPitchCap).toBe(0.48);
@@ -85,13 +85,13 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     });
 
     it('falls back to frigate doctrine when hullClass is missing or unknown', () => {
-      expect(getHullFlightDoctrine(null)).toBe(HULL_FLIGHT_DOCTRINES.frigate);
-      expect(getHullFlightDoctrine(undefined)).toBe(HULL_FLIGHT_DOCTRINES.frigate);
-      expect(getHullFlightDoctrine({ hullClass: 'unknown_hull' })).toBe(HULL_FLIGHT_DOCTRINES.frigate);
-      expect(getHullFlightDoctrine({ hullClass: 'toString' })).toBe(HULL_FLIGHT_DOCTRINES.frigate);
-      expect(getHullFlightDoctrine({ hullClass: 'corvette' })).toBe(HULL_FLIGHT_DOCTRINES.corvette);
-      expect(getHullFlightDoctrine({ hullClass: 'dreadnought' })).toBe(HULL_FLIGHT_DOCTRINES.dreadnought);
-      expect(getHullFlightDoctrine({ hullClass: 'battlestar' })).toBe(HULL_FLIGHT_DOCTRINES.battlestar);
+      expect(getHullFlightDoctrine(null)).toBe(HULL_FLIGHT_DOCTRINES.nebulon_b);
+      expect(getHullFlightDoctrine(undefined)).toBe(HULL_FLIGHT_DOCTRINES.nebulon_b);
+      expect(getHullFlightDoctrine({ hullClass: 'unknown_hull' })).toBe(HULL_FLIGHT_DOCTRINES.nebulon_b);
+      expect(getHullFlightDoctrine({ hullClass: 'toString' })).toBe(HULL_FLIGHT_DOCTRINES.nebulon_b);
+      expect(getHullFlightDoctrine({ hullClass: 'rocinante' })).toBe(HULL_FLIGHT_DOCTRINES.rocinante);
+      expect(getHullFlightDoctrine({ hullClass: 'yamato' })).toBe(HULL_FLIGHT_DOCTRINES.yamato);
+      expect(getHullFlightDoctrine({ hullClass: 'galactica' })).toBe(HULL_FLIGHT_DOCTRINES.galactica);
     });
   });
 
@@ -142,7 +142,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
       try {
-        const room = makeRoom({ hullA: 'dreadnought', hullB: 'frigate', aiEnabled: true });
+        const room = makeRoom({ hullA: 'yamato', hullB: 'nebulon_b', aiEnabled: true });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
         const enemyPos = { x: 0, y: 250, z: -800 };
@@ -193,10 +193,10 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
       expect(choosePresentedSide(stateNoBow, fakeShip, false, false, false, false)).toBe('starboard');
     });
 
-    it.each(['corvette', 'frigate', 'dreadnought'])(
+    it.each(['rocinante', 'nebulon_b', 'yamato'])(
       '%s keeps presentSide === "fore" with minor fore shield chip damage across railgun cooldown',
       (hullClass) => {
-        const room = makeRoom({ hullA: hullClass, hullB: 'frigate' });
+        const room = makeRoom({ hullA: hullClass, hullB: 'nebulon_b' });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
         place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -223,10 +223,10 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
   });
 
   describe('racing vs calm authority', () => {
-    it.each(['frigate', 'dreadnought'])(
+    it.each(['nebulon_b', 'yamato'])(
       '%s caps calm off-axis turn/pitch at 0.55 and slews aim smoothly',
       (hullClass) => {
-        const room = makeRoom({ hullA: hullClass, hullB: 'frigate' });
+        const room = makeRoom({ hullA: hullClass, hullB: 'nebulon_b' });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
         const doctrine = getHullFlightDoctrine(alpha);
@@ -257,7 +257,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     it.each(['charging', 'aiMainGunReady', 'mainGunAlignRequest'])(
       'unlocks full 1.0 authority and snaps aim on frigate when %s is active',
       (trigger) => {
-        const room = makeRoom({ hullA: 'frigate', hullB: 'frigate' });
+        const room = makeRoom({ hullA: 'nebulon_b', hullB: 'nebulon_b' });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
 
@@ -290,10 +290,10 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
   });
 
   describe('capital-ship strafe & overspeed restraint', () => {
-    it.each(['frigate', 'dreadnought'])(
+    it.each(['nebulon_b', 'yamato'])(
       '%s keeps strafe === 0 in kite and hold even under enemy railgun charge or weak-quad flank',
       (hullClass) => {
-        const room = makeRoom({ hullA: hullClass, hullB: 'frigate' });
+        const room = makeRoom({ hullA: hullClass, hullB: 'nebulon_b' });
         const alpha = room.ships.alpha;
         const omega = room.ships.omega;
 
@@ -322,7 +322,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     );
 
     it('corvette retains tactical strafe in kite and hold', () => {
-      const room = makeRoom({ hullA: 'corvette', hullB: 'frigate' });
+      const room = makeRoom({ hullA: 'rocinante', hullB: 'nebulon_b' });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -336,7 +336,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     });
 
     it('pursue with high closing speed keeps bow toward enemy and uses rcsForward < 0 instead of flipping 180 deg', () => {
-      const room = makeRoom({ hullA: 'frigate', hullB: 'frigate' });
+      const room = makeRoom({ hullA: 'nebulon_b', hullB: 'nebulon_b' });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
 
@@ -351,7 +351,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     });
 
     it('caps pursue tangential drift bias within doctrine.maxPursuitLeadBiasRad', () => {
-      const room = makeRoom({ hullA: 'dreadnought', hullB: 'frigate' });
+      const room = makeRoom({ hullA: 'yamato', hullB: 'nebulon_b' });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       const doctrine = getHullFlightDoctrine(alpha);
@@ -375,7 +375,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
     let omega;
 
     beforeEach(() => {
-      room = makeRoom({ hullA: 'frigate', hullB: 'frigate' });
+      room = makeRoom({ hullA: 'nebulon_b', hullB: 'nebulon_b' });
       alpha = room.ships.alpha;
       omega = room.ships.omega;
       place(alpha, { x: 0, y: 0, z: 0 }, 0);
@@ -393,7 +393,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
 
   describe('battlestar flight doctrine', () => {
     it('caps calm turn/pitch at 0.48, slews at 0.30 rad/s, and keeps strafe === 0 and roll === 0', () => {
-      const room = makeRoom({ hullA: 'battlestar', hullB: 'frigate' });
+      const room = makeRoom({ hullA: 'galactica', hullB: 'nebulon_b' });
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       const doctrine = getHullFlightDoctrine(alpha);

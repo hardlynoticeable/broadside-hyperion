@@ -35,9 +35,9 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
     expect(room.addShipToLobby({ alliance: 'sigma' })).toBe(false);
     expect(room.addShipToLobby({ alliance: 'omega' })).toBe(false);
 
-    expect(room.addShipToLobby({ hullClass: 'corvette' })).toBe('alpha_2');
+    expect(room.addShipToLobby({ hullClass: 'rocinante' })).toBe('alpha_2');
     expect(room.getComposition()).toBe('2vAI');
-    expect(room.addShipToLobby({ alliance: 'alpha', hullClass: 'dreadnought' })).toBe('alpha_3');
+    expect(room.addShipToLobby({ alliance: 'alpha', hullClass: 'yamato' })).toBe('alpha_3');
     expect(room.getComposition()).toBe('3vAI');
     expect(room.addShipToLobby({ alliance: 'alpha' })).toBe(false); // maxShips = 3
 
@@ -50,15 +50,15 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
 
   it('startMatch initializes kmState, kmTransport, and snapshot serialization', () => {
     const room = makeKmRoom({ shipCount: 2 });
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
-    room.configureDrydock('alpha_2', { hullClass: 'corvette' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
+    room.configureDrydock('alpha_2', { hullClass: 'rocinante' });
     room.startMatch(777);
 
     expect(room.kmState).toBeTruthy();
     expect(room.kmTransport).toBeTruthy();
     expect(room._kmObjectiveProxy).toBeTruthy();
-    expect(room.kmState.heroes.alpha.capacity).toBe(KM_CONFIG.capacity.frigate);
-    expect(room.kmState.heroes.alpha_2.capacity).toBe(KM_CONFIG.capacity.corvette);
+    expect(room.kmState.heroes.alpha.capacity).toBe(KM_CONFIG.capacity.nebulon_b);
+    expect(room.kmState.heroes.alpha_2.capacity).toBe(KM_CONFIG.capacity.rocinante);
 
     const snap = room.getSnapshot();
     expect(snap.sector.kmTransport).toMatchObject({
@@ -82,7 +82,7 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
 
   it('transfers survivors when an alpha hero holds station near kmTransport', () => {
     const room = makeKmRoom();
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
     room.startMatch(101);
 
     const hero = room.ships.alpha;
@@ -103,7 +103,7 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
 
   it('AIHelm steers an alpha hero to hold ~350 m from kmTransport when no hostile is < 1200 m', () => {
     const room = makeKmRoom({ aiEnabled: false });
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
     room.startMatch(303);
 
     const hero = room.ships.alpha;
@@ -117,7 +117,7 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
     expect(cmdFar.forward).toBeGreaterThan(0);
 
     // When a hostile comes within 1200 m, AIHelm switches back to tactical combat mode
-    const closeEnemy = room.createShip('omega_test', { hullClass: 'corvette', alliance: 'omega' }, { x: tp.x - 800, y: tp.y, z: 0 }, 0);
+    const closeEnemy = room.createShip('omega_test', { hullClass: 'rocinante', alliance: 'omega' }, { x: tp.x - 800, y: tp.y, z: 0 }, 0);
     room.ships.omega_test = closeEnemy;
     AIHelm.update(hero, closeEnemy, room, 1 / 60);
     expect(hero.aiHelmState.mode).toBe('tactical');
@@ -224,8 +224,8 @@ describe('WI-20 Kobayashi Maru — Server Room & AI Wiring', () => {
 
   it('handles hyperspace and corvette withdrawal, mission end outcomes, and rematch cleanup', () => {
     const room = makeKmRoom({ shipCount: 2 });
-    room.configureDrydock('alpha', { hullClass: 'frigate' });
-    room.configureDrydock('alpha_2', { hullClass: 'corvette' });
+    room.configureDrydock('alpha', { hullClass: 'nebulon_b' });
+    room.configureDrydock('alpha_2', { hullClass: 'rocinante' });
     room.startMatch(123);
 
     // Spawn wave 1 so omega_km1_* exist in shipOrder

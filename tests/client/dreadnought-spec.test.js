@@ -47,7 +47,7 @@ describe('yamato-spec frame helpers', () => {
     ];
     const v = { x: 12.5, y: -7.25, z: 3.5 };
     for (const pose of poses) {
-      const body = new RigidBody('corvette');
+      const body = new RigidBody('rocinante');
       body.angle = pose.angle;
       body.pitch = pose.pitch;
       body.rollAngle = pose.rollAngle;

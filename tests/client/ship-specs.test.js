@@ -102,7 +102,7 @@ const __dirname = path.dirname(__filename);
 const shipSpecsPath = path.resolve(__dirname, '../../public/js/ship-specs.js');
 
 const RAD_TO_DEG = 180 / Math.PI;
-const HULL_KEYS = ['corvette', 'frigate', 'dreadnought'];
+const HULL_KEYS = ['rocinante', 'nebulon_b', 'yamato'];
 
 describe('public/js/ship-specs.js purity and immutability', () => {
   it('contains zero DOM references, zero Three.js imports, zero src/ imports, and zero emojis', () => {
@@ -192,7 +192,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.propulsion.autoOrientPitchRate).toBeCloseTo(serverHull.maxAutoOrientPitchRate ?? (3.0 * SHIP_PACING_SCALE), 9);
       expect(spec.propulsion.rcsJetCount).toBe(RCS_THRUSTER_KEYS.length);
       expect(spec.propulsion.stackGimbalTorque).toBe(Boolean(serverHull.stackGimbalTorque));
-      const expectedNozzleCount = hullKey === 'frigate' ? NEBULON_MODEL.engineNozzles.length : 1;
+      const expectedNozzleCount = hullKey === 'nebulon_b' ? NEBULON_MODEL.engineNozzles.length : 1;
       expect(spec.propulsion.engineNozzleCount).toBe(expectedNozzleCount);
 
       // Hyperspace (the corvette has no jump drive: unequipped, every stat 0)
@@ -253,7 +253,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.armament.railgun.isWaveMotionGun).toBe(Boolean(weaponSys.mainGun.isWaveMotionGun !== false));
 
       // Armament: Flak / PDC
-      const expectedFlakMounts = hullKey === 'dreadnought'
+      const expectedFlakMounts = hullKey === 'yamato'
         ? YAMATO_MODEL.flakMounts.length
         : weaponSys.pdcs.length;
       expect(spec.armament.flak.mountCount).toBe(expectedFlakMounts);
@@ -285,7 +285,7 @@ describe('SHIP_SPECS authoritative server parity across all 3 hulls', () => {
       expect(spec.engineering.reactors).toBe(gridCfg.reactorPositions.length);
       expect(spec.engineering.coolants).toBe(gridCfg.coolantPositions.length);
       expect(spec.engineering.capacitors).toBe(gridCfg.capacitorPositions.length);
-      const expectedPool = hullKey === 'dreadnought' ? YAMATO_BASE_RESOURCE_POOL : BASE_RESOURCE_POOL;
+      const expectedPool = hullKey === 'yamato' ? YAMATO_BASE_RESOURCE_POOL : BASE_RESOURCE_POOL;
       expect(spec.engineering.basePowerPool).toBe(expectedPool);
       expect(spec.engineering.totalSystems).toBe(grid.subsystemNodes.length);
       expect(spec.engineering.disabledSystems).toEqual(Array.from(grid.disabledSystems));
@@ -333,7 +333,7 @@ describe('DRYDOCK_MODULE_SPECS & getShipSpec()', () => {
   });
 
   it('computes effective stats across all 9 Drydock modules and teams', () => {
-    const alphaOverdrive = getShipSpec('corvette', {
+    const alphaOverdrive = getShipSpec('rocinante', {
       helm: 'overdrive_rcs',
       weapons: 'heavy_torpedoes',
       engineer: 'standard_drones',
@@ -347,7 +347,7 @@ describe('DRYDOCK_MODULE_SPECS & getShipSpec()', () => {
     expect(alphaOverdrive.effective.droneSpeed).toBe(2.0);
     expect(alphaOverdrive.effective.maxPowerPool).toBe(8.8);
 
-    const omegaProwEmpTurbo = getShipSpec('frigate', {
+    const omegaProwEmpTurbo = getShipSpec('nebulon_b', {
       helm: 'reinforced_prow',
       weapons: 'emp_torpedoes',
       engineer: 'turbo_drones',
@@ -364,7 +364,7 @@ describe('DRYDOCK_MODULE_SPECS & getShipSpec()', () => {
     expect(omegaProwEmpTurbo.effective.droneCount).toBe(2);
     expect(omegaProwEmpTurbo.effective.droneSpeed).toBe(3.6);
 
-    const dreadReactionSwarmCaps = getShipSpec('dreadnought', {
+    const dreadReactionSwarmCaps = getShipSpec('yamato', {
       helm: 'reaction_wheel',
       weapons: 'swarm_missiles',
       engineer: 'capacitor_batteries',
@@ -381,7 +381,7 @@ describe('DRYDOCK_MODULE_SPECS & getShipSpec()', () => {
 
   it('falls back gracefully on invalid hull, module, or team inputs', () => {
     const fallback = getShipSpec('unknown_hull', { helm: 'bad', weapons: 'bad', engineer: 'bad' }, 'bad_team');
-    expect(fallback.id).toBe('frigate');
+    expect(fallback.id).toBe('nebulon_b');
     expect(fallback.team).toBe('alpha');
     expect(fallback.equippedModules.helm.id).toBe('overdrive_rcs');
     expect(fallback.equippedModules.weapons.id).toBe('heavy_torpedoes');
@@ -402,18 +402,18 @@ describe('buildShipMesh3D export in public/js/renderer.js', () => {
         expect(mesh.railgunGroup).toBeInstanceOf(THREE.Group);
         expect(mesh.rcsPods.size).toBe(10);
 
-        if (hullClass === 'corvette') {
+        if (hullClass === 'rocinante') {
           expect(mesh.hasShields).toBe(false);
           expect(mesh.shieldQuads).toBeNull();
           expect(mesh.shieldGroup.visible).toBe(false);
           expect(mesh.shieldGroup.children.length).toBe(0);
           expect(mesh.rocinantePdcs.length).toBe(6);
-        } else if (hullClass === 'frigate') {
+        } else if (hullClass === 'nebulon_b') {
           expect(mesh.hasShields).toBe(true);
           expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
           expect(Object.keys(mesh.nebulonTurrets).length).toBe(4);
           expect(mesh.nebulonPdcs.length).toBe(4);
-        } else if (hullClass === 'dreadnought') {
+        } else if (hullClass === 'yamato') {
           expect(mesh.hasShields).toBe(true);
           expect(Object.keys(mesh.shieldQuads)).toEqual(['fore', 'starboard', 'aft', 'port']);
           expect(Object.keys(mesh.yamatoTurrets).length).toBe(5);
@@ -425,9 +425,9 @@ describe('buildShipMesh3D export in public/js/renderer.js', () => {
 
   it('builds valid battlestar (Galactica) 3D meshes with 36 turrets, 4 PDCs, 4 drives, 2 torpedo tubes, and zero railgun or shields', () => {
     for (const team of ['alpha', 'omega']) {
-      const mesh = buildShipMesh3D('battlestar', team);
+      const mesh = buildShipMesh3D('galactica', team);
       expect(mesh).toBeInstanceOf(THREE.Group);
-      expect(mesh.name).toBe(`ship_battlestar_${team}`);
+      expect(mesh.name).toBe(`ship_galactica_${team}`);
       expect(mesh.hullRollGroup).toBeInstanceOf(THREE.Group);
       expect(mesh.shieldGroup).toBeInstanceOf(THREE.Group);
       expect(mesh.shieldGroup.children.length).toBe(0);
@@ -447,19 +447,19 @@ describe('buildShipMesh3D export in public/js/renderer.js', () => {
   });
 });
 
-describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module resolution', () => {
-  it('freezes SHIP_SPECS.battlestar and matches src/physics/constants.js + galactica-spec.js', () => {
-    const spec = SHIP_SPECS.battlestar;
-    const serverHull = HULL_CLASSES.battlestar;
-    const serverArmament = getHullArmament('battlestar');
-    const serverExplosion = SHIP_EXPLOSION_SPECS.battlestar;
+describe('SHIP_SPECS.galactica authoritative server parity & Drydock module resolution', () => {
+  it('freezes SHIP_SPECS.galactica and matches src/physics/constants.js + galactica-spec.js', () => {
+    const spec = SHIP_SPECS.galactica;
+    const serverHull = HULL_CLASSES.galactica;
+    const serverArmament = getHullArmament('galactica');
+    const serverExplosion = SHIP_EXPLOSION_SPECS.galactica;
 
     expect(Object.isFrozen(spec)).toBe(true);
     expect(Object.isFrozen(spec.dimensions)).toBe(true);
     expect(Object.isFrozen(spec.armament.lasers)).toBe(true);
     expect(Object.isFrozen(spec.armament.summary)).toBe(true);
 
-    expect(spec.id).toBe('battlestar');
+    expect(spec.id).toBe('galactica');
     expect(spec.name).toBe('GALACTICA');
     expect(spec.className).toBe('BATTLESTAR');
     expect(spec.displayName).toBe('GALACTICA (BATTLESTAR)');
@@ -486,7 +486,7 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.propulsion.maxGimbalDeg).toBe(10);
     expect(spec.propulsion.stackGimbalTorque).toBe(false);
     expect(spec.propulsion.rcsThrust).toBe(serverHull.rcsThrust);
-    expect(spec.propulsion.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.battlestar);
+    expect(spec.propulsion.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.galactica);
     expect(spec.propulsion.manualYawRate).toBe(serverHull.maxManualYawRate);
     expect(spec.propulsion.manualPitchRate).toBe(serverHull.maxManualPitchRate);
     expect(spec.propulsion.manualRollRate).toBe(serverHull.maxManualRollRate);
@@ -494,13 +494,13 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.propulsion.autoOrientPitchRate).toBe(serverHull.maxAutoOrientPitchRate);
     expect(spec.mainThrust).toBe(serverHull.mainThrust);
     expect(spec.rcsThrust).toBe(serverHull.rcsThrust);
-    expect(spec.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.battlestar);
+    expect(spec.rcsTranslationScale).toBe(RCS_TRANSLATION_SCALE.galactica);
     expect(spec.maxManualYawRate).toBe(serverHull.maxManualYawRate);
     expect(spec.maxManualPitchRate).toBe(serverHull.maxManualPitchRate);
     expect(spec.maxManualRollRate).toBe(serverHull.maxManualRollRate);
-    expect(spec.ratings.speed).toBeLessThan(SHIP_SPECS.dreadnought.ratings.speed);
+    expect(spec.ratings.speed).toBeLessThan(SHIP_SPECS.yamato.ratings.speed);
     expect(spec.ratings.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
-    expect(spec.ratings.agility).toBeLessThan(SHIP_SPECS.dreadnought.ratings.agility);
+    expect(spec.ratings.agility).toBeLessThan(SHIP_SPECS.yamato.ratings.agility);
     expect(spec.propulsion.rcsJetCount).toBe(RCS_THRUSTER_KEYS.length);
     expect(spec.propulsion.engineNozzleCount).toBe(GALACTICA_MODEL.engineNozzles.length);
 
@@ -547,16 +547,16 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(spec.hyperspace.damagedTotalSec).toBe(4.25);
   });
 
-  it('resolves getShipSpec("battlestar") Drydock modules cleanly without fake shields or railgun', () => {
-    const baseSpec = getShipSpec('battlestar', {
+  it('resolves getShipSpec("galactica") Drydock modules cleanly without fake shields or railgun', () => {
+    const baseSpec = getShipSpec('galactica', {
       helm: 'overdrive_rcs',
       weapons: 'heavy_torpedoes',
       engineer: 'standard_drones',
     }, 'alpha');
-    expect(getShipSpec('battlestar').hyperspaceRebootScale).toBe(0.5);
-    expect(getShipSpec('corvette').hasHyperspace).toBe(false);
-    expect(getShipSpec('corvette').hasShields).toBe(false);
-    expect(getShipSpec('corvette').engineering.activeSystems).toBe(5);
+    expect(getShipSpec('galactica').hyperspaceRebootScale).toBe(0.5);
+    expect(getShipSpec('rocinante').hasHyperspace).toBe(false);
+    expect(getShipSpec('rocinante').hasShields).toBe(false);
+    expect(getShipSpec('rocinante').engineering.activeSystems).toBe(5);
     expect(baseSpec.hasShields).toBe(false);
     expect(baseSpec.hasRailgun).toBe(false);
     expect(baseSpec.shields.totalHp).toBe(0);
@@ -566,7 +566,7 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     expect(baseSpec.effective.torpedoMaxCapacity).toBe(12);
     expect(baseSpec.effective.maxPowerPool).toBe(8.8);
 
-    const swarmCapSpec = getShipSpec('battlestar', {
+    const swarmCapSpec = getShipSpec('galactica', {
       helm: 'reaction_wheel',
       weapons: 'swarm_missiles',
       engineer: 'capacitor_batteries',
@@ -580,12 +580,12 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
   });
 
   it('integrates battlestar into SpaceRenderer (POV, RCS flushness, turret/PDC poses, muzzle flashes, 2D fallback, no shields)', () => {
-    expect(getPovEyeOffsets('battlestar')).toEqual({
+    expect(getPovEyeOffsets('galactica')).toEqual({
       helm: { x: 205, z: 30 },
       weapons: { x: 15, z: 48 },
     });
-    expect(BSG_HULL_RADII.battlestar).toBe(360);
-    expect(RCS_JET_SPECS.battlestar.plumeLength).toBeGreaterThan(RCS_JET_SPECS.dreadnought.plumeLength);
+    expect(BSG_HULL_RADII.galactica).toBe(360);
+    expect(RCS_JET_SPECS.galactica.plumeLength).toBeGreaterThan(RCS_JET_SPECS.yamato.plumeLength);
 
     const noop = () => {};
     const mockCtx = {
@@ -606,7 +606,7 @@ describe('SHIP_SPECS.battlestar authoritative server parity & Drydock module res
     const shipState = {
       id: 'alpha',
       team: 'alpha',
-      hullClass: 'battlestar',
+      hullClass: 'galactica',
       hasShields: false,
       pos: { x: 100, y: -50, z: 20 },
       angle: 0.25,
@@ -739,13 +739,13 @@ describe('SHIP_SPECS.nx01 authoritative server parity', () => {
     expect(s.hasFlak).toBe(false);
     expect(s.effective.torpedoMaxCapacity).toBe(125);
     expect(s.effective.torpedoDamage).toBe(200);
-    expect(getShipSpec('frigate').hasFlak).toBe(true);
-    expect(SHIP_SPECS.frigate.hyperspace.label).toBeUndefined();
+    expect(getShipSpec('nebulon_b').hasFlak).toBe(true);
+    expect(SHIP_SPECS.nebulon_b.hyperspace.label).toBeUndefined();
   });
 });
 
 describe('computeComparativeRatings()', () => {
-  const ALL_HULLS = ['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01'];
+  const ALL_HULLS = ['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01'];
   const AXES = ['speed', 'agility', 'hullArmor', 'shields', 'firepower', 'engineering'];
 
   it('computes [0, 100] integer ratings for all 5 hulls with a 100-scorer on every axis', () => {
@@ -772,49 +772,49 @@ describe('computeComparativeRatings()', () => {
     const r = computeComparativeRatings(SHIP_SPECS);
 
     // Shieldless hulls score 0; frigate < dreadnought === 100
-    expect(r.corvette.shields).toBe(0);
-    expect(r.battlestar.shields).toBe(0);
+    expect(r.rocinante.shields).toBe(0);
+    expect(r.galactica.shields).toBe(0);
     expect(r.nx01.shields).toBe(0);
-    expect(r.frigate.shields).toBeGreaterThan(0);
-    expect(r.frigate.shields).toBeLessThan(r.dreadnought.shields);
-    expect(r.dreadnought.shields).toBe(100);
+    expect(r.nebulon_b.shields).toBeGreaterThan(0);
+    expect(r.nebulon_b.shields).toBeLessThan(r.yamato.shields);
+    expect(r.yamato.shields).toBe(100);
 
     // Speed: mainThrust / mass -> corvette (150) > frigate (105) > dreadnought == nx01 (56.25) > battlestar (30)
-    expect(r.corvette.speed).toBe(100);
-    expect(r.corvette.speed).toBeGreaterThan(r.frigate.speed);
-    expect(r.frigate.speed).toBeGreaterThan(r.dreadnought.speed);
-    expect(r.dreadnought.speed).toBe(r.nx01.speed);
-    expect(r.nx01.speed).toBeGreaterThan(r.battlestar.speed);
+    expect(r.rocinante.speed).toBe(100);
+    expect(r.rocinante.speed).toBeGreaterThan(r.nebulon_b.speed);
+    expect(r.nebulon_b.speed).toBeGreaterThan(r.yamato.speed);
+    expect(r.yamato.speed).toBe(r.nx01.speed);
+    expect(r.nx01.speed).toBeGreaterThan(r.galactica.speed);
 
     // Agility: corvette > frigate > nx01 > dreadnought > battlestar; curve prevents outlier squashing
-    expect(r.corvette.agility).toBe(100);
-    expect(r.corvette.agility).toBeGreaterThan(r.frigate.agility);
-    expect(r.frigate.agility).toBeGreaterThan(r.nx01.agility);
-    expect(r.nx01.agility).toBeGreaterThan(r.dreadnought.agility);
-    expect(r.dreadnought.agility).toBeGreaterThan(r.battlestar.agility);
-    expect(r.battlestar.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
+    expect(r.rocinante.agility).toBe(100);
+    expect(r.rocinante.agility).toBeGreaterThan(r.nebulon_b.agility);
+    expect(r.nebulon_b.agility).toBeGreaterThan(r.nx01.agility);
+    expect(r.nx01.agility).toBeGreaterThan(r.yamato.agility);
+    expect(r.yamato.agility).toBeGreaterThan(r.galactica.agility);
+    expect(r.galactica.agility).toBeGreaterThan(Math.round(100 * 0.075 / 1.2));
 
     // Hull & Armor: battlestar > dreadnought > nx01 > frigate > corvette
-    expect(r.battlestar.hullArmor).toBe(100);
-    expect(r.battlestar.hullArmor).toBeGreaterThan(r.dreadnought.hullArmor);
-    expect(r.dreadnought.hullArmor).toBeGreaterThan(r.nx01.hullArmor);
-    expect(r.nx01.hullArmor).toBeGreaterThan(r.frigate.hullArmor);
-    expect(r.frigate.hullArmor).toBeGreaterThan(r.corvette.hullArmor);
+    expect(r.galactica.hullArmor).toBe(100);
+    expect(r.galactica.hullArmor).toBeGreaterThan(r.yamato.hullArmor);
+    expect(r.yamato.hullArmor).toBeGreaterThan(r.nx01.hullArmor);
+    expect(r.nx01.hullArmor).toBeGreaterThan(r.nebulon_b.hullArmor);
+    expect(r.nebulon_b.hullArmor).toBeGreaterThan(r.rocinante.hullArmor);
 
     // Engineering: dreadnought > battlestar > frigate > corvette == nx01
-    expect(r.dreadnought.engineering).toBe(100);
-    expect(r.dreadnought.engineering).toBeGreaterThan(r.battlestar.engineering);
-    expect(r.battlestar.engineering).toBeGreaterThan(r.frigate.engineering);
-    expect(r.frigate.engineering).toBeGreaterThan(r.corvette.engineering);
-    expect(r.corvette.engineering).toBe(r.nx01.engineering);
+    expect(r.yamato.engineering).toBe(100);
+    expect(r.yamato.engineering).toBeGreaterThan(r.galactica.engineering);
+    expect(r.galactica.engineering).toBeGreaterThan(r.nebulon_b.engineering);
+    expect(r.nebulon_b.engineering).toBeGreaterThan(r.rocinante.engineering);
+    expect(r.rocinante.engineering).toBe(r.nx01.engineering);
 
     // Firepower: dreadnought / battlestar lead, frigate / corvette / nx01 sit cleanly in the middle
-    expect(r.dreadnought.firepower).toBe(100);
-    expect(r.battlestar.firepower).toBeGreaterThan(r.frigate.firepower);
-    expect(r.battlestar.firepower).toBeGreaterThan(r.corvette.firepower);
-    expect(r.battlestar.firepower).toBeGreaterThan(r.nx01.firepower);
-    expect(r.frigate.firepower).toBeGreaterThan(20);
-    expect(r.corvette.firepower).toBeGreaterThan(20);
+    expect(r.yamato.firepower).toBe(100);
+    expect(r.galactica.firepower).toBeGreaterThan(r.nebulon_b.firepower);
+    expect(r.galactica.firepower).toBeGreaterThan(r.rocinante.firepower);
+    expect(r.galactica.firepower).toBeGreaterThan(r.nx01.firepower);
+    expect(r.nebulon_b.firepower).toBeGreaterThan(20);
+    expect(r.rocinante.firepower).toBeGreaterThan(20);
     expect(r.nx01.firepower).toBeGreaterThan(20);
   });
 
@@ -847,11 +847,11 @@ describe('getShipSpec team resolution through alliances', () => {
     expect(TEAM_REGISTRIES.sigma.callsign).toBe('ACS MERIDIAN');
     expect(TEAM_REGISTRIES.sigma.faction).toBe('AURELIAN CONCORD');
     expect(TEAM_REGISTRIES.sigma.colorHex).toBe('#14b8a6');
-    expect(getShipSpec('frigate', {}, 'alpha_2').team).toBe('alpha');
-    expect(getShipSpec('frigate', {}, 'omega_2').team).toBe('omega');
-    expect(getShipSpec('frigate', {}, 'sigma').team).toBe('sigma');
-    expect(getShipSpec('frigate', {}, 'sigma_3').registry.callsign).toBe('ACS MERIDIAN');
-    expect(getShipSpec('frigate', {}, 'junk').team).toBe('alpha');
-    expect(getShipSpec('frigate', {}, undefined).team).toBe('alpha');
+    expect(getShipSpec('nebulon_b', {}, 'alpha_2').team).toBe('alpha');
+    expect(getShipSpec('nebulon_b', {}, 'omega_2').team).toBe('omega');
+    expect(getShipSpec('nebulon_b', {}, 'sigma').team).toBe('sigma');
+    expect(getShipSpec('nebulon_b', {}, 'sigma_3').registry.callsign).toBe('ACS MERIDIAN');
+    expect(getShipSpec('nebulon_b', {}, 'junk').team).toBe('alpha');
+    expect(getShipSpec('nebulon_b', {}, undefined).team).toBe('alpha');
   });
 });

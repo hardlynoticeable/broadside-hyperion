@@ -99,7 +99,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
     });
 
     it('attaches eclipseUniform to buildShipMesh3D and sets castShadow/receiveShadow excluding FX groups', () => {
-      const mesh = buildShipMesh3D('dreadnought', 'alpha');
+      const mesh = buildShipMesh3D('yamato', 'alpha');
       expect(mesh.userData.eclipseUniform).toEqual({ value: 1.0 });
 
       const hull = mesh.hullRollGroup.children.find((c) => c.name === 'hull');
@@ -141,7 +141,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
       const sunDir = r._sunDir.clone();
       const ast = { id: 'a1', pos: { x: sunDir.x * 400, y: -sunDir.y * 400, z: sunDir.z * 400 }, radius: 120 };
       const ships = {
-        alpha: { id: 'alpha', team: 'alpha', hullClass: 'corvette', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        alpha: { id: 'alpha', team: 'alpha', hullClass: 'rocinante', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
       };
       r.syncShips3D(ships, { asteroids: [ast] }, 0.1);
       const mesh = r.shipMeshes.get('alpha');
@@ -191,8 +191,8 @@ describe('Slice 8 — High-Impact Space VFX', () => {
         state: 'playing',
         tick: 10,
         ships: {
-          alpha: { id: 'alpha', team: 'alpha', hullClass: 'dreadnought', pos: { x: 500, y: 200, z: -50 }, vel: { x: 100, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
-          omega: { id: 'omega', team: 'omega', hullClass: 'corvette', pos: { x: -800, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+          alpha: { id: 'alpha', team: 'alpha', hullClass: 'yamato', pos: { x: 500, y: 200, z: -50 }, vel: { x: 100, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+          omega: { id: 'omega', team: 'omega', hullClass: 'rocinante', pos: { x: -800, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
         },
         projectiles: [],
         events: [],
@@ -205,7 +205,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
       expect(r.dirLight.target.position.y).toBeCloseTo(-200, 3);
       expect(r.dirLight.target.position.z).toBeCloseTo(-50, 3);
       expect(r.dirLight.position.x).toBeCloseTo(500 + r._sunDir.x * 1500, 2);
-      const expectedBound = Math.max(120, BSG_HULL_RADII.dreadnought * 1.4);
+      const expectedBound = Math.max(120, BSG_HULL_RADII.yamato * 1.4);
       expect(r.dirLight.shadow.camera.right).toBeCloseTo(expectedBound, 3);
       expect(r.dirLight.shadow.camera.left).toBeCloseTo(-expectedBound, 3);
     });
@@ -265,8 +265,8 @@ describe('Slice 8 — High-Impact Space VFX', () => {
     it('triggerShieldRipple3D wraps uImpacts[4] cursor and no-ops on unshielded ships', () => {
       const r = createHeadlessRenderer();
       r.syncShips3D({
-        alpha: { id: 'alpha', team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
-        omega: { id: 'omega', team: 'omega', hullClass: 'battlestar', pos: { x: 500, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        alpha: { id: 'alpha', team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        omega: { id: 'omega', team: 'omega', hullClass: 'galactica', pos: { x: 500, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
       });
 
       const alphaMesh = r.shipMeshes.get('alpha');
@@ -292,7 +292,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
     it('spawnHullScar3D caps at MAX_HULL_SCARS_PER_SHIP (16) and spawns 0 on minimal tier', () => {
       const r = createHeadlessRenderer();
       r.syncShips3D({
-        alpha: { id: 'alpha', team: 'alpha', hullClass: 'corvette', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        alpha: { id: 'alpha', team: 'alpha', hullClass: 'rocinante', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
       });
 
       r.applyQualitySettings({ tier: 'minimal', fxScale: 0.25 });
@@ -313,7 +313,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
     it('syncParticles3D wires shield ripples & hull scars on hit events', () => {
       const r = createHeadlessRenderer();
       r.syncShips3D({
-        alpha: { id: 'alpha', team: 'alpha', hullClass: 'frigate', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
+        alpha: { id: 'alpha', team: 'alpha', hullClass: 'nebulon_b', pos: { x: 0, y: 0, z: 0 }, angle: 0, pitch: 0, rollAngle: 0 },
       });
       r.animTime = 4.2;
       r.syncParticles3D([
@@ -331,7 +331,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
       const ship = {
         id: 'alpha',
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,
@@ -372,7 +372,7 @@ describe('Slice 8 — High-Impact Space VFX', () => {
       const damagedShip = {
         id: 'alpha',
         team: 'alpha',
-        hullClass: 'frigate',
+        hullClass: 'nebulon_b',
         pos: { x: 0, y: 0, z: 0 },
         angle: 0,
         pitch: 0,

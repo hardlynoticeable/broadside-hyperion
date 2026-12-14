@@ -9,7 +9,7 @@ import {
 const DT = 1 / 60;
 const DEG = Math.PI / 180;
 
-function makeCleanRoom(seed = 500, alphaHull = 'frigate', omegaHull = 'frigate') {
+function makeCleanRoom(seed = 500, alphaHull = 'nebulon_b', omegaHull = 'nebulon_b') {
   const room = new GameRoom({ id: `eng_boost_${seed}`, seed, aiEnabled: false });
   room.configureDrydock('alpha', { hullClass: alphaHull });
   room.configureDrydock('omega', { hullClass: omegaHull });
@@ -46,8 +46,8 @@ function solve(ship) {
 
 describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   it('keeps 0 boosts while idle/cruising with no tactical triggers on Corvette, Frigate, and Dreadnought', () => {
-    for (const hull of ['corvette', 'frigate', 'dreadnought']) {
-      const room = makeCleanRoom(501, hull, 'frigate');
+    for (const hull of ['rocinante', 'nebulon_b', 'yamato']) {
+      const room = makeCleanRoom(501, hull, 'nebulon_b');
       const alpha = room.ships.alpha;
       const omega = room.ships.omega;
       // Distant enemy (> 2400m) and no active triggers
@@ -59,7 +59,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 1: boosts hyperspace during charging and rebooting (urgent 3-boost cap & 0.50 coolant threshold)', () => {
-    const room = makeCleanRoom(502, 'frigate', 'frigate');
+    const room = makeCleanRoom(502, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1500, 0);
@@ -85,7 +85,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 2: boosts weapons_flak against inbound torpedoes with 750m/950m hysteresis and port/starboard arc matching on Dreadnought', () => {
-    const room = makeCleanRoom(503, 'frigate', 'frigate');
+    const room = makeCleanRoom(503, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 4000, 0);
@@ -121,7 +121,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
     expect(selectStrategicEngineerBoosts(alpha, omega, room)).toContain('weapons_flak');
 
     // Dreadnought dual flak: torpedo on port side (+Y in world when angle=0? Check body frame!)
-    const dRoom = makeCleanRoom(504, 'dreadnought', 'frigate');
+    const dRoom = makeCleanRoom(504, 'yamato', 'nebulon_b');
     const dread = dRoom.ships.alpha;
     const enemy = dRoom.ships.omega;
     placePair(dread, enemy, 4000, 0);
@@ -139,7 +139,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 3 & AIHelm overdrive: boosts main_drive (+ rcs_thrusters on sharp turn) during hazard/dampening escape and delivers >1.0 thrust on Turn 0', () => {
-    const room = makeCleanRoom(505, 'frigate', 'frigate');
+    const room = makeCleanRoom(505, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 4000, 0);
@@ -185,7 +185,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 4: boosts threatened facing shield (fore or broadside) and lowest online quadrant in evasive_regen', () => {
-    const room = makeCleanRoom(506, 'frigate', 'frigate');
+    const room = makeCleanRoom(506, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1800, 0);
@@ -229,7 +229,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 5: boosts weapons_railgun during charge/ready window and drops at charge >= 1.0, cooldown > 0.6, or lost LOS', () => {
-    const room = makeCleanRoom(507, 'frigate', 'frigate');
+    const room = makeCleanRoom(507, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1800, 0);
@@ -263,7 +263,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 6: boosts weapons_torpedo in bow cone salvo window and unboosts during cooldown or outside cone', () => {
-    const room = makeCleanRoom(508, 'frigate', 'frigate');
+    const room = makeCleanRoom(508, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1200, 0);
@@ -295,12 +295,12 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
 
   it('Rule 7: boosts weapons_laser on Frigate, up to 2 bearing turrets (powerSides>=2 & main first) on Dreadnought, never on Corvette', () => {
     // Corvette: never lasers
-    const cRoom = makeCleanRoom(509, 'corvette', 'frigate');
+    const cRoom = makeCleanRoom(509, 'rocinante', 'nebulon_b');
     placePair(cRoom.ships.alpha, cRoom.ships.omega, 800, 0);
     expect(selectStrategicEngineerBoosts(cRoom.ships.alpha, cRoom.ships.omega, cRoom)).not.toContain('weapons_laser');
 
     // Frigate: boosts weapons_laser within engage range
-    const fRoom = makeCleanRoom(510, 'frigate', 'frigate');
+    const fRoom = makeCleanRoom(510, 'nebulon_b', 'nebulon_b');
     const frig = fRoom.ships.alpha;
     placePair(frig, fRoom.ships.omega, 900, 0);
     frig.weapons.railgunCooldown = 5.0;
@@ -308,7 +308,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
     expect(selectStrategicEngineerBoosts(frig, fRoom.ships.omega, fRoom)).toEqual(['weapons_laser']);
 
     // Dreadnought: up to 2 bearing turrets, preferring powerSides >= 2 then main (f1, f2, a2) over f3/a1
-    const dRoom = makeCleanRoom(511, 'dreadnought', 'frigate');
+    const dRoom = makeCleanRoom(511, 'yamato', 'nebulon_b');
     const dread = dRoom.ships.alpha;
     const enemy = dRoom.ships.omega;
     placePair(dread, enemy, 900, Math.PI / 2); // enemy abeam so fore/aft turrets can bear
@@ -330,7 +330,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('Rule 8: boosts rcs_thrusters on enemy railgun charge dodge or large turn, and main_drive on pursuit', () => {
-    const room = makeCleanRoom(512, 'frigate', 'frigate');
+    const room = makeCleanRoom(512, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1800, 0);
@@ -358,7 +358,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('enforces 55/75 thermal hysteresis, 0 coolant exclusion, and 0 powerSides exclusion', () => {
-    const room = makeCleanRoom(513, 'frigate', 'frigate');
+    const room = makeCleanRoom(513, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 1800, 0);
@@ -395,7 +395,7 @@ describe('selectStrategicEngineerBoosts & AIHelm boosted drive', () => {
   });
 
   it('enforces max 2 boosts in non-urgent combat and AIEngineer unboosts unwanted systems before adding', () => {
-    const room = makeCleanRoom(514, 'frigate', 'frigate');
+    const room = makeCleanRoom(514, 'nebulon_b', 'nebulon_b');
     const alpha = room.ships.alpha;
     const omega = room.ships.omega;
     placePair(alpha, omega, 900, 0);

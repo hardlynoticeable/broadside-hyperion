@@ -21,7 +21,7 @@ const SCRATCH_Q_YAW = new THREE.Quaternion();
 const SCRATCH_Q_PITCH = new THREE.Quaternion();
 const SCRATCH_Q_SPIN = new THREE.Quaternion();
 
-const VALID_HULLS = new Set(['corvette', 'frigate', 'dreadnought', 'battlestar', 'nx01']);
+const VALID_HULLS = new Set(['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']);
 const VALID_TEAMS = new Set(['alpha', 'omega']);
 const DEFAULT_FOV_DEG = 42;
 const VIEWPORT_FILL_RATIO = 0.72;
@@ -113,13 +113,13 @@ export function clampZoomFactor(zoom, min = MIN_ZOOM, max = MAX_ZOOM) {
  * Computes studio camera distance along -Y so the full bounding sphere of the
  * selected hull fills ~68-75% of the viewport regardless of rotation angle.
  *
- * @param {string} [hullClass='frigate']
+ * @param {string} [hullClass='nebulon_b']
  * @param {number} [zoom=1.0]
  * @param {number} [fovDeg=42]
  * @returns {number}
  */
-export function computeCameraDistance(hullClass = 'frigate', zoom = 1.0, fovDeg = DEFAULT_FOV_DEG) {
-  const spec = SHIP_SPECS[hullClass] || SHIP_SPECS.frigate;
+export function computeCameraDistance(hullClass = 'nebulon_b', zoom = 1.0, fovDeg = DEFAULT_FOV_DEG) {
+  const spec = SHIP_SPECS[hullClass] || SHIP_SPECS.nebulon_b;
   const { length, width, height } = spec.dimensions;
   const boundingRadius = 0.5 * Math.hypot(length, width, height);
   const safeFov = Number.isFinite(fovDeg) && fovDeg > 1 && fovDeg < 179 ? fovDeg : DEFAULT_FOV_DEG;
@@ -129,13 +129,13 @@ export function computeCameraDistance(hullClass = 'frigate', zoom = 1.0, fovDeg 
 }
 
 /**
- * Normalizes hullClass to one of 'corvette' | 'frigate' | 'dreadnought' | 'battlestar'.
+ * Normalizes hullClass to one of 'rocinante' | 'nebulon_b' | 'yamato' | 'galactica'.
  *
  * @param {string} hullClass
- * @returns {'corvette'|'frigate'|'dreadnought'|'battlestar'|'nx01'}
+ * @returns {'rocinante'|'nebulon_b'|'yamato'|'galactica'|'nx01'}
  */
 function normalizeHullClass(hullClass) {
-  return VALID_HULLS.has(hullClass) ? hullClass : 'frigate';
+  return VALID_HULLS.has(hullClass) ? hullClass : 'nebulon_b';
 }
 
 /**
@@ -172,7 +172,7 @@ export class ShipViewer3D {
     this.canvas = canvas || null;
     this.onStateChange = typeof onStateChange === 'function' ? onStateChange : null;
 
-    this.hullClass = 'frigate';
+    this.hullClass = 'nebulon_b';
     this.team = 'alpha';
     this.zoom = 1.0;
     this.autoRotate = true;
@@ -568,7 +568,7 @@ export class ShipViewer3D {
    */
   _updateGridScale() {
     if (!this._gridGroup) return;
-    const spec = SHIP_SPECS[this.hullClass] || SHIP_SPECS.frigate;
+    const spec = SHIP_SPECS[this.hullClass] || SHIP_SPECS.nebulon_b;
     const { length, width, height } = spec.dimensions;
     const boundingRadius = 0.5 * Math.hypot(length, width, height);
     const ringRadius = Math.max(length * 0.66, boundingRadius * 1.14);
@@ -785,11 +785,11 @@ export class ShipViewer3D {
    * Switches the inspected hull class and team livery, caching up to 6
    * `buildShipMesh3D` groups by `${hullClass}:${team}`.
    *
-   * @param {string} [hullClass='frigate']
+   * @param {string} [hullClass='nebulon_b']
    * @param {string} [team='alpha']
    * @returns {ShipViewer3D}
    */
-  setModel(hullClass = 'frigate', team = 'alpha') {
+  setModel(hullClass = 'nebulon_b', team = 'alpha') {
     if (this._destroyed) return this;
     const nextHull = normalizeHullClass(hullClass);
     const nextTeam = normalizeTeam(team);

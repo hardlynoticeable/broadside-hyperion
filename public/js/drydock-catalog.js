@@ -2,14 +2,16 @@
 // Labels mirror the <option> text in public/index.html; ids mirror DRYDOCK_MODULES
 // in src/physics/constants.js (cross-checked by tests/client/drydock-catalog.test.js).
 
+import { LEGACY_HULL_ALIASES } from '../../shared/hulls/hull-registry.js';
+
 const entry = (value, label) => Object.freeze({ value, label });
 const modEntry = (id, label) => Object.freeze({ id, label });
 
 export const HULL_OPTIONS = Object.freeze([
-  entry('corvette', 'ROCINANTE (CORVETTE / 600 HP)'),
-  entry('frigate', 'NEBULON-B (FRIGATE / 1200 HP)'),
-  entry('dreadnought', 'YAMATO (DREADNOUGHT / 2400 HP)'),
-  entry('battlestar', 'GALACTICA (BATTLESTAR / 4200 HP)'),
+  entry('rocinante', 'ROCINANTE (CORVETTE / 600 HP)'),
+  entry('nebulon_b', 'NEBULON-B (FRIGATE / 1200 HP)'),
+  entry('yamato', 'YAMATO (DREADNOUGHT / 2400 HP)'),
+  entry('galactica', 'GALACTICA (BATTLESTAR / 4200 HP)'),
   entry('nx01', 'ENTERPRISE NX-01 (NX-CLASS / 2340 HP)'),
 ]);
 
@@ -37,6 +39,7 @@ export function getHullOptionLabel(hullClass) {
 }
 
 export function isValidHull(hullClass) {
+  if (typeof hullClass === 'string' && Object.hasOwn(LEGACY_HULL_ALIASES, hullClass)) return true; // legacy ids are accepted on input
   return HULL_OPTIONS.some((h) => h.value === hullClass);
 }
 
