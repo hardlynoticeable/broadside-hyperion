@@ -877,4 +877,12 @@ describe('Drydock Ship Info accepts any alliance ship id', () => {
     expect(ctrl.team).toBe('omega_3');
     ctrl.destroy();
   });
+
+  it('hides drydock screens when data-lcars-view="ship-info" is active in style.css', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'public/css/style.css'), 'utf8');
+    expect(css).toContain('.lcars-window[data-lcars-view="ship-info"] #drydock-screen-ship');
+    expect(css).toContain('.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="ship"] #drydock-screen-ship');
+    expect(css).toContain('.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="fleet"] #drydock-screen-fleet');
+    expect(css).toContain('.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="mode"] #drydock-screen-mode');
+  });
 });

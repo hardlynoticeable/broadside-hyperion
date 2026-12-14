@@ -31,6 +31,7 @@ describe('GameRoom — 3-Tier Drydock State Machine & Protocol (Slice 1)', () =>
       shipId: null,
       station: null,
       isSpectator: false,
+      preferredShipName: null,
     });
 
     const p2 = room.addPlayer('p2', 'Bob', { team: 'omega', shipId: 'omega', station: 'helm' });
@@ -41,6 +42,7 @@ describe('GameRoom — 3-Tier Drydock State Machine & Protocol (Slice 1)', () =>
       shipId: 'omega',
       station: 'helm',
       isSpectator: false,
+      preferredShipName: null,
     });
 
     const snap = room.getSnapshot();
@@ -252,5 +254,34 @@ describe('GameRoom — 3-Tier Drydock State Machine & Protocol (Slice 1)', () =>
     expect(room.winner).toBeNull();
     expect(room.players.get('p1')).toMatchObject({ shipId: null, team: null, station: null });
     expect(Object.keys(room.ships)).toEqual(['alpha_1', 'alpha_2', 'omega_1', 'omega_2']);
+  });
+
+  it('spectator restart_match from gameover repeats the last match with the same mode and fleet', () => {
+    room.selectDrydockMode('2v2');
+    room.addPlayer('spec', 'Spec', { isSpectator: true });
+    room.addPlayer('p1', 'Alice');
+    room.joinStation('p1', 'alpha_1', 'helm');
+    room.handleClientMessage('p1', { type: 'drydock_loadout', shipId: 'alpha_1', hullClass: 'dreadnought' });
+
+    room.startMatch(100);
+    const prevMatchId = room.matchId;
+
+    // Simulate match victory via slowMo expiry
+    room.destroyShip(room.ships.omega_1, { cause: 'combat', killerId: 'alpha_1' });
+    room.destroyShip(room.ships.omega_2, { cause: 'combat', killerId: 'alpha_2' });
+    for (let i = 0; i < 200 && room.state !== 'gameover'; i++) {
+      room.step(1 / 60);
+    }
+    expect(room.state).toBe('gameover');
+
+    // Spectator clicking "START NEW MATCH" sends restart_match, repeating the last match
+    expect(room.handleClientMessage('spec', { type: 'restart_match', seed: 555 })).toBe(true);
+    expect(room.state).toBe('playing');
+    expect(room.matchId).toBe(prevMatchId + 1);
+    expect(room.matchMode).toBe('2v2');
+    expect(room.shipOrder).toEqual(['alpha_1', 'alpha_2', 'omega_1', 'omega_2']);
+    expect(room.ships.alpha_1.hullClass).toBe('dreadnought');
+    expect(room.winner).toBeNull();
+    expect(room.replayActive).toBe(false);
   });
 });

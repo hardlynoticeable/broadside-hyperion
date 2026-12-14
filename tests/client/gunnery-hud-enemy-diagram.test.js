@@ -374,7 +374,7 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
     expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
     expect(elements.get('railgun-row-status').textContent).toBe('900 m/s · FIXED BOW ±9° · 360 DMG');
     expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
-    expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('0.6°');
     expect(elements.get('weapon-row-railgun').classList.contains('alert-flash-red')).toBe(false);
 
     // Dreadnought MAIN GUN
@@ -389,7 +389,7 @@ describe('2. Prominent Railgun Status & Red-Flashing Offline Alerts', () => {
     expect(elements.get('railgun-row-name').textContent).toBe('MAIN GUN');
     expect(elements.get('railgun-row-status').textContent).toBe('FIXED BOW MOUNT');
     expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
-    expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('0.6°');
     expect(elements.get('weapon-row-railgun').classList.contains('alert-flash-red')).toBe(false);
 
     wc.destroy();

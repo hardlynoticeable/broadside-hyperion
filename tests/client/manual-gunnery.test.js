@@ -176,6 +176,7 @@ afterEach(() => {
 function mockEl(tag = 'div', id = '') {
   const classes = new Set();
   const attrs = {};
+  const styleProps = new Map();
   const children = [];
   const el = {
     tagName: tag.toUpperCase(),
@@ -183,7 +184,10 @@ function mockEl(tag = 'div', id = '') {
     textContent: '',
     disabled: false,
     dataset: {},
-    style: {},
+    style: {
+      setProperty(k, v) { styleProps.set(k, String(v)); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; },
+    },
     offsetWidth: 236,
     offsetHeight: 220,
     children,
@@ -567,6 +571,71 @@ describe('Manual weapons', () => {
     bsg.wc.updateHUD(bsg.snap.ships.alpha, bsg.snap.ships.omega);
     expect(bsg.map.get('btn-manual-railgun').classList.contains('hidden')).toBe(true);
   });
+
+  it('updates manual torpedo cooldown (--btn-progress, is-reloading, countdown/READY), laser is-overheating, and railgun charging timer', () => {
+    const { wc, map, snap } = createHarness();
+    wc.setManualMode(true);
+
+    const torpBtn = map.get('btn-manual-torpedo');
+    const fireBtn = map.get('btn-manual-fire-lasers');
+    const railBtn = map.get('btn-manual-railgun');
+
+    // 1. Torpedo reloading vs ready
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, torpedoCooldown: 1.5, torpedoMaxCooldown: 3.0 },
+    }, snap.ships.omega);
+    expect(torpBtn.classList.contains('is-reloading')).toBe(true);
+    expect(torpBtn.style.getPropertyValue('--btn-progress')).toBe('0.5');
+    expect(torpBtn.textContent).toBe('1.5s [T]');
+    expect(torpBtn.disabled).toBe(true);
+
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, torpedoCooldown: 0, torpedoMaxCooldown: 3.0 },
+    }, snap.ships.omega);
+    expect(torpBtn.classList.contains('is-reloading')).toBe(false);
+    expect(torpBtn.style.getPropertyValue('--btn-progress')).toBe('1');
+    expect(torpBtn.textContent).toBe('TORPEDO [T]');
+    expect(torpBtn.disabled).toBe(false);
+
+    // 2. Laser overheating (laserHeat >= 80 or overheated)
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, laserHeat: 79, maxLaserHeat: 100, overheated: false },
+    }, snap.ships.omega);
+    expect(fireBtn.classList.contains('is-overheating')).toBe(false);
+
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, laserHeat: 80, maxLaserHeat: 100, overheated: false },
+    }, snap.ships.omega);
+    expect(fireBtn.classList.contains('is-overheating')).toBe(true);
+
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, laserHeat: 10, maxLaserHeat: 100, overheated: true },
+    }, snap.ships.omega);
+    expect(fireBtn.classList.contains('is-overheating')).toBe(true);
+
+    // 3. Railgun charging timer (rem.toFixed(1)s + --btn-progress + is-charging)
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, charging: true, chargeProgress: 0.4, railgunChargeTime: 2.5 },
+    }, snap.ships.omega);
+    expect(railBtn.classList.contains('is-charging')).toBe(true);
+    expect(railBtn.style.getPropertyValue('--btn-progress')).toBe('0.4');
+    expect(railBtn.textContent).toBe('1.5s [R]');
+
+    wc.updateHUD({
+      ...snap.ships.alpha,
+      weapons: { ...snap.ships.alpha.weapons, charging: false, chargeProgress: 1.0, railgunChargeTime: 2.5 },
+    }, snap.ships.omega);
+    expect(railBtn.classList.contains('is-charging')).toBe(false);
+    expect(railBtn.classList.contains('is-ready')).toBe(true);
+    expect(railBtn.style.getPropertyValue('--btn-progress')).toBe('1');
+    expect(railBtn.textContent).toBe('FIRE [R]');
+  });
 });
 
 describe('PROW / STERN markers and laser crosshair', () => {
@@ -876,5 +945,25 @@ describe('manual review fixes', () => {
     expect(wc._isGunneryViewLive(snap, snap.ships.alpha)).toBe(true);
     snap.state = 'gameover';
     expect(wc._isGunneryViewLive(snap, snap.ships.alpha)).toBe(false);
+  });
+
+  it('toggles hidden on #btn-manual-fire-lasers and no-lasers on #weapons-manual-deck for laserless hulls', () => {
+    const { wc, map, snap } = createHarness();
+    wc.setManualMode(true);
+    const deck = map.get('weapons-manual-deck');
+    const fireBtn = map.get('btn-manual-fire-lasers');
+
+    wc.updateHUD(snap.ships.alpha, snap.ships.omega);
+    expect(deck.classList.contains('no-lasers')).toBe(false);
+    expect(fireBtn.classList.contains('hidden')).toBe(false);
+
+    const corvette = makeShip({
+      hullClass: 'corvette',
+      weapons: { ...snap.ships.alpha.weapons, hasLasers: false, turrets: undefined },
+    });
+    wc.updateHUD(corvette, snap.ships.omega);
+    expect(deck.classList.contains('no-lasers')).toBe(true);
+    expect(fireBtn.classList.contains('hidden')).toBe(true);
+    expect(fireBtn.disabled).toBe(true);
   });
 });

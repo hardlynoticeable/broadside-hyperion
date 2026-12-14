@@ -1433,13 +1433,14 @@ html, body {
 
 .reticle-status-tag {
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 24px;
   font-weight: 700;
   margin-top: 2px;
   color: rgba(192, 132, 252, 0.9);
-  background: rgba(11, 15, 25, 0.85);
-  padding: 1px 4px;
+  background: rgba(11, 15, 25, 0.35);
+  padding: 2px 6px;
   border-radius: 2px;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
   white-space: nowrap;
 }
 .reticle-status-tag.nominal { color: var(--color-nominal); }
@@ -1473,8 +1474,17 @@ html, body {
   gap: 10px;
 }
 
+.look-stick-hood-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
 .stick-weapons-look {
-  position: static;
+  position: relative;
+  bottom: auto;
+  z-index: 1;
   width: 160px;
   height: auto !important;
   touch-action: none;
@@ -1541,6 +1551,68 @@ html, body {
   border-radius: 6px;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+.btn-recenter.btn-forward-hood {
+  position: relative;
+  z-index: 2;
+  width: 220px;
+  min-height: 0;
+  height: 76px;
+  padding: 0;
+  margin-bottom: -46px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+.btn-recenter.btn-forward-hood:hover,
+.btn-recenter.btn-forward-hood:active,
+.btn-recenter.btn-forward-hood.active {
+  background: transparent;
+  box-shadow: none;
+}
+.forward-hood-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+  pointer-events: none;
+}
+.forward-hood-arc {
+  fill: rgba(15, 23, 42, 0.88);
+  stroke: var(--color-alpha);
+  stroke-width: 2;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: fill 0.15s ease, stroke 0.15s ease, filter 0.15s ease;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.25));
+}
+.forward-hood-text {
+  fill: var(--color-alpha);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+  transition: fill 0.15s ease;
+}
+.btn-recenter.btn-forward-hood:hover .forward-hood-arc,
+.btn-recenter.btn-forward-hood:active .forward-hood-arc {
+  fill: var(--color-alpha);
+  stroke: #e0f2fe;
+}
+.btn-recenter.btn-forward-hood:hover .forward-hood-text,
+.btn-recenter.btn-forward-hood:active .forward-hood-text {
+  fill: #000;
+}
+.btn-recenter.btn-forward-hood.active .forward-hood-arc {
+  fill: rgba(56, 189, 248, 0.32);
+  stroke: #7dd3fc;
+  filter: drop-shadow(0 0 10px rgba(56, 189, 248, 0.55));
+}
+.btn-recenter.btn-forward-hood.active .forward-hood-text {
+  fill: #f0f9ff;
 }
 .btn-recenter:hover,
 .btn-recenter:active {
@@ -2050,8 +2122,8 @@ html, body {
   padding: 0;
   border: 1px solid rgba(56, 189, 248, 0.55);
   box-shadow: 0 12px 32px rgba(2, 6, 23, 0.88), 0 0 14px rgba(56, 189, 248, 0.16);
-  background: rgba(9, 14, 26, 0.94);
-  backdrop-filter: blur(8px);
+  background: rgba(9, 14, 26, 0.25);
+  backdrop-filter: blur(2px);
   overflow: hidden;
   transition: transform 0.22s ease, opacity 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
@@ -2211,10 +2283,12 @@ html, body {
 }
 
 .target-box-actions {
-  padding: 6px;
+  padding: 8px 6px;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
 }
 
 .target-weapon-btn {
@@ -2234,6 +2308,18 @@ html, body {
   gap: 2px;
   text-align: left;
   transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.target-box-actions .target-weapon-btn:not(.target-bow-align-btn) {
+  width: 80px;
+  height: 80px;
+  min-height: 80px;
+  padding: 6px 4px;
+  border-radius: 50%;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
 }
 
 .target-weapon-btn:hover:not(:disabled) {
@@ -2271,6 +2357,30 @@ html, body {
   font-size: 9px;
   color: #cbd5e1;
   letter-spacing: 0.03em;
+}
+
+.target-box-actions .target-weapon-btn:not(.target-bow-align-btn) .tw-title-row {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.target-box-actions .target-weapon-btn:not(.target-bow-align-btn) .tw-name {
+  font-size: 9.5px;
+  line-height: 1.1;
+}
+
+.target-box-actions .target-weapon-btn:not(.target-bow-align-btn) .tw-badge {
+  font-size: 7.5px;
+  padding: 1px 4px;
+}
+
+.target-box-actions .target-weapon-btn:not(.target-bow-align-btn) .tw-sub {
+  font-size: 7.5px;
+  max-width: 66px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Universal Red / Yellow / Green Range Status Colors (All 4 Weapons + Flak aliases) */
@@ -2341,11 +2451,22 @@ html, body {
   border: 1px solid rgba(248, 113, 113, 0.55);
 }
 
-.target-weapon-btn.target-bow-align-btn {
-  min-height: 36px;
+.target-box-actions .target-weapon-btn.target-bow-align-btn {
+  width: 100%;
+  flex: 1 0 100%;
+  min-height: 34px;
+  border-radius: 999px;
+  align-items: center;
+  text-align: center;
   background: rgba(30, 58, 138, 0.75);
   border-color: #60a5fa;
   color: #dbeafe;
+}
+
+.target-box-actions .target-weapon-btn.target-bow-align-btn .tw-title-row {
+  flex-direction: row;
+  justify-content: center;
+  gap: 6px;
 }
 
 @keyframes rangeWarnPulse {
@@ -5686,6 +5807,14 @@ body.drydock-open #top-hud-bar {
   --lcars-opt-c: var(--lcars-amber);
 }
 
+[data-lcars-tone="butterscotch"] {
+  --lcars-cap-bg: var(--lcars-butterscotch);
+  --lcars-val-bg: var(--lcars-apricot);
+  --lcars-opt-a: var(--lcars-butterscotch);
+  --lcars-opt-b: var(--lcars-apricot);
+  --lcars-opt-c: var(--lcars-amber);
+}
+
 [data-lcars-tone="sky"] {
   --lcars-cap-bg: var(--lcars-sky);
   --lcars-val-bg: #99ddff;
@@ -6322,6 +6451,9 @@ body.drydock-open #top-hud-bar {
 .lcars-window[data-lcars-view="ship-info"] .callsign-bar,
 .lcars-window[data-lcars-view="ship-info"] .ios-install-hint,
 .lcars-window[data-lcars-view="ship-info"] .drydock-screen,
+.lcars-window[data-lcars-view="ship-info"] #drydock-screen-mode,
+.lcars-window[data-lcars-view="ship-info"] #drydock-screen-fleet,
+.lcars-window[data-lcars-view="ship-info"] #drydock-screen-ship,
 .lcars-window[data-lcars-view="ship-info"] #drydock-stage-nav,
 .lcars-window[data-lcars-view="ship-info"] .teams-container {
   display: none;
@@ -7902,12 +8034,23 @@ body.drydock-open #top-hud-bar {
   display: none !important;
 }
 
-#console-weapons .lcars-manual-toggle {
+#console-weapons .gunnery-bottom-center-oval {
   position: absolute;
   left: 50%;
   bottom: 12px;
   transform: translateX(-50%);
   z-index: 100;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  pointer-events: auto;
+  border-radius: 999px;
+  box-shadow: 0 6px 22px rgba(2, 6, 23, 0.75);
+}
+
+#console-weapons .lcars-manual-toggle {
+  position: static;
+  transform: none;
   min-width: 168px;
   min-height: 44px;
   padding: 0 22px;
@@ -7924,11 +8067,36 @@ body.drydock-open #top-hud-bar {
   touch-action: manipulation;
   transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
-#console-weapons .lcars-manual-toggle:hover,
-#console-weapons .lcars-manual-toggle.active {
+#console-weapons .gunnery-oval-left {
+  width: auto;
+  min-width: 215px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px 0 0 999px;
+  border-right-width: 1px;
+  font-family: var(--lcars-font);
+  font-size: 14px;
+  white-space: nowrap;
+}
+#console-weapons .gunnery-oval-right {
+  min-width: 156px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 0 999px 999px 0;
+  border-left-width: 1px;
+  white-space: nowrap;
+}
+#console-weapons .lcars-manual-toggle:hover {
   background: var(--lcars-amber);
   color: var(--lcars-ink);
   box-shadow: 0 0 12px rgba(255, 153, 0, 0.55);
+}
+#console-weapons .lcars-manual-toggle.active,
+#console-weapons .lcars-manual-toggle.active:hover {
+  background: #22c55e;
+  border-color: #4ade80;
+  color: #052e16;
+  box-shadow: 0 0 16px rgba(74, 222, 128, 0.65);
 }
 
 #console-weapons .weapons-manual-deck {
@@ -7936,12 +8104,14 @@ body.drydock-open #top-hud-bar {
   left: 50%;
   bottom: 64px;
   transform: translateX(-50%);
-  width: min(560px, calc(100% - 480px));
-  min-width: 340px;
+  width: min(620px, calc(100% - 460px));
+  min-width: 320px;
   z-index: 100;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 18px;
   padding: 0;
   background: transparent;
   pointer-events: none;
@@ -7957,8 +8127,9 @@ body.drydock-open #top-hud-bar {
 
 #console-weapons .manual-laser-group {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 #console-weapons .manual-laser-group.hidden {
   display: none;
@@ -7974,8 +8145,8 @@ body.drydock-open #top-hud-bar {
 }
 #console-weapons .manual-stick-base {
   position: relative;
-  width: 112px;
-  height: 112px;
+  width: 104px;
+  height: 104px;
   border: 3px solid var(--lcars-sky);
   border-radius: 50%;
   background: rgba(7, 9, 15, 0.35);
@@ -7984,8 +8155,8 @@ body.drydock-open #top-hud-bar {
   justify-content: center;
 }
 #console-weapons .manual-stick-knob {
-  width: 46px;
-  height: 46px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: rgba(102, 204, 255, 0.55);
   border: 2px solid var(--lcars-sky);
@@ -7998,16 +8169,10 @@ body.drydock-open #top-hud-bar {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
 }
 
-#console-weapons .manual-laser-col {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
 #console-weapons .manual-bearing-wrap {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 3px;
 }
 #console-weapons .manual-bearing-title {
@@ -8019,6 +8184,7 @@ body.drydock-open #top-hud-bar {
 #console-weapons .manual-bearing-row {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 4px;
 }
 #console-weapons .manual-bearing-light {
@@ -8049,11 +8215,16 @@ body.drydock-open #top-hud-bar {
 }
 
 #console-weapons .manual-fire-row {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, 80px);
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
 }
-#console-weapons .manual-fire-row .lcars-manual-btn {
-  flex: 1 1 0;
+#console-weapons .weapons-manual-deck.no-lasers .manual-fire-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
 }
 
 #console-weapons .lcars-manual-btn {
@@ -8074,6 +8245,22 @@ body.drydock-open #top-hud-bar {
   user-select: none;
   transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
+#console-weapons #weapons-manual-deck .lcars-manual-btn {
+  width: 80px;
+  height: 80px;
+  min-width: 80px;
+  min-height: 80px;
+  padding: 6px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.15;
+  white-space: normal;
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.45);
+}
 #console-weapons .lcars-manual-btn.hidden { display: none; }
 #console-weapons .lcars-manual-btn.tone-sky { --tone: var(--lcars-sky); }
 #console-weapons .lcars-manual-btn.tone-amber { --tone: var(--lcars-amber); }
@@ -8086,8 +8273,38 @@ body.drydock-open #top-hud-bar {
   color: var(--lcars-ink);
   box-shadow: 0 0 12px var(--tone);
 }
+#console-weapons #weapons-manual-deck .lcars-manual-btn:hover:not(:disabled),
+#console-weapons #weapons-manual-deck .lcars-manual-btn:active:not(:disabled),
+#console-weapons #weapons-manual-deck .lcars-manual-btn.is-ready {
+  box-shadow: 0 0 12px var(--tone), inset 0 0 10px rgba(0, 0, 0, 0.3);
+}
 #console-weapons .lcars-manual-btn.is-charging {
   box-shadow: 0 0 10px var(--tone);
+}
+#console-weapons #weapons-manual-deck .lcars-manual-btn.is-charging {
+  box-shadow: 0 0 10px var(--tone), inset 0 0 10px rgba(0, 0, 0, 0.45);
+}
+@keyframes laserOverheatFlash {
+  from {
+    border-color: rgba(250, 204, 21, 0.55);
+    box-shadow: 0 0 8px rgba(250, 204, 21, 0.45), inset 0 0 6px rgba(250, 204, 21, 0.2);
+  }
+  to {
+    border-color: #facc15;
+    box-shadow: 0 0 20px rgba(250, 204, 21, 0.95), inset 0 0 12px rgba(250, 204, 21, 0.45);
+  }
+}
+.target-weapon-btn.is-overheating,
+#console-weapons .lcars-manual-btn.is-overheating {
+  border-width: 4px;
+  border-color: #facc15;
+  animation: laserOverheatFlash 0.45s ease-in-out infinite alternate;
+}
+.target-weapon-btn.is-reloading,
+.target-weapon-btn.is-charging,
+#console-weapons .lcars-manual-btn.is-reloading,
+#console-weapons .lcars-manual-btn.is-charging {
+  background-image: conic-gradient(rgba(56, 189, 248, 0.28) calc(var(--btn-progress, 0) * 360deg), transparent 0);
 }
 #console-weapons .lcars-manual-btn:disabled {
   opacity: 0.35;
@@ -8095,40 +8312,121 @@ body.drydock-open #top-hud-bar {
 }
 
 @media (max-width: 1100px) {
+  .btn-recenter.btn-forward-hood {
+    width: 179px;
+    min-height: 0;
+    height: 62px;
+    margin-bottom: -37.5px;
+  }
+  #console-weapons .gunnery-oval-left {
+    min-width: 176px;
+    font-size: 13px;
+  }
+  #console-weapons .gunnery-oval-right {
+    min-width: 136px;
+    font-size: 13px;
+  }
   #console-weapons .weapons-manual-deck {
     width: min(520px, calc(100% - 440px));
+    gap: 14px;
+  }
+  #console-weapons .manual-stick-base {
+    width: 96px;
+    height: 96px;
+  }
+  #console-weapons .manual-stick-knob {
+    width: 40px;
+    height: 40px;
+  }
+  #console-weapons .manual-fire-row {
+    grid-template-columns: repeat(2, 72px);
+    gap: 8px;
+  }
+  #console-weapons #weapons-manual-deck .lcars-manual-btn {
+    width: 72px;
+    height: 72px;
+    min-width: 72px;
+    min-height: 72px;
+    font-size: 10px;
   }
 }
 @media (max-width: 900px) {
+  #console-weapons .gunnery-oval-left {
+    min-width: 148px;
+    min-height: 40px;
+    font-size: 12px;
+    padding: 0 12px;
+  }
+  #console-weapons .gunnery-oval-right {
+    min-width: 118px;
+    min-height: 40px;
+    font-size: 12px;
+    padding: 0 12px;
+  }
   #console-weapons .weapons-manual-deck {
     width: calc(100% - 430px);
-    min-width: 300px;
+    min-width: 270px;
+    gap: 10px;
   }
-  #console-weapons .lcars-manual-btn {
-    min-width: 84px;
-    font-size: 13px;
-    padding: 0 10px;
+  #console-weapons .manual-stick-base {
+    width: 88px;
+    height: 88px;
+  }
+  #console-weapons .manual-stick-knob {
+    width: 36px;
+    height: 36px;
+  }
+  #console-weapons .manual-fire-row {
+    grid-template-columns: repeat(2, 64px);
+    gap: 6px;
+  }
+  #console-weapons #weapons-manual-deck .lcars-manual-btn {
+    width: 64px;
+    height: 64px;
+    min-width: 64px;
+    min-height: 64px;
+    font-size: 9.5px;
+    padding: 4px;
   }
 }
 @media (max-height: 650px) {
-  #console-weapons .lcars-manual-toggle {
-    min-height: 38px;
+  .btn-recenter.btn-forward-hood {
+    width: 151px;
+    min-height: 0;
+    height: 52px;
+    margin-bottom: -31.5px;
+  }
+  #console-weapons .gunnery-bottom-center-oval {
     bottom: 8px;
   }
+  #console-weapons .gunnery-oval-left,
+  #console-weapons .gunnery-oval-right {
+    min-height: 36px;
+    font-size: 12px;
+  }
   #console-weapons .weapons-manual-deck {
-    bottom: 54px;
-    gap: 6px;
+    bottom: 50px;
+    gap: 10px;
   }
   #console-weapons .manual-stick-base {
-    width: 92px;
-    height: 92px;
+    width: 84px;
+    height: 84px;
   }
   #console-weapons .manual-stick-knob {
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
   }
-  #console-weapons .lcars-manual-btn {
-    min-height: 46px;
+  #console-weapons .manual-fire-row {
+    grid-template-columns: repeat(2, 62px);
+    gap: 6px;
+  }
+  #console-weapons #weapons-manual-deck .lcars-manual-btn {
+    width: 62px;
+    height: 62px;
+    min-width: 62px;
+    min-height: 62px;
+    font-size: 9.5px;
+    padding: 4px;
   }
 }
 
@@ -8672,9 +8970,9 @@ body.drydock-open #top-hud-bar {
   padding: 10px 4px 8px 0;
 }
 
-.lcars-window[data-drydock-screen="mode"] #drydock-screen-mode,
-.lcars-window[data-drydock-screen="fleet"] #drydock-screen-fleet,
-.lcars-window[data-drydock-screen="ship"] #drydock-screen-ship {
+.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="mode"] #drydock-screen-mode,
+.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="fleet"] #drydock-screen-fleet,
+.lcars-window:not([data-lcars-view="ship-info"])[data-drydock-screen="ship"] #drydock-screen-ship {
   display: flex;
   animation: drydockScreenEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -9864,6 +10162,39 @@ body.drydock-open #top-hud-bar {
   padding: 7px 14px;
 }
 
+.ship-name-row .lcars-ship-name-input {
+  border-radius: 0 999px 999px 0;
+  border: 2px solid var(--lcars-butterscotch);
+  background: var(--lcars-surface);
+  color: var(--lcars-butterscotch);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 7px 14px;
+  width: 100%;
+  min-width: 0;
+  transition: border-color 180ms ease, color 180ms ease, opacity 180ms ease;
+}
+
+.ship-name-row .lcars-ship-name-input::placeholder {
+  color: rgba(255, 204, 153, 0.45);
+}
+
+.ship-name-row .lcars-ship-name-input:focus {
+  outline: none;
+  border-color: var(--lcars-ice);
+  color: #ffffff;
+}
+
+.ship-name-row .lcars-ship-name-input:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+  border-color: rgba(255, 204, 153, 0.4);
+  color: var(--lcars-muted, #94a3b8);
+}
+
 /* Screen 3: Live Vessel Telemetry Strip */
 .ship-live-telemetry {
   display: grid;
@@ -10223,7 +10554,8 @@ body.drydock-open #top-hud-bar {
     padding: 7px 10px;
   }
 
-  .ship-outfit-row .select-box {
+  .ship-outfit-row .select-box,
+  .ship-name-row .lcars-ship-name-input {
     padding: 5px 10px;
   }
 
@@ -10290,7 +10622,8 @@ body.drydock-open #top-hud-bar {
     border-radius: 999px 999px 0 0;
   }
 
-  .ship-outfit-row .select-box {
+  .ship-outfit-row .select-box,
+  .ship-name-row .lcars-ship-name-input {
     border-radius: 0 0 999px 999px;
   }
 }

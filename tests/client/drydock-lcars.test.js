@@ -906,7 +906,8 @@ describe('Star Trek LCARS Drydock Console', () => {
     const lobby = doc.getElementById('lobby-overlay');
 
     expect(lobby.querySelectorAll('.drydock-row')).toHaveLength(8);
-    expect(lobby.querySelectorAll('.ship-outfit-row')).toHaveLength(4);
+    expect(lobby.querySelectorAll('.ship-outfit-row')).toHaveLength(5);
+    expect(lobby.querySelector('#ship-name-input')).toBeTruthy();
     expect(lobby.querySelectorAll('.lcars-graphics-row')).toHaveLength(3);
 
     expect(lobby.querySelector('#lcars-ops-telemetry')?.textContent).toBe('STARDATE 47810.4 // OPS READY');

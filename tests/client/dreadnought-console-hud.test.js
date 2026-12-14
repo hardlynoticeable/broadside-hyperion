@@ -232,11 +232,11 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     expect(elements.get('railgun-row-name').textContent).toBe('MAIN GUN');
     expect(elements.get('railgun-row-status').textContent).toBe('FIXED BOW MOUNT');
     expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
-    expect(elements.get('railgun-reticle-status').textContent).toBe('ALIGN BOW | ERR 3.2°');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('3.2°');
     expect(elements.get('btn-railgun-charge').textContent).toBe('CHARGE & FIRE MAIN GUN');
 
     weapons.updateHUD(dreadShip({ weapons: { mainGun: { fixed: true, coneRad: 0.0349, alignErr: 0.01, inCone: true } } }));
-    expect(elements.get('railgun-reticle-status').textContent).toBe('ON BORESIGHT | ERR 0.6°');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('0.6°');
     expect(elements.get('railgun-reticle-status').className).toContain('nominal');
   });
 
@@ -268,7 +268,7 @@ describe('WeaponsController dreadnought turret strip and main-gun readout', () =
     expect(elements.get('railgun-row-name').textContent).toBe('SPINAL CHIN RAILGUN');
     expect(elements.get('railgun-row-status').textContent).toBe('900 m/s · FIXED BOW ±9° · 360 DMG');
     expect(elements.get('railgun-slew-status').textContent).toBe('FIXED');
-    expect(elements.get('railgun-reticle-status').textContent).toBe('ALIGN BOW | ERR 3.2°');
+    expect(elements.get('railgun-reticle-status').textContent).toBe('3.2°');
     expect(elements.get('btn-railgun-charge').textContent).toBe('CHARGE & FIRE RAILGUN');
     expect(elements.get('weapons-turret-pips').classList.contains('hidden')).toBe(false);
     expect(elements.get('turret-bearing-count').textContent).toBe('TURRETS 1/4');

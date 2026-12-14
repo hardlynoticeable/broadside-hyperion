@@ -485,7 +485,8 @@ class SpectatorApp {
     if (this.btnStartDemo) {
       this.btnStartDemo.addEventListener('click', () => {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        if (this.lastSnapshot && this.lastSnapshot.state === 'playing') {
+        const state = this.lastSnapshot?.state;
+        if (state === 'playing' || state === 'gameover' || state === 'game_over') {
           this.ws.send(JSON.stringify({ type: 'restart_match' }));
         } else {
           this.ws.send(JSON.stringify({ type: 'start_match' }));

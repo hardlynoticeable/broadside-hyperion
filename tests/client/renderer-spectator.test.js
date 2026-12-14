@@ -904,6 +904,46 @@ describe('SpectatorApp (public/js/spectator.js)', () => {
     expect(elVictorTitle.textContent).toBe('VICTOR: KRS VANGUARD');
   });
 
+  it('sends restart_match when btnStartDemo is clicked in gameover, game_over, or playing state', async () => {
+    const mod = await import('../../public/js/spectator.js');
+    const prevWebSocket = globalThis.WebSocket;
+    globalThis.WebSocket = { OPEN: 1 };
+    try {
+      const listeners = {};
+      const btn = {
+        addEventListener: vi.fn((ev, fn) => {
+          listeners[ev] = fn;
+        }),
+      };
+      const send = vi.fn();
+      const app = Object.create(mod.SpectatorApp.prototype);
+      app.btnStartDemo = btn;
+      app.ws = { readyState: 1, send };
+      app.options = { initPwa: false };
+
+      app.bindEvents();
+      expect(typeof listeners.click).toBe('function');
+
+      app.lastSnapshot = { state: 'gameover' };
+      listeners.click();
+      expect(send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'restart_match' }));
+
+      app.lastSnapshot = { state: 'game_over' };
+      listeners.click();
+      expect(send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'restart_match' }));
+
+      app.lastSnapshot = { state: 'playing' };
+      listeners.click();
+      expect(send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'restart_match' }));
+
+      app.lastSnapshot = { state: 'lobby' };
+      listeners.click();
+      expect(send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'start_match' }));
+    } finally {
+      globalThis.WebSocket = prevWebSocket;
+    }
+  });
+
   it('Phase 14 Slice 2: SpectatorApp shows #spectate-replay-banner and hides #spectate-victor-overlay while snapshot.replayActive === true, deduplicates 60FPS render frame events, and reveals #spectate-victor-overlay once replayActive === false (replayComplete: true)', async () => {
     const mod = await import('../../public/js/spectator.js');
 

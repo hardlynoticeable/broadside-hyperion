@@ -54,6 +54,19 @@ describe('alliances helper', () => {
     expect(a.title).toBe('VICTOR: UNS HYPERION');
     expect(a.subtitle).toBe('TEAM ALPHA VICTORY');
     expect(a.banner).toBe('victor-alpha');
+    const custom = getVictorLabels({
+      winner: 'alpha',
+      matchMode: '1v1',
+      ships: {
+        alpha: { id: 'alpha', name: 'USS DEFIANT' },
+        omega: { id: 'omega', name: 'IKS ROTARRAN' },
+      },
+    });
+    expect(custom.title).toBe('VICTOR: USS DEFIANT');
+    expect(custom.subtitle).toBe('TEAM ALPHA VICTORY');
+    expect(custom.banner).toBe('victor-alpha');
+    const fallbackNoShips = getVictorLabels({ winner: 'omega', matchMode: '1v1' });
+    expect(fallbackNoShips.title).toBe('VICTOR: KRS VANGUARD');
     const o = getVictorLabels({ winner: 'omega' });
     expect(o.title).toBe('VICTOR: KRS VANGUARD');
     expect(o.subtitle).toBe('TEAM OMEGA VICTORY');

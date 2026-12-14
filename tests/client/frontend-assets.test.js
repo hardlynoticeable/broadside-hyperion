@@ -1568,7 +1568,7 @@ describe('Frontend Client Modules & Controllers', () => {
       expect(html).toContain('id="btn-recenter-view"');
       expect(html).toContain('FORWARD (F)');
       expect(html).toContain('id="btn-face-enemy"');
-      expect(html).toContain('FACE ENEMY (E)');
+      expect(html).toContain('FACE CLOSEST ENEMY (E)');
       expect(html).not.toContain('id="btn-select-laser"');
       expect(html).not.toContain('id="btn-select-railgun"');
       expect(html).not.toContain('id="btn-select-torpedo"');

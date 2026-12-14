@@ -16,6 +16,7 @@ import {
   getWeaponRangeState,
   getFlakRangeState,
   collectTargetCandidates,
+  TARGET_OCCLUSION_LOSS_SEC,
   computeTargetLeadAim,
 } from '../../public/js/gunnery-targeting.js';
 import { DREADNOUGHT_MAIN_GUN } from '../../public/js/dreadnought-spec.js';
@@ -43,6 +44,7 @@ const EMOJI_PATTERN = /\p{Extended_Pictographic}/u;
 function createMockElement(tag = 'div', id = '') {
   const classes = new Set();
   const listeners = new Map();
+  const styleProps = new Map();
   const children = [];
   let _innerHTML = '';
   const el = {
@@ -52,7 +54,10 @@ function createMockElement(tag = 'div', id = '') {
     textContent: '',
     disabled: false,
     dataset: {},
-    style: {},
+    style: {
+      setProperty(k, v) { styleProps.set(k, String(v)); },
+      getPropertyValue(k) { return styleProps.get(k) || ''; },
+    },
     offsetWidth: 236,
     offsetHeight: 220,
     children,
@@ -1189,11 +1194,13 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     wc.lookKeys.KeyD = false;
     expect(wc.viewAutoMode).toBeNull();
 
-    // Re-engage via KeyE, then second KeyE toggles off
+    // Re-engage via KeyE, then second KeyE with 1 visible enemy keeps face_enemy active and updates label
     wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
     expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
     wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
-    expect(wc.viewAutoMode).toBeNull();
+    expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
 
     // Forward (KeyF) overrides Face Enemy
     wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
@@ -1220,9 +1227,18 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     myShip.targetAvailable = true;
     myShip.inNebula = true;
     wc.updateHUD(myShip, enemy);
-    // targetAvailable === true explicitly (e.g. both inside same nebula) allows tracking
+    // Own ship in nebula cannot track an enemy outside nebula even if targetAvailable === true
+    expect(wc.isEnemyVisibleForTracking(myShip, enemy)).toBe(false);
+    // Both inside same nebula allows tracking
+    enemy.inNebula = true;
     expect(wc.isEnemyVisibleForTracking(myShip, enemy)).toBe(true);
+    // Enemy inside nebula is hidden when own ship is outside, even if targetAvailable === true
+    myShip.inNebula = false;
+    expect(wc.isEnemyVisibleForTracking(myShip, enemy)).toBe(false);
+    enemy.inNebula = false;
     myShip.targetAvailable = undefined;
+    expect(wc.isEnemyVisibleForTracking(myShip, enemy)).toBe(true);
+    myShip.inNebula = true;
     expect(wc.isEnemyVisibleForTracking(myShip, enemy)).toBe(false);
 
     myShip.inNebula = false;
@@ -1271,7 +1287,7 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(html).toContain('id="btn-recenter-view"');
     expect(html).toContain('FORWARD (F)');
     expect(html).toContain('id="btn-face-enemy"');
-    expect(html).toContain('FACE ENEMY (E)');
+    expect(html).toContain('FACE CLOSEST ENEMY (E)');
     expect(EMOJI_PATTERN.test(html)).toBe(false);
 
     expect(html).not.toContain('id="btn-select-laser"');
@@ -1284,6 +1300,502 @@ describe('4. Client Pentagon Overlay, Linked Target Box, Range Colors & Touch/Dr
     expect(html).not.toContain('id="btn-fire-flak"');
 
     expect(sw).toContain("'/js/gunnery-targeting.js'");
+  });
+
+  it('cycles FACE CLOSEST / NEXT ENEMY across 3 visible hostiles from closest to farthest and wraps back to closest', () => {
+    const { map, doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
+    const btnFaceEnemy = map.get('btn-face-enemy');
+
+    const myShip = {
+      id: 'alpha',
+      team: 'alpha',
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      angle: 0,
+      omega: 0,
+      hullHp: 1000,
+      sensorsOnline: true,
+      targetAvailable: true,
+      weapons: { stabilizerHealth: 100 },
+    };
+    // Closest = +Y (PI/2), mid = +X (0), farthest = -Y (-PI/2)
+    const enemyClosest = { id: 'omega_1', team: 'omega', alliance: 'omega', pos: { x: 0, y: 400, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 };
+    const enemyMid = { id: 'omega_2', team: 'omega', alliance: 'omega', pos: { x: 900, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 };
+    const enemyFar = { id: 'omega_3', team: 'omega', alliance: 'omega', pos: { x: 0, y: -1600, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 };
+
+    wc.latestSnapshot = {
+      state: 'playing',
+      ships: { alpha: myShip, omega_3: enemyFar, omega_1: enemyClosest, omega_2: enemyMid },
+    };
+    wc.updateHUD(myShip, enemyClosest);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+
+    // 1st press -> focuses closest (+Y = +PI/2) and updates label to FACE NEXT ENEMY (E)
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(wc._focusedEnemyId).toBe('omega_1');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+    for (let i = 0; i < 40; i++) wc.updateGunnerView(1 / 60, myShip);
+    expect(wc.desiredLookOffset).toBeCloseTo(Math.PI / 2, 2);
+
+    // 2nd press -> cycles to 2nd closest (+X = 0)
+    expect(wc.toggleFaceEnemy(myShip)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+    for (let i = 0; i < 40; i++) wc.updateGunnerView(1 / 60, myShip);
+    expect(wc.desiredLookOffset).toBeCloseTo(0, 2);
+
+    // 3rd press -> cycles to 3rd closest (-Y = -PI/2)
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_3');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+    for (let i = 0; i < 40; i++) wc.updateGunnerView(1 / 60, myShip);
+    expect(wc.desiredLookOffset).toBeCloseTo(-Math.PI / 2, 2);
+
+    // 4th press -> wraps back to closest
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+    for (let i = 0; i < 40; i++) wc.updateGunnerView(1 / 60, myShip);
+    expect(wc.desiredLookOffset).toBeCloseTo(Math.PI / 2, 2);
+
+    wc.destroy();
+  });
+
+  it('resets Face-Enemy focus & cycle memory on manual look, recenterView, target loss, and setManualMode(true)', () => {
+    const { map, doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
+    const btnFaceEnemy = map.get('btn-face-enemy');
+
+    const myShip = {
+      id: 'alpha',
+      team: 'alpha',
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      angle: 0,
+      omega: 0,
+      hullHp: 1000,
+      sensorsOnline: true,
+      targetAvailable: true,
+      weapons: { stabilizerHealth: 100 },
+    };
+    const makeEnemies = () => ({
+      omega_1: { id: 'omega_1', team: 'omega', alliance: 'omega', pos: { x: 400, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
+      omega_2: { id: 'omega_2', team: 'omega', alliance: 'omega', pos: { x: 0, y: 1200, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 },
+    });
+
+    let enemies = makeEnemies();
+    wc.latestSnapshot = { state: 'playing', ships: { alpha: myShip, ...enemies } };
+    wc.updateHUD(myShip, enemies.omega_1);
+
+    // 1. Manual look input (_panLookByPixels) clears _focusedEnemyId & _facedEnemyIds and restarts at closest
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+    expect(wc._facedEnemyIds.size).toBe(1);
+    wc._panLookByPixels(15, 0);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+
+    // 2. Manual look key (lookKeys.KeyD) clears focus & cycle history and restarts at closest
+    wc.lookKeys.KeyD = true;
+    wc.updateGunnerView(1 / 60, myShip);
+    wc.lookKeys.KeyD = false;
+    wc.updateHUD(myShip, enemies.omega_1);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+
+    // 3. recenterView() / KeyF clears focus & cycle history and restarts at closest
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    wc.desiredLookOffset = 1.0;
+    wc.handleKeyDown({ code: 'KeyF', preventDefault: vi.fn() });
+    expect(wc.viewAutoMode).toBe('forward');
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+
+    // 4. Focused enemy nebula hide auto-advances to next unlocked enemy; clears only when none remain
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    enemies.omega_2.enemyHiddenInNebula = true;
+    wc.updateGunnerView(1 / 60, myShip);
+    wc.updateHUD(myShip, enemies.omega_1);
+    expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(wc._focusedEnemyId).toBe('omega_1');
+    enemies.omega_1.enemyHiddenInNebula = true;
+    wc.updateGunnerView(1 / 60, myShip);
+    wc.updateHUD(myShip, enemies.omega_1);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+
+    // 5. Focused enemy destruction auto-advances to remaining visible enemy; clears when last enemy destroyed
+    delete enemies.omega_1.enemyHiddenInNebula;
+    delete enemies.omega_2.enemyHiddenInNebula;
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+    enemies.omega_1.destroyed = true;
+    wc.updateHUD(myShip, enemies.omega_2);
+    expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    enemies.omega_2.destroyed = true;
+    wc.updateHUD(myShip, enemies.omega_2);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+
+    // 6. setManualMode(true) clears focus & cycle history and restarts at closest when exited
+    enemies = makeEnemies();
+    wc.latestSnapshot = { state: 'playing', ships: { alpha: myShip, ...enemies } };
+    wc.updateHUD(myShip, enemies.omega_1);
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    wc.setManualMode(true);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+    expect(wc._facedEnemyIds.size).toBe(0);
+    expect(btnFaceEnemy.textContent).toBe('FACE CLOSEST ENEMY (E)');
+    wc.setManualMode(false);
+    wc.handleKeyDown({ code: 'KeyE', preventDefault: vi.fn() });
+    expect(wc._focusedEnemyId).toBe('omega_1');
+
+    wc.destroy();
+  });
+
+  it('locks #btn-face-enemy during Manual Mode and restores it on exit when an enemy is visible', () => {
+    const { map, doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
+    const btnFaceEnemy = map.get('btn-face-enemy');
+
+    const myShip = {
+      id: 'alpha',
+      team: 'alpha',
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      angle: 0,
+      omega: 0,
+      hullHp: 1000,
+      sensorsOnline: true,
+      targetAvailable: true,
+      weapons: { stabilizerHealth: 100 },
+    };
+    const enemy = { id: 'omega', team: 'omega', pos: { x: 800, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000 };
+    wc.latestSnapshot = { state: 'playing', ships: { alpha: myShip, omega: enemy } };
+    wc.updateHUD(myShip, enemy);
+    expect(btnFaceEnemy.disabled).toBe(false);
+
+    wc.setManualMode(true);
+    expect(btnFaceEnemy.disabled).toBe(true);
+    expect(wc.toggleFaceEnemy(myShip, enemy)).toBe(false);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(btnFaceEnemy.disabled).toBe(true);
+
+    wc.setManualMode(false);
+    expect(btnFaceEnemy.disabled).toBe(false);
+    expect(wc.toggleFaceEnemy(myShip, enemy)).toBe(true);
+    expect(wc.viewAutoMode).toBe('face_enemy');
+
+    wc.destroy();
+  });
+
+  it('verifies index.html hood/bottom-oval placement and style.css circular buttons + green manual active rule', () => {
+    const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(publicDir, 'css/style.css'), 'utf8');
+
+    const hoodStart = html.indexOf('class="look-stick-hood-wrap"');
+    const hoodEnd = html.indexOf('class="look-actions"', hoodStart);
+    expect(hoodStart).toBeGreaterThan(-1);
+    expect(hoodEnd).toBeGreaterThan(hoodStart);
+    const hoodSlice = html.slice(hoodStart, hoodEnd);
+    const recenterIdx = hoodSlice.indexOf('id="btn-recenter-view"');
+    const stickZoneIdx = hoodSlice.indexOf('id="weapons-look-stick-zone"');
+    expect(recenterIdx).toBeGreaterThan(-1);
+    expect(stickZoneIdx).toBeGreaterThan(recenterIdx);
+
+    const ovalStart = html.indexOf('id="gunnery-bottom-center-oval"');
+    const ovalEnd = html.indexOf('</div>', ovalStart);
+    expect(ovalStart).toBeGreaterThan(-1);
+    expect(ovalEnd).toBeGreaterThan(ovalStart);
+    const ovalSlice = html.slice(ovalStart, ovalEnd);
+    expect(ovalSlice).toContain('id="btn-face-enemy"');
+    expect(ovalSlice).toContain('id="btn-gunnery-manual"');
+
+    expect(css).toMatch(/\.lcars-manual-toggle\.active[^{]*\{[^}]*background:\s*#22c55e/);
+    expect(css).toMatch(/#weapons-manual-deck\s+\.lcars-manual-btn\s*\{[^}]*border-radius:\s*50%/);
+    expect(css).toMatch(/\.target-box-actions\s+\.target-weapon-btn:not\(\.target-bow-align-btn\)\s*\{[^}]*border-radius:\s*50%/);
+    expect(css).toMatch(/\.weapons-target-box\s*\{[^}]*background:\s*rgba\(9,\s*14,\s*26,\s*0\.25\)/);
+    expect(css).toMatch(/\.reticle-status-tag\s*\{[^}]*font-size:\s*24px/);
+    expect(css).toMatch(/\.target-weapon-btn\.is-overheating[\s\S]*?animation:\s*laserOverheatFlash/);
+    expect(css).toMatch(/\.target-weapon-btn\.is-reloading[\s\S]*?\.target-weapon-btn\.is-charging[\s\S]*?background-image:\s*conic-gradient\(/);
+  });
+
+  it('detects FFA hostiles (alliance ship_1/ship_2/ship_3 and visibleHostileIds) in _getVisibleEnemiesForView and toggleFaceEnemy', () => {
+    const { map, doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'ship_1' });
+    const btnFaceEnemy = map.get('btn-face-enemy');
+
+    const ship1 = {
+      id: 'ship_1',
+      team: 'ship_1',
+      alliance: 'ship_1',
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      angle: 0,
+      omega: 0,
+      hullHp: 1000,
+      sensorsOnline: true,
+      targetAvailable: true,
+      weapons: { stabilizerHealth: 100 },
+    };
+    const ship2 = {
+      id: 'ship_2',
+      team: 'ship_2',
+      alliance: 'ship_2',
+      pos: { x: 0, y: 600, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      hullHp: 1000,
+      maxHullHp: 1000,
+    };
+    const ship3 = {
+      id: 'ship_3',
+      team: 'ship_3',
+      alliance: 'ship_3',
+      pos: { x: 1100, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      hullHp: 1000,
+      maxHullHp: 1000,
+    };
+
+    wc.latestSnapshot = { state: 'playing', ships: { ship_1: ship1, ship_2: ship2, ship_3: ship3 } };
+    wc.updateHUD(ship1, ship2);
+
+    const visible = wc._getVisibleEnemiesForView(ship1);
+    expect(visible.map((s) => s.id)).toEqual(['ship_2', 'ship_3']);
+    expect(btnFaceEnemy.disabled).toBe(false);
+
+    expect(wc.toggleFaceEnemy(ship1)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('ship_2');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+
+    expect(wc.toggleFaceEnemy(ship1)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('ship_3');
+
+    // Explicit visibleHostileIds marks hostiles even when alliance matches
+    const sharedTeamShip1 = { ...ship1, alliance: 'ffa', visibleHostileIds: ['ship_2', 'ship_3'] };
+    const sharedTeamShip2 = { ...ship2, alliance: 'ffa' };
+    const sharedTeamShip3 = { ...ship3, alliance: 'ffa' };
+    wc.latestSnapshot = {
+      state: 'playing',
+      ships: { ship_1: sharedTeamShip1, ship_2: sharedTeamShip2, ship_3: sharedTeamShip3 },
+    };
+    wc.viewAutoMode = null;
+    wc._clearFaceEnemyFocus();
+    expect(wc._getVisibleEnemiesForView(sharedTeamShip1).map((s) => s.id)).toEqual(['ship_2', 'ship_3']);
+    expect(wc.toggleFaceEnemy(sharedTeamShip1)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('ship_2');
+
+    wc.destroy();
+  });
+
+  it('renders torpedo cooldown (--btn-progress, is-reloading, countdown/READY), laser is-overheating, and railgun charging timer on target-box buttons', () => {
+    const { doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
+    const view = {
+      el: createMockElement('div', 'box'),
+      typeEl: createMockElement('span', 't'),
+      nameEl: createMockElement('span', 'n'),
+      distEl: createMockElement('span', 'd'),
+      hpWrap: createMockElement('div', 'hw'),
+      hpBar: createMockElement('div', 'hb'),
+      hpText: createMockElement('span', 'ht'),
+      acqEl: createMockElement('div', 'aq'),
+      acqText: createMockElement('span', 'at'),
+      acqBar: createMockElement('div', 'ab'),
+      actionsEl: createMockElement('div', 'acts'),
+      buttons: new Map(),
+      renderedSig: null,
+    };
+    const target = {
+      key: 'enemy:omega',
+      type: 'enemy',
+      id: 'omega',
+      label: 'ENEMY',
+      distance: 1000,
+      pos: { x: 1000, y: 0, z: 0 },
+      hp: 800,
+      maxHp: 1200,
+      acquired: true,
+    };
+
+    const makeFrigateShip = (weaponsOver = {}) => ({
+      id: 'alpha',
+      team: 'alpha',
+      hullClass: 'frigate',
+      angle: 0,
+      pitch: 0,
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      hullHp: 1200,
+      sensorsOnline: true,
+      targetAvailable: true,
+      weaponsOnline: true,
+      powerMap: { weapons_laser: 1, weapons_railgun: 1, weapons_torpedo: 1, weapons_flak: 1 },
+      weapons: {
+        hasLasers: true,
+        laserHealth: 100,
+        laserHeat: 0,
+        maxLaserHeat: 100,
+        overheated: false,
+        railgunHealth: 100,
+        chargeProgress: 0,
+        railgunChargeTime: 2.5,
+        torpedoHealth: 100,
+        magazine: 6,
+        maxMagazine: 8,
+        torpedoCooldown: 0,
+        torpedoMaxCooldown: 3.0,
+        torpedoConeHalfAngle: Math.PI / 4,
+        ...weaponsOver,
+      },
+    });
+
+    // 1. Torpedo reloading (1.5s / 3.0s) vs ready (0s)
+    wc._syncBoxView(view, target, makeFrigateShip({ torpedoCooldown: 1.5, torpedoMaxCooldown: 3.0 }));
+    const torpEntry = view.buttons.get('torpedo');
+    expect(torpEntry.btn.classList.contains('is-reloading')).toBe(true);
+    expect(torpEntry.btn.style.getPropertyValue('--btn-progress')).toBe('0.5');
+    expect(torpEntry.subSpan.textContent).toBe('RELOAD 1.5s');
+
+    wc._syncBoxView(view, target, makeFrigateShip({ torpedoCooldown: 0, torpedoMaxCooldown: 3.0 }));
+    expect(torpEntry.btn.classList.contains('is-reloading')).toBe(false);
+    expect(torpEntry.btn.style.getPropertyValue('--btn-progress')).toBe('1');
+    expect(torpEntry.subSpan.textContent).toContain('READY');
+
+    // 2. Laser is-overheating at laserHeat >= 80 or overheated
+    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 79, overheated: false }));
+    const laserEntry = view.buttons.get('laser');
+    expect(laserEntry.btn.classList.contains('is-overheating')).toBe(false);
+
+    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 80, overheated: false }));
+    expect(laserEntry.btn.classList.contains('is-overheating')).toBe(true);
+
+    wc._syncBoxView(view, target, makeFrigateShip({ laserHeat: 10, overheated: true }));
+    expect(laserEntry.btn.classList.contains('is-overheating')).toBe(true);
+
+    // 3. Railgun charging timer (rem.toFixed(1)s + --btn-progress + is-charging)
+    const chargingShip = makeFrigateShip({
+      chargeProgress: 0.4,
+      charging: true,
+      railgunChargeTime: 2.5,
+      activeOrders: { laserTarget: null, railgunTarget: { type: 'enemy', id: 'omega' }, flakTargets: [] },
+    });
+    wc._syncBoxView(view, target, chargingShip);
+    const railEntry = view.buttons.get('railgun');
+    expect(railEntry.btn.classList.contains('is-charging')).toBe(true);
+    expect(railEntry.btn.style.getPropertyValue('--btn-progress')).toBe('0.4');
+    expect(railEntry.subSpan.textContent).toContain('1.5s');
+
+    const chargedShip = makeFrigateShip({
+      chargeProgress: 1.0,
+      charging: false,
+      railgunChargeTime: 2.5,
+      activeOrders: { laserTarget: null, railgunTarget: { type: 'enemy', id: 'omega' }, flakTargets: [] },
+    });
+    wc._syncBoxView(view, target, chargedShip);
+    expect(railEntry.btn.classList.contains('is-charging')).toBe(false);
+    expect(railEntry.btn.style.getPropertyValue('--btn-progress')).toBe('1');
+
+    wc.destroy();
+  });
+
+  it('auto-switches Face-Enemy on occlusion lock loss and keeps nebula-hidden enemies hidden when targetAvailable is true', () => {
+    const { map, doc } = createTargetBoxDomHarness();
+    globalThis.document = doc;
+    globalThis.window = { devicePixelRatio: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+
+    const wc = new WeaponsController({ send: vi.fn(), myTeam: 'alpha' });
+    const btnFaceEnemy = map.get('btn-face-enemy');
+
+    const myShip = {
+      id: 'alpha',
+      team: 'alpha',
+      pos: { x: 0, y: 0, z: 0 },
+      vel: { x: 0, y: 0, z: 0 },
+      angle: 0,
+      omega: 0,
+      hullHp: 1000,
+      sensorsOnline: true,
+      targetAvailable: true,
+      inNebula: false,
+      weapons: { stabilizerHealth: 100 },
+    };
+    const enemy1 = { id: 'omega_1', team: 'omega', alliance: 'omega', pos: { x: 400, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000, inNebula: false };
+    const enemy2 = { id: 'omega_2', team: 'omega', alliance: 'omega', pos: { x: 0, y: 900, z: 0 }, vel: { x: 0, y: 0, z: 0 }, hullHp: 1000, maxHullHp: 1000, inNebula: true };
+
+    wc.latestSnapshot = { state: 'playing', ships: { alpha: myShip, omega_1: enemy1, omega_2: enemy2 } };
+    // Enemy inside nebula stays hidden even when another enemy outside sets targetAvailable === true
+    expect(wc.isEnemyVisibleForTracking(myShip, enemy1)).toBe(true);
+    expect(wc.isEnemyVisibleForTracking(myShip, enemy2)).toBe(false);
+
+    // Reveal enemy2 outside nebula, then occlude enemy1 past TARGET_OCCLUSION_LOSS_SEC
+    enemy2.inNebula = false;
+    wc.updateHUD(myShip, enemy1);
+    expect(wc.toggleFaceEnemy(myShip, enemy1)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('omega_1');
+
+    if (!wc._occlusionTimers) wc._occlusionTimers = new Map();
+    wc._occlusionTimers.set('enemy:omega_1', TARGET_OCCLUSION_LOSS_SEC + 0.5);
+    expect(wc._isEnemyLockLost(myShip, enemy1)).toBe(true);
+    expect(wc._isEnemyLockLost(myShip, enemy2)).toBe(false);
+
+    // updateGunnerView advances automatically to unlocked omega_2
+    wc.updateGunnerView(1 / 60, myShip);
+    expect(wc.viewAutoMode).toBe('face_enemy');
+    expect(wc._focusedEnemyId).toBe('omega_2');
+    expect(btnFaceEnemy.textContent).toBe('FACE NEXT ENEMY (E)');
+
+    // Toggling Face Enemy prefers unlocked enemy2 when enemy1 is occluded
+    wc.viewAutoMode = null;
+    wc._clearFaceEnemyFocus();
+    expect(wc.toggleFaceEnemy(myShip)).toBe(true);
+    expect(wc._focusedEnemyId).toBe('omega_2');
+
+    // Occluding omega_2 as well clears Face Enemy mode cleanly
+    wc._occlusionTimers.set('enemy:omega_2', TARGET_OCCLUSION_LOSS_SEC + 0.5);
+    wc.updateHUD(myShip, enemy2);
+    expect(wc.viewAutoMode).toBeNull();
+    expect(wc._focusedEnemyId).toBeNull();
+
+    wc.destroy();
   });
 });
 

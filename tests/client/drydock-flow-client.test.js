@@ -18,6 +18,7 @@ import {
   BroadsideClient,
   CREW_NAME_HISTORY_STORAGE_KEY,
   PLAYER_NAME_STORAGE_KEY,
+  VESSEL_NAME_STORAGE_KEY,
   resolveDrydockScreen,
 } from '../../public/js/main.js';
 import { HULL_DIAGRAM_SPECS } from '../../public/js/hull-diagram.js';
@@ -326,6 +327,7 @@ function loadRealDrydockAndOutcomeDom() {
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
   const outcomeStart = html.indexOf('<div id="battle-outcome-overlay"');
   const outcomeEnd = html.indexOf('<!-- DIEGETIC EXTERNAL OPTICS BLACKOUT OVERLAY -->');
+  const noticeStart = html.indexOf('<div id="station-request-banner"');
   const lobbyStart = html.indexOf('<div id="lobby-overlay"');
   const lobbyEnd = html.indexOf('<!-- SCRIPT ENTRYPOINT -->');
 
@@ -333,6 +335,9 @@ function loadRealDrydockAndOutcomeDom() {
   const bodyMatch = html.match(/<body\s+class="([^"]*)"/);
   if (bodyMatch) doc.body.className = bodyMatch[1];
   parseHtmlInto(html.slice(outcomeStart, outcomeEnd), doc.body);
+  if (noticeStart !== -1 && noticeStart < lobbyStart) {
+    parseHtmlInto(html.slice(noticeStart, lobbyStart), doc.body);
+  }
   parseHtmlInto(html.slice(lobbyStart, lobbyEnd), doc.body);
   return doc;
 }
@@ -376,10 +381,11 @@ function makeLobbySnapshot({
 }
 
 let activeSetup = null;
-function setupClientEnv({ playerId = 'me', initialStoredName = null } = {}) {
+function setupClientEnv({ playerId = 'me', initialStoredName = null, initialStoredVesselName = null } = {}) {
   const doc = loadRealDrydockAndOutcomeDom();
   const store = new Map();
   if (initialStoredName) store.set(PLAYER_NAME_STORAGE_KEY, initialStoredName);
+  if (initialStoredVesselName) store.set(VESSEL_NAME_STORAGE_KEY, initialStoredVesselName);
 
   const prevWindow = globalThis.window;
   const prevDocument = globalThis.document;
@@ -1069,5 +1075,155 @@ describe('3-Tier Drydock Client Flow (Slice 4)', () => {
     expect(btnRestart.classList.contains('hidden')).toBe(false);
     expect(btnEnter.classList.contains('hidden')).toBe(false);
     expect(btnClose.classList.contains('hidden')).toBe(true);
+  });
+
+  it('syncs #ship-name-input from snapshot.drydock[shipId].name and disables outside lobby', () => {
+    const { client, doc } = setupClientEnv({ initialStoredName: 'Sisko' });
+    const shipNameInput = doc.getElementById('ship-name-input');
+    expect(shipNameInput).toBeTruthy();
+
+    const snap = makeLobbySnapshot({
+      state: 'lobby',
+      drydockStage: 'fleet_staging',
+      players: [{ id: 'me', name: 'Sisko', shipId: 'alpha', team: 'alpha', station: 'helm', isSpectator: false }],
+    });
+    snap.drydock.alpha.name = 'USS DEFIANT';
+    snap.ships.alpha.name = 'USS DEFIANT';
+    client.updateLobbyUI(snap);
+
+    expect(shipNameInput.value).toBe('USS DEFIANT');
+    expect(shipNameInput.disabled).toBe(false);
+
+    // Focused input is not clobbered by incoming snapshots
+    shipNameInput.focus();
+    shipNameInput.value = 'USS SAO PAULO';
+    snap.drydock.alpha.name = 'UNS HYPERION';
+    client.updateLobbyUI(snap);
+    expect(shipNameInput.value).toBe('USS SAO PAULO');
+
+    // Disables when match leaves lobby
+    shipNameInput.blur();
+    snap.state = 'playing';
+    client.updateLobbyUI(snap);
+    expect(shipNameInput.disabled).toBe(true);
+    expect(shipNameInput.value).toBe('UNS HYPERION');
+  });
+
+  it('sends set_ship_name on #ship-name-input submit and persists to localStorage on snapshot confirmation', () => {
+    const { client, doc, store } = setupClientEnv({ initialStoredName: 'Sisko' });
+    const shipNameInput = doc.getElementById('ship-name-input');
+
+    const snap = makeLobbySnapshot({
+      state: 'lobby',
+      drydockStage: 'fleet_staging',
+      players: [{ id: 'me', name: 'Sisko', shipId: 'alpha', team: 'alpha', station: 'helm', isSpectator: false }],
+    });
+    client.updateLobbyUI(snap);
+    expect(shipNameInput.value).toBe('UNS HYPERION');
+
+    // Submit via change
+    client.sent.length = 0;
+    shipNameInput.value = '  USS DEFIANT  ';
+    shipNameInput.dispatchEvent({ type: 'change', bubbles: true });
+    expect(client.sent).toEqual([{ type: 'set_ship_name', shipId: 'alpha', name: 'USS DEFIANT' }]);
+    // Not yet persisted until confirmed by server snapshot
+    expect(store.has(VESSEL_NAME_STORAGE_KEY)).toBe(false);
+
+    // Snapshot confirms name -> persisted to localStorage
+    snap.drydock.alpha.name = 'USS DEFIANT';
+    snap.ships.alpha.name = 'USS DEFIANT';
+    client.updateLobbyUI(snap);
+    expect(store.get(VESSEL_NAME_STORAGE_KEY)).toBe('USS DEFIANT');
+
+    // Pressing Enter submits a newly edited name without duplicate sends
+    client.sent.length = 0;
+    shipNameInput.focus();
+    shipNameInput.value = 'USS VALIANT';
+    shipNameInput.dispatchEvent({ type: 'keydown', key: 'Enter', bubbles: true });
+    expect(client.sent).toEqual([{ type: 'set_ship_name', shipId: 'alpha', name: 'USS VALIANT' }]);
+
+    snap.drydock.alpha.name = 'USS VALIANT';
+    snap.ships.alpha.name = 'USS VALIANT';
+    client.updateLobbyUI(snap);
+    expect(store.get(VESSEL_NAME_STORAGE_KEY)).toBe('USS VALIANT');
+
+    // Clearing vessel name removes localStorage entry and sends empty name
+    client.sent.length = 0;
+    shipNameInput.value = '   ';
+    shipNameInput.dispatchEvent({ type: 'change', bubbles: true });
+    expect(store.has(VESSEL_NAME_STORAGE_KEY)).toBe(false);
+    expect(client.sent).toEqual([{ type: 'set_ship_name', shipId: 'alpha', name: '' }]);
+  });
+
+  it('includes preferredShipName from localStorage on welcome, deploy_to_ship, and add_ship', () => {
+    const { client, doc } = setupClientEnv({
+      initialStoredName: 'Janeway',
+      initialStoredVesselName: 'USS VOYAGER',
+    });
+
+    // 1. welcome sends set_preferred_ship_name
+    client.sent.length = 0;
+    client.handleMessage({
+      type: 'welcome',
+      playerId: 'me',
+      player: { id: 'me', name: 'Janeway', shipId: null, team: null, station: null },
+    });
+    expect(client.sent).toContainEqual({ type: 'set_preferred_ship_name', name: 'USS VOYAGER' });
+
+    // 2. deploy_to_ship includes preferredShipName
+    client.updateLobbyUI(makeLobbySnapshot({
+      drydockStage: 'fleet_staging',
+      players: [{ id: 'me', name: 'Janeway', shipId: null, team: null, station: null, isSpectator: false }],
+    }));
+    client.sent.length = 0;
+    const alphaDeployBtn = doc.querySelectorAll('.btn-deploy-ship').find((b) => b.dataset.shipId === 'alpha');
+    alphaDeployBtn.click();
+    expect(client.sent).toContainEqual({
+      type: 'deploy_to_ship',
+      shipId: 'alpha',
+      name: 'Janeway',
+      preferredShipName: 'USS VOYAGER',
+    });
+
+    // 3. add_ship includes preferredShipName
+    client.sent.length = 0;
+    doc.getElementById('btn-add-ship-alpha').click();
+    expect(client.sent).toContainEqual({
+      type: 'add_ship',
+      alliance: 'alpha',
+      preferredShipName: 'USS VOYAGER',
+    });
+  });
+
+  it('handles ship_name_rejected by showing notice and restoring #ship-name-input.value', () => {
+    const { client, doc, store } = setupClientEnv({
+      initialStoredName: 'Riker',
+      initialStoredVesselName: 'USS TITAN',
+    });
+    const shipNameInput = doc.getElementById('ship-name-input');
+
+    const snap = makeLobbySnapshot({
+      state: 'lobby',
+      drydockStage: 'fleet_staging',
+      players: [{ id: 'me', name: 'Riker', shipId: 'alpha', team: 'alpha', station: 'helm', isSpectator: false }],
+    });
+    snap.drydock.alpha.name = 'USS TITAN';
+    snap.ships.alpha.name = 'USS TITAN';
+    client.updateLobbyUI(snap);
+
+    shipNameInput.value = 'KRS VANGUARD';
+    shipNameInput.dispatchEvent({ type: 'change', bubbles: true });
+    expect(client.sent).toContainEqual({ type: 'set_ship_name', shipId: 'alpha', name: 'KRS VANGUARD' });
+
+    client.handleMessage({
+      type: 'ship_name_rejected',
+      shipId: 'alpha',
+      reason: 'Name already in use by another vessel',
+    });
+
+    expect(doc.getElementById('station-request-text').textContent).toBe('Name already in use by another vessel');
+    expect(doc.getElementById('station-request-banner').classList.contains('hidden')).toBe(false);
+    expect(shipNameInput.value).toBe('USS TITAN');
+    expect(store.get(VESSEL_NAME_STORAGE_KEY)).toBe('USS TITAN');
   });
 });

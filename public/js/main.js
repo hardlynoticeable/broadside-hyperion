@@ -55,7 +55,19 @@ export {
 export const MELTDOWN_PULSE_PERIOD_SEC = 1.0;
 export const PLAYER_NAME_STORAGE_KEY = 'hyperion_player_name';
 export const CREW_NAME_HISTORY_STORAGE_KEY = 'hyperion_crew_names';
+export const VESSEL_NAME_STORAGE_KEY = 'hyperion_vessel_name';
 const MAX_CREW_NAME_HISTORY = 8;
+const VESSEL_NAME_MAX_LENGTH = 24;
+
+function sanitizeVesselName(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\x00-\x1F\x7F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, VESSEL_NAME_MAX_LENGTH)
+    .trim();
+}
 
 /**
  * Resolves which 3-tier Drydock screen ('mode' | 'fleet' | 'ship') should be active.
@@ -145,6 +157,10 @@ export class BroadsideClient {
     this._nameDebounceTimer = null;
     this._lastSentPlayerName = null;
     this._pendingInitialNameSync = null;
+    this._pendingVesselName = null;
+    this._lastServerVesselName = null;
+    this._lastShipNameShipId = null;
+    this._lastClearedVesselShipId = null;
     this._wasSeated = false;
 
     this.sound = new SoundSynth();
@@ -434,6 +450,10 @@ export class BroadsideClient {
           this._lastSentPlayerName = preferredName;
           this.send({ type: 'update_name', name: preferredName });
         }
+        const preferredShipName = this._loadStoredVesselName();
+        if (preferredShipName) {
+          this.send({ type: 'set_preferred_ship_name', name: preferredShipName });
+        }
         if (msg.manifest && !msg.snapshot) {
           this.snapshotDecoder.acceptManifest(msg.manifest);
         }
@@ -483,6 +503,28 @@ export class BroadsideClient {
 
       case 'takeover_result': {
         this.handleTakeoverResult(msg);
+        break;
+      }
+
+      case 'ship_name_rejected': {
+        this._pendingVesselName = null;
+        this.showNotice(msg.reason || 'Vessel name already in use');
+        if (typeof document !== 'undefined') {
+          const shipNameInput = document.getElementById('ship-name-input');
+          if (shipNameInput) {
+            const snap = this.lastSnapshot || this._lastLobbySnapshot || this.currentSnapshot;
+            const targetId = msg.shipId
+              || this.getMyServerPlayer(snap)?.shipId
+              || this._deployedShipId
+              || this.team
+              || 'alpha';
+            const cfg = snap?.drydock?.[targetId];
+            const shipObj = snap?.ships?.[targetId];
+            const restored = cfg?.name || shipObj?.name || getShipDisplayName({ id: targetId, ...shipObj });
+            this._lastServerVesselName = restored;
+            shipNameInput.value = restored;
+          }
+        }
         break;
       }
 
@@ -702,6 +744,30 @@ export class BroadsideClient {
       return trimmed || null;
     } catch {
       return null;
+    }
+  }
+
+  _loadStoredVesselName() {
+    try {
+      const raw = this._getNameStorage()?.getItem?.(VESSEL_NAME_STORAGE_KEY);
+      const trimmed = sanitizeVesselName(raw);
+      return trimmed || null;
+    } catch {
+      return null;
+    }
+  }
+
+  _persistVesselName(name) {
+    const trimmed = sanitizeVesselName(name);
+    try {
+      const storage = this._getNameStorage();
+      if (!trimmed) {
+        storage?.removeItem?.(VESSEL_NAME_STORAGE_KEY);
+      } else {
+        storage?.setItem?.(VESSEL_NAME_STORAGE_KEY, trimmed);
+      }
+    } catch {
+      // Ignore restricted storage
     }
   }
 
@@ -1727,8 +1793,22 @@ export class BroadsideClient {
     this.sound?.playLcarsChirp?.('deploy');
     const payload = { type: 'deploy_to_ship', shipId };
     if (name) payload.name = name;
+    const preferredShipName = this._loadStoredVesselName();
+    if (preferredShipName) payload.preferredShipName = preferredShipName;
     this.send(payload);
     btnEl?.blur?.();
+  }
+
+  /**
+   * Dispatches an `add_ship` command with optional stored preferred vessel name.
+   * @private
+   */
+  _requestAddShip(alliance) {
+    this.sound?.playLcarsChirp?.('select');
+    const payload = { type: 'add_ship', alliance };
+    const preferredShipName = this._loadStoredVesselName();
+    if (preferredShipName) payload.preferredShipName = preferredShipName;
+    this.send(payload);
   }
 
   /**
@@ -2220,11 +2300,28 @@ export class BroadsideClient {
     const isFfaShip = isFfa || deployedAlliance === 'ffa' || effectiveShipId.startsWith('ship_');
     const deployedSpec = getShipSpec(deployedHullClass, deployedModules, deployedAlliance);
 
+    const serverShipName = deployedCfg?.name
+      || deployedShipObj?.name
+      || getShipDisplayName({ id: effectiveShipId, ...deployedShipObj });
+
+    if (effectiveShipId !== this._lastShipNameShipId) {
+      this._lastShipNameShipId = effectiveShipId;
+      this._pendingVesselName = null;
+      this._lastServerVesselName = null;
+      this._lastClearedVesselShipId = null;
+    }
+    this._lastServerVesselName = serverShipName;
+    if (
+      this._pendingVesselName &&
+      (deployedCfg?.name === this._pendingVesselName || deployedShipObj?.name === this._pendingVesselName)
+    ) {
+      this._persistVesselName(this._pendingVesselName);
+      this._pendingVesselName = null;
+    }
+
     const deployedTitleEl = document.getElementById('deployed-ship-title');
     if (deployedTitleEl) {
-      deployedTitleEl.textContent = deployedCfg?.name
-        || deployedShipObj?.name
-        || getShipDisplayName({ id: effectiveShipId, ...deployedShipObj });
+      deployedTitleEl.textContent = serverShipName;
     }
     const deployedRegistryEl = document.getElementById('deployed-ship-registry');
     if (deployedRegistryEl) {
@@ -2247,6 +2344,18 @@ export class BroadsideClient {
       const aiEnabled = snapshot.aiEnabled !== false;
       const shipCrew = players.filter((p) => p && !p.isSpectator && (p.shipId || p.team) === effectiveShipId);
       this._renderCrewReadinessPips(headerCrewPips, shipCrew, aiEnabled, { pipClass: 'ship-header-pip', compact: true });
+    }
+
+    const shipNameInput = document.getElementById('ship-name-input');
+    if (shipNameInput) {
+      if (!isLobby) {
+        this._pendingVesselName = null;
+      }
+      if (document.activeElement !== shipNameInput && !this._pendingVesselName) {
+        shipNameInput.value = serverShipName;
+        this._lastClearedVesselShipId = null;
+      }
+      shipNameInput.disabled = !isLobby;
     }
 
     const shipHullEl = document.getElementById('ship-hull-select');
@@ -3875,29 +3984,25 @@ export class BroadsideClient {
     const btnAddAlpha = document.getElementById('btn-add-ship-alpha');
     if (btnAddAlpha) {
       btnAddAlpha.addEventListener('click', () => {
-        this.sound?.playLcarsChirp?.('select');
-        this.send({ type: 'add_ship', alliance: 'alpha' });
+        this._requestAddShip('alpha');
       });
     }
     const btnAddOmega = document.getElementById('btn-add-ship-omega');
     if (btnAddOmega) {
       btnAddOmega.addEventListener('click', () => {
-        this.sound?.playLcarsChirp?.('select');
-        this.send({ type: 'add_ship', alliance: 'omega' });
+        this._requestAddShip('omega');
       });
     }
     const btnAddSigma = document.getElementById('btn-add-ship-sigma');
     if (btnAddSigma) {
       btnAddSigma.addEventListener('click', () => {
-        this.sound?.playLcarsChirp?.('select');
-        this.send({ type: 'add_ship', alliance: 'sigma' });
+        this._requestAddShip('sigma');
       });
     }
     const btnAddFfa = document.getElementById('btn-add-ship-ffa');
     if (btnAddFfa) {
       btnAddFfa.addEventListener('click', () => {
-        this.sound?.playLcarsChirp?.('select');
-        this.send({ type: 'add_ship', alliance: 'ffa' });
+        this._requestAddShip('ffa');
       });
     }
 
@@ -4050,6 +4155,49 @@ export class BroadsideClient {
     [hullSelect, modHelm, modWeapons, modEngineer].forEach((el) => {
       if (el) el.addEventListener('change', onShipDrydockChange);
     });
+
+    const shipNameInput = document.getElementById('ship-name-input');
+    if (shipNameInput) {
+      const submitVesselName = () => {
+        const snap = this.currentSnapshot || this._lastLobbySnapshot || this.lastSnapshot;
+        if (snap && snap.state !== 'lobby') return;
+        const me = this.getMyServerPlayer(snap);
+        const targetShipId = me?.shipId || this._deployedShipId || this.team || 'alpha';
+        const trimmed = sanitizeVesselName(shipNameInput.value);
+        if (trimmed === '') {
+          this._persistVesselName('');
+          this._pendingVesselName = null;
+          if (this._lastServerVesselName !== '' && this._lastClearedVesselShipId !== targetShipId) {
+            this._lastClearedVesselShipId = targetShipId;
+            this.send({ type: 'set_ship_name', shipId: targetShipId, name: '' });
+          }
+          return;
+        }
+        this._lastClearedVesselShipId = null;
+        if (this._pendingVesselName === trimmed) return;
+        if (this._pendingVesselName === null && trimmed === this._lastServerVesselName) return;
+        this._pendingVesselName = trimmed;
+        this.send({ type: 'set_ship_name', shipId: targetShipId, name: trimmed });
+      };
+
+      shipNameInput.addEventListener('input', () => {
+        this._lastClearedVesselShipId = null;
+      });
+      shipNameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault?.();
+          if (typeof shipNameInput.blur === 'function') {
+            shipNameInput.blur();
+          }
+          submitVesselName();
+        }
+      });
+      shipNameInput.addEventListener('change', () => {
+        this._lastClearedVesselShipId = null;
+        submitVesselName();
+      });
+      shipNameInput.addEventListener('blur', submitVesselName);
+    }
   }
 
   /**

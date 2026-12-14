@@ -135,7 +135,10 @@ export function getVictorLabels(snapshot) {
   const a = getAlliance(alliance);
   const mode = snapshot?.matchMode;
   const oneVsOne = mode === undefined || mode === '1v1';
-  const title = oneVsOne ? `VICTOR: ${a.names[0]}` : `VICTOR: ${a.faction}`;
+  const oneVsOneShip = oneVsOne ? snapshot?.ships?.[alliance] : null;
+  const title = oneVsOne
+    ? `VICTOR: ${oneVsOneShip ? getShipDisplayName(oneVsOneShip) : a.names[0]}`
+    : `VICTOR: ${a.faction}`;
   return {
     kind: 'win', winner: w, alliance,
     title,

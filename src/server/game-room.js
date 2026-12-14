@@ -177,6 +177,22 @@ const DEFAULT_SHIP_NAMES = (() => {
   return out;
 })();
 
+export const VESSEL_NAME_MAX_LENGTH = 24;
+
+/**
+ * Sanitizes a user-supplied vessel name:
+ * strips ASCII control characters, collapses whitespace runs, trims, and caps at 24 chars.
+ */
+export function sanitizeVesselName(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[\x00-\x1F\x7F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, VESSEL_NAME_MAX_LENGTH)
+    .trim();
+}
+
 export function resolveMatchConfig(mode = '1v1', shipCount = null) {
   const m = MATCH_MODES.includes(mode) ? mode : '1v1';
   if (m === '1v1') {
@@ -680,6 +696,7 @@ export class GameRoom {
     this.shipOrder = [...matchCfg.shipOrder];
     this.shipAlliances = { ...matchCfg.alliances };
     this.shipNames = { ...matchCfg.names };
+    this.customNamedShips = new Set();
 
     // Drydock loadout configurations
     this.drydock = options.drydock ? { ...options.drydock } : {};
@@ -993,6 +1010,9 @@ export class GameRoom {
       shipId: options.shipId ?? null,
       station: options.station ?? null,
       isSpectator: Boolean(options.isSpectator),
+      preferredShipName: options.preferredShipName
+        ? (sanitizeVesselName(options.preferredShipName) || null)
+        : null,
     };
     this.players.set(id, player);
     if (player.isSpectator) {
@@ -1512,6 +1532,50 @@ export class GameRoom {
   }
 
   /**
+   * Returns the stock default name for a shipId in the active match mode.
+   * @private
+   */
+  _getDefaultShipName(shipId) {
+    const cfgNames = resolveMatchConfig(this.matchMode, this.shipOrder?.length || this.matchShipCount).names;
+    if (cfgNames && cfgNames[shipId]) return cfgNames[shipId];
+    if (DEFAULT_SHIP_NAMES[shipId]) return DEFAULT_SHIP_NAMES[shipId];
+    const alliance = this.shipAlliances?.[shipId];
+    const idx = Math.max(1, (this.shipOrder?.indexOf(shipId) ?? -1) + 1);
+    if (alliance && ALLIANCES[alliance]) {
+      return `${ALLIANCES[alliance].extraName}-${idx}`;
+    }
+    const m = typeof shipId === 'string' && shipId.match(/_(\d+)$/);
+    return `VANGUARD-${m ? m[1] : idx}`;
+  }
+
+  /**
+   * Checks whether `candidateName` (case-insensitive, trimmed) is already in use by another ship
+   * in `shipOrder` (or by Outpost Hyperion in `wave_raid` mode).
+   */
+  isVesselNameTaken(candidateName, excludeShipId = null) {
+    if (typeof candidateName !== 'string') return false;
+    const needle = candidateName.trim().toLowerCase();
+    if (!needle) return false;
+
+    for (const sid of this.shipOrder || []) {
+      if (sid === excludeShipId) continue;
+      const existing = (this.shipNames?.[sid] || this.drydock?.[sid]?.name || this.ships?.[sid]?.name || '')
+        .trim()
+        .toLowerCase();
+      if (existing === needle) return true;
+    }
+
+    if (this.matchMode === 'wave_raid' && excludeShipId !== 'outpost_hyperion') {
+      const outpostName = (this.waveRaid?.outpost?.name || this.outpost?.name || 'outpost hyperion')
+        .trim()
+        .toLowerCase();
+      if (outpostName === needle) return true;
+    }
+
+    return false;
+  }
+
+  /**
    * Switches match mode (1v1, 2v2, 3v3, ffa, coop) while in lobby.
    */
   setMatchMode(mode, shipCount = null) {
@@ -1522,6 +1586,7 @@ export class GameRoom {
     this.shipOrder = [...cfg.shipOrder];
     this.shipAlliances = { ...cfg.alliances };
     this.shipNames = { ...cfg.names };
+    this.customNamedShips.clear();
     this._ensureDrydockEntries();
     this.matchId += 1;
     this._initSector(this.seed);
@@ -1596,6 +1661,27 @@ export class GameRoom {
       return false;
     }
 
+    if (
+      this.state === 'lobby' &&
+      player.preferredShipName &&
+      !this.customNamedShips.has(shipId) &&
+      !this.isVesselNameTaken(player.preferredShipName, shipId)
+    ) {
+      let hasOtherHuman = false;
+      for (const [otherId, other] of this.players) {
+        if (otherId !== playerId && !other.isSpectator && (other.shipId || other.team) === shipId) {
+          hasOtherHuman = true;
+          break;
+        }
+      }
+      if (!hasOtherHuman) {
+        this.shipNames[shipId] = player.preferredShipName;
+        if (this.drydock[shipId]) this.drydock[shipId].name = player.preferredShipName;
+        if (this.ships[shipId]) this.ships[shipId].name = player.preferredShipName;
+        this.customNamedShips.add(shipId);
+      }
+    }
+
     this._cancelStationRequestsForPlayer(playerId, 'player deployed to ship');
     player.shipId = shipId;
     player.team = shipId;
@@ -1654,6 +1740,7 @@ export class GameRoom {
     this._stripDynamicRaiders();
     this.state = 'lobby';
     this.drydockStage = 'mode_select';
+    this.customNamedShips.clear();
     this._clearPlayersDeployment();
     this._cancelAllStationRequests('room reset to mode select');
     this.setMatchMode(this.matchMode, this.matchShipCount);
@@ -1667,8 +1754,20 @@ export class GameRoom {
    * adding 'sigma' in a two-alliance teams mode ('1v1' / '2v2' / '3v3') promotes matchMode to '1v1v1' / '2v2v2'.
    * @returns {string|false} the new ship id, or false when refused
    */
-  addShipToLobby({ alliance = null, hullClass = 'frigate' } = {}) {
+  addShipToLobby(optsOrAlliance = {}, preferredShipNameArg = null) {
     if (this.state !== 'lobby') return false;
+    let alliance = null;
+    let hullClass = 'frigate';
+    let preferredShipName = preferredShipNameArg;
+    if (typeof optsOrAlliance === 'string') {
+      alliance = optsOrAlliance;
+    } else if (optsOrAlliance && typeof optsOrAlliance === 'object') {
+      alliance = optsOrAlliance.alliance ?? null;
+      hullClass = optsOrAlliance.hullClass || 'frigate';
+      if (optsOrAlliance.preferredShipName !== undefined) {
+        preferredShipName = optsOrAlliance.preferredShipName;
+      }
+    }
     const mode = this.matchMode;
     const heroOnly = mode === 'wave_raid' || mode === 'kobayashi_maru';
     const maxShips = heroOnly ? 3 : MAX_SHIPS_TOTAL;
@@ -1719,10 +1818,17 @@ export class GameRoom {
     const resolvedAlliance = targetAlliance === 'ffa' ? nextId : targetAlliance;
     this.shipOrder.push(nextId);
     this.shipAlliances[nextId] = resolvedAlliance;
-    this.shipNames[nextId] = DEFAULT_SHIP_NAMES[nextId]
+    const defaultName = DEFAULT_SHIP_NAMES[nextId]
       || (ALLIANCES[resolvedAlliance]
         ? `${ALLIANCES[resolvedAlliance].extraName}-${this.shipOrder.length}`
         : `VANGUARD-${this.shipOrder.length}`);
+    const sanitizedPreferred = sanitizeVesselName(preferredShipName);
+    if (sanitizedPreferred && !this.isVesselNameTaken(sanitizedPreferred, nextId)) {
+      this.shipNames[nextId] = sanitizedPreferred;
+      this.customNamedShips.add(nextId);
+    } else {
+      this.shipNames[nextId] = defaultName;
+    }
     this.drydock[nextId] = {
       hullClass: isValidHull(hullClass) ? hullClass : 'frigate',
       modules: {
@@ -1769,6 +1875,7 @@ export class GameRoom {
     delete this.shipNames[shipId];
     delete this.drydock[shipId];
     delete this.ships[shipId];
+    this.customNamedShips.delete(shipId);
 
     for (const player of this.players.values()) {
       if ((player.shipId || player.team) === shipId) {
@@ -2350,7 +2457,53 @@ export class GameRoom {
       case 'deploy_to_ship': {
         if (!player || player.isSpectator) return false;
         if (msg.name) player.name = String(msg.name);
+        if (msg.preferredShipName !== undefined) {
+          player.preferredShipName = sanitizeVesselName(msg.preferredShipName) || null;
+        }
         return this.deployPlayerToShip(playerId, msg.shipId || msg.team);
+      }
+
+      case 'set_preferred_ship_name': {
+        if (!player || player.isSpectator) return false;
+        const sanitized = sanitizeVesselName(msg.name);
+        player.preferredShipName = sanitized || null;
+        return true;
+      }
+
+      case 'set_ship_name': {
+        if (this.state !== 'lobby' || !player || player.isSpectator) return false;
+        const targetId = msg.shipId || player.shipId || player.team;
+        if (
+          !targetId ||
+          !Object.prototype.hasOwnProperty.call(this.drydock, targetId) ||
+          !this.shipOrder.includes(targetId)
+        ) {
+          return false;
+        }
+        const sanitized = sanitizeVesselName(msg.name);
+        if (sanitized === '') {
+          const stockName = this._getDefaultShipName(targetId);
+          this.shipNames[targetId] = stockName;
+          this.drydock[targetId].name = stockName;
+          if (this.ships[targetId]) this.ships[targetId].name = stockName;
+          this.customNamedShips.delete(targetId);
+          player.preferredShipName = null;
+          return true;
+        }
+        if (this.isVesselNameTaken(sanitized, targetId)) {
+          this.queuePlayerMessage(playerId, {
+            type: 'ship_name_rejected',
+            reason: 'Name already in use by another vessel',
+            shipId: targetId,
+          });
+          return false;
+        }
+        this.shipNames[targetId] = sanitized;
+        this.drydock[targetId].name = sanitized;
+        if (this.ships[targetId]) this.ships[targetId].name = sanitized;
+        this.customNamedShips.add(targetId);
+        player.preferredShipName = sanitized;
+        return true;
       }
 
       case 'leave_ship': {
@@ -2367,7 +2520,15 @@ export class GameRoom {
       }
 
       case 'add_ship': {
-        return Boolean(this.addShipToLobby({ alliance: msg.alliance || null, hullClass: msg.hullClass || 'frigate' }));
+        if (player && !player.isSpectator && msg.preferredShipName !== undefined) {
+          player.preferredShipName = sanitizeVesselName(msg.preferredShipName) || null;
+        }
+        const preferredShipName = player && !player.isSpectator ? (player.preferredShipName || null) : null;
+        return Boolean(this.addShipToLobby({
+          alliance: msg.alliance || null,
+          hullClass: msg.hullClass || 'frigate',
+          preferredShipName,
+        }));
       }
 
       case 'remove_ship': {
