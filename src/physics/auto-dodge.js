@@ -823,17 +823,15 @@ export function computeAutoDodgeCommand(ship, enemyShip, roomState, dt = 1 / 60)
       const jink1 = flip * (Math.sin(phase) >= 0 ? 1 : -1);
       const jink2 = flip * 0.75 * Math.cos(phase * 0.75);
 
-      const isEnemyDread = Boolean(
+      const isEnemyYamato = Boolean(
         isHull(enemyShip.hullClass, 'yamato') || // ship-specific: Yamato orbit-bias doctrine
-
         enemyShip.weapons?.mainGun?.waveMotion === true ||
         enemyShip.weapons?.mainGun?.isWaveMotionGun === true
       );
       const isSmallSelf = !isHull(ship.hullClass, 'yamato') && // ship-specific: Yamato orbit-bias doctrine
-
         ship.weapons?.mainGun?.waveMotion !== true &&
         ship.weapons?.mainGun?.isWaveMotionGun !== true;
-      const orbitBias = (isEnemyDread && isSmallSelf && dist < 1000) ? 0.65 * flip : 0;
+      const orbitBias = (isEnemyYamato && isSmallSelf && dist < 1000) ? 0.65 * flip : 0;
 
       desiredWorldDir = normVec({
         x: t1.x * (jink1 + orbitBias) + t2.x * jink2,

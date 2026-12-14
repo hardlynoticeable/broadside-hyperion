@@ -7,13 +7,13 @@ import {
   computeDeckRollTarget,
   choosePresentedSide,
   normalizeAngle,
-  AI_DREAD_DECK_ROLL_MAX,
+  AI_YAMATO_DECK_ROLL_MAX,
   AI_HELM_AIM_SLEW_RATE,
   AI_RAILGUN_ENGAGE_RANGE,
-  AI_DREAD_MAIN_GUN_RANGE,
-  AI_DREAD_MAIN_GUN_READY_CHARGE,
-  AI_DREAD_RUN_MIN_RANGE,
-  AI_DREAD_RUN_CLOSE_ALIGN_RAD,
+  AI_YAMATO_MAIN_GUN_RANGE,
+  AI_YAMATO_MAIN_GUN_READY_CHARGE,
+  AI_YAMATO_RUN_MIN_RANGE,
+  AI_YAMATO_RUN_CLOSE_ALIGN_RAD,
 } from '../../src/server/ai-crew.js';
 
 const DT = 1 / 60;
@@ -77,11 +77,11 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
 
       expect(AI_HELM_AIM_SLEW_RATE).toBe(0.6);
       expect(AI_RAILGUN_ENGAGE_RANGE).toBe(2200);
-      expect(AI_DREAD_DECK_ROLL_MAX).toBeCloseTo(35 * DEG, 8);
-      expect(AI_DREAD_MAIN_GUN_RANGE).toBe(2200);
-      expect(AI_DREAD_MAIN_GUN_READY_CHARGE).toBe(0.85);
-      expect(AI_DREAD_RUN_MIN_RANGE).toBe(550);
-      expect(AI_DREAD_RUN_CLOSE_ALIGN_RAD).toBeCloseTo(30 * DEG, 8);
+      expect(AI_YAMATO_DECK_ROLL_MAX).toBeCloseTo(35 * DEG, 8);
+      expect(AI_YAMATO_MAIN_GUN_RANGE).toBe(2200);
+      expect(AI_YAMATO_MAIN_GUN_READY_CHARGE).toBe(0.85);
+      expect(AI_YAMATO_RUN_MIN_RANGE).toBe(550);
+      expect(AI_YAMATO_RUN_CLOSE_ALIGN_RAD).toBeCloseTo(30 * DEG, 8);
     });
 
     it('falls back to frigate doctrine when hullClass is missing or unknown', () => {
@@ -96,10 +96,10 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
   });
 
   describe('computeDeckRollTarget', () => {
-    it('caps level abeam targets at ±35 deg (±AI_DREAD_DECK_ROLL_MAX)', () => {
+    it('caps level abeam targets at ±35 deg (±AI_YAMATO_DECK_ROLL_MAX)', () => {
       const body = { angle: 0, pitch: 0 };
-      expect(computeDeckRollTarget({ x: 0, y: 1, z: 0 }, body)).toBeCloseTo(AI_DREAD_DECK_ROLL_MAX, 6);
-      expect(computeDeckRollTarget({ x: 0, y: -1, z: 0 }, body)).toBeCloseTo(-AI_DREAD_DECK_ROLL_MAX, 6);
+      expect(computeDeckRollTarget({ x: 0, y: 1, z: 0 }, body)).toBeCloseTo(AI_YAMATO_DECK_ROLL_MAX, 6);
+      expect(computeDeckRollTarget({ x: 0, y: -1, z: 0 }, body)).toBeCloseTo(-AI_YAMATO_DECK_ROLL_MAX, 6);
     });
 
     it('returns 0 when target is dead ahead or already well above the dorsal deck', () => {
@@ -164,12 +164,12 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
           omega.body.vel = { x: 0, y: 0, z: 0 };
           room.step(DT);
           finalInArc = alpha.weapons.turrets.filter((t) => t.inArc).length;
-          if (Math.abs(alpha.body.rollAngle) > AI_DREAD_DECK_ROLL_MAX + 0.3 && finalInArc > maxInArcPast35) {
+          if (Math.abs(alpha.body.rollAngle) > AI_YAMATO_DECK_ROLL_MAX + 0.3 && finalInArc > maxInArcPast35) {
             maxInArcPast35 = finalInArc;
           }
         }
 
-        expect(Math.abs(alpha.body.rollAngle)).toBeGreaterThan(AI_DREAD_DECK_ROLL_MAX + 0.3);
+        expect(Math.abs(alpha.body.rollAngle)).toBeGreaterThan(AI_YAMATO_DECK_ROLL_MAX + 0.3);
         expect(maxInArcPast35).toBeGreaterThanOrEqual(3);
         expect(finalInArc).toBeGreaterThanOrEqual(2);
       } finally {
@@ -212,7 +212,7 @@ describe('AIHelm hull-class flight doctrines & stabilization', () => {
           aft: alpha.shields.maxHp.aft || 200,
         });
 
-        // Simulate through cooldown (4.0s within dreadWmgActive 6.5s window)
+        // Simulate through cooldown (4.0s within yamatoWmgActive 6.5s window)
         alpha.weapons.railgunCooldown = 4.0;
         for (let i = 0; i < 60; i++) {
           AIHelm.update(alpha, omega, room, DT);

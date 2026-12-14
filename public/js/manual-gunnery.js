@@ -9,7 +9,7 @@
  *   - the single `isTargetingUnavailable` gate.
  *
  * Frames: physics world +X east, +Y north, +Z up; aim yaw = atan2(y, x), pitch = asin(z).
- * Ship body frame: +X bow, +Y starboard, +Z dorsal (see yamato-spec.js `bodyToWorld`).
+ * Ship body frame: +X bow, +Y starboard, +Z dorsal (see turret-math.js `bodyToWorld`).
  */
 
 import { bodyToWorld, worldToBody, turretDesired, clampToArc } from './turret-math.js';
@@ -246,16 +246,16 @@ const NEBULON_LABELS = Object.freeze({
  * @returns {Array<{ id: string, label: string, mounts: object[] }>}
  */
 export function getLaserBearingUnits(hullClass) {
-  if (isHull(hullClass, 'yamato')) { // ship-specific: hull identity
+  if (isHull(hullClass, 'yamato')) { // ship-specific: Yamato laser bearing units
     return YAMATO_TURRETS.map((m) => ({ id: m.id, label: YAMATO_LABELS[m.id] || m.id, mounts: [m] }));
   }
-  if (isHull(hullClass, 'nebulon_b')) { // ship-specific: hull identity
+  if (isHull(hullClass, 'nebulon_b')) { // ship-specific: Nebulon laser bearing units
     return NEBULON_TURRETS.map((m) => ({ id: m.id, label: NEBULON_LABELS[m.id] || m.id, mounts: [m] }));
   }
-  if (isHull(hullClass, 'nx01')) { // ship-specific: hull identity
+  if (isHull(hullClass, 'nx01')) { // ship-specific: NX-01 laser bearing units
     return NX01_TURRETS.map((m) => ({ id: m.id, label: m.label || m.id, mounts: [m] }));
   }
-  if (isHull(hullClass, 'galactica')) { // ship-specific: hull identity
+  if (isHull(hullClass, 'galactica')) { // ship-specific: Galactica laser bearing units
     return GALACTICA_GROUPS.map((g) => ({
       id: g.key,
       label: g.label,

@@ -27,7 +27,7 @@
  *   serializeKm(state)                               -> top-level `kobayashiMaru` wire object
  *   serializeTransport(transport)                    -> `sector.kmTransport` wire object
  */
-import { isHull } from '../../shared/hulls/hull-registry.js';
+import { isHull, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import { createPrng, hashStr } from '../../public/js/asteroid-fracture.js';
 import { pointDistanceToHull } from '../physics/hull-shape.js';
 import { isShipIntangible } from './wormhole.js';
@@ -100,7 +100,7 @@ function makeHero(entry) {
   return {
     id,
     hullClass,
-    capacity: hullClass ? KM_CONFIG.capacity[hullClass] ?? 0 : 0,
+    capacity: hullClass ? KM_CONFIG.capacity[canonicalHullKey(hullClass)] ?? 0 : 0,
     aboard: 0,
     banked: 0,
     frac: 0,
@@ -172,7 +172,7 @@ export function stepKmTransfers(state, transport, heroes, dt) {
     if (!h || h.state !== 'active') continue;
     if (!h.hullClass && ship.hullClass) {
       h.hullClass = ship.hullClass;
-      h.capacity = KM_CONFIG.capacity[ship.hullClass] ?? 0;
+      h.capacity = KM_CONFIG.capacity[canonicalHullKey(ship.hullClass)] ?? 0;
     }
     const holding = isHoldingStation(ship, transport);
     if (holding !== h.holding) {
@@ -285,7 +285,7 @@ export function damageTransport(transport, amount) {
 }
 
 export function recordHostileDestroyed(state, hullClass) {
-  const pts = KM_CONFIG.killPoints[hullClass] ?? 0;
+  const pts = KM_CONFIG.killPoints[canonicalHullKey(hullClass)] ?? 0;
   state.hostilesDestroyed += 1;
   state.killScore += pts;
   state.hostilesAlive = Math.max(0, state.hostilesAlive - 1);
@@ -323,7 +323,7 @@ export function stepRocinanteWithdrawal(state, hero, dt, arenaRadius) {
   const h = getHero(state, hero?.id);
   if (!h || h.state !== 'active' || state.ended) return [];
   if (!isHull(hero.hullClass, 'rocinante') && // ship-specific: only the Rocinante withdraws
- hero.hasHyperspace !== false) return [];
+    hero.hasHyperspace !== false) return [];
   const p = hero.pos || { x: 0, y: 0, z: 0 };
   const r = Math.hypot(num(p.x), num(p.y), num(p.z));
   if (r >= arenaRadius - KM_CONFIG.withdrawal.dampeningWidth) h.dwell += dt;

@@ -1514,11 +1514,11 @@ export class EngineerController {
       }
       const titleEl = typeof document.querySelector === 'function' ? document.querySelector('#console-engineer .panel-title') : null;
       if (titleEl) {
-        titleEl.textContent = isDual
-          ? (isHull(hullClass, 'galactica') // ship-specific: Galactica matrix title
-            ? hullCap(hullClass, 'grid.matrixTitle', 'DUAL 10x11 BATTLESTAR CONDUIT MATRIX')
-            : 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX')
-          : '14x10 POWER CONDUIT MATRIX';
+        titleEl.textContent = hullCap(
+          hullClass,
+          'grid.matrixTitle',
+          isDual ? 'DUAL 10x11 DREADNOUGHT CONDUIT MATRIX' : '14x10 POWER CONDUIT MATRIX',
+        );
       }
     }
     return true;

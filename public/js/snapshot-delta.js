@@ -21,7 +21,7 @@ function inferTurretSystemKey(id, hullClass) {
       return 'weapons_laser';
     }
   }
-  if (isHull(hullClass, 'nebulon_b') || isHull(hullClass, 'nx01')) return 'weapons_laser'; // ship-specific: hull identity
+  if (isHull(hullClass, 'nebulon_b') || isHull(hullClass, 'nx01')) return 'weapons_laser'; // ship-specific: Nebulon/NX-01 shared laser system key
   return 'weapons_' + id;
 }
 

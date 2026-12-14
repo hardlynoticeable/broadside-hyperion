@@ -1,6 +1,6 @@
 /**
  * Fast, pure routing evaluator and improve-only reroute search for both the 14x10 conduit grid
- * and the Dreadnought 21x11 dual joined conduit grid.
+ * and the dual 21x11 joined conduit grid (Yamato and Galactica).
  *
  * The evaluator reproduces exactly the reachability semantics of
  * `ConduitGrid.traceResourcePaths()` and `traceCoolantToReactor()` (see conduit-grid.js)

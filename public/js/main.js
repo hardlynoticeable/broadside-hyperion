@@ -35,13 +35,9 @@ import {
   hullHasShields,
   isHull,
   hullCap,
+  getHullClassTag,
 } from '../../shared/hulls/hull-registry.js';
 
-/** Class tag badge text: registry `ui.classTag`; unknown hulls keep the raw uppercased string. */
-function formatHullClassTag(hullClass) {
-  const raw = typeof hullClass === 'string' ? hullClass.toUpperCase() : '';
-  return hullCap(hullClass, 'ui.classTag', raw);
-}
 import { getHullOptionLabel } from './drydock-catalog.js';
 import { getShipSpec } from './ship-specs.js';
 import { createHullOutlineSvg, updateHullOutlineSvg } from './hull-diagram.js';
@@ -2217,7 +2213,7 @@ export class BroadsideClient {
 
           const specsBadge = document.createElement('div');
           specsBadge.className = 'fleet-ship-specs-badge';
-          specsBadge.textContent = `${formatHullClassTag(hullClass)} // ${spec.maxHullHp} HP`;
+          specsBadge.textContent = `${getHullClassTag(hullClass)} // ${spec.maxHullHp} HP`;
           metaCol.appendChild(specsBadge);
 
           visualRow.appendChild(metaCol);
@@ -2481,7 +2477,7 @@ export class BroadsideClient {
       const shipObj = snapshot.ships?.[teamKey];
       const teamLabel = cfg?.name || shipObj?.name || getShipDisplayName({ id: teamKey, ...shipObj });
       const alliance = cfg?.alliance || (teamKey.startsWith('ship_') ? 'ffa' : getShipAlliance({ id: teamKey, ...shipObj }));
-      const hullName = formatHullClassTag(
+      const hullName = getHullClassTag(
         cfg?.hullClass ||
         shipObj?.hullClass ||
         'nebulon_b'
@@ -3419,8 +3415,7 @@ export class BroadsideClient {
       const hs = myShip?.hyperspace;
       const hasHyperspace = !(myShip?.hasHyperspace === false || hs?.hasHyperspace === false || (myShip?.hullClass && !hullHasHyperspace(myShip.hullClass)));
       const isCharging = Boolean(live && hasHyperspace && hs?.state === 'charging');
-      const nx01Warp = isHull(myShip?.hullClass, 'nx01') // ship-specific: NX-01 warp audio
-      ;
+      const nx01Warp = isHull(myShip?.hullClass, 'nx01'); // ship-specific: NX-01 warp audio
       if (nx01Warp && typeof this.sound.updateNx01WarpCharge === 'function') {
         this.sound.updateWarpChargeSound?.(false, 0);
         this.sound.updateNx01WarpCharge(isCharging, isCharging ? (hs?.charge || 0) : 0);
@@ -3500,14 +3495,14 @@ export class BroadsideClient {
     const nameEl = document.getElementById('hud-ship-name');
     if (nameEl) {
       const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
-      nameEl.textContent = `${teamLabel} (${formatHullClassTag(ship.hullClass) || 'FRIGATE'})`;
+      nameEl.textContent = `${teamLabel} (${getHullClassTag(ship.hullClass) || 'FRIGATE'})`;
       nameEl.className = `badge-value text-team-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 
     const lcarsShipBadge = document.getElementById('lcars-ship-badge');
     if (lcarsShipBadge) {
       const teamLabel = getShipDisplayName({ ...ship, id: ship.id ?? this.team });
-      lcarsShipBadge.textContent = `${teamLabel} (${formatHullClassTag(ship.hullClass) || 'FRIGATE'})`;
+      lcarsShipBadge.textContent = `${teamLabel} (${getHullClassTag(ship.hullClass) || 'FRIGATE'})`;
       lcarsShipBadge.className = `lcars-ship-badge lcars-ship-${getShipAlliance({ ...ship, id: ship.id ?? this.team })}`;
     }
 

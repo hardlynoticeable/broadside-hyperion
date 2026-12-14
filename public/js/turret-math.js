@@ -6,6 +6,16 @@
 
 export const DEG = Math.PI / 180;
 
+/** Generic turret defaults (used when a hull defines no override). */
+export const DEFAULT_TURRET_YAW_SLEW = 40 * DEG;
+export const DEFAULT_TURRET_ELEV_SLEW = 30 * DEG;
+export const DEFAULT_TURRET_LASER_DAMAGE = 21.6;
+export const DEFAULT_TURRET_LASER_HEAT = 12.0;
+export const DEFAULT_TURRET_LASER_COOLDOWN = 0.5;
+export const DEFAULT_TURRET_LASER_OVERHEAT_COOLDOWN = 1.3;
+export const DEFAULT_TURRET_LASER_LIFETIME = 1.5;
+export const DEFAULT_TURRET_LASER_MAX_RANGE = 1800;
+
 export const TURRET_ON_TARGET_TOL = 2 * DEG;
 export const TURRET_ELEV_EPS = 1 * DEG;
 export const FLAK_CENTERLINE_OVERLAP_M = 15;

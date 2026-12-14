@@ -282,11 +282,11 @@ const SPARK_INSTANCED_CAPACITY = 160;
 export const BSG_HULL_RADII = { rocinante: 46, nebulon_b: 300, yamato: Math.round(90 * YAMATO_SCALE), galactica: 360, nx01: 130 };
 
 export const RCS_JET_SPECS = {
-  rocinante:    { nozzleScale: 0.71, plumeLength: 7.5,  outerRadius: 1.67, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  nebulon_b:     { nozzleScale: 3.0,  plumeLength: 32.0, outerRadius: 6.8,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  yamato: { nozzleScale: 2.75, plumeLength: 28.5, outerRadius: 5.7,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  galactica:  { nozzleScale: 4.4,  plumeLength: 48.0, outerRadius: 9.5,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
-  nx01:        { nozzleScale: 2.2,  plumeLength: 24.0, outerRadius: 5.0,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  rocinante: { nozzleScale: 0.71, plumeLength: 7.5,  outerRadius: 1.67, coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  nebulon_b: { nozzleScale: 3.0,  plumeLength: 32.0, outerRadius: 6.8,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  yamato:    { nozzleScale: 2.75, plumeLength: 28.5, outerRadius: 5.7,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  galactica: { nozzleScale: 4.4,  plumeLength: 48.0, outerRadius: 9.5,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
+  nx01:      { nozzleScale: 2.2,  plumeLength: 24.0, outerRadius: 5.0,  coreLengthRatio: 0.64, coreRadiusRatio: 0.42 },
 };
 const RCS_PLUME_OUTER_OPACITY = 0.11;
 const RCS_PLUME_CORE_OPACITY = 0.19;
@@ -1199,9 +1199,9 @@ function turretBarrelOffsets(id) {
     const offs = YAMATO_MODEL.templates[yamatoDef.type]?.barrels?.offsets;
     if (Array.isArray(offs) && offs.length) return offs;
   }
-  const frigateDef = NEBULON_TURRETS.find((t) => t.id === id);
-  if (frigateDef) {
-    const offs = NEBULON_TURRET_BARRELS[frigateDef.kind]?.offsets;
+  const nebulonDef = NEBULON_TURRETS.find((t) => t.id === id);
+  if (nebulonDef) {
+    const offs = NEBULON_TURRET_BARRELS[nebulonDef.kind]?.offsets;
     if (Array.isArray(offs) && offs.length) return offs;
   }
   if (NX01_TURRETS.some((t) => t.id === id)) return NX01_TURRET_BARRELS.nx01.offsets;

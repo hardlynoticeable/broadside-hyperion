@@ -239,13 +239,13 @@ export function getWeaponMaxRange(weapon, ship = null) {
     if (!hasShipLasers(ship)) return 0;
     const explicit = ship?.weapons?.laserMaxRange;
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
-    if (isHull(ship?.hullClass, 'galactica')) { // ship-specific: hull identity
+    if (isHull(ship?.hullClass, 'galactica')) { // ship-specific: Galactica laser range
       return GALACTICA_LASER_MAX_RANGE;
     }
-    if (isHull(ship?.hullClass, 'yamato')) { // ship-specific: hull identity
+    if (isHull(ship?.hullClass, 'yamato')) { // ship-specific: Yamato laser range
       return YAMATO_LASER_MAX_RANGE;
     }
-    if (isHull(ship?.hullClass, 'nebulon_b') || ship?.weapons?.turrets) { // ship-specific: hull identity
+    if (isHull(ship?.hullClass, 'nebulon_b') || ship?.weapons?.turrets) { // ship-specific: Nebulon laser range
       return NEBULON_LASER_MAX_RANGE;
     }
     return WEAPON_MAX_RANGES.laser;
@@ -259,8 +259,8 @@ export function getWeaponMaxRange(weapon, ship = null) {
       ship?.weapons?.mainGun?.waveMotion === true ||
       ship?.weapons?.mainGun?.isWaveMotionGun === true ||
       (ship?.weapons?.mainGun &&
-        !isHull(ship?.hullClass, 'rocinante') && // ship-specific: hull identity
-        !isHull(ship?.hullClass, 'nebulon_b') && // ship-specific: hull identity
+        !isHull(ship?.hullClass, 'rocinante') && // ship-specific: Rocinante has no lasers
+        !isHull(ship?.hullClass, 'nebulon_b') && // ship-specific: Nebulon laser range
         ship?.weapons?.mainGun?.waveMotion !== false &&
         ship?.weapons?.mainGun?.isWaveMotionGun !== false)
     ) {
@@ -286,11 +286,11 @@ export function getShipTorpedoConeHalfAngle(ship) {
   if (Number.isFinite(ship?.weapons?.torpedoConeHalfAngle)) {
     return ship.weapons.torpedoConeHalfAngle > 0 ? ship.weapons.torpedoConeHalfAngle : 0;
   }
-  if (isHull(ship?.hullClass, 'rocinante')) return ROCINANTE_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
-  if (isHull(ship?.hullClass, 'nebulon_b')) return NEBULON_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
-  if (isHull(ship?.hullClass, 'yamato')) return YAMATO_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
-  if (isHull(ship?.hullClass, 'galactica')) return GALACTICA_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
-  if (isHull(ship?.hullClass, 'nx01')) return NX01_TORPEDO_TUBES.coneHalfAngle; // ship-specific: hull identity
+  if (isHull(ship?.hullClass, 'rocinante')) return ROCINANTE_TORPEDO_TUBES.coneHalfAngle; // ship-specific: Rocinante torpedo cone
+  if (isHull(ship?.hullClass, 'nebulon_b')) return NEBULON_TORPEDO_TUBES.coneHalfAngle; // ship-specific: Nebulon torpedo cone
+  if (isHull(ship?.hullClass, 'yamato')) return YAMATO_TORPEDO_TUBES.coneHalfAngle; // ship-specific: Yamato torpedo cone
+  if (isHull(ship?.hullClass, 'galactica')) return GALACTICA_TORPEDO_TUBES.coneHalfAngle; // ship-specific: Galactica torpedo cone
+  if (isHull(ship?.hullClass, 'nx01')) return NX01_TORPEDO_TUBES.coneHalfAngle; // ship-specific: NX-01 torpedo cone
   return 0;
 }
 
@@ -347,11 +347,11 @@ export function checkFlakBearing(ship, targetPos) {
   }
   const pdcMounts = Array.isArray(ship?.weapons?.pdcMounts)
     ? ship.weapons.pdcMounts
-    : (isHull(ship.hullClass, 'rocinante') // ship-specific: hull identity
+    : (isHull(ship.hullClass, 'rocinante') // ship-specific: Rocinante PDC mounts
       ? ROCINANTE_PDC_MOUNTS
-      : (isHull(ship.hullClass, 'nebulon_b') // ship-specific: hull identity
+      : (isHull(ship.hullClass, 'nebulon_b') // ship-specific: Nebulon PDC mounts
         ? NEBULON_PDC_MOUNTS
-        : (isHull(ship.hullClass, 'galactica') ? GALACTICA_PDC_MOUNTS : null))); // ship-specific: hull identity
+        : (isHull(ship.hullClass, 'galactica') ? GALACTICA_PDC_MOUNTS : null))); // ship-specific: Galactica PDC mounts
 
   const pose = {
     angle: ship.angle ?? 0,
@@ -396,7 +396,7 @@ export function checkFlakBearing(ship, targetPos) {
     return { hasArc: true, inArc: bearingIds.length > 0, bearingIds };
   }
 
-  if (isHull(ship.hullClass, 'yamato')) { // ship-specific: hull identity
+  if (isHull(ship.hullClass, 'yamato')) { // ship-specific: Yamato flak sides
     const rel = {
       x: (targetPos.x ?? 0) - sx,
       y: (targetPos.y ?? 0) - sy,

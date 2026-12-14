@@ -1,5 +1,5 @@
 /**
- * Shared, pure (no imports, no DOM, no three) Corvette spec.
+ * Shared, pure (only imports turret-math.js; no DOM, no three) Rocinante spec.
  * Used by the Node server (src/) and the browser client (/js/rocinante-spec.js).
  *
  * Frame: physics body frame, +X bow, +Y STARBOARD, +Z dorsal. Angles in radians.

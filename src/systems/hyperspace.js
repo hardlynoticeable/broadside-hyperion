@@ -12,7 +12,7 @@
  * across celestial bodies, debris, asteroid fragments, singularities, and enemy ships.
  */
 
-import { hullCap } from '../../shared/hulls/hull-registry.js';
+import { hullCap, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import { HULL_CLASSES, SECTOR_Z_HALF_EXTENT, ARENA_RADIUS } from '../physics/constants.js';
 import { BOOST_TARGET_RATIO } from './conduit-grid.js';
 import { stepThermalSafety } from '../../public/js/thermal-safety.js';
@@ -115,7 +115,7 @@ export function getHyperspaceRebootScale(ship) {
   if (!shipHasHyperspace(ship) || ship?.hyperspace?.rebootCause === 'ion_surge') {
     return 1.0;
   }
-  return ship?.hull?.hyperspaceRebootScale ?? HULL_CLASSES[ship?.hullClass]?.hyperspaceRebootScale ?? 1.0;
+  return ship?.hull?.hyperspaceRebootScale ?? HULL_CLASSES[canonicalHullKey(ship?.hullClass)]?.hyperspaceRebootScale ?? 1.0;
 }
 
 /**

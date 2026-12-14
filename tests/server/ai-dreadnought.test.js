@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { GameRoom } from '../../src/server/game-room.js';
-import { AIHelm, AIWeapons, runAICrewForShip, computeDeckRollTarget, AI_DREAD_DECK_ROLL_MAX } from '../../src/server/ai-crew.js';
+import { AIHelm, AIWeapons, runAICrewForShip, computeDeckRollTarget, AI_YAMATO_DECK_ROLL_MAX } from '../../src/server/ai-crew.js';
 import { bodyToWorld, worldToBody, angleBetween } from '../../public/js/turret-math.js';
 
 const DT = 1 / 60;
@@ -100,7 +100,7 @@ describe('dreadnought AI (WI-7)', () => {
       const dir = { x: 0, y: lat, z: 0 };
       const phi = computeDeckRollTarget(dir, body);
       expect(Math.sign(phi)).toBe(lat);
-      expect(Math.abs(phi)).toBeCloseTo(AI_DREAD_DECK_ROLL_MAX, 6);
+      expect(Math.abs(phi)).toBeCloseTo(AI_YAMATO_DECK_ROLL_MAX, 6);
       // With that roll applied, the dorsal axis points toward the enemy side and the enemy is above the deck
       const dorsal = bodyToWorld({ x: 0, y: 0, z: 1 }, { angle: 0, pitch: 0, rollAngle: phi });
       expect(dorsal.y * lat).toBeGreaterThan(0);

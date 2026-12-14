@@ -217,7 +217,7 @@ function findByClass(root, className) {
 }
 
 /**
- * Returns the frozen diagram layout spec for any canonical hull ID or wire alias.
+ * Returns the frozen diagram layout spec for any canonical hull ID or legacy alias.
  * Defaults to `nebulon_b` for unknown or missing hull keys.
  *
  * @param {string|null|undefined} hullKey

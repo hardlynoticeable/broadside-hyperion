@@ -72,7 +72,7 @@ function isLaserOverheating(weapons = {}) {
 
 /** Resolves the configured railgun/main-gun charge duration in seconds. */
 function getRailgunChargeDuration(weapons = {}, ship = null) {
-  return weapons.railgunChargeTime ?? weapons.chargeTime ?? (isHull(ship?.hullClass, 'rocinante') ? 1.875 : 2.5); // ship-specific: hull identity
+  return weapons.railgunChargeTime ?? weapons.chargeTime ?? (isHull(ship?.hullClass, 'rocinante') ? 1.875 : 2.5); // ship-specific: Rocinante railgun charge time
 }
 
 /**
@@ -3440,10 +3440,10 @@ export class WeaponsController {
    * @param {object} weapons - ship.weapons (may be empty)
    */
   updateTurretPanel(ship, weapons) {
-    const isGalactica = isHull(ship?.hullClass, 'galactica'); // ship-specific: hull identity
-    const isNx01 = isHull(ship?.hullClass, 'nx01'); // ship-specific: hull identity
-    const isNebulon = isHull(ship?.hullClass, 'nebulon_b'); // ship-specific: hull identity
-    const isRocinante = isHull(ship?.hullClass, 'rocinante'); // ship-specific: hull identity
+    const isGalactica = isHull(ship?.hullClass, 'galactica'); // ship-specific: Galactica Gunnery readout flags
+    const isNx01 = isHull(ship?.hullClass, 'nx01'); // ship-specific: NX-01 Gunnery readout flags
+    const isNebulon = isHull(ship?.hullClass, 'nebulon_b'); // ship-specific: Nebulon Gunnery readout flags
+    const isRocinante = isHull(ship?.hullClass, 'rocinante'); // ship-specific: Rocinante Gunnery readout flags
     const hasTurrets = Array.isArray(weapons?.turrets) && weapons.turrets.length > 0;
     const hasRailgun = hasShipRailgun(ship);
     const isYamato = Boolean(
@@ -3570,7 +3570,7 @@ export class WeaponsController {
       ? RAILGUN_ROW_UNEQUIPPED
       : (isYamato
         ? RAILGUN_ROW_MAIN_GUN
-        : (isRocinante ? RAILGUN_ROW_CORVETTE : (isNebulon ? RAILGUN_ROW_FRIGATE : RAILGUN_ROW_DEFAULT)));
+        : (isRocinante ? RAILGUN_ROW_ROCINANTE : (isNebulon ? RAILGUN_ROW_NEBULON : RAILGUN_ROW_DEFAULT)));
     const railgunRow = document.getElementById('weapon-row-railgun');
     // Only write changed labels: this runs on every 60 Hz HUD tick.
     const setLabel = (id, text, fallbackSel) => {
@@ -3774,7 +3774,7 @@ export class WeaponsController {
     if (!hasRailgun && this.selectedWeapon === 'railgun') {
       this.selectedWeapon = hasLasers ? 'laser' : 'torpedo';
     }
-    const isYamato = isHull(ship.hullClass, 'yamato'); // ship-specific: hull identity
+    const isYamato = isHull(ship.hullClass, 'yamato'); // ship-specific: Yamato turret pips
     const isFixedBow = Boolean(hasRailgun && (isYamato || hullCap(ship.hullClass, 'weapons.fixedBowRailgun', false) || weapons.mainGun?.fixed));
 
     // 4. Railgun Charge Bar, Prominent Status, Mechanical Jam & Capacitor Charged Bypass Alerts
@@ -4725,9 +4725,9 @@ export class WeaponsController {
 
     if (weapon === 'torpedo') {
       if (!this.canLaunchTorpedo(myShip, target.pos)) return false;
-      const torpSpeed = isHull(myShip?.hullClass, 'galactica') // ship-specific: hull identity
+      const torpSpeed = isHull(myShip?.hullClass, 'galactica') // ship-specific: Galactica torpedo speed
         ? 150 * GALACTICA_TORPEDO_SPEED_MULT
-        : (isHull(myShip?.hullClass, 'nx01') ? 150 * NX01_TORPEDO_SPEED_MULT : 150); // ship-specific: hull identity
+        : (isHull(myShip?.hullClass, 'nx01') ? 150 * NX01_TORPEDO_SPEED_MULT : 150); // ship-specific: NX-01 torpedo speed
       const lead = computeTargetLeadAim(myShip?.pos, myShip?.vel, target.pos, target.vel, torpSpeed, true);
       this.aimAngle = lead.aimAngle;
       this.aimPitch = lead.aimPitch;
@@ -5569,9 +5569,9 @@ export class WeaponsController {
     }
 
     const allowed = getAllowedWeaponsForTarget(target.type, myShip);
-    const isGalactica = isHull(myShip?.hullClass, 'galactica'); // ship-specific: hull identity
-    const isNebulon = isHull(myShip?.hullClass, 'nebulon_b'); // ship-specific: hull identity
-    const isRocinante = isHull(myShip?.hullClass, 'rocinante'); // ship-specific: hull identity
+    const isGalactica = isHull(myShip?.hullClass, 'galactica'); // ship-specific: Galactica target box labels
+    const isNebulon = isHull(myShip?.hullClass, 'nebulon_b'); // ship-specific: Nebulon target box labels
+    const isRocinante = isHull(myShip?.hullClass, 'rocinante'); // ship-specific: Rocinante target box labels
     const hasRailgun = hasShipRailgun(myShip);
     const isYamato = Boolean(
       !isGalactica && (
@@ -5723,7 +5723,7 @@ export class WeaponsController {
         const ready = this.canFireLaser(myShip);
         title = activeOrder
           ? `[${keyNum}] STOP LASER`
-          : `[${keyNum}] ${isHull(myShip?.hullClass, 'nx01') ? 'PHASE CANNONS' : ((isYamato || isGalactica) ? 'LASER TURRETS' : 'PULSE LASERS')}`; // ship-specific: hull identity
+          : `[${keyNum}] ${hullCap(myShip?.hullClass, 'weapons.laserLabel', (isYamato || isGalactica) ? 'LASER TURRETS' : 'PULSE LASERS')}`;
         if (!target.acquired) sub = 'ACQUIRING LOCK...';
         else if (activeOrder) sub = 'AUTO-TRACKING TARGET (TAP TO STOP)';
         else if (!rangeState.inRange) sub = `${Math.round(rangeState.effectiveDist)}m / ${rangeState.maxRange}m MAX`;
@@ -5875,7 +5875,7 @@ export class WeaponsController {
       const tId = orders.railgunTarget.id || orders.railgunTarget.targetId;
       const tKey = makeTargetKey(tType, tId);
       const label = this.trackedTargets.get(tKey)?.label || TARGET_TYPE_LABELS[tType] || 'TARGET';
-      const wLabel = (hullCap(ship?.hullClass, 'weapons.isWaveMotionGun', false) || ship?.weapons?.mainGun?.waveMotion === true || ship?.weapons?.mainGun?.isWaveMotionGun === true) ? 'MAIN GUN' : 'RAILGUN'; // ship-specific: hull identity
+      const wLabel = (hullCap(ship?.hullClass, 'weapons.isWaveMotionGun', false) || ship?.weapons?.mainGun?.waveMotion === true || ship?.weapons?.mainGun?.isWaveMotionGun === true) ? 'MAIN GUN' : 'RAILGUN'; // ship-specific: Yamato main gun label
       items.push({ weapon: 'railgun', text: `${wLabel}: ${label}` });
     }
     if (Array.isArray(orders?.flakTargets)) {
@@ -6070,12 +6070,12 @@ export class WeaponsController {
         setSvgLightState(light, status, firing);
       }
 
-      const isRocinanteEnemy = !hasShipLasers(enemy);
+      const enemyLacksLasers = !hasShipLasers(enemy);
       const enemyHasRailgun = hasShipRailgun(enemy);
       for (const wKey of ENEMY_WEAPON_KEYS) {
         const wEl = document.getElementById(`enemy-wpn-${wKey}`);
         if (!wEl) continue;
-        if (wKey === 'laser' && isRocinanteEnemy) {
+        if (wKey === 'laser' && enemyLacksLasers) {
           setSvgLightState(wEl, 'unequipped', false);
           wEl.setAttribute?.('data-label', 'N/A');
         } else if (wKey === 'railgun' && !enemyHasRailgun) {
@@ -6090,9 +6090,9 @@ export class WeaponsController {
       }
       const laserLabelEl = document.getElementById('enemy-wpn-laser-label');
       if (laserLabelEl) {
-        const lasText = isRocinanteEnemy ? 'N/A' : 'LAS';
+        const lasText = enemyLacksLasers ? 'N/A' : 'LAS';
         if (laserLabelEl.textContent !== lasText) laserLabelEl.textContent = lasText;
-        if (isRocinanteEnemy) laserLabelEl.classList?.add('unequipped');
+        if (enemyLacksLasers) laserLabelEl.classList?.add('unequipped');
         else laserLabelEl.classList?.remove('unequipped');
       }
       if (rgLabelEl) {
@@ -6239,7 +6239,7 @@ export function getEnemyWeaponStatus(weaponKey, enemy) {
     const hasPerTurretPwr = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     if (turrets || hasPerTurretPwr) {
       if (!weaponsOnline || reactorDown) return 'offline';
-      const fallbackKeys = isHull(enemy.hullClass, 'galactica') ? GALACTICA_LASER_SYSTEM_KEYS : YAMATO_LASER_SYSTEM_KEYS; // ship-specific: hull identity
+      const fallbackKeys = isHull(enemy.hullClass, 'galactica') ? GALACTICA_LASER_SYSTEM_KEYS : YAMATO_LASER_SYSTEM_KEYS; // ship-specific: Galactica vs Yamato laser system keys
       const items = turrets || fallbackKeys.map((key) => ({ systemKey: key, health: 100 }));
       let active = 0;
       let anyImpaired = false;
@@ -6362,7 +6362,7 @@ export function getEnemyMainDriveStatus(enemy) {
   const power = reactorDown ? 0 : (enemy.powerMap?.main_drive ?? 1);
   const overheated = Boolean(enemy.mainDrive?.overheated || enemy.thermal?.mainDrive?.overheated);
   const hs = enemy.hyperspace || {};
-  const stage1Sec = hs.stage1Sec ?? ((isHull(enemy?.hullClass, 'galactica') && hs.rebootCause !== 'ion_surge') ? 2.0 : 4.0); // ship-specific: hull identity
+  const stage1Sec = hs.stage1Sec ?? (4.0 * (hs.rebootCause !== 'ion_surge' ? hullCap(enemy?.hullClass, 'ftl.rebootScale', 1) : 1));
   const restricted = hs.state === 'jumping' ||
     (hs.state === 'rebooting' && (hs.rebootTimer ?? 0) < stage1Sec) ||
     enemy.wormhole?.state === 'transit';
@@ -6411,8 +6411,8 @@ const GALACTICA_PIP_SLOTS = [
   ['weapons_laser_stbd_aft', 'SA'],
 ];
 const RAILGUN_ROW_DEFAULT = { name: 'HEAVY HYPERION RAILGUN', status: '900 m/s ARMOR-PIERCING', button: 'CHARGE & RELEASE RAILGUN' };
-const RAILGUN_ROW_FRIGATE = { name: 'SPINAL CHIN RAILGUN', status: '900 m/s · FIXED BOW ±9° · 360 DMG', button: 'CHARGE & FIRE RAILGUN' };
-const RAILGUN_ROW_CORVETTE = { name: 'FIXED BOW RAILGUN', status: '900 m/s · +25% DMG & ROF · FIXED BOW', button: 'CHARGE & FIRE RAILGUN' };
+const RAILGUN_ROW_NEBULON = { name: 'SPINAL CHIN RAILGUN', status: '900 m/s · FIXED BOW ±9° · 360 DMG', button: 'CHARGE & FIRE RAILGUN' };
+const RAILGUN_ROW_ROCINANTE = { name: 'FIXED BOW RAILGUN', status: '900 m/s · +25% DMG & ROF · FIXED BOW', button: 'CHARGE & FIRE RAILGUN' };
 const RAILGUN_ROW_MAIN_GUN = { name: 'MAIN GUN', status: 'FIXED BOW MOUNT', button: 'CHARGE & FIRE MAIN GUN' };
 const RAILGUN_ROW_UNEQUIPPED = { name: 'RAILGUN', status: 'RAILGUN: UNEQUIPPED', button: 'UNEQUIPPED' };
 
@@ -6562,10 +6562,10 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     reportSystem('RCS THRUSTERS', { overheated: rcsOverheated, unpowered: rcsUnpowered });
   }
 
-  const isYamatoEnemy = isHull(enemy.hullClass, 'yamato'); // ship-specific: hull identity
-  const isRocinanteEnemy = hullCap(enemy.hullClass, 'weapons.hasLasers', true) === false || enemy.weapons?.hasLasers === false;
+  const isYamatoEnemy = isHull(enemy.hullClass, 'yamato'); // ship-specific: Yamato enemy diagram
+  const enemyLacksLasers = hullCap(enemy.hullClass, 'weapons.hasLasers', true) === false || enemy.weapons?.hasLasers === false;
   const enemyTurrets = Array.isArray(enemy.weapons?.turrets) && enemy.weapons.turrets.length > 0 ? enemy.weapons.turrets : null;
-  if (!isRocinanteEnemy && enemyTurrets) {
+  if (!enemyLacksLasers && enemyTurrets) {
     const pm = enemy.powerMap || {};
     const hasPerTurret = PER_TURRET_LASER_SYSTEM_KEYS.some(k => k in pm);
     let offlineCount = 0;
@@ -6594,7 +6594,7 @@ export function buildEnemyDamageReport(enemy, myShip = null) {
     } else if (damagedCount > 0) {
       reportSystem('LASER TURRETS', { health: minHealth });
     }
-  } else if (!isRocinanteEnemy) {
+  } else if (!enemyLacksLasers) {
     reportSystem(isYamatoEnemy ? 'LASER TURRETS' : 'PULSE LASERS', {
       health: enemy.weapons?.laserHealth,
       overheated: Boolean(enemy.weapons?.overheated || enemy.thermal?.laser?.overheated),
@@ -6700,10 +6700,10 @@ export function drawEnemyDiagram(ctx, width, height, report, enemy) {
   const cy = height / 2;
   const baseScale = Math.min(width / 240, height / 190);
   const scaleByClass = { rocinante: 0.72, nebulon_b: 0.86, nx01: 0.90, yamato: 1.0, galactica: 1.0 };
-  const isYamato = isHull(enemy?.hullClass, 'yamato'); // ship-specific: hull identity
-  const isGalactica = isHull(enemy?.hullClass, 'galactica'); // ship-specific: hull identity
-  const isNebulon = isHull(enemy?.hullClass, 'nebulon_b'); // ship-specific: hull identity
-  const isNx01 = isHull(enemy?.hullClass, 'nx01'); // ship-specific: hull identity
+  const isYamato = isHull(enemy?.hullClass, 'yamato'); // ship-specific: Yamato enemy diagram
+  const isGalactica = isHull(enemy?.hullClass, 'galactica'); // ship-specific: Galactica enemy diagram
+  const isNebulon = isHull(enemy?.hullClass, 'nebulon_b'); // ship-specific: Nebulon enemy diagram
+  const isNx01 = isHull(enemy?.hullClass, 'nx01'); // ship-specific: NX-01 enemy diagram
   const hasShields = report.hasShields !== false &&
     enemy?.hasShields !== false &&
     enemy?.shields?.hasShields !== false &&

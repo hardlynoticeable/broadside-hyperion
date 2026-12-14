@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { buildShipMesh3D, animateDriveExhaust3D } from './renderer.js';
 import { SHIP_SPECS } from './ship-specs.js';
+import { CANONICAL_HULL_IDS, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
@@ -21,7 +22,7 @@ const SCRATCH_Q_YAW = new THREE.Quaternion();
 const SCRATCH_Q_PITCH = new THREE.Quaternion();
 const SCRATCH_Q_SPIN = new THREE.Quaternion();
 
-const VALID_HULLS = new Set(['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']);
+const VALID_HULLS = new Set(CANONICAL_HULL_IDS);
 const VALID_TEAMS = new Set(['alpha', 'omega']);
 const DEFAULT_FOV_DEG = 42;
 const VIEWPORT_FILL_RATIO = 0.72;
@@ -119,7 +120,7 @@ export function clampZoomFactor(zoom, min = MIN_ZOOM, max = MAX_ZOOM) {
  * @returns {number}
  */
 export function computeCameraDistance(hullClass = 'nebulon_b', zoom = 1.0, fovDeg = DEFAULT_FOV_DEG) {
-  const spec = SHIP_SPECS[hullClass] || SHIP_SPECS.nebulon_b;
+  const spec = SHIP_SPECS[canonicalHullKey(hullClass)] || SHIP_SPECS.nebulon_b;
   const { length, width, height } = spec.dimensions;
   const boundingRadius = 0.5 * Math.hypot(length, width, height);
   const safeFov = Number.isFinite(fovDeg) && fovDeg > 1 && fovDeg < 179 ? fovDeg : DEFAULT_FOV_DEG;
@@ -135,7 +136,8 @@ export function computeCameraDistance(hullClass = 'nebulon_b', zoom = 1.0, fovDe
  * @returns {'rocinante'|'nebulon_b'|'yamato'|'galactica'|'nx01'}
  */
 function normalizeHullClass(hullClass) {
-  return VALID_HULLS.has(hullClass) ? hullClass : 'nebulon_b';
+  const key = canonicalHullKey(hullClass);
+  return VALID_HULLS.has(key) ? key : 'nebulon_b';
 }
 
 /**

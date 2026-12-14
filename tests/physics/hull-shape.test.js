@@ -16,13 +16,13 @@ import { bodyToWorld } from '../../public/js/turret-math.js';
 const dread = (opts = {}) => new RigidBody('yamato', opts);
 const frig = (opts = {}) => new RigidBody('nebulon_b', opts);
 
-const DREAD_R = 52.33;
-const DREAD_TIP = 176.01;
-const DREAD_HALF = DREAD_TIP - DREAD_R; // 123.68
+const YAMATO_R = 52.33;
+const YAMATO_TIP = 176.01;
+const YAMATO_HALF = YAMATO_TIP - YAMATO_R; // 123.68
 
-const FRIG_R = 62;
-const FRIG_TIP = 162;
-const FRIG_HALF = FRIG_TIP - FRIG_R; // 100
+const NEBULON_R = 62;
+const NEBULON_TIP = 162;
+const NEBULON_HALF = NEBULON_TIP - NEBULON_R; // 100
 
 describe('hull-shape: capsule hit tests (dreadnought & frigate)', () => {
   it('uses the capsule for dreadnought and frigate, and sphere for corvette', () => {
@@ -34,19 +34,19 @@ describe('hull-shape: capsule hit tests (dreadnought & frigate)', () => {
   it('dreadnought axis segment is centre +/- (176.01 - 52.33) along the nose', () => {
     const b = dread({ x: 10, y: 5, z: 2, angle: Math.PI / 2 });
     const seg = getShipAxisSegment(b);
-    expect(seg.radius).toBe(DREAD_R);
+    expect(seg.radius).toBe(YAMATO_R);
     expect(seg.a.x).toBeCloseTo(10, 6);
-    expect(seg.a.y).toBeCloseTo(5 - DREAD_HALF, 6);
-    expect(seg.b.y).toBeCloseTo(5 + DREAD_HALF, 6);
+    expect(seg.a.y).toBeCloseTo(5 - YAMATO_HALF, 6);
+    expect(seg.b.y).toBeCloseTo(5 + YAMATO_HALF, 6);
   });
 
   it('frigate axis segment is centre +/- (162 - 62) along the nose', () => {
     const b = frig({ x: -12, y: 8, z: -4, angle: Math.PI / 2 });
     const seg = getShipAxisSegment(b);
-    expect(seg.radius).toBe(FRIG_R);
+    expect(seg.radius).toBe(NEBULON_R);
     expect(seg.a.x).toBeCloseTo(-12, 6);
-    expect(seg.a.y).toBeCloseTo(8 - FRIG_HALF, 6);
-    expect(seg.b.y).toBeCloseTo(8 + FRIG_HALF, 6);
+    expect(seg.a.y).toBeCloseTo(8 - NEBULON_HALF, 6);
+    expect(seg.b.y).toBeCloseTo(8 + NEBULON_HALF, 6);
   });
 
   it('dreadnought misses outside radius 52.33 and hits inside (extraR 0)', () => {
@@ -92,11 +92,11 @@ describe('hull-shape: capsule hit tests (dreadnought & frigate)', () => {
 
   it('closest axis point clamps to the segment ends for dreadnought and frigate', () => {
     const qD = closestPointOnShipAxis(dread(), { x: 200, y: 3, z: 0 });
-    expect(qD.x).toBeCloseTo(DREAD_HALF, 6);
+    expect(qD.x).toBeCloseTo(YAMATO_HALF, 6);
     expect(qD.y).toBeCloseTo(0, 6);
 
     const qF = closestPointOnShipAxis(frig(), { x: -200, y: 5, z: -2 });
-    expect(qF.x).toBeCloseTo(-FRIG_HALF, 6);
+    expect(qF.x).toBeCloseTo(-NEBULON_HALF, 6);
     expect(qF.y).toBeCloseTo(0, 6);
   });
 });
@@ -108,8 +108,8 @@ describe('hull-shape: capsule quadrant mapping', () => {
   };
 
   for (const [label, factory, tip, sideY, midX] of [
-    ['yamato', dread, DREAD_TIP, 51, 120],
-    ['nebulon_b', frig, FRIG_TIP, 60, 90],
+    ['yamato', dread, YAMATO_TIP, 51, 120],
+    ['nebulon_b', frig, NEBULON_TIP, 60, 90],
   ]) {
     it(`${label}: maps local surface points to quadrants at identity pose`, () => {
       const b = factory();
@@ -204,7 +204,7 @@ describe('hull-shape: capsule contacts', () => {
     expect(shipContactWith(b, { x: 10, y: 70, z: 0 }, 10).hit).toBe(false);
     const col = shipContactWith(b, { x: 10, y: 60, z: 0 }, 10);
     expect(col.normal.y).toBeCloseTo(1, 6);
-    expect(col.depth).toBeCloseTo(DREAD_R + 10 - 60, 6);
+    expect(col.depth).toBeCloseTo(YAMATO_R + 10 - 60, 6);
   });
 
   it('contacts a sphere beside the frigate capsule beam', () => {
@@ -212,7 +212,7 @@ describe('hull-shape: capsule contacts', () => {
     const hitCol = shipContactWith(b, { x: 80, y: 68, z: 0 }, 10);
     expect(hitCol.hit).toBe(true);
     expect(hitCol.normal.y).toBeCloseTo(1, 6);
-    expect(hitCol.depth).toBeCloseTo(FRIG_R + 10 - 68, 6);
+    expect(hitCol.depth).toBeCloseTo(NEBULON_R + 10 - 68, 6);
     expect(shipContactWith(b, { x: 80, y: 75, z: 0 }, 10).hit).toBe(false);
   });
 
@@ -222,7 +222,7 @@ describe('hull-shape: capsule contacts', () => {
     const far = dread({ y: 110 });
     const hit = shipShipContact(a, near);
     expect(hit.hit).toBe(true);
-    expect(hit.depth).toBeCloseTo(2 * DREAD_R - 90, 6);
+    expect(hit.depth).toBeCloseTo(2 * YAMATO_R - 90, 6);
     expect(hit.normal.y).toBeCloseTo(1, 6);
     expect(shipShipContact(a, far).hit).toBe(false);
   });
@@ -243,7 +243,7 @@ describe('hull-shape: capsule contacts', () => {
 
   it('dreadnought vs frigate uses capsule-against-capsule contact', () => {
     const a = dread();
-    const sumR = DREAD_R + FRIG_R; // 114.33
+    const sumR = YAMATO_R + NEBULON_R; // 114.33
     const f = frig({ y: sumR - 2 });
     const col = shipShipContact(a, f);
     expect(col.hit).toBe(true);
@@ -254,8 +254,8 @@ describe('hull-shape: capsule contacts', () => {
     expect(shipShipContact(a, far).hit).toBe(false);
 
     // Bow-to-bow tip contact uses tipHalfLength (176.01 + 162 = 338.01)
-    const bowNear = frig({ x: DREAD_TIP + FRIG_TIP - 3 });
-    const bowFar = frig({ x: DREAD_TIP + FRIG_TIP + 3 });
+    const bowNear = frig({ x: YAMATO_TIP + NEBULON_TIP - 3 });
+    const bowFar = frig({ x: YAMATO_TIP + NEBULON_TIP + 3 });
     expect(shipShipContact(a, bowNear).hit).toBe(true);
     expect(shipShipContact(a, bowNear).depth).toBeCloseTo(3, 5);
     expect(shipShipContact(a, bowFar).hit).toBe(false);

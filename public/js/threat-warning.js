@@ -85,8 +85,8 @@ export function evaluateRailgunThreat(myShip, enemyShip, snapshot) {
     return { active: false };
   }
 
-  const isYamato = isHull(enemyShip.hullClass, 'yamato'); // ship-specific: hull identity
-  const isFixedBow = Boolean(isYamato || isHull(enemyShip.hullClass, 'rocinante') || w.mainGun?.fixed || w.mainGun); // ship-specific: hull identity
+  const isYamato = isHull(enemyShip.hullClass, 'yamato'); // ship-specific: Yamato Wave Motion Gun threat
+  const isFixedBow = Boolean(isYamato || isHull(enemyShip.hullClass, 'rocinante') || w.mainGun?.fixed || w.mainGun); // ship-specific: fixed bow railgun hulls
   const maxRange = Number(w.railgunMaxRange) || (isYamato ? 6750 : 4500);
 
   const myPos = myShip.pos;

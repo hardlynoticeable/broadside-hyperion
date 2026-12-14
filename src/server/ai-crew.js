@@ -106,14 +106,14 @@ function getAiLaserEngageRange(ship) {
 }
 
 /** Dreadnought helm: deck-toward-enemy roll hold limit for targets above the horizon (rad). */
-export const AI_DREAD_DECK_ROLL_MAX = (35 * Math.PI) / 180;
+export const AI_YAMATO_DECK_ROLL_MAX = (35 * Math.PI) / 180;
 /** Dreadnought helm: main-gun attack run range (m). */
-export const AI_DREAD_MAIN_GUN_RANGE = 2200;
+export const AI_YAMATO_MAIN_GUN_RANGE = 2200;
 /** Main gun charge fraction at which the helm starts the attack run. */
-export const AI_DREAD_MAIN_GUN_READY_CHARGE = 0.85;
+export const AI_YAMATO_MAIN_GUN_READY_CHARGE = 0.85;
 /** Below this range a main-gun run is kept only when the nose is already near the lead; otherwise break off. */
-export const AI_DREAD_RUN_MIN_RANGE = 550;
-export const AI_DREAD_RUN_CLOSE_ALIGN_RAD = (30 * Math.PI) / 180;
+export const AI_YAMATO_RUN_MIN_RANGE = 550;
+export const AI_YAMATO_RUN_CLOSE_ALIGN_RAD = (30 * Math.PI) / 180;
 
 /**
  * Per-hull-class AI Helm flight doctrines.
@@ -186,8 +186,8 @@ export const HULL_FLIGHT_DOCTRINES = Object.freeze({
     allowTacticalStrafe: false,
     kiteStrafe: 0,
     flankStrafe: 0,
-    mainGunMinRange: AI_DREAD_RUN_MIN_RANGE,
-    mainGunCloseAlignRad: AI_DREAD_RUN_CLOSE_ALIGN_RAD,
+    mainGunMinRange: AI_YAMATO_RUN_MIN_RANGE,
+    mainGunCloseAlignRad: AI_YAMATO_RUN_CLOSE_ALIGN_RAD,
     foreCriticalRatio: 0.25,
     lateralHealthyRatio: 0.45,
     preferBowFacing: true,
@@ -264,7 +264,7 @@ export function getHullFlightDoctrine(ship) {
 /**
  * Desired roll angle (rad) that tilts the dorsal deck toward the enemy, so the
  * dreadnought's upward-only turrets (elevation 0..90 deg in the body frame) can bear.
- * Above/abeam targets stay capped at ±AI_DREAD_DECK_ROLL_MAX (35 deg); targets below
+ * Above/abeam targets stay capped at ±AI_YAMATO_DECK_ROLL_MAX (35 deg); targets below
  * the keel plane roll past 35 deg (up to ±pi) with bow-cone fade and keel sign hysteresis.
  *
  * @param {{ x: number, y: number, z: number }} dirWorld - vector toward the enemy
@@ -280,11 +280,11 @@ export function computeDeckRollTarget(dirWorld, body = {}) {
   const ez = eb.z / mag;
   const absY = Math.abs(ey);
   const theta = Math.atan2(absY, ez); // 0 overhead .. pi below keel
-  const margin = (Math.PI / 2 - AI_DREAD_DECK_ROLL_MAX) * (ez < 0 ? Math.max(0, 1 + ez) : 1);
+  const margin = (Math.PI / 2 - AI_YAMATO_DECK_ROLL_MAX) * (ez < 0 ? Math.max(0, 1 + ez) : 1);
   const rollMag = Math.max(0, Math.min(Math.PI, theta - margin));
 
   if (ez >= 0) {
-    return (ey >= 0 ? 1 : -1) * Math.min(AI_DREAD_DECK_ROLL_MAX, rollMag) * Math.min(1, absY / 0.1);
+    return (ey >= 0 ? 1 : -1) * Math.min(AI_YAMATO_DECK_ROLL_MAX, rollMag) * Math.min(1, absY / 0.1);
   }
 
   // Near-bow shallow dip fade: prefer pitching down rather than rolling when enemy is near nose
@@ -1051,7 +1051,6 @@ function applyTacticalDistancing(tactical, state, ship, enemyShip, urgent) {
   const band = (isHull(ship?.hullClass, 'galactica') && committed !== 'evasive_regen') // ship-specific: Galactica range band
     ? [700, 1200]
     : (isHull(ship?.hullClass, 'nx01') && committed !== 'evasive_regen') // ship-specific: NX-01 range band
-
     ? [700, 1300]
     : (AI_HELM_STANCE_BANDS[committed] || AI_HELM_STANCE_BANDS.brawler);
   tactical.stance = committed;
@@ -1670,7 +1669,7 @@ export class AIHelm {
       const tactical = evaluateTacticalSituation(ship, enemyShip, roomState);
       // Heavy capital hulls turn slowly: do not start the drive from rest until the nose is roughly on the
       // steering target, otherwise they build speed in the wrong direction and chase it in circles.
-      const dreadAligned = (target) => (!isYamato && !isGalactica) || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
+      const capitalAligned = (target) => (!isYamato && !isGalactica) || Math.cos(normalizeAngle(target - body.angle)) > 0.7;
 
       const dx = enemyShip.body.pos.x - body.pos.x;
       const dy = enemyShip.body.pos.y - body.pos.y;
@@ -1715,8 +1714,8 @@ export class AIHelm {
           : ((tactical.foreRatio < doctrine.foreCriticalRatio && Math.max(tactical.portRatio, tactical.stbdRatio) > doctrine.lateralHealthyRatio) ||
              (foreHp < 35 && (portHp > 60 || stbdHp > 60))));
 
-      const dreadWmgActive = isYamato && railgunOperational && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && distEnemy >= AI_DREAD_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
-      const broadsideOnly = Boolean(doctrine.broadsideOnly) || (isYamato && (!dreadWmgActive || foreShieldCritical));
+      const yamatoWmgActive = isYamato && railgunOperational && distEnemy <= AI_YAMATO_MAIN_GUN_RANGE && distEnemy >= AI_YAMATO_RUN_MIN_RANGE && (ship.weapons?.railgunCooldown ?? 0) <= 6.5 && tactical.stance !== 'evasive_regen';
+      const broadsideOnly = Boolean(doctrine.broadsideOnly) || (isYamato && (!yamatoWmgActive || foreShieldCritical));
       const preferBow = doctrine.preferBowFacing && hasFixedMainGun && tactical.stance !== 'evasive_regen';
 
       // Presented broadside, committed with hysteresis (replaces per-tick flipping)
@@ -1816,7 +1815,7 @@ export class AIHelm {
         const dvZ = desVz - (body.vel.z || 0);
 
         if (currentSpeed <= 0.5) {
-          forward = dreadAligned(desiredAngle) ? 0.85 : 0.0;
+          forward = capitalAligned(desiredAngle) ? 0.85 : 0.0;
         } else {
           const aimDiff = normalizeAngle(desiredAngle - body.angle);
           const pDiff = desiredPitch - (body.pitch || 0);
@@ -1828,7 +1827,7 @@ export class AIHelm {
           } else if (alignCos <= 0.5) {
             forward = 0.0;
           } else if (ownClosing < MAX_AI_CRUISE_SPEED || vPerpMag > 20) {
-            forward = dreadAligned(desiredAngle) ? Math.min(0.95, Math.max(0.40, 0.85 * alignCos)) : 0.0;
+            forward = capitalAligned(desiredAngle) ? Math.min(0.95, Math.max(0.40, 0.85 * alignCos)) : 0.0;
           } else {
             forward = 0.0;
           }
@@ -1875,7 +1874,7 @@ export class AIHelm {
         desiredAngle = presentAngle;
 
         if (currentSpeed <= 0.5) {
-          forward = dreadAligned(desiredAngle)
+          forward = capitalAligned(desiredAngle)
             ? (isGalactica ? (distEnemy > 1050 ? 0.35 : 0.0) : (distEnemy > 900 ? 0.85 : 0.35))
             : 0.0;
         } else {
@@ -1917,7 +1916,7 @@ export class AIHelm {
 
       // 2b. Fixed bow main gun (Dreadnought, Frigate & Corvette) needs the nose on the 900 m/s lead;
       // on Dreadnought, when not on a main-gun run, the dorsal deck tilts toward the enemy so turrets bear.
-      let dreadRollTarget = 0;
+      let yamatoRollTarget = 0;
       let losRocksCache = null;
       let runLosCache = null;
       if (hasFixedMainGun) {
@@ -1929,8 +1928,8 @@ export class AIHelm {
         const gunWanted = ship.aiMainGunReady
           || (ship.mainGunAlignRequest || 0) > 0
           || (ship.weapons.charging && ship.weapons.chargeProgress > 0.05)
-          || (ship.weapons.chargeProgress >= AI_DREAD_MAIN_GUN_READY_CHARGE && ship.weapons.railgunCooldown <= 0);
-        let runOk = gunWanted && distEnemy <= AI_DREAD_MAIN_GUN_RANGE && runLosCache;
+          || (ship.weapons.chargeProgress >= AI_YAMATO_MAIN_GUN_READY_CHARGE && ship.weapons.railgunCooldown <= 0);
+        let runOk = gunWanted && distEnemy <= AI_YAMATO_MAIN_GUN_RANGE && runLosCache;
         const runLead = runOk ? calculateLeadTarget(
           body.pos,
           body.vel,
@@ -1952,7 +1951,7 @@ export class AIHelm {
         } else {
           helmState.mainGunRun = false;
           if (isYamato) {
-            dreadRollTarget = computeDeckRollTarget({ x: uLosX, y: uLosY, z: uLosZ }, body);
+            yamatoRollTarget = computeDeckRollTarget({ x: uLosX, y: uLosY, z: uLosZ }, body);
           }
         }
       }
@@ -2035,7 +2034,7 @@ export class AIHelm {
 
       if (isYamato) {
         // PD roll hold on the deck-toward-enemy angle; never the 180 deg shield roll
-        const rollErr = normalizeAngle(dreadRollTarget - (body.rollAngle || 0));
+        const rollErr = normalizeAngle(yamatoRollTarget - (body.rollAngle || 0));
         const rollRate = body.rollOmega || 0;
         if (Math.abs(rollErr) < 0.02 && Math.abs(rollRate) < 0.02) {
           roll = 0;
@@ -2531,7 +2530,7 @@ export class AIWeapons {
     const mainAimAngle = specialAim ? targetAimAngle : railgunLead.aimAngle;
     const mainAimPitch = specialAim ? targetAimPitch : (railgunLead.aimPitch || 0);
     if (isMainGunShip) {
-      ship.aiMainGunReady = weapons.chargeProgress >= AI_DREAD_MAIN_GUN_READY_CHARGE && weapons.railgunCooldown <= 0;
+      ship.aiMainGunReady = weapons.chargeProgress >= AI_YAMATO_MAIN_GUN_READY_CHARGE && weapons.railgunCooldown <= 0;
     }
 
     // 4. Twin Pulse Lasers (Medium Range Combat)
@@ -3163,15 +3162,15 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
 
   // 7. Close-Range Laser Brawl
   if (shipHasLasers(ship) && weapons && enemyKnown && hasLOS) {
-    const isDreadTurrets =
+    const isYamatoTurrets =
       Array.isArray(weapons.turrets) &&
       weapons.turrets.some(t => YAMATO_LASER_SYSTEM_KEYS.includes(t.systemKey));
     const isGalacticaTurrets =
-      !isDreadTurrets &&
+      !isYamatoTurrets &&
       Array.isArray(weapons.turrets) &&
       weapons.turrets.some(t => GALACTICA_LASER_SYSTEM_KEYS.includes(t.systemKey));
-    const isPerTurret = isDreadTurrets || isGalacticaTurrets;
-    const hullTurretKeys = isDreadTurrets ? YAMATO_LASER_SYSTEM_KEYS : GALACTICA_LASER_SYSTEM_KEYS;
+    const isPerTurret = isYamatoTurrets || isGalacticaTurrets;
+    const hullTurretKeys = isYamatoTurrets ? YAMATO_LASER_SYSTEM_KEYS : GALACTICA_LASER_SYSTEM_KEYS;
     const anyLaserBoosted = isPerTurret
       ? hullTurretKeys.some(k => currentBoosts.has(k))
       : currentBoosts.has('weapons_laser');
@@ -3181,7 +3180,7 @@ export function selectStrategicEngineerBoosts(ship, enemyShip, roomState) {
       (!isPerTurret || !weapons.turrets.some(t => t.overheated) || weapons.turrets.every(t => t.overheated));
 
     if (!allLasersOverheated && distEnemy <= laserEngageRange) {
-      if (isDreadTurrets) {
+      if (isYamatoTurrets) {
         const turretRank = {
           weapons_laser_f1: 0,
           weapons_laser_f2: 1,

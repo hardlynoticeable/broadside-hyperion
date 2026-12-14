@@ -21,7 +21,7 @@ import { GameRoom } from '../../src/server/game-room.js';
 import { AIWeapons } from '../../src/server/ai-crew.js';
 
 const DT = 1 / 60;
-const FULL_FRIG_POWER = {
+const FULL_NEBULON_POWER = {
   weapons_laser: 1.0,
   weapons_railgun: 1.0,
   weapons_torpedo: 1.0,
@@ -147,10 +147,10 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
     const aheadYaw = Math.atan2(aheadDir.y, aheadDir.x);
     const aheadPitch = Math.atan2(aheadDir.z, Math.hypot(aheadDir.x, aheadDir.y));
     for (let i = 0; i < 120; i++) {
-      w.update(DT, FULL_FRIG_POWER);
-      w.updateTurrets(DT, body, aheadYaw, aheadPitch, 1500, FULL_FRIG_POWER);
+      w.update(DT, FULL_NEBULON_POWER);
+      w.updateTurrets(DT, body, aheadYaw, aheadPitch, 1500, FULL_NEBULON_POWER);
     }
-    const aheadVolley = w.fireLaserVolley(body, aheadYaw, FULL_FRIG_POWER, aheadPitch);
+    const aheadVolley = w.fireLaserVolley(body, aheadYaw, FULL_NEBULON_POWER, aheadPitch);
     expect(aheadVolley.turretIds.sort()).toEqual(['laser_fwd_dorsal', 'laser_fwd_ventral']);
     expect(aheadVolley.projectiles).toHaveLength(2);
     for (const p of aheadVolley.projectiles) {
@@ -175,15 +175,15 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
     expect(w.cooldown).toBeCloseTo(0.35, 6);
 
     // Wait cooldown, then aim starboard-forward (+45 deg, slightly ventral at 1500 m): fwd dorsal, fwd ventral, and broadside_stbd bear
-    for (let i = 0; i < 30; i++) w.update(DT, FULL_FRIG_POWER);
+    for (let i = 0; i < 30; i++) w.update(DT, FULL_NEBULON_POWER);
     const stbdDir = bodyToWorld({ x: Math.cos(45 * DEG), y: Math.sin(45 * DEG), z: -0.04 }, pose);
     const stbdYaw = Math.atan2(stbdDir.y, stbdDir.x);
     const stbdPitch = Math.atan2(stbdDir.z, Math.hypot(stbdDir.x, stbdDir.y));
     for (let i = 0; i < 180; i++) {
-      w.update(DT, FULL_FRIG_POWER);
-      w.updateTurrets(DT, body, stbdYaw, stbdPitch, 1500, FULL_FRIG_POWER);
+      w.update(DT, FULL_NEBULON_POWER);
+      w.updateTurrets(DT, body, stbdYaw, stbdPitch, 1500, FULL_NEBULON_POWER);
     }
-    const stbdVolley = w.fireLaserVolley(body, stbdYaw, FULL_FRIG_POWER, stbdPitch);
+    const stbdVolley = w.fireLaserVolley(body, stbdYaw, FULL_NEBULON_POWER, stbdPitch);
     expect(stbdVolley.turretIds.sort()).toEqual([
       'laser_broadside_stbd',
       'laser_fwd_dorsal',
@@ -197,7 +197,7 @@ describe('Nebulon-B Frigate 4-Turret Laser Battery', () => {
       tr.overheated = true;
       tr.heat = 95;
     }
-    const ohVolley = w.fireLaserVolley(body, stbdYaw, FULL_FRIG_POWER, stbdPitch);
+    const ohVolley = w.fireLaserVolley(body, stbdYaw, FULL_NEBULON_POWER, stbdPitch);
     expect(ohVolley.projectiles[0].damage).toBeCloseTo(7, 6);
     expect(w.cooldown).toBeCloseTo(NEBULON_TURRET_LASER_OVERHEAT_COOLDOWN, 6);
   });
@@ -258,13 +258,13 @@ describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
 
     // Charges in 1.35s at nominal power/coolant (not before 1.33s)
     w.startRailgunCharge();
-    for (let i = 0; i < 80; i++) w.update(DT, FULL_FRIG_POWER); // 1.333s
+    for (let i = 0; i < 80; i++) w.update(DT, FULL_NEBULON_POWER); // 1.333s
     expect(w.chargeProgress).toBeLessThan(1);
-    for (let i = 0; i < 2; i++) w.update(DT, FULL_FRIG_POWER); // 1.367s
+    for (let i = 0; i < 2; i++) w.update(DT, FULL_NEBULON_POWER); // 1.367s
     expect(w.chargeProgress).toBe(1);
 
     // Fixed traverse: 0 slew rate, tracks hull
-    const trav = w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, FULL_FRIG_POWER, body.pitch, 0.5);
+    const trav = w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, FULL_NEBULON_POWER, body.pitch, 0.5);
     expect(trav.railgunSlewRate).toBe(0);
     expect(trav.railgunAngle).toBeCloseTo(body.angle, 9);
     expect(trav.railgunPitch).toBeCloseTo(body.pitch, 9);
@@ -298,7 +298,7 @@ describe('Nebulon-B Frigate Fixed Chin Railgun', () => {
     w.railgunHardware.health = 10;
     w.railgunCooldown = 0;
     w.chargeProgress = 1.0;
-    w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, FULL_FRIG_POWER, body.pitch, 0.5);
+    w.updateRailgunTraverse(DT, body.angle, body.angle + 1.0, FULL_NEBULON_POWER, body.pitch, 0.5);
     expect(w.railgunJammed).toBe(true);
     expect(w.getMainGunAlignment(body, body.angle + 5 * DEG, body.pitch).coneRad).toBe(0);
     const jammedSlug = w.releaseRailgun(body, body.angle + 20 * DEG, 1.0, body.pitch);

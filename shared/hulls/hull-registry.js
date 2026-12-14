@@ -288,7 +288,7 @@ export const HULL_REGISTRY = deepFreeze({
 });
 
 /**
- * Returns true if `key` matches a known canonical hull ID or wire hull alias.
+ * Returns true if `key` matches a known canonical hull ID or legacy hull alias.
  * @param {string|null|undefined} key
  * @returns {boolean}
  */
@@ -299,7 +299,7 @@ export function isKnownHullKey(key) {
 }
 
 /**
- * Resolves any canonical hull ID or wire alias to its canonical hull ID,
+ * Resolves any canonical hull ID or legacy alias to its canonical hull ID,
  * defaulting to `'nebulon_b'` for unknown or empty keys.
  *
  * @param {string|null|undefined} key
@@ -354,6 +354,16 @@ export function canonicalHullKey(key) {
 }
 
 /**
+ * UI class tag for a hull (`ui.classTag`); unknown hulls fall back to the raw key uppercased
+ * (empty string for non-strings).
+ * @param {string|null|undefined} key
+ */
+export function getHullClassTag(key) {
+  const raw = typeof key === 'string' ? key.toUpperCase() : '';
+  return hullCap(key, 'ui.classTag', raw);
+}
+
+/**
  * Hash-seed hull key (decision D1): known hulls map to their LEGACY id so seeded outputs
  * (grid layouts, explosion PRNG) stay identical across the id switch; anything else is returned raw.
  */
@@ -362,7 +372,7 @@ export function seedHullKey(key) {
 }
 
 /**
- * Returns the full declarative capability descriptor for any canonical ID or wire alias.
+ * Returns the full declarative capability descriptor for any canonical ID or legacy alias.
  *
  * @param {string|null|undefined} key
  * @returns {object}

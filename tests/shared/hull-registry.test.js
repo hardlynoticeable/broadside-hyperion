@@ -12,6 +12,7 @@ import {
   HULL_REGISTRY,
   resolveHullKey,
   canonicalHullKey,
+  getHullClassTag,
   seedHullKey,
   toLegacyHullKey,
   getHullDescriptor,
@@ -298,5 +299,20 @@ describe('W1.1: registry legacy aliases, isHull, hullCap and new descriptor flag
     }
     expect(hullCap('corvette', 'weapons.nope', 'x')).toBe('x');
     expect(hullCap('yamato', 'shields.maxHpByQuad.fore', 0)).toBe(260);
+  });
+});
+
+describe('getHullClassTag', () => {
+  it('returns the registry class tag for canonical and legacy ids', () => {
+    for (const id of CANONICAL_HULL_IDS) {
+      expect(getHullClassTag(id)).toBe(HULL_REGISTRY[id].ui.classTag);
+    }
+    expect(getHullClassTag('dreadnought')).toBe(HULL_REGISTRY.yamato.ui.classTag);
+  });
+
+  it('falls back to the raw uppercased key for unknown hulls and empty for non-strings', () => {
+    expect(getHullClassTag('mystery')).toBe('MYSTERY');
+    expect(getHullClassTag(null)).toBe('');
+    expect(getHullClassTag(undefined)).toBe('');
   });
 });

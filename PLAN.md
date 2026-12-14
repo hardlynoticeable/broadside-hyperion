@@ -57,7 +57,7 @@ Companion `scripts/codemods/split-imports.mjs`: rewrites imports of `<rel>/dread
 - W1.2 New `shared/stations.js`: `STATION_IDS`, `LEGACY_STATION_ALIASES = { weapons: 'gunnery', engineer: 'engineering' }`, `resolveStationId(x)` (null for unknown), `STATION_MESSAGE_ALIASES = { weapons_input: 'gunnery_input', engineer_input: 'engineering_input' }`, `normalizeStationKeyedObject(obj)`. Add `/shared/stations.js` to `public/sw.js` next to hull entries. Tests `tests/shared/stations.test.js`. Status: blocked (agent stopped by safeguards; not retried; reported to user). Stage 6 depends on it.
 
 ### Stage 2 - File/module renames (mechanical)
-- W2.1 Write `rename-tokens.mjs` + `split-imports.mjs` with fixture self-tests. Status: todo
+- W2.1 Write `rename-tokens.mjs` + `split-imports.mjs` with fixture self-tests. Status: done (0bd5ea9)
 - W2.2 Split `dreadnought-spec.js`: `public/js/turret-math.js` gets `DEG`, `wrapAngle`, `bodyToWorld`, `worldToBody`, `getMountFrame`, `turretDesired`, `getEffectiveElevBounds`, `clampToArc`, `slewToward`, `turretBodyDir`, `angleBetween`, `clampDirToCone`, `TURRET_ON_TARGET_TOL`, `TURRET_ELEV_EPS`, `FLAK_CENTERLINE_OVERLAP_M`; `public/js/yamato-spec.js` gets the rest (imports math, no re-export). Run split-imports over all importers. Status: done
 - W2.3 `git mv` `corvette-spec.js`->`rocinante-spec.js`, `frigate-spec.js`->`nebulon-spec.js`, `src/systems/grid-10x10.js`->`src/systems/conduit-grid.js`; path codemod; `ConduitGrid10x10`->`ConduitGrid` (delete alias line); `sw.js` entries (insert `turret-math.js` before `yamato-spec.js` at old position). Acceptance: `rg "dreadnought-spec|corvette-spec|frigate-spec|grid-10x10|ConduitGrid10x10" src public shared scripts tests` = 0. Status: done
 
@@ -65,7 +65,7 @@ Companion `scripts/codemods/split-imports.mjs`: rewrites imports of `<rel>/dread
 - W3.1 `DREADNOUGHT_GRID_ROWS|GRID_COLS|BRIDGE_COL|BRIDGE_ROWS|REACTOR_POSITIONS|COOLANT_POSITIONS|CAPACITOR_POSITIONS|GRID_LAYOUT|LEFT_LAYOUT` -> `DUAL_GRID_*`; client `controls-engineer.js` `DREADNOUGHT_CANVAS_WIDTH|CANVAS_HEIGHT|TILE_SIZE|NS_BOX_W/H|WE_BOX_W/H|BOX_GAP|DRONE_BOX_W` -> `DUAL_GRID_*`; `mirrorDreadnoughtCell`->`mirrorDualGridCell`; `dreadnought-grid`->`dual-grid`. Other `DREADNOUGHT_*`->`YAMATO_*`, `CORVETTE_*`->`ROCINANTE_*`, `FRIGATE_*`->`NEBULON_*`, `BATTLESTAR_*`->`GALACTICA_*`; `TURRET_YAW_SLEW|TURRET_ELEV_SLEW|TURRET_LASER_DAMAGE|TURRET_LASER_HEAT|TURRET_LASER_COOLDOWN|TURRET_LASER_OVERHEAT_COOLDOWN|TURRET_LASER_LIFETIME` -> `YAMATO_TURRET_*`. Locals: `isDreadnought`->`isYamato`, `isCorvette`->`isRocinante`, `isFrigate`->`isNebulon`, `isBattlestar`->`isGalactica` (+ `*Enemy`, `*Hull`, `isBattlestarTurrets`), `getBattlestarBatteryScore`->`getGalacticaBatteryScore`, `updateDreadnoughtPanel`->`updateTurretPanel`, `stepCorvetteWithdrawal`->`stepRocinanteWithdrawal`, `corvetteDwellSec`->`rocinanteDwellSec`; quoted `corvette_railgun`->`rocinante_railgun`, `frigate_railgun`->`nebulon_railgun`. Check collisions first. Acceptance: `rg "\b(DREADNOUGHT|CORVETTE|FRIGATE|BATTLESTAR)_[A-Z]"` = 0; `rg "\b(isDreadnought|isCorvette|isFrigate|isBattlestar)\w*|mirrorDreadnought|dreadnought-grid"` = 0. Status: done (map: C:\Users\steph\AppData\Local\Temp\claude\s\676326947684\scratchpad\stage3.json; 141 entries, 59 files; full suite = 3 baseline failures only)
 
 ### Stage 4 - Identity checks -> capabilities (judgment; ids still legacy, helpers accept both)
-- W4.0 New pure `public/js/hull-catalog.js`: `HULL_CATALOG[id]` `{ dims, shieldCapsule, torpedoTubes, pdcMounts, turrets, turretBarrels, laserSystemKeys, flakSystemKeys, fixedRailgun, mainGun, laserMaxRange, railgunMaxRange }` from the 5 spec modules; `getHullCatalogEntry(key)` (null unknown); add to `sw.js`; per-hull pin test. Status: todo
+- W4.0 New pure `public/js/hull-catalog.js`: `HULL_CATALOG[id]` `{ dims, shieldCapsule, torpedoTubes, pdcMounts, turrets, turretBarrels, laserSystemKeys, flakSystemKeys, fixedRailgun, mainGun, laserMaxRange, railgunMaxRange }` from the 5 spec modules; `getHullCatalogEntry(key)` (null unknown); add to `sw.js`; per-hull pin test. Status: skipped (deferred follow-up: per-hull data still lives in several tables, see Review notes N1)
 - W4.1 `renderer.js` (~56 checks). Keep mesh-builder dispatch as `isHull(...)`. Status: done
 - W4.2 `controls-weapons.js` (~30). Status: done (client part complete; src not in scope)
 - W4.3 `src/combat/weapons.js` + `shields.js` (~25): `isYamatoHull` -> `flakModel === 'dual_casemate'`, `staggeredVolleys`, etc. Status: done (src part)
@@ -79,15 +79,15 @@ Rule: each rewrite gives identical results on the 13-input truth table; if no fl
 - W5.2 `tests/server/legacy-hull-ingress.test.js`. Status: done
 
 ### Stage 6 - Station id rename
-- W6.1 Accept new + old names (message type aliases incl. `msg.action`, `resolveStationId` in join/switch/requestStation, module key normalization). Status: todo
-- W6.2+W6.3 Codemod flip + judgment fixes (main.js controller instances, tests `client.weapons`, POV eye keys, audience keys, `manual-gunnery.test.js:784`), `git mv` controls files. Status: todo
-- W6.4 `tests/server/legacy-station-ingress.test.js`. Status: todo
+- W6.1 Accept new + old names (message type aliases incl. `msg.action`, `resolveStationId` in join/switch/requestStation, module key normalization). Status: blocked (depends on W1.2, which safeguards stopped)
+- W6.2+W6.3 Codemod flip + judgment fixes (main.js controller instances, tests `client.weapons`, POV eye keys, audience keys, `manual-gunnery.test.js:784`), `git mv` controls files. Status: blocked (W1.2)
+- W6.4 `tests/server/legacy-station-ingress.test.js`. Status: blocked (W1.2)
 
 ### Stage 7 - Docs & cleanup
-- W7.1 AGENTS.md + docs/voice-alerts.md updated (codemod `--docs` + hand rewrite of Gotchas #55, #71, #82, #93, architecture tree, component table). Status: todo
-- W7.2 Keep `scripts/codemods/` documented or delete. Status: todo
-- W7.3 Optional test-file renames. Status: todo
-- W7.4 final-reviewer. Status: todo
+- W7.1 AGENTS.md + docs/voice-alerts.md updated (codemod `--docs` + hand rewrite of Gotchas #55, #71, #82, #93, architecture tree, component table). Status: done for Stages 1-5 (new Gotcha #95); station parts n/a
+- W7.2 Keep `scripts/codemods/` documented or delete. Status: done (kept, README)
+- W7.3 Optional test-file renames. Status: skipped
+- W7.4 final-reviewer. Status: round 1 CHANGES REQUIRED (no regressions; naming leftovers M1-M5) -> fixes in progress
 
 ## Test plan
 - After every stage: `npx vitest run --maxWorkers=3`; failing set must equal the baseline set by name.
@@ -103,4 +103,4 @@ Baseline (commit 7e682f9): 2807 passed, 3 failed:
 - tests/client/frontend-assets.test.js > ... > verifies WeaponsController vertical pan keys and 3D aimPitch inclusion in weapons_input
 
 ## Review notes
-(none yet)
+Round 1 (final-reviewer): no behavioural regressions; D1 seeds verified byte-identical vs main. Must-fix: M1 leftover class-named identifiers (RAILGUN_ROW_CORVETTE, AI_DREAD_*, dread*/isEnemyDread/frigateDef, isRocinanteEnemy -> enemyLacksLasers); M2 codemod formatting artefacts; M3 stale comments; M4 generic DEFAULT_TURRET_* fallbacks instead of YAMATO_*; M5 PLAN.md accuracy (fixed). Nice-to-have done: N2 shared getHullClassTag / CANONICAL_HULL_IDS, N3 use laserLabel/matrixTitle, N4 canonicalize WeaponSystem + table lookups, N5 one stage-1 reboot rule, N8 annotations. Deferred: N1 consolidate per-hull tables (dims, radii, capsules, torpedo cooldown) into one catalog; N6 quadrant-subsystem map unification (behaviour change); N7 slim registry normalizer API.

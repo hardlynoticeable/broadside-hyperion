@@ -46,7 +46,7 @@ export const HULL_HIT_PRIMITIVES = deepFreeze({
 });
 
 /**
- * Returns the frozen compound hit primitives array for any canonical hull ID or wire alias,
+ * Returns the frozen compound hit primitives array for any canonical hull ID or legacy alias,
  * or null if the hull key is unknown/missing.
  *
  * @param {string|null|undefined} hullKey

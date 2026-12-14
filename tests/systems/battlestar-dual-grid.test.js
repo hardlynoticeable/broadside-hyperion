@@ -27,7 +27,7 @@ import { GameRoom } from '../../src/server/game-room.js';
 import { AIEngineer } from '../../src/server/ai-crew.js';
 import {
   EngineerController,
-  GALACTICA_EXTERNAL_SYSTEMS as CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS,
+  GALACTICA_EXTERNAL_SYSTEMS as CLIENT_GALACTICA_EXTERNAL_SYSTEMS,
   DUAL_GRID_CANVAS_WIDTH,
   DUAL_GRID_CANVAS_HEIGHT,
 } from '../../public/js/controls-engineer.js';
@@ -119,7 +119,7 @@ describe('Battlestar Galactica Dual Joined 21x11 Power Conduit Matrix', () => {
     }
 
     // Client mirror matches the server definition exactly
-    expect(CLIENT_BATTLESTAR_EXTERNAL_SYSTEMS).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
+    expect(CLIENT_GALACTICA_EXTERNAL_SYSTEMS).toEqual(GALACTICA_EXTERNAL_SYSTEMS);
   });
 
   it('Turn 0 supplies 70% power and 70% coolant (1 side) to all 11 systems and cools both reactors', () => {

@@ -12,9 +12,9 @@
 import { SHIP_SPECS, getShipSpec } from './ship-specs.js';
 import { ShipViewer3D } from './ship-viewer-3d.js';
 import { ALLIANCE_IDS } from '../../shared/alliances/alliance-registry.js';
-import { isHull } from '../../shared/hulls/hull-registry.js';
+import { isHull, CANONICAL_HULL_IDS, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 
-const VALID_HULLS = new Set(['rocinante', 'nebulon_b', 'yamato', 'galactica', 'nx01']);
+const VALID_HULLS = new Set(CANONICAL_HULL_IDS);
 // Any ship id whose prefix is a real alliance ('alpha', 'alpha_2', 'sigma_3', ...) or FFA ('ship_1', ...)
 const VALID_TEAMS = {
   has(id) {
@@ -366,13 +366,15 @@ export class DrydockShipInfoController {
 
     const loadout = contextTeam && this.getTeamLoadout ? this.getTeamLoadout(contextTeam) : null;
 
-    if (hullClass && VALID_HULLS.has(hullClass)) {
-      this.hullClass = hullClass;
-      if (this.sourceTeam && loadout?.hullClass && loadout.hullClass !== hullClass) {
+    const reqHull = canonicalHullKey(hullClass);
+    const loadoutHull = canonicalHullKey(loadout?.hullClass);
+    if (reqHull && VALID_HULLS.has(reqHull)) {
+      this.hullClass = reqHull;
+      if (this.sourceTeam && loadout?.hullClass && loadoutHull !== reqHull) {
         this.sourceTeam = null;
       }
-    } else if (loadout?.hullClass && VALID_HULLS.has(loadout.hullClass)) {
-      this.hullClass = loadout.hullClass;
+    } else if (loadoutHull && VALID_HULLS.has(loadoutHull)) {
+      this.hullClass = loadoutHull;
     } else if (!VALID_HULLS.has(this.hullClass)) {
       this.hullClass = 'nebulon_b';
     }
@@ -458,12 +460,13 @@ export class DrydockShipInfoController {
    * @returns {boolean}
    */
   setHull(hullClass) {
-    if (!VALID_HULLS.has(hullClass)) return false;
-    this.hullClass = hullClass;
+    const nextHull = canonicalHullKey(hullClass);
+    if (!VALID_HULLS.has(nextHull)) return false;
+    this.hullClass = nextHull;
 
     if (this.sourceTeam && this.getTeamLoadout) {
       const loadout = this.getTeamLoadout(this.sourceTeam);
-      if (loadout?.hullClass === hullClass) {
+      if (canonicalHullKey(loadout?.hullClass) === nextHull) {
         this.modules = this._resolveModules(loadout);
       } else {
         this.sourceTeam = null;
@@ -575,8 +578,9 @@ export class DrydockShipInfoController {
     const loadout = this.getTeamLoadout(ctxTeam);
     if (!loadout) return false;
 
-    if (loadout.hullClass && VALID_HULLS.has(loadout.hullClass) && loadout.hullClass !== this.hullClass) {
-      this.hullClass = loadout.hullClass;
+    const loadoutHull = canonicalHullKey(loadout.hullClass);
+    if (loadoutHull && VALID_HULLS.has(loadoutHull) && loadoutHull !== this.hullClass) {
+      this.hullClass = loadoutHull;
       this.viewer?.setModel?.(this.hullClass, this.team);
     }
     this.modules = this._resolveModules(loadout);

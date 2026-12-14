@@ -106,7 +106,7 @@ export const DUAL_GRID_CAPACITOR_POSITIONS = Object.freeze([
 ]);
 
 /**
- * 16 perimeter systems around the dual 10x11 joined Dreadnought matrix (cols 0..9 and 11..20).
+ * 16 perimeter systems around the dual 10x11 joined matrix (Yamato and Galactica) (cols 0..9 and 11..20).
  */
 export const YAMATO_EXTERNAL_SYSTEMS = [
   { key: 'weapons_laser_f1', label: 'LASER FORE 1', short: 'LSR F1', side: 'N', cells: [[0, 1], [0, 2]], droneAnchor: { row: 0, col: 1.5 } },
@@ -165,7 +165,7 @@ export const DEFAULT_GRID_LAYOUT = [
 ];
 
 /**
- * Left 10x11 sub-grid for the Dreadnought dual joined matrix.
+ * Left 10x11 sub-grid for the dual joined matrix (Yamato and Galactica).
  * Mirrors horizontally across col 10 (where rows 2, 5, 8 have straight E-W bridge tiles 'S1' and
  * remaining rows are 'V' void cells). On Turn 0, every external system receives 1 side power
  * and 1 side coolant, and both Reactors are cooled.
@@ -796,7 +796,7 @@ export class ConduitGrid {
       });
     }
 
-    // Capacitor batteries module: [3,4]/[4,4] on 14x10; [5,4]/[5,16] center spines on Dreadnought
+    // Capacitor batteries module: [3,4]/[4,4] on 14x10; [5,4]/[5,16] center spines on the dual grid
     if (this.drydockModules?.engineer === 'capacitor_batteries') {
       for (const capPos of this.capacitorPositions) {
         this.setTile(capPos.row, capPos.col, {

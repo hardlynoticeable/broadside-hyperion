@@ -20,7 +20,7 @@ import {
   SHIP_EXPLOSION_SPECS,
   clampAngularVelocity,
 } from '../physics/constants.js';
-import { isHull, hullCap, resolveHullKey, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
+import { isHull, hullCap, canonicalHullKey } from '../../shared/hulls/hull-registry.js';
 import { applyGravity } from '../physics/gravity.js';
 import { checkCircleCollision } from '../physics/collisions.js';
 import { isCapsuleHull, shipHitNormal, getShipAxisSegment, closestPointOnShipAxis } from '../physics/hull-shape.js';
@@ -50,8 +50,8 @@ import {
 } from './shields.js';
 import { isShipIntangible } from '../systems/wormhole.js';
 import { applyImpulseToAsteroid } from '../physics/rock-collisions.js';
-import { TURRET_ON_TARGET_TOL, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody, getMountFrame, turretDesired, clampToArc, turretBodyDir, angleBetween, clampDirToCone, wrapAngle } from '../../public/js/turret-math.js';
-import { YAMATO_TURRET_TRUNNION, YAMATO_TURRET_BARRELS, YAMATO_LASER_SYSTEM_KEYS, YAMATO_FLAK_SYSTEM_KEYS, YAMATO_TURRET_YAW_SLEW, YAMATO_TURRET_ELEV_SLEW, YAMATO_TURRET_LASER_DAMAGE, YAMATO_TURRET_LASER_HEAT, YAMATO_TURRET_LASER_COOLDOWN, YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN, YAMATO_TURRET_LASER_LIFETIME, YAMATO_LASER_MAX_RANGE, YAMATO_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
+import { TURRET_ON_TARGET_TOL, FLAK_CENTERLINE_OVERLAP_M, bodyToWorld, worldToBody, getMountFrame, turretDesired, clampToArc, turretBodyDir, angleBetween, clampDirToCone, wrapAngle, DEFAULT_TURRET_YAW_SLEW, DEFAULT_TURRET_ELEV_SLEW, DEFAULT_TURRET_LASER_DAMAGE, DEFAULT_TURRET_LASER_HEAT, DEFAULT_TURRET_LASER_COOLDOWN, DEFAULT_TURRET_LASER_OVERHEAT_COOLDOWN, DEFAULT_TURRET_LASER_LIFETIME, DEFAULT_TURRET_LASER_MAX_RANGE } from '../../public/js/turret-math.js';
+import { YAMATO_TURRET_TRUNNION, YAMATO_TURRET_BARRELS, YAMATO_LASER_SYSTEM_KEYS, YAMATO_FLAK_SYSTEM_KEYS, YAMATO_LASER_MAX_RANGE, YAMATO_TORPEDO_COOLDOWN_SEC } from '../../public/js/yamato-spec.js';
 import {
   NEBULON_TURRET_TRUNNION,
   NEBULON_TURRET_BARRELS,
@@ -286,7 +286,7 @@ export class WeaponSystem {
       || hull?.dualFlak === true
     );
     this.hullClass = typeof hullClassKey === 'string'
-      ? hullClassKey
+      ? canonicalHullKey(hullClassKey)
       : (hull === HULL_CLASSES.nx01 || hull === NX01_ARMAMENT
         ? 'nx01'
         : isGalacticaHull
@@ -320,14 +320,14 @@ export class WeaponSystem {
     this.laserMaxRange = !this.hasLasers
       ? 0
       : (hull.laserMaxRange ?? (isHull(this.hullClass, 'yamato') ? YAMATO_LASER_MAX_RANGE : 1500)); // ship-specific: Yamato turret laser range
-    this.turretYawSlew = hull.turretYawSlew ?? YAMATO_TURRET_YAW_SLEW;
-    this.turretElevSlew = hull.turretElevSlew ?? YAMATO_TURRET_ELEV_SLEW;
-    this.turretLaserDamage = hull.turretLaserDamage ?? YAMATO_TURRET_LASER_DAMAGE;
-    this.turretLaserHeat = hull.turretLaserHeat ?? YAMATO_TURRET_LASER_HEAT;
-    this.turretLaserCooldown = hull.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN;
-    this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN;
+    this.turretYawSlew = hull.turretYawSlew ?? DEFAULT_TURRET_YAW_SLEW;
+    this.turretElevSlew = hull.turretElevSlew ?? DEFAULT_TURRET_ELEV_SLEW;
+    this.turretLaserDamage = hull.turretLaserDamage ?? DEFAULT_TURRET_LASER_DAMAGE;
+    this.turretLaserHeat = hull.turretLaserHeat ?? DEFAULT_TURRET_LASER_HEAT;
+    this.turretLaserCooldown = hull.turretLaserCooldown ?? DEFAULT_TURRET_LASER_COOLDOWN;
+    this.turretLaserOverheatCooldown = hull.turretLaserOverheatCooldown ?? DEFAULT_TURRET_LASER_OVERHEAT_COOLDOWN;
     this.turretLaserLifetime = hull.turretLaserLifetime
-      ?? (isHull(this.hullClass, 'galactica') ? GALACTICA_TURRET_LASER_LIFETIME : YAMATO_TURRET_LASER_LIFETIME);
+      ?? (isHull(this.hullClass, 'galactica') ? GALACTICA_TURRET_LASER_LIFETIME : DEFAULT_TURRET_LASER_LIFETIME);
     this.staggeredVolleys = Boolean(hullCap(this.hullClass, 'weapons.staggeredVolleys', false) || hull.staggeredVolleys);
     this._salvoStep = 0;
     this._salvoGateTimer = 0;
@@ -395,7 +395,7 @@ export class WeaponSystem {
       : maxMag;
     this.torpedoCooldown = 0;
     this.torpedoCooldownSec = hull.torpedoCooldownSec
-      ?? HULL_TORPEDO_COOLDOWN_SEC[resolveHullKey(this.hullClass, 'nx01')] // nx01 and unknown hulls use the generic cooldown
+      ?? HULL_TORPEDO_COOLDOWN_SEC[canonicalHullKey(this.hullClass)] // nx01 and unknown hulls use the generic cooldown
       ?? TORPEDO_COOLDOWN_SEC;
     this.torpedoTubeReloadSec = hull.torpedoTubeReloadSec ?? armament?.torpedoTubeReloadSec ?? 0;
     this.torpedoTubeCooldowns = (this.torpedoTubeReloadSec > 0 && Array.isArray(this.torpedoTubes) && this.torpedoTubes.length > 0)
@@ -626,7 +626,7 @@ export class WeaponSystem {
   updateTurrets(dt, body, aimAngle, aimPitch = 0, convergenceRange = 1000, powerMap = {}) {
     if (!this.turrets) return;
     const pose = { angle: body.angle ?? 0, pitch: body.pitch ?? 0, rollAngle: body.rollAngle ?? 0 };
-    const maxConv = this.laserMaxRange || YAMATO_LASER_MAX_RANGE;
+    const maxConv = this.laserMaxRange || DEFAULT_TURRET_LASER_MAX_RANGE;
     const range = Math.min(maxConv, Math.max(300, Number.isFinite(convergenceRange) ? convergenceRange : 1000));
     const ap = aimPitch || 0;
     const ay = aimAngle ?? pose.angle;
@@ -674,8 +674,8 @@ export class WeaponSystem {
       const powerSlewFactor = Math.min(1.2, 0.75 + 0.35 * Math.min(1.4, tPower));
       const healthSlewFactor = Math.max(0.15, tHealth / 100);
       const rateMult = healthSlewFactor * powerSlewFactor * thermalEff;
-      const yawRate = (this.turretYawSlew ?? YAMATO_TURRET_YAW_SLEW) * rateMult;
-      const elevRate = (this.turretElevSlew ?? YAMATO_TURRET_ELEV_SLEW) * rateMult;
+      const yawRate = (this.turretYawSlew ?? DEFAULT_TURRET_YAW_SLEW) * rateMult;
+      const elevRate = (this.turretElevSlew ?? DEFAULT_TURRET_ELEV_SLEW) * rateMult;
 
       // Yaw: slew in arc-relative space so restricted-arc turrets never sweep through their rear dead zone.
       // Full-360° surface-normal turrets (yawHalfArc >= PI) take the shortest wrapped path.
@@ -941,11 +941,11 @@ export class WeaponSystem {
       const powerHeatMult = pwrClamped > 1.0 ? (1 + (pwrClamped - 1.0) * 1.8) : (0.5 + 0.5 * pwrClamped);
       const damageHeatMult = 1 + 0.5 * (1 - healthNorm);
       const wasOverheated = Boolean(t.overheated);
-      const dmgPerShot = t.damage ?? this.turretLaserDamage ?? YAMATO_TURRET_LASER_DAMAGE;
-      const heatPerShot = t.heatPerShot ?? this.turretLaserHeat ?? YAMATO_TURRET_LASER_HEAT;
-      const cdBase = t.baseCooldown ?? this.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN;
-      const cdOverheat = t.overheatCooldown ?? this.turretLaserOverheatCooldown ?? YAMATO_TURRET_LASER_OVERHEAT_COOLDOWN;
-      const projLifetime = this.turretLaserLifetime ?? YAMATO_TURRET_LASER_LIFETIME;
+      const dmgPerShot = t.damage ?? this.turretLaserDamage ?? DEFAULT_TURRET_LASER_DAMAGE;
+      const heatPerShot = t.heatPerShot ?? this.turretLaserHeat ?? DEFAULT_TURRET_LASER_HEAT;
+      const cdBase = t.baseCooldown ?? this.turretLaserCooldown ?? DEFAULT_TURRET_LASER_COOLDOWN;
+      const cdOverheat = t.overheatCooldown ?? this.turretLaserOverheatCooldown ?? DEFAULT_TURRET_LASER_OVERHEAT_COOLDOWN;
+      const projLifetime = this.turretLaserLifetime ?? DEFAULT_TURRET_LASER_LIFETIME;
       const perBolt = dmgPerShot * tPower * (wasOverheated ? 0.5 : 1);
       const shotHeat = heatPerShot * powerHeatMult * damageHeatMult;
       const baseCd = cdBase / (0.65 + 0.35 * healthNorm);
@@ -1007,7 +1007,7 @@ export class WeaponSystem {
     if (!this.staggeredVolleys) {
       this.cooldown = toFire.every(t => t.overheated)
         ? Math.min(...toFire.map(t => t.cooldown))
-        : (this.turretLaserCooldown ?? YAMATO_TURRET_LASER_COOLDOWN);
+        : (this.turretLaserCooldown ?? DEFAULT_TURRET_LASER_COOLDOWN);
     }
     this.syncTurretAggregates();
     return { projectiles, turretIds };
@@ -2806,7 +2806,7 @@ export function wanderTorpedo(p, dt, rng = Math.random) {
 export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, rng = Math.random, targetWeapons = null, targetHyperspace = null) {
   const shipPos = targetShip.pos || targetShip.body?.pos || { x: 0, y: 0, z: 0 };
   const hullBody = targetShip.body || targetShip;
-  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[targetShip?.hullClass || targetShip?.body?.hullClassKey] || null;
+  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[canonicalHullKey(targetShip?.hullClass || targetShip?.body?.hullClassKey)] || null;
   const conduitStep = targetHull?.conduitDamageThreshold || targetShip?.conduitDamageThreshold || 90;
   const hwScale = targetHull?.hardwareDamageScale ?? targetShip?.hardwareDamageScale ?? 1.0;
   const weapons = targetWeapons || targetShip?.weaponsRef || targetShip?.weapons || null;
@@ -3047,7 +3047,7 @@ export function applyRailgunImpact(slug, targetShip, targetShields, targetGrid, 
 export function applyTorpedoImpact(torpedo, targetShip, targetShields, targetGrid, rng = Math.random) {
   const shipPos = targetShip.pos || targetShip.body?.pos || { x: 0, y: 0, z: 0 };
   const hullBody = targetShip.body || targetShip;
-  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[targetShip?.hullClass || targetShip?.body?.hullClassKey] || null;
+  const targetHull = targetShip?.hull || targetShip?.body?.hull || HULL_CLASSES[canonicalHullKey(targetShip?.hullClass || targetShip?.body?.hullClassKey)] || null;
   const conduitStep = targetHull?.conduitDamageThreshold || targetShip?.conduitDamageThreshold || 90;
   const hwScale = targetHull?.hardwareDamageScale ?? targetShip?.hardwareDamageScale ?? 1.0;
   const hitVec = isCapsuleHull(hullBody)
