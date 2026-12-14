@@ -14,7 +14,6 @@ import {
 } from './target-box-layout.js';
 import { getHullClassTag } from '../../shared/hulls/hull-registry.js';
 
-/** Class tag badge text: registry `ui.classTag`; unknown hulls keep the raw uppercased string. */
 export const ALLIANCE_COLORS = {
   alpha: '#38bdf8',
   omega: '#f87171',

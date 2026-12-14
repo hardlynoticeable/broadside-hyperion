@@ -1,5 +1,7 @@
 # PLAN: Hull-id, constant, module and station-id naming refactor
 
+**Status: hull/module/constant refactor COMPLETE (Stages 1-5, 7). Stage 6 station rename BLOCKED (W1.2 stopped by safeguards); awaiting user direction.**
+
 Branch: `refactor/naming` (merge to `main` and push when done, per user).
 
 ## Goal & acceptance criteria
@@ -87,7 +89,7 @@ Rule: each rewrite gives identical results on the 13-input truth table; if no fl
 - W7.1 AGENTS.md + docs/voice-alerts.md updated (codemod `--docs` + hand rewrite of Gotchas #55, #71, #82, #93, architecture tree, component table). Status: done for Stages 1-5 (new Gotcha #95); station parts n/a
 - W7.2 Keep `scripts/codemods/` documented or delete. Status: done (kept, README)
 - W7.3 Optional test-file renames. Status: skipped
-- W7.4 final-reviewer. Status: round 1 CHANGES REQUIRED (no regressions; naming leftovers M1-M5) -> fixes in progress
+- W7.4 final-reviewer. Status: round 1 CHANGES REQUIRED -> fixed in 133afc2; round 2 APPROVED (2 nits fixed)
 
 ## Test plan
 - After every stage: `npx vitest run --maxWorkers=3`; failing set must equal the baseline set by name.
